@@ -24,6 +24,7 @@ import {
   AgentBubble,
   ChatAgentSubtitle,
   chatHeaderSubtitle,
+  isEmptySettledAssistantMessage,
   labelRestoredConnectorSteps,
   planLostTurnRetry,
   retireRetriedResponsePresentation,

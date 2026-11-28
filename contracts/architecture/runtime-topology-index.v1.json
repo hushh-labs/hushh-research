@@ -5030,8 +5030,8 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "memory-only",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "unknown"
         ]
@@ -7524,7 +7524,7 @@
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "25426f9d40f1ea7de1f56e7f47725a2b3a0ddc705a4caf9c3f56f68ee26d89bd",
     "agent_registry": "ff9b4a8ab5b861929ec1081c737476df01d9b403a0e84e7ef4e13555b89ef7f8",
-    "cache_manifest": "7ab600f794ad5748dee55a50178366182f712cfb9ce754db3c6afc8d574df0d8",
+    "cache_manifest": "444c4878148bf8f54f1ead1bc6b659bddc063d4e3ca6c05c1a1cec7af117dd15",
     "data_plane": "2f8ed63a351c74fafb55966bb0405439f5ac3928d8126f6c1bb8bad1131bd105",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "5c75d48168b59f7a78fec7857999cca200e74f5504689c89670b1075afae973b",

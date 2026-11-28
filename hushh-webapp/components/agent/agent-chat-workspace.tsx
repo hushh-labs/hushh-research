@@ -837,6 +837,28 @@ function AgentChatSplitSection({
   );
 }
 
+export function isEmptySettledAssistantMessage(message: AgentMessage): boolean {
+  return (
+    message.role === "assistant" &&
+    message.status === "done" &&
+    !message.text.trim() &&
+    !message.ephemeral &&
+    !message.thinkingSummary?.trim() &&
+    !(message.streamEvents ?? []).some(
+      (event) => event.label !== "Memory" && event.label !== "Add to Memory",
+    ) &&
+    !message.sources?.length &&
+    !message.structuredExperience &&
+    !message.structuredExperiences?.length &&
+    !message.specialistDirective &&
+    !message.consentAccessEnded &&
+    !message.locationChatProposal &&
+    !message.calendarMeeting &&
+    !message.memoryCapture &&
+    !message.compactActivityReceipts?.length
+  );
+}
+
 export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   useInterfaceRevision();
   const router = useRouter();
@@ -9786,24 +9808,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       if (message.id === "agent-greeting" || (
         message.role === "user" && !message.attachments?.length && isSilentConnectorContinuationPrompt(message.text)
       )) return false;
-      if (
-        message.role === "assistant" &&
-        message.status === "done" &&
-        !message.text.trim() &&
-        !message.ephemeral &&
-        !message.thinkingSummary?.trim() &&
-        !(message.streamEvents ?? []).some(
-          (event) => event.label !== "Memory" && event.label !== "Add to Memory",
-        ) &&
-        !message.sources?.length &&
-        !message.structuredExperience &&
-        !message.structuredExperiences?.length &&
-        !message.specialistDirective &&
-        !message.consentAccessEnded &&
-        !message.locationChatProposal &&
-        !message.calendarMeeting &&
-        !message.memoryCapture
-      ) {
+      if (isEmptySettledAssistantMessage(message)) {
         return false;
       }
       if (
