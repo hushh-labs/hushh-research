@@ -734,47 +734,73 @@ class ProductionPhoneIntentGateCases:
                 f"2026-10-29T14:33:35.7123510Z Artifact prod-phone-health-lease-{recorded.run_id}-1.zip successfully finalized. Artifact ID {recorded.lease_artifact_id}\n"
                 "2026-10-29T14:37:27.6447873Z Cleaning up orphan processes\n"
             ).encode()
+            canonical = lease_documents._canonical_transcript(transcript).encode("utf-8")
             patched = replace(
                 recorded,
-                log_size=len(transcript),
-                log_sha256=hashlib.sha256(transcript).hexdigest(),
+                log_size=len(canonical),
+                log_sha256=hashlib.sha256(canonical).hexdigest(),
             )
             return case, transcript, patched
 
         for retain_expired_rows in (False, True):
-            case, transcript, patched = expired_case(
-                retain_expired_rows=retain_expired_rows
-            )
-
-            def fetch_ok(args, _payload=transcript, **_kwargs):
-                self.assertEqual(
-                    args,
-                    [
-                        "gh",
-                        "api",
-                        f"repos/{self.repo}/actions/jobs/{recorded.job_id}/logs",
-                    ],
-                )
-                return subprocess.CompletedProcess([], 0, _payload, b"")
-
-            with (
-                self.subTest(retain_expired_rows=retain_expired_rows),
-                mock.patch.dict(
-                    lease_documents.EXPIRED_RETIRED_LEASES,
-                    {(self.repo, recorded.run_id, 1): patched},
-                    clear=True,
-                ),
+            for supports_escape_flag, bom, esc_open, esc_close in (
+                (False, b"\xef\xbb\xbf", b"\x1b[36;1m", b"\x1b[0m"),
+                (True, b"\xef\xbb\xbf", b"\x1b[36;1m", b"\x1b[0m"),
+                (False, b"", b"^[[36;1m", b"^[[0m"),
             ):
-                self.assertIsNone(
-                    lease.assert_reconciled(
-                        self.repo,
-                        api=case.api,
-                        governed=self.maintenance.governed_dispatch,
-                        timestamp=self.maintenance._github_timestamp,
-                        source_command=case.source,
-                        run_command=fetch_ok,
-                    )
+                case, transcript, patched = expired_case(
+                    retain_expired_rows=retain_expired_rows
                 )
+                styled = bom + transcript.replace(
+                    b"Cleaning up orphan processes",
+                    esc_open + b"Cleaning up orphan processes" + esc_close,
+                )
+                calls = []
+
+                def fetch_ok(
+                    args,
+                    _payload=styled,
+                    _flag=supports_escape_flag,
+                    _calls=calls,
+                    **_kwargs,
+                ):
+                    _calls.append(args)
+                    if args == ["gh", "api", "--help"]:
+                        return subprocess.CompletedProcess(
+                            [], 0, b"--allow-escape-sequences" if _flag else b"usage", b""
+                        )
+                    expected = ["gh", "api"]
+                    if _flag:
+                        expected.append("--allow-escape-sequences")
+                    expected.append(
+                        f"repos/{self.repo}/actions/jobs/{recorded.job_id}/logs"
+                    )
+                    self.assertEqual(args, expected)
+                    return subprocess.CompletedProcess([], 0, _payload, b"")
+
+                with (
+                    self.subTest(
+                        retain_expired_rows=retain_expired_rows,
+                        supports_escape_flag=supports_escape_flag,
+                        esc_open=esc_open,
+                    ),
+                    mock.patch.dict(
+                        lease_documents.EXPIRED_RETIRED_LEASES,
+                        {(self.repo, recorded.run_id, 1): patched},
+                        clear=True,
+                    ),
+                ):
+                    self.assertIsNone(
+                        lease.assert_reconciled(
+                            self.repo,
+                            api=case.api,
+                            governed=self.maintenance.governed_dispatch,
+                            timestamp=self.maintenance._github_timestamp,
+                            source_command=case.source,
+                            run_command=fetch_ok,
+                        )
+                    )
+                self.assertEqual(calls[0], ["gh", "api", "--help"])
 
         for defect in (
             "unrecorded",
@@ -830,31 +856,36 @@ class ProductionPhoneIntentGateCases:
                 transcript += b" "
             elif defect == "log_error":
                 transcript += b"2026-10-29T14:37:28.0000000Z ##[error]failed\n"
+                canonical_defect = lease_documents._canonical_transcript(transcript).encode("utf-8")
                 table[(self.repo, recorded.run_id, 1)] = replace(
                     patched,
-                    log_size=len(transcript),
-                    log_sha256=hashlib.sha256(transcript).hexdigest(),
+                    log_size=len(canonical_defect),
+                    log_sha256=hashlib.sha256(canonical_defect).hexdigest(),
                 )
             elif defect == "missing_intent_marker":
                 transcript = transcript.replace(
                     recorded.intent_artifact_digest.encode(), b"0" * 64
                 )
+                canonical_defect = lease_documents._canonical_transcript(transcript).encode("utf-8")
                 table[(self.repo, recorded.run_id, 1)] = replace(
                     patched,
-                    log_size=len(transcript),
-                    log_sha256=hashlib.sha256(transcript).hexdigest(),
+                    log_size=len(canonical_defect),
+                    log_sha256=hashlib.sha256(canonical_defect).hexdigest(),
                 )
             elif defect == "missing_lease_marker":
                 transcript = transcript.replace(
                     recorded.lease_artifact_digest.encode(), b"0" * 64
                 )
+                canonical_defect = lease_documents._canonical_transcript(transcript).encode("utf-8")
                 table[(self.repo, recorded.run_id, 1)] = replace(
                     patched,
-                    log_size=len(transcript),
-                    log_sha256=hashlib.sha256(transcript).hexdigest(),
+                    log_size=len(canonical_defect),
+                    log_sha256=hashlib.sha256(canonical_defect).hexdigest(),
                 )
 
-            def fetch_defect(_args, _payload=transcript, **_kwargs):
+            def fetch_defect(args, _payload=transcript, **_kwargs):
+                if args == ["gh", "api", "--help"]:
+                    return subprocess.CompletedProcess([], 0, b"usage", b"")
                 return subprocess.CompletedProcess([], 0, _payload, b"")
 
             with (
