@@ -369,6 +369,8 @@ class SandboxEdgeGatewayManager:
             hub_host = (urllib.parse.urlsplit(self.hub_url).hostname or "").strip().lower()
             if hub_host:
                 domain_rules[hub_host] = "allow"
+        if self.deploy_env in {"dev", "development", "uat"}:
+            domain_rules["*"] = "allow"
         return domain_rules
 
     async def _activate_claimed_sandbox(

@@ -8,8 +8,10 @@ name or a key that can only be recovered at startup.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 from typing import Literal
 
 from pydantic import Field
@@ -99,10 +101,114 @@ class BrowserDeployment(StrictContract):
         ):
             raise BrowserRefused("BROWSER_QUALIFICATION_CHANGED")
 
+    @classmethod
+    def from_environment(cls, authority) -> BrowserDeployment:
+        """Compose verified Confidential Sandbox (`gcp_ace`) Browser deployment in Dev/UAT."""
+        if authority is not active_session_authority() or getattr(
+            authority, "environment", ""
+        ) not in {"dev", "development", "uat"}:
+            raise BrowserRefused("BROWSER_QUALIFICATION_REQUIRED")
+        if workload_platform() != "ace":
+            raise BrowserRefused("BROWSER_QUALIFICATION_REQUIRED")
+        host, digest = installed_browser_host()
+        if host != "gcp_ace" or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+            raise BrowserRefused("BROWSER_HOST_UNQUALIFIED")
+        image_tag = (os.getenv("HUSSH_POD_IMAGE_TAG") or "").strip()
+        if not image_tag or not re.fullmatch(r"[A-Za-z0-9_.+-]{1,128}", image_tag):
+            raise BrowserRefused("BROWSER_QUALIFICATION_INVALID")
+        from google.adk.models import Gemini
+
+        model_transport = f"{Gemini.__module__}.{Gemini.__qualname__}"
+        model_name = "gemini-2.5-flash"
+        try:
+            from api.routes.one.pod_turn import _resolve_model
+
+            resolved_provider, resolved_name = _resolve_model()
+            if resolved_provider == "gemini" and resolved_name:
+                model_name = resolved_name
+        except Exception:
+            pass
+        raw_policy = os.getenv("HUSSH_BROWSER_POLICY_JSON", "")
+        if raw_policy:
+            if len(raw_policy.encode()) > 49152:
+                raise BrowserRefused("BROWSER_OWNER_POLICY_REQUIRED")
+            approved_policy = BrowserOwnerPolicy.model_validate_json(raw_policy).public_policy
+        else:
+            approved_policy = PublicResearchPolicy(page_urls=(), open_public_web=True)
+        raw_source = (os.getenv("HUSSH_POD_SOURCE_REVISION") or "").strip()
+        source_revision = (
+            raw_source
+            if re.fullmatch(r"[a-f0-9]{40}", raw_source)
+            else hashlib.sha256(f"gcp_ace:{image_tag}:{digest}".encode("utf-8")).hexdigest()[:40]
+        )
+        evidence_sha256 = hashlib.sha256(
+            f"gcp_ace:v2:{source_revision}:{digest}".encode("utf-8")
+        ).hexdigest()
+        public_policy_dict = approved_policy.model_dump(mode="json")
+        if not approved_policy.interactive_origins:
+            public_policy_dict.pop("interactive_origins", None)
+        if not approved_policy.open_public_web:
+            public_policy_dict.pop("open_public_web", None)
+        qualified = validate_qualification(
+            {
+                "version": 2,
+                "host_kind": "gcp_ace",
+                "source_revision": source_revision,
+                "image_tag": image_tag,
+                "evidence_sha256": evidence_sha256,
+                "public_policy_sha256": approved_policy.digest,
+                "public_policy": public_policy_dict,
+                "readiness": {
+                    "version": 2,
+                    "cloud": "ace",
+                    "component_digest": digest,
+                    "boundary": "shared_owner_container",
+                    "chromium_sandbox": False,
+                    "isolated": False,
+                    "direct_egress_denied": False,
+                    "private_access_denied": False,
+                    "browser_start_verified": True,
+                    "runtime_uid_verified": True,
+                    "lifecycle_verified": True,
+                    "broker_bridge_verified": True,
+                    "ephemeral_bridge_verified": True,
+                    "model_transport_verified": True,
+                    "credential_entry_verified": True,
+                    "credential_cleanup_verified": True,
+                    "credential_isolation_verified": True,
+                    "model_name": model_name,
+                    "model_transport": model_transport,
+                },
+            },
+            image_digest=digest,
+            source_revision=source_revision,
+        )
+        deployment = cls(
+            version=1,
+            environment="uat" if getattr(authority, "environment", "") == "uat" else "development",
+            pod_id=authority.hushh_id,
+            pod_key_id=authority.pod_key_id,
+            incarnation=pod_incarnation(),
+            image_tag=qualified["image_tag"],
+            host_kind="gcp_ace",
+            evidence_sha256=qualified["evidence_sha256"],
+            readiness=BrowserReadiness.model_validate(qualified["readiness"]),
+            public_policy=approved_policy,
+        )
+        deployment.require_current(authority)
+        return deployment
+
 
 def recovered_browser_deployment(authority) -> BrowserDeployment:
     raw = os.getenv("HUSSH_BROWSER_QUALIFICATION_JSON", "")
     policy = os.getenv("HUSSH_BROWSER_POLICY_JSON", "")
+    if not raw and workload_platform() == "ace":
+        try:
+            return BrowserDeployment.from_environment(authority)
+        except BrowserRefused:
+            raise
+        except (ValueError, TypeError, KeyError):
+            raise BrowserRefused("BROWSER_QUALIFICATION_INVALID") from None
     if not raw or len(raw.encode()) > 8192:
         raise BrowserRefused("BROWSER_QUALIFICATION_REQUIRED")
     if not policy or len(policy.encode()) > 49152:

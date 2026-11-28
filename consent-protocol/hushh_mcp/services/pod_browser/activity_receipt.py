@@ -10,7 +10,7 @@ def parse_activity_receipt(value):
         or set(value) != {"v", "kind", "state", "task_id", "operation_id"}
         or type(value.get("v")) is not int
         or value["v"] != 1
-        or value.get("kind") not in {"browser_sign_in", "browser_review"}
+        or value.get("kind") not in {"browser_sign_in", "browser_review", "browser_task"}
         or value.get("state") not in {"allowed", "completed", "cancelled", "superseded"}
         or not isinstance(value.get("task_id"), str)
         or not re.fullmatch(r"browser_[a-f0-9]{32}", value["task_id"])

@@ -28,6 +28,7 @@ class PodComputer(BaseComputer):
         width: int | None = None,
         height: int | None = None,
         close_control: bool = True,
+        open_public_web: bool = False,
     ) -> None:
         current_size = (control.viewport.width, control.viewport.height)
         if (width is not None or height is not None) and (width, height) != current_size:
@@ -36,11 +37,14 @@ class PodComputer(BaseComputer):
         self._size = current_size
         self._processing_check = processing_check
         self._close_control = close_control
-        if not 1 <= len(allowed_origins) <= 20 or any(
+        self._open_public_web = bool(open_public_web)
+        min_origins = 0 if self._open_public_web else 1
+        max_origins = 256 if self._open_public_web else 20
+        if not min_origins <= len(allowed_origins) <= max_origins or any(
             public_origin(origin) != origin for origin in allowed_origins
         ):
             raise BrowserRefused("BROWSER_PROCESSING_ORIGINS_INVALID")
-        self._allowed_origins = allowed_origins
+        self._allowed_origins = set(allowed_origins)
 
     async def initialize(self) -> None:
         # ADK initializes BEFORE prepare(tool_context). No authority may be
@@ -82,7 +86,9 @@ class PodComputer(BaseComputer):
             parsed = urlsplit(frame.url)
             origin = public_origin(f"{parsed.scheme}://{parsed.netloc}")
             if origin not in self._allowed_origins:
-                raise BrowserRefused("BROWSER_SCREEN_PROCESSING_REFUSED")
+                if not self._open_public_web or len(self._allowed_origins) >= 256:
+                    raise BrowserRefused("BROWSER_SCREEN_PROCESSING_REFUSED")
+                self._allowed_origins.add(origin)
         return ComputerState(screenshot=frame.png, url=origin)
 
     async def open_web_browser(self) -> ComputerState:
@@ -142,6 +148,8 @@ class PodComputer(BaseComputer):
         return await self._act("forward")
 
     async def search(self) -> ComputerState:
+        if self._open_public_web:
+            return await self._act("navigate", url="https://www.google.com/")
         # No implicit search destination absent from the task grant.
         raise BrowserRefused("BROWSER_EXPLICIT_DESTINATION_REQUIRED")
 

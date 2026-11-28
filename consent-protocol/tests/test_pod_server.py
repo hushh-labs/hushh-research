@@ -384,6 +384,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/browser/tasks",
         "/api/one/pod/browser/tasks/{task_id}",
         "/api/one/pod/browser/tasks/{task_id}/control",
+        "/api/one/pod/browser/tasks/{task_id}/events",
         "/api/one/pod/browser/tasks/{task_id}/frame",
         "/api/one/pod/browser/tasks/{task_id}/input",
         "/api/one/pod/browser/tasks/{task_id}/review",
@@ -525,6 +526,7 @@ def test_the_owner_reachable_surface_is_exactly_these_paths():
     # and static history seams independently of their ingress regex/shared prefix.
     credential_methods = {
         "/api/one/pod/browser/sessions/forget": {"POST"},
+        "/api/one/pod/browser/tasks/{task_id}/events": {"GET"},
         "/api/one/pod/browser/tasks/{task_id}/credentials": {"GET"},
         "/api/one/pod/browser/tasks/{task_id}/credentials/use": {"POST"},
         "/api/one/pod/browser/tasks/{task_id}/credentials/transient": {"POST"},

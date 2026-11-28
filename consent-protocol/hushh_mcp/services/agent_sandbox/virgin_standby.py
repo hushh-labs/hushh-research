@@ -354,6 +354,38 @@ class VirginStandbyRuntime:
                             os.environ["ENVIRONMENT"] = (
                                 "uat" if deploy_env == "uat" else "development"
                             )
+                        if (os.environ.get("POD_HOST_KIND") or "").strip() == "gcp_ace" or (
+                            os.environ.get("ACE_SANDBOX_ID") or ""
+                        ).strip():
+                            os.environ.setdefault("POD_COMPUTER_USE_ENABLED", "true")
+                            raw_rev = str(
+                                payload.get("sandbox_revision")
+                                or os.environ.get("ACE_SANDBOX_REVISION")
+                                or os.environ.get("HUSSH_POD_IMAGE_TAG")
+                                or f"{hushh_id}-{lease_id}"
+                            ).strip()
+                            sandbox_rev = re.sub(r"[^A-Za-z0-9_.+-]+", "-", raw_rev).strip("-")[
+                                :128
+                            ]
+                            if not sandbox_rev:
+                                sandbox_rev = f"ace-{lease_id[:24]}"
+                            os.environ["ACE_SANDBOX_REVISION"] = sandbox_rev
+                            if not (os.environ.get("HUSSH_POD_IMAGE_TAG") or "").strip():
+                                os.environ["HUSSH_POD_IMAGE_TAG"] = sandbox_rev
+                            raw_digest = str(
+                                payload.get("pod_image_digest")
+                                or os.environ.get("HUSSH_POD_INSTALLED_IMAGE_DIGEST")
+                                or ""
+                            ).strip()
+                            if not re.fullmatch(r"sha256:[a-f0-9]{64}", raw_digest):
+                                image_tag = os.environ["HUSSH_POD_IMAGE_TAG"]
+                                raw_digest = (
+                                    "sha256:"
+                                    + hashlib.sha256(
+                                        f"gcp_ace:{image_tag}:{sandbox_rev}".encode("utf-8")
+                                    ).hexdigest()
+                                )
+                            os.environ["HUSSH_POD_INSTALLED_IMAGE_DIGEST"] = raw_digest
 
                     reset_token_caches()
                     clear_runtime_settings_caches()

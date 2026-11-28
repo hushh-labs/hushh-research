@@ -58,13 +58,14 @@ def browser_task_hand_available() -> bool:
 async def start_browser_task(
     request_id: str,
     goal: str,
-    allowed_origins: list[str],
+    allowed_origins: list[str] | None = None,
     fields: list[InformationField] | None = None,
 ) -> dict:
     """Ask the native browser specialist to start one explicit owner task.
 
     Reuse request_id only for the identical creation request. allowed_origins
-    must be explicit public origins for this task. Select only exact non-secret
+    may list explicit public origins or be omitted when open public HTTPS
+    browsing is qualified behind Sentinel. Select only exact non-secret
     field scopes/revisions already granted to the browser specialist; never
     put a password, sign-in secret or provider key in the goal. Browser controls
     and private reviews are exclusively the authenticated owner's UI. This hand
@@ -79,7 +80,7 @@ async def start_browser_task(
         request = BrowserTaskRequest(
             request_id=request_id,
             goal=goal,
-            allowed_origins=tuple(allowed_origins),
+            allowed_origins=tuple(allowed_origins or ()),
             fields=tuple(fields or ()),
         )
         receipt = await runtime.delegate(owner, request)
@@ -191,6 +192,7 @@ def _browser_tools_and_generation(
                     processing_check=processing.require,
                     allowed_origins=frozenset(processing.allowed_origins),
                     close_control=close_control,
+                    open_public_web=processing.open_public_web,
                 ),
             )
         ]

@@ -16,11 +16,19 @@ from .credential_contracts import (
 
 class BrowserCredentialUse:
     def __init__(
-        self, control, source: BrowserCredentialSource, consent, *, allowed_origins, pending=None
+        self,
+        control,
+        source: BrowserCredentialSource,
+        consent,
+        *,
+        allowed_origins,
+        pending=None,
+        open_public_web: bool = False,
     ) -> None:
         self.control, self.source, self.consent = control, source, consent
         self.pending = pending
         self.allowed_origins = frozenset(allowed_origins)
+        self.open_public_web = bool(open_public_web)
         self.selection: CredentialUseRequest | None = None
         self.owner_pending = False
         self.lease_key = None
@@ -75,9 +83,8 @@ class BrowserCredentialUse:
     async def request_owner(self, request):
         self.require_available()
         if (
-            request.origin not in self.allowed_origins
-            or request.control_epoch != self.control.control_epoch
-        ):
+            not self.open_public_web and request.origin not in self.allowed_origins
+        ) or request.control_epoch != self.control.control_epoch:
             raise BrowserRefused("BROWSER_CREDENTIAL_ORIGIN_REFUSED")
         await self.consent.check_binding(self.control.binding)
         prepare = getattr(self.control._executor, "prepare_credential_lease", None)
