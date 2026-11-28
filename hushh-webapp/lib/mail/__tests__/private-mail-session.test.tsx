@@ -72,3 +72,47 @@ it("lists a mailbox whose permission lapsed as expired and never selects it", as
   expect(screen.getByText("selected:B")).toBeDefined();
 });
 
+it("bounds automatic grant rechecks with cooldown and circuit breaker while keeping manual retry open", async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.clear();
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+    mocks.list.mockReset().mockResolvedValue([
+      {accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}},
+    ]);
+    mocks.tasks.mockResolvedValue({tasks: []});
+    mocks.brief.mockReset().mockRejectedValue(new Error("409 conflict"));
+    function ManualRetry() {
+      const session = usePrivateMailSession()!;
+      return <button onClick={() => session.refresh()}>retry</button>;
+    }
+    render(<PrivateMailSessionProvider><ManualRetry /></PrivateMailSessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+
+    const recheck = () => window.dispatchEvent(new CustomEvent("test:grants", {detail: "recheck"}));
+    act(() => { recheck(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    act(() => { recheck(); recheck(); recheck(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    act(() => { recheck(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(3);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    act(() => { recheck(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(screen.getByRole("button", {name: "retry"}));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+

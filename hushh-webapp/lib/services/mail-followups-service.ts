@@ -37,7 +37,14 @@ function mailFollowupsClient() {
     if (!response.ok) {
       if (response.status === 409) {
         const error = await response.json().catch(() => null);
-        if (!signal.aborted && error?.detail?.code === "MAIL_CONNECTION_CHANGED") notifyMailGrantsChanged();
+        if (
+          !signal.aborted &&
+          ["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(
+            error?.detail?.code,
+          )
+        ) {
+          notifyMailGrantsChanged("recheck");
+        }
       }
       if (response.status === 422)
         throw new Error(
