@@ -397,3 +397,42 @@ def test_virgin_standby_prewarm_succeeds_without_preset_signing_key_and_refreshe
     )
     assert cors_mw.kwargs["allow_origins"] == ["https://dev.one.hussh.ai", "http://localhost:3000"]
     assert pod_server.app.middleware_stack is None
+
+
+def test_sentinel_wildcard_lease_rule_allows_public_https_while_blocking_ssrf_and_tunnels() -> None:
+    rules = {"*": "allow", "blocked.example.com": "deny"}
+    allowed = evaluate_sandbox_egress(
+        "https://news.ycombinator.com:443",
+        resolved_ips=["209.216.230.207"],
+        method="CONNECT",
+        domain_rules=rules,
+        default_mode="deny",
+    )
+    assert allowed.decision == "allow"
+
+    explicit_denied = evaluate_sandbox_egress(
+        "https://blocked.example.com:443",
+        resolved_ips=["93.184.216.34"],
+        method="CONNECT",
+        domain_rules=rules,
+        default_mode="deny",
+    )
+    assert explicit_denied.decision == "deny" and explicit_denied.code == EGRESS_BLOCKED_DOMAIN
+
+    ssrf_rebind = evaluate_sandbox_egress(
+        "https://rebind.example.com:443",
+        resolved_ips=["10.24.0.8"],
+        method="CONNECT",
+        domain_rules=rules,
+        default_mode="deny",
+    )
+    assert ssrf_rebind.decision == "deny" and ssrf_rebind.code == EGRESS_SSRF_BLOCKED
+
+    tunnel_blocked = evaluate_sandbox_egress(
+        "https://exfil.trycloudflare.com:443",
+        resolved_ips=["104.16.123.96"],
+        method="CONNECT",
+        domain_rules=rules,
+        default_mode="deny",
+    )
+    assert tunnel_blocked.decision == "deny" and tunnel_blocked.code == EGRESS_BLOCKED_TUNNEL

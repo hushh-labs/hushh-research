@@ -102,20 +102,40 @@ it("reconciles Stop once when a pending resize advanced the control epoch", asyn
   controller.dispose();
 });
 
-it("keeps Stop reachable on a collapsed active Browser card", async () => {
+it("halts in-place on Stop while running and renders a compact receipt on Close", async () => {
   const api = transport();
-  vi.mocked(api.control).mockResolvedValue(snapshot({ phase: "cancelled", controlOwner: "stopped", controlEpoch: 2, revision: 2 }));
+  vi.mocked(api.control)
+    .mockResolvedValueOnce(snapshot({ phase: "needs_owner", controlOwner: "owner", code: "BROWSER_AGENT_HALTED", controlEpoch: 2, revision: 2 }))
+    .mockResolvedValueOnce(snapshot({
+      phase: "cancelled",
+      controlOwner: "stopped",
+      controlEpoch: 3,
+      revision: 3,
+      activityReceipt: {
+        v: 1,
+        kind: "browser_task",
+        state: "cancelled",
+        task_id: "browser_" + "a".repeat(32),
+        operation_id: "task_" + "a".repeat(24),
+      },
+    }));
   const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Close browser preview" }));
   const stop = await screen.findByRole("button", { name: "Stop" });
-  expect(screen.getByRole("button", { name: "View browser" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Open browser" })).toBeEnabled();
+  expect(screen.getByTestId("browser-inline-thumbnail")).toBeVisible();
   fireEvent.click(stop);
-  await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "cancel", 1, expect.any(AbortSignal)));
+  await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "halt", 1, expect.any(AbortSignal)));
+  const close = await screen.findByRole("button", { name: "Close" });
+  expect(screen.getByRole("button", { name: "Resume agent" })).toBeEnabled();
+  fireEvent.click(close);
+  await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "cancel", 2, expect.any(AbortSignal)));
+  expect(await screen.findByTestId("browser-compact-receipt")).toHaveTextContent("Browser task closed.");
   view.unmount();
 });
-it("opens actual Browser work once after approval and preserves the owner's dismissal", async () => {
+it("keeps running Browser work inline and auto-opens split-pane when needs_owner requires action", async () => {
   const api = transport();
   const review = { id: "model-review", purpose: "model_process" as const, model: "Synthetic model", origins: [] };
+  const discloseReview = { id: "disclose-review", purpose: "disclose" as const, origins: ["https://example.com"], details: [] };
   vi.mocked(api.read).mockResolvedValue(snapshot({ code: "BROWSER_WAITING_FOR_WORKER", approvedOrigins: [] }));
   vi.mocked(api.review).mockResolvedValue(snapshot({ revision: 3 }));
   const view = render(
@@ -125,7 +145,7 @@ it("opens actual Browser work once after approval and preserves the owner's dism
     </WorkspaceSplitPaneProvider>,
   );
   expect(await screen.findByText("Waiting for current background work to finish…")).toBeVisible();
-  expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(api.watchFrames).not.toHaveBeenCalled();
   vi.mocked(api.read).mockResolvedValue(snapshot({
@@ -136,14 +156,24 @@ it("opens actual Browser work once after approval and preserves the owner's dism
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(api.watchFrames).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Allow for this task" }));
+  await waitFor(() => expect(api.review).toHaveBeenCalledOnce());
+  // Running work stays calm inline in Chat until clicked or needs_owner requires action.
+  expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
+  expect(await screen.findByTestId("browser-inline-thumbnail")).toBeVisible();
+
+  vi.mocked(api.read).mockResolvedValue(snapshot({
+    phase: "needs_owner", revision: 4, review: discloseReview,
+  }));
+  fireEvent(document, new Event("visibilitychange"));
   expect(await screen.findByTestId("workspace-split-pane-dock")).toBeVisible();
-  expect(api.review).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "Close browser preview" }));
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
 
-  vi.mocked(api.read).mockResolvedValue(snapshot({ revision: 4 }));
+  vi.mocked(api.read).mockResolvedValue(snapshot({
+    phase: "needs_owner", revision: 5, review: discloseReview,
+  }));
   fireEvent(document, new Event("visibilitychange"));
-  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(4));
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(api.control).not.toHaveBeenCalled();
   view.unmount();
@@ -258,7 +288,7 @@ describe("private browser control", () => {
     vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
     const count = vi.fn();
     const view = render(<ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/one" onReviewCountChange={count} />);
-    await screen.findByRole("button", { name: "Close browser preview" });
+    await screen.findByRole("button", { name: "Open browser" });
     const review = { id: "safety", purpose: "provider_safety" as const, origins: [], details: [] };
     vi.mocked(direct.read).mockResolvedValue(snapshot({ phase: "needs_owner", revision: 2, review }));
     fireEvent(document, new Event("visibilitychange"));
@@ -271,7 +301,7 @@ describe("private browser control", () => {
     fireEvent(document, new Event("visibilitychange"));
     await waitFor(() => expect(count).toHaveBeenLastCalledWith(1));
     vi.mocked(direct.control).mockResolvedValue(snapshot({ phase: "cancelled", controlOwner: "stopped", controlEpoch: 2, revision: 5 }));
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Stop" })[0]!);
     await waitFor(() => expect(count).toHaveBeenLastCalledWith(0));
     expect(discover).toHaveBeenCalledOnce();
     expect(direct.review).toHaveBeenCalledOnce();
@@ -286,7 +316,7 @@ describe("private browser control", () => {
     const count = vi.fn();
     const props = { ownerId: "owner", refreshKey: 1, route: "/one", onReviewCountChange: count };
     const view = render(<ComputerUseActiveTasks {...props} />);
-    await screen.findByRole("button", { name: "Close browser preview" });
+    await screen.findByRole("button", { name: "Open browser" });
     let finish!: (value: ComputerUseSnapshot) => void;
     vi.mocked(direct.read).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     fireEvent(document, new Event("visibilitychange"));
@@ -311,14 +341,14 @@ describe("private browser control", () => {
     const view = render(<ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/one" />);
     expect(await screen.findByText(phase === "completed" ? "Found the requested public result. <script>example</script>" : "Your AI is busy. Try this task again later.")).toBeVisible();
     expect(view.container.querySelector("script")).toBeNull();
-    expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
     expect(start).not.toHaveBeenCalled();
     expect(api.apiFetch).not.toHaveBeenCalled();
   });
   it("Back closes preview before leaving chat without stopping the owner's task", async () => {
     const api = transport();
     const view = render(<ComputerUseTaskCard binding={binding} transport={api} route="/" />);
-    fireEvent.click(await screen.findByRole("button", { name: "View browser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
     expect(screen.getByLabelText("Browser preview")).toBeTruthy();
     act(() => { expect(unwindBackLayer("/")).toBe(true); });
     expect(screen.queryByLabelText("Browser preview")).toBeNull();
@@ -652,7 +682,7 @@ describe("private browser control", () => {
     const api = transport();
     vi.mocked(api.read).mockResolvedValue(snapshot({ phase: "unavailable", capability: "unavailable", controlOwner: "stopped" }));
     render(<ComputerUseTaskCard binding={binding} transport={api} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled());
     expect(screen.getByText("Browser unavailable on Agent One.")).toBeInTheDocument();
     expect(api.watchFrames).not.toHaveBeenCalled();
   });
@@ -662,7 +692,7 @@ describe("private browser control", () => {
     const context = { clearRect: vi.fn(), drawImage: vi.fn() };
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
     render(<ComputerUseTaskCard binding={binding} transport={api} />);
-    fireEvent.click(await screen.findByRole("button", { name: "View browser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
     await waitFor(() => expect(api.watchFrames).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Take control" }));
     await screen.findByRole("button", { name: "Resume agent" });
@@ -801,7 +831,7 @@ it("stops background polling and frame streaming while paused in needs_owner", a
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(apiTransport.read).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "View browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
     await act(async () => {
       await Promise.resolve();
     });
@@ -810,6 +840,39 @@ it("stops background polling and frame streaming while paused in needs_owner", a
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("streams task snapshots via watchEvents SSE without background setInterval polling", async () => {
+  const encoder = new TextEncoder();
+  const firstWire = {
+    binding: { owner_id: "owner", pod_id: "pod", incarnation: "incarnation", task_id: "task", environment: "development" },
+    phase: "running", capability: { available: true }, control_owner: "agent",
+    control_epoch: 1, next_sequence: 1, revision: 1, approved_origins: ["https://example.com"],
+  };
+  const secondWire = {
+    ...firstWire,
+    phase: "needs_owner",
+    revision: 2,
+    approved_origins: ["https://docs.example.com", "https://example.com"],
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      ctrl.enqueue(encoder.encode(`: keepalive\n\nevent: snapshot\ndata: ${JSON.stringify(firstWire)}\n\n`));
+      ctrl.enqueue(encoder.encode(`event: snapshot\ndata: ${JSON.stringify(secondWire)}\n\n`));
+      ctrl.close();
+    },
+  });
+  const request = vi.fn().mockResolvedValue(new Response(stream, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+  }));
+  const direct = createDirectComputerUseTransport(request);
+  const snapshots: ComputerUseSnapshot[] = [];
+  await direct.watchEvents!(binding, new AbortController().signal, (item) => snapshots.push(item));
+  expect(snapshots).toHaveLength(2);
+  expect(snapshots[0]?.phase).toBe("running");
+  expect(snapshots[1]?.phase).toBe("needs_owner");
+  expect(snapshots[1]?.approvedOrigins?.[0]).toBe("https://docs.example.com");
 });
 
 it("docks WorkspaceSplitPane and switches across Browser, Activity, and Terminal without idle polling", async () => {
@@ -830,7 +893,7 @@ it("docks WorkspaceSplitPane and switches across Browser, Activity, and Terminal
       <WorkspaceSplitPaneDock />
     </WorkspaceSplitPaneProvider>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "View browser" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
   expect(await screen.findByTestId("workspace-split-pane-dock")).toBeVisible();
   expect(api.ownerPodRequest).not.toHaveBeenCalled();
 
@@ -923,10 +986,10 @@ it("keeps protected-entry status live while stopping all preview frames", async 
   const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
   await screen.findByText("Signing in privately. AI screen viewing is paused.");
   expect(wire.watchFrames).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
   vi.mocked(wire.read).mockResolvedValue(snapshot({ revision: 2, credentialEntryActive: false, code: "BROWSER_CREDENTIAL_SUBMITTED" }));
   fireEvent(document, new Event("visibilitychange"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "View browser" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Open browser" })).toBeEnabled());
   view.unmount();
 });
 

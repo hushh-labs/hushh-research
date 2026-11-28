@@ -88,11 +88,13 @@ class InPodBrowserLauncher:
         connection: socket.socket,
         readiness: BrowserReadiness,
         network_authority: NetworkAuthorityFactory,
+        open_public_web: bool = False,
     ) -> None:
         connected_socket(connection, socket.SOCK_SEQPACKET)
         connection.setblocking(False)
         self.readiness = readiness
         self._connection, self._network_authority = connection, network_authority
+        self._open_public_web = bool(open_public_web)
         self._lock = asyncio.Lock()
         self._active: str | None = None
         self._closed = False
@@ -100,7 +102,11 @@ class InPodBrowserLauncher:
 
     @classmethod
     def from_container(
-        cls, *, readiness: BrowserReadiness, network_authority: NetworkAuthorityFactory
+        cls,
+        *,
+        readiness: BrowserReadiness,
+        network_authority: NetworkAuthorityFactory,
+        open_public_web: bool = False,
     ) -> InPodBrowserLauncher:
         """Start one ordinary supervisor under One's UID, with no listener.
 
@@ -112,6 +118,11 @@ class InPodBrowserLauncher:
         readiness.require_ready()
         if readiness.version != 2 or sys.platform != "linux" or os.geteuid() == 0:
             raise BrowserRefused("BROWSER_EXECUTION_NOT_READY")
+        worker_mode = (
+            "enabled"
+            if readiness.chromium_sandbox
+            else ("outer_isolated" if readiness.cloud == "ace" else "disabled")
+        )
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         supervisor = None
         try:
@@ -122,7 +133,7 @@ class InPodBrowserLauncher:
                     ENTRYPOINT,
                     "--supervise",
                     str(child.fileno()),
-                    "enabled" if readiness.chromium_sandbox else "disabled",
+                    worker_mode,
                 ],
                 env=ENVIRONMENT,
                 cwd="/",
@@ -134,7 +145,10 @@ class InPodBrowserLauncher:
                 start_new_session=True,
             )
             instance = cls(
-                connection=parent, readiness=readiness, network_authority=network_authority
+                connection=parent,
+                readiness=readiness,
+                network_authority=network_authority,
+                open_public_web=open_public_web,
             )
             instance._supervisor = supervisor
             return instance
@@ -153,7 +167,11 @@ class InPodBrowserLauncher:
 
     @classmethod
     def from_bootstrap(
-        cls, *, readiness: BrowserReadiness, network_authority: NetworkAuthorityFactory
+        cls,
+        *,
+        readiness: BrowserReadiness,
+        network_authority: NetworkAuthorityFactory,
+        open_public_web: bool = False,
     ) -> InPodBrowserLauncher:
         if (
             sys.platform != "linux"
@@ -165,7 +183,10 @@ class InPodBrowserLauncher:
         try:
             connection = socket.socket(fileno=CONTROL_FD)
             return cls(
-                connection=connection, readiness=readiness, network_authority=network_authority
+                connection=connection,
+                readiness=readiness,
+                network_authority=network_authority,
+                open_public_web=open_public_web,
             )
         except (OSError, LaunchRefused):
             if connection is not None:
@@ -221,6 +242,7 @@ class InPodBrowserLauncher:
         allowed_origins: tuple[str, ...],
         consent: BrowserConsentPort,
         authority: BrowserAuthorityPort,
+        open_public_web: bool | None = None,
     ) -> ConnectedBrowserExecutor:
         self.readiness.require_ready()
         await authority.check_binding(binding)
@@ -231,6 +253,9 @@ class InPodBrowserLauncher:
             binding=binding,
             allowed_origins=frozenset(allowed_origins),
             authority=self._network_authority(binding, consent, authority),
+            open_public_web=(
+                self._open_public_web if open_public_web is None else bool(open_public_web)
+            ),
         )
         parent = child = None
         launched = False

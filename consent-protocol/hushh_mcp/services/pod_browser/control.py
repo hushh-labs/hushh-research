@@ -6,6 +6,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from typing import Literal
+from urllib.parse import urlsplit
 
 from .contracts import (
     BrowserAction,
@@ -35,6 +36,7 @@ class BrowserControl:
         authority: BrowserAuthorityPort,
         wall_clock: Callable[[], float] = time.time,
         clock: Callable[[], float] = time.monotonic,
+        on_change: Callable[[], None] | None = None,
     ) -> None:
         self.binding = binding
         self.readiness = readiness
@@ -42,6 +44,7 @@ class BrowserControl:
         self._authority = authority
         self._wall_clock = wall_clock
         self._clock = clock
+        self._on_change = on_change
         self._lock = asyncio.Lock()
         self._mode: Literal["agent", "owner", "stopped", "uncertain"] = "agent"
         self._epoch = 1
@@ -53,6 +56,7 @@ class BrowserControl:
         self._last_activity = clock()
         self._initialized = False
         self._frame: BrowserFrame | None = None
+        self._visited_origins: list[str] = []
         self._revision = 1
         self._outcome_uncertain = False
         self._viewport = BrowserViewport()
@@ -106,6 +110,28 @@ class BrowserControl:
     def latest_frame(self) -> BrowserFrame | None:
         """Memory-only owner preview; never a model observation grant."""
         return None if self._secret_entry else self._frame
+
+    @property
+    def visited_origins(self) -> tuple[str, ...]:
+        return tuple(self._visited_origins)
+
+    def _record_frame_origin(self, frame: BrowserFrame) -> None:
+        if frame.url == "about:blank":
+            return
+        try:
+            parsed = urlsplit(frame.url)
+            origin = public_origin(f"{parsed.scheme}://{parsed.netloc}")
+        except Exception:
+            return
+        if origin in self._visited_origins:
+            self._visited_origins.remove(origin)
+        self._visited_origins.insert(0, origin)
+        if len(self._visited_origins) > 20:
+            del self._visited_origins[20:]
+
+    def _notify(self) -> None:
+        if self._on_change is not None:
+            self._on_change()
 
     @property
     def control_epoch(self) -> int:
@@ -216,7 +242,9 @@ class BrowserControl:
                 self.require_execution_scope(scope)
                 self._viewport = expected
                 self._frame = frame
+                self._record_frame_origin(frame)
                 self._revision += 1
+                self._notify()
                 return frame
             except BaseException as exc:
                 uncertain = (
@@ -232,6 +260,7 @@ class BrowserControl:
                     if self._mode != "stopped":
                         self._mode = "uncertain"
                         self._revision += 1
+                        self._notify()
                 raise
             finally:
                 # Watching frames is not activity; an unattended preview must
@@ -249,6 +278,7 @@ class BrowserControl:
         self._mode = "owner"
         self._epoch += 1
         self._revision += 1
+        self._notify()
         # Join startup before cancelling the model worker: cancellation closes a
         # partially initialized executor. The owner fence already blocks screens.
         if not self._initialized:
@@ -283,6 +313,7 @@ class BrowserControl:
         self._epoch += 1
         self._revision += 1
         self._frame = None
+        self._notify()
         if interrupt is not None:
             try:
                 await interrupt()
@@ -314,8 +345,10 @@ class BrowserControl:
         self.require_execution_scope(scope)
         require_frame_geometry(frame, action, self.viewport)
         self._sequence, self._frame = action.sequence, frame
+        self._record_frame_origin(frame)
         self._secret_entry = False
         self._revision += 1
+        self._notify()
 
     async def abort_secret_entry(self, *, uncertain: bool) -> None:
         self._outcome_uncertain |= uncertain
@@ -323,6 +356,7 @@ class BrowserControl:
         self._epoch += 1
         self._revision += 1
         self._frame = None
+        self._notify()
         await self._executor.close()
 
     async def export_session(self, approved_origins: frozenset[str]) -> RememberedState:
@@ -384,6 +418,7 @@ class BrowserControl:
             await self._check()
             self._sequence = action.sequence
             self._frame = frame
+            self._record_frame_origin(frame)
             if self.credentials is not None:
                 self.credentials.owner_pending = False
                 self.credentials.selection = None
@@ -392,6 +427,7 @@ class BrowserControl:
             self._epoch += 1
             self._revision += 1
             self._last_activity = self._clock()
+            self._notify()
             return frame
 
     async def stop(self) -> None:
@@ -402,6 +438,7 @@ class BrowserControl:
         self._epoch += 1
         self._revision += 1
         self._frame = None
+        self._notify()
         await self._executor.close()
         async with self._lock:
             self._initialized = False
@@ -414,6 +451,7 @@ class BrowserControl:
             self._epoch += 1
             self._revision += 1
             self._frame = None
+            self._notify()
             await self._executor.close()
             self._initialized = False
             return True
