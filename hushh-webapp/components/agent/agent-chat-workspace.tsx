@@ -1,4 +1,5 @@
 "use client";
+import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import dynamic from "next/dynamic";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
 import { directLocationShareTerms, ownsLocationTranscript, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
@@ -121,12 +122,12 @@ import {
   AudioLines,
   ChevronDown,
   Cloud,
-  Cpu,
   FileText,
   KeyRound,
   Laptop,
   LogIn,
   Send,
+  Sparkle,
   StopSquare,
   User,
   X,
@@ -171,7 +172,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { EmailDraftCard, type GmailDraftSaveState } from "@/components/agent/email-draft-card";
-import { type GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
+import { type EmailDraftPrimaryAction, type GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
 import {
   AgentCalendarProposalCard,
   type CalendarProposalAction,
@@ -638,8 +639,12 @@ export function getGmailReplyDraftPayload(
 ): {
   sourceMailRef: string;
   to: string;
+  cc?: string;
   subject: string;
   body: string;
+  primaryAction?: EmailDraftPrimaryAction;
+  scheduledSendAt?: string | null;
+  scheduledSendDisplay?: string | null;
 } | null {
   if (!event || event.raw.toolName !== "open_gmail_reply_draft") return null;
   const rawResult = event.raw.result;
@@ -662,14 +667,32 @@ export function getGmailReplyDraftPayload(
     (typeof parsed.recipient_display === "string" && parsed.recipient_display.trim()) ||
     (typeof parsed.to === "string" && parsed.to.trim()) ||
     "Recipient verified when you send";
+  const cc = typeof parsed.cc === "string" && parsed.cc.trim() ? parsed.cc.trim().slice(0, 8192) : undefined;
   const subject =
     (typeof parsed.subject === "string" && parsed.subject.trim()) ||
     "Reply in original thread";
+  const rawPrimary = typeof parsed.primary_action === "string" ? parsed.primary_action.trim() : "";
+  const primaryAction: EmailDraftPrimaryAction | undefined =
+    rawPrimary === "save_draft" || rawPrimary === "schedule" || rawPrimary === "send"
+      ? rawPrimary
+      : undefined;
+  const scheduledSendAt =
+    typeof parsed.scheduled_send_at === "string" && parsed.scheduled_send_at.trim()
+      ? parsed.scheduled_send_at.trim().slice(0, 64)
+      : undefined;
+  const scheduledSendDisplay =
+    typeof parsed.scheduled_send_display === "string" && parsed.scheduled_send_display.trim()
+      ? parsed.scheduled_send_display.trim().slice(0, 120)
+      : undefined;
   return {
     sourceMailRef,
     to: to.slice(0, 320),
+    ...(cc ? { cc } : {}),
     subject: subject.slice(0, 512),
     body,
+    ...(primaryAction ? { primaryAction } : {}),
+    ...(scheduledSendAt ? { scheduledSendAt } : {}),
+    ...(scheduledSendDisplay ? { scheduledSendDisplay } : {}),
   };
 }
 
@@ -815,6 +838,7 @@ export function isEmptySettledAssistantMessage(
 }
 
 export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
+  useInterfaceRevision();
   const router = useRouter();
   const pathname = usePathname();
   const isCanonicalChatRoute = pathname === ROUTES.HOME;
@@ -936,6 +960,20 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     isCanonicalChatRoute && isVaultUnlocked && !authLoading && !sessionVerificationRequired,
   );
   const [isTurnWaking, setIsTurnWaking] = useState(false);
+  const [isQueueWarmingWait, setIsQueueWarmingWait] = useState(false);
+  const chatWakeRef = useRef(chatWake);
+  chatWakeRef.current = chatWake;
+  const queueWarmingSignalRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (
+      !chatWake.isWarmingUp ||
+      chatWake.livePresence === "awake" ||
+      chatWake.livePresence === "gone" ||
+      chatWake.state === "failed"
+    ) {
+      queueWarmingSignalRef.current?.();
+    }
+  }, [chatWake.isWarmingUp, chatWake.livePresence, chatWake.state]);
   // Puppy One is mounted on FIRST use and hidden thereafter, never unmounted.
   // Unmounting it destroyed the whole on-device conversation and its Hermes
   // session on every glance at One, which is exactly what the comment beside
@@ -1336,6 +1374,12 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   const [emailDraftGmailSend, setEmailDraftGmailSend] = useState<GmailSendReadiness | null>(null);
   const [emailDraftInitialValue, setEmailDraftInitialValue] =
     useState<EmailDraft | null>(null);
+  const [emailDraftOptions, setEmailDraftOptions] = useState<{
+    primaryAction?: EmailDraftPrimaryAction;
+    scheduledSendAt?: string | null;
+    scheduledSendDisplay?: string | null;
+    credentialWarning?: boolean;
+  }>({});
   const [emailDraftAnchorMessageId, setEmailDraftAnchorMessageId] = useState<
     string | null
   >(null);
@@ -1774,6 +1818,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     clearAgentPkmContext(applicationOwnerId ?? undefined);
     setEmailDraftOpen(false);
     setEmailDraftInitialValue(null);
+    setEmailDraftOptions({});
     setEmailDraftAnchorMessageId(null);
     setEmailDeliveryHistory([]);
   }, [isVaultUnlocked, applicationOwnerId, vaultKey]);
@@ -2051,9 +2096,11 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     if (isVoiceConnecting) return "Voice connecting";
     if (isToolWorking) return "Working";
     if (isVisiblePkmMemoryWorking) return "Saving to Memory";
+    if (queuedPrompts.length > 0 && isQueueWarmingWait)
+      return `Starting up · ${queuedPrompts.length} queued`;
     if (queuedPrompts.length > 0) return `${queuedPrompts.length} queued`;
-    if (isTurnWaking || chatWake.isWaking || chatWake.livePresence === "waking")
-      return "Waking up…";
+    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.livePresence === "waking")
+      return "Starting up…";
     if (isChatLoading) return "Thinking";
     if (isStreaming) return "Streaming";
     if (chatWake.livePresence === "gone") return "Not responding";
@@ -2065,6 +2112,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     chatWake.isWaking,
     chatWake.livePresence,
     isChatLoading,
+    isQueueWarmingWait,
     isTurnWaking,
     isVisiblePkmMemoryWorking,
     emailDraftOpen,
@@ -2085,7 +2133,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     if (isPuppySurface || authLoading || !applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken || !tokenIsFresh) {
       return null;
     }
-    if (isTurnWaking || chatWake.isWaking || chatWake.livePresence === "waking") {
+    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.livePresence === "waking") {
       return "waking" as const;
     }
     if (chatWake.livePresence === "gone") {
@@ -2106,6 +2154,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     chatWake.livePresence,
     isChatLoading,
     isPuppySurface,
+    isQueueWarmingWait,
     isStreaming,
     isToolWorking,
     isTurnWaking,
@@ -2832,6 +2881,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     setPendingSpecialistDirective(null);
     setEmailDraftOpen(false);
     setEmailDraftInitialValue(null);
+    setEmailDraftOptions({});
     setEmailDraftAnchorMessageId(null);
     setGmailKycReplyRequest(null);
     setGmailKycEmailDraftWorkflowId(null);
@@ -3009,6 +3059,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     setEmailDraftAutoDraft(false);
     setEmailDraftGmailSend(null);
     setEmailDraftInitialValue(null);
+    setEmailDraftOptions({});
     setEmailDraftAnchorMessageId(null);
     setGmailKycReplyRequest(null);
     setGmailKycEmailDraftWorkflowId(null);
@@ -3193,7 +3244,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
    * cancellable while Google's window is open; on success it is cleared, as
    * the old redirect-return did, and the person stays in this chat.
    */
-  const runDirectiveConnect = (kind: "gmail_modify" | "gmail_compose" | "gmail_settings" | "calendar", accountId = "default") => {
+  const runDirectiveConnect = (kind: "gmail_read" | "gmail_modify" | "gmail_compose" | "gmail_settings" | "calendar", accountId = "default") => {
     const owner = user;
     if (!owner?.uid || !applicationOwnerId) return;
     const ownerId = applicationOwnerId;
@@ -3212,6 +3263,15 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
               confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
               isCurrent,
             })
+          : kind === "gmail_read"
+            ? connectGmailInPlace({
+                owner,
+                purpose: "read",
+                ...controls,
+                vaultOwnerCapability: vaultOwnerToken ?? undefined,
+                confirmLegacyTransition: confirmTransition,
+                isCurrent,
+              })
           : kind === "gmail_compose"
             ? connectGmailInPlace({
                 owner,
@@ -3309,11 +3369,16 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         setEmailDraftInstruction(`Replying in thread: ${threadReply.subject}`);
         setEmailDraftInitialValue({
           to: threadReply.to,
-          cc: "",
+          cc: threadReply.cc ?? "",
           bcc: "",
           subject: threadReply.subject,
           body: threadReply.body,
           sourceMailRef: threadReply.sourceMailRef,
+        });
+        setEmailDraftOptions({
+          primaryAction: threadReply.primaryAction,
+          scheduledSendAt: threadReply.scheduledSendAt,
+          scheduledSendDisplay: threadReply.scheduledSendDisplay,
         });
         setEmailDraftAutoDraft(false);
         setEmailDraftGmailSend(null);
@@ -3338,6 +3403,12 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
             ? { to: "", cc: "", bcc: "", subject: "", body: "", driveFileId: payload.driveFileId }
             : null,
       );
+      setEmailDraftOptions({
+        primaryAction: payload.primaryAction,
+        scheduledSendAt: payload.scheduledSendAt,
+        scheduledSendDisplay: payload.scheduledSendDisplay,
+        credentialWarning: payload.credentialWarning,
+      });
       setEmailDraftAutoDraft(!payload.initialDraft?.body);
       setEmailDraftGmailSend(payload.gmailSend);
       setEmailDraftAnchorMessageId(assistantMessageId);
@@ -8236,11 +8307,115 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     );
   };
 
+  const waitForAgentReadyBeforeDequeue = async () => {
+    if (
+      !hasChatAccess ||
+      isPuppySurface ||
+      isStreaming ||
+      isChatLoading ||
+      !chatWakeRef.current.isWarmingUp
+    ) {
+      return;
+    }
+    const snapshot = operationQueueRef.current.snapshot();
+    if (!snapshot.some((item) => Boolean(item.prompt))) return;
+    const waitEpoch = chatSessionRef.current.value;
+    setIsQueueWarmingWait(true);
+    chatWakeRef.current.wakeNow("queued_prompt");
+    const deadline = Date.now() + 30_000;
+    try {
+      while (Date.now() < deadline) {
+        if (!chatSessionRef.current.isCurrent(waitEpoch)) return;
+        if (!operationQueueRef.current.snapshot().some((item) => Boolean(item.prompt))) {
+          return;
+        }
+        if (!chatWakeRef.current.isWarmingUp || chatWakeRef.current.livePresence === "awake") {
+          return;
+        }
+        if (chatWakeRef.current.state === "failed" || chatWakeRef.current.livePresence === "gone") {
+          break;
+        }
+        try {
+          if (
+            chatWakeRef.current.state === "active" &&
+            typeof ApiService.wakePod === "function"
+          ) {
+            const wakeRes = await ApiService.wakePod({
+              isEffectCurrent: () => chatSessionRef.current.isCurrent(waitEpoch),
+            });
+            if (wakeRes?.state === "awake") return;
+            if (wakeRes?.state === "gone") break;
+          } else if (typeof ApiService.getPersonalAgentStatusForRouting === "function") {
+            const status = await ApiService.getPersonalAgentStatusForRouting();
+            if (
+              status.state === "active" &&
+              status.health !== "sleeping" &&
+              status.health !== "hibernated" &&
+              status.health !== "scaled_to_zero"
+            ) {
+              return;
+            }
+            if (status.state === "failed") break;
+          }
+        } catch {
+          // Best-effort readiness poll while queued prompts wait cleanly.
+        }
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            if (queueWarmingSignalRef.current === nudge) {
+              queueWarmingSignalRef.current = null;
+            }
+            resolve();
+          }, 1_500);
+          const nudge = () => {
+            clearTimeout(timer);
+            if (queueWarmingSignalRef.current === nudge) {
+              queueWarmingSignalRef.current = null;
+            }
+            resolve();
+          };
+          queueWarmingSignalRef.current = nudge;
+        });
+      }
+      if (!chatSessionRef.current.isCurrent(waitEpoch)) return;
+      const stillBlocked =
+        chatWakeRef.current.state === "failed" ||
+        chatWakeRef.current.livePresence === "gone" ||
+        chatWakeRef.current.state === "reserved" ||
+        chatWakeRef.current.state === "provisioning";
+      if (stillBlocked) {
+        const remaining = operationQueueRef.current
+          .snapshot()
+          .flatMap((item) => (item.prompt ? [item.prompt] : []));
+        if (remaining.length > 0) {
+          const savedText = combineQueuedPromptText(remaining);
+          operationQueueRef.current.replace(
+            operationQueueRef.current.snapshot().filter((item) => !item.prompt),
+          );
+          syncQueuedPrompts();
+          if (savedText) {
+            setInput((current) =>
+              current.trim() ? `${savedText}\n\n${current.trim()}` : savedText,
+            );
+          }
+          toast.info("One is still starting up. Your message is saved in the composer.");
+        }
+      }
+    } finally {
+      if (chatSessionRef.current.isCurrent(waitEpoch)) {
+        setIsQueueWarmingWait(false);
+      }
+    }
+  };
+
   const drainOperationQueue = async () => {
-    await operationQueueRef.current.drain(async (operation) => {
-      syncQueuedPrompts();
-      await operation.run(operation);
-    });
+    await operationQueueRef.current.drain(
+      async (operation) => {
+        syncQueuedPrompts();
+        await operation.run(operation);
+      },
+      waitForAgentReadyBeforeDequeue,
+    );
   };
 
   const enqueueWorkspaceOperation = (operation: QueuedWorkspaceOperation) => {
@@ -8535,15 +8710,18 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
 
   const removeQueuedPrompt = async (id: string) => {
     if (!(await reclaimQueuedPrompt(id))) return;
-    operationQueueRef.current.replace(
-      operationQueueRef.current
-        .snapshot()
-        .filter((operation) => operation.prompt?.id !== id),
-    );
+    const nextOps = operationQueueRef.current
+      .snapshot()
+      .filter((operation) => operation.prompt?.id !== id);
+    operationQueueRef.current.replace(nextOps);
     setQueuedPrompts((current) => removeQueuedAgentPrompt(current, id));
     if (editingQueuedPromptId === id) {
       setEditingQueuedPromptId(null);
       setEditingQueuedPromptText("");
+    }
+    if (!nextOps.some((operation) => Boolean(operation.prompt))) {
+      setIsQueueWarmingWait(false);
+      queueWarmingSignalRef.current?.();
     }
   };
 
@@ -9674,6 +9852,11 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
             if (isDraftScopeCurrent()) handleEmailDeliveryPrepared(actionId, attemptId);
           }}
           sourceBoundEnvelope={sourceMailRef ? emailDraftInitialValue : gmailKycEmailDraftEnvelope}
+          primaryAction={emailDraftOptions.primaryAction}
+          initialScheduledSendAt={emailDraftOptions.scheduledSendAt}
+          initialScheduledSendDisplay={emailDraftOptions.scheduledSendDisplay}
+          credentialWarning={emailDraftOptions.credentialWarning}
+          onEnableGmailCompose={() => runDirectiveConnect("gmail_compose")}
           onDraftChange={handleEmailDraftChange}
           onDraftingChange={setIsEmailDrafting}
           onOpenConnections={openConnectorSurface}
@@ -10609,7 +10792,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   >
                     {/* The verified catalog owns labels; a short Gemini label
                         saves space without assuming the provider of other rows. */}
-                    <Cpu aria-hidden="true" className="agent-chat-model-icon size-3.5 shrink-0 text-muted-foreground" />
+                    <Sparkle aria-hidden="true" className="agent-chat-model-icon size-3.5 shrink-0 text-foreground/60 dark:text-foreground/70" />
                     <span className="truncate">
                       {(
                         modelPreference.choices.find(
@@ -12236,11 +12419,13 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                       if (type === "gmail.connect") {
                         const connectPurpose = String(payload.purpose ?? "modify");
                         runDirectiveConnect(
-                          connectPurpose === "compose"
-                            ? "gmail_compose"
-                            : connectPurpose === "settings"
-                              ? "gmail_settings"
-                              : "gmail_modify",
+                          connectPurpose === "read"
+                            ? "gmail_read"
+                            : connectPurpose === "compose"
+                              ? "gmail_compose"
+                              : connectPurpose === "settings"
+                                ? "gmail_settings"
+                                : "gmail_modify",
                         );
                         return;
                       }
@@ -12594,6 +12779,13 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
             >
               <AgentQueuedStack
                 prompts={queuedPrompts}
+                warmingUp={
+                  isQueueWarmingWait ||
+                  (queuedPrompts.length > 0 &&
+                    !isStreaming &&
+                    !isChatLoading &&
+                    chatWake.isWarmingUp)
+                }
                 deliveryUnconfirmed={queuedDeliveryUnconfirmed}
                 sendingImmediately={sendingImmediately}
                 hasComposerDraft={composerHasDraft}

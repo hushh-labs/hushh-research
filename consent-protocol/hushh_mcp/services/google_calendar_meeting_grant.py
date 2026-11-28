@@ -13,6 +13,10 @@ CALENDAR_MEET_READ_SCOPE = "https://www.googleapis.com/auth/meetings.space.reado
 CALENDAR_MEET_DRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.meet.readonly"
 CALENDAR_SHARED_DRIVE_METADATA_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly"
 MEETING_SCOPES = {CALENDAR_MEET_READ_SCOPE, CALENDAR_MEET_DRIVE_READ_SCOPE}
+NATIVE_MAIL_SCOPES = {
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.send",
+}
 
 
 @dataclass(frozen=True)
@@ -70,17 +74,21 @@ async def require_existing_calendar_optional_scopes(
 def native_allowed_scope_sets(service, base, calendar_list_scope, guest_photo_scope):
     allowed = [base]
     if service == "calendar":
-        for mask in range(1, 8):
-            common = (
-                base
-                | ({calendar_list_scope} if mask & 1 else set())
-                | ({guest_photo_scope} if mask & 2 else set())
-            )
-            # Existing Meet-only grants remain valid. New explicit meeting-file
-            # upgrades also include metadata for organizer-shared ordinary files.
-            allowed.append(common | (MEETING_SCOPES if mask & 4 else set()))
-            if mask & 4:
-                allowed.append(common | MEETING_SCOPES | {CALENDAR_SHARED_DRIVE_METADATA_SCOPE})
+        for mail_extra in (set(), NATIVE_MAIL_SCOPES):
+            if mail_extra:
+                allowed.append(base | mail_extra)
+            for mask in range(1, 8):
+                common = (
+                    base
+                    | mail_extra
+                    | ({calendar_list_scope} if mask & 1 else set())
+                    | ({guest_photo_scope} if mask & 2 else set())
+                )
+                # Existing Meet-only grants remain valid. New explicit meeting-file
+                # upgrades also include metadata for organizer-shared ordinary files.
+                allowed.append(common | (MEETING_SCOPES if mask & 4 else set()))
+                if mask & 4:
+                    allowed.append(common | MEETING_SCOPES | {CALENDAR_SHARED_DRIVE_METADATA_SCOPE})
     return allowed
 
 

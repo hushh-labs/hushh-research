@@ -61,6 +61,8 @@ HOSTED_WEB_ORIGINS_BY_ENV: dict[str, frozenset[str]] = {
             "https://one.hushh.si",
             "https://one.hussh.ai",
             "https://one.hushh.ai",
+            "https://stage.one.hussh.si",
+            "https://stage.one.hussh.ai",
         }
     ),
 }
@@ -82,8 +84,8 @@ def native_client_id(profile: str) -> str:
     if profile == "hussh_web":
         for env_key in (
             "GOOGLE_WEB_OAUTH_CLIENT_ID",
-            "GOOGLE_UAT_MAIL_WEB_CLIENT_ID",
             "GOOGLE_OAUTH_CLIENT_ID",
+            "GOOGLE_UAT_MAIL_WEB_CLIENT_ID",
         ):
             val = os.getenv(env_key, "").strip()
             if _CLIENT_ID.fullmatch(val):

@@ -108,6 +108,18 @@ def _parse_cors_allowed_origins() -> list[str]:
     if frontend_url and frontend_url not in origins:
         origins.append(frontend_url)
 
+    if _is_production() and any(
+        prod_origin in origins
+        for prod_origin in (
+            "https://one.hussh.si",
+            "https://one.hussh.ai",
+            "https://one.hushh.ai",
+        )
+    ):
+        for stage_origin in ("https://stage.one.hussh.si", "https://stage.one.hussh.ai"):
+            if stage_origin not in origins:
+                origins.append(stage_origin)
+
     if not _is_production():
         for dev_origin in (
             "http://localhost:3000",
@@ -1733,6 +1745,21 @@ async def startup_system_push_worker() -> None:
     _track_startup_background_task(
         asyncio.create_task(run_system_push_worker(), name="system-push")
     )
+
+
+@app.on_event("startup")
+async def startup_scheduled_mail_drain_worker() -> None:
+    from hushh_mcp.services.gmail_scheduled_drain import start_scheduled_mail_drain_loop
+
+    try:
+        task = await start_scheduled_mail_drain_loop()
+        if task is not None:
+            _track_startup_background_task(task)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "startup.scheduled_mail_drain_worker_failed reason=%s",
+            type(exc).__name__,
+        )
 
 
 if __name__ == "__main__":

@@ -193,11 +193,15 @@ export function connectGmailInPlace(
   request: ConnectControls & {
     owner: InPlaceConnectOwner;
     purpose: "read" | "send" | "compose" | "modify" | "settings" | "full";
+    forceSelectAccount?: boolean;
   },
 ): InPlaceConnectStart {
   const input = bindConnectOwner(request);
   if (!input) return started("unsupported", async () => "stale");
   const { owner, purpose } = input;
+  const resolvedLoginHint = input.forceSelectAccount
+    ? undefined
+    : owner.email?.trim() || undefined;
   const granted = (status: {
     connected?: boolean;
     scope_csv?: string;
@@ -257,6 +261,8 @@ export function connectGmailInPlace(
             serverClientId: start.server_client_id,
             purpose: start.purpose,
             preserveModify: before?.modify_permission_granted === true,
+            ...(resolvedLoginHint ? { loginHint: resolvedLoginHint } : {}),
+            ...(input.forceSelectAccount ? { forceSelectAccount: true } : {}),
           });
         } catch (error) {
           GmailReceiptsService.recordConsentFailure(error, input.applicationOwnerId);
@@ -296,15 +302,10 @@ export function connectGmailInPlace(
         if (privateAgent) { popup.close(); const result = await connectPrivate('gmail', current, input); return typeof result === 'string' ? result : 'not_connected'; }
         const idToken = await owner.getIdToken();
         if (!current()) return "stale";
-        const loginHint = owner.providerData?.some(
-          (provider) => provider.providerId === "google.com",
-        )
-          ? owner.email ?? null
-          : null;
         const start = await GmailReceiptsService.startConnect({
           idToken,
           userId: input.applicationOwnerId,
-          loginHint,
+          loginHint: resolvedLoginHint ?? null,
           includeGrantedScopes: true,
           purpose,
         });
@@ -346,6 +347,8 @@ export function connectCalendarInPlace(
     owner: InPlaceConnectOwner;
     accessLevel: "read" | "manage";
     accountId?: string;
+    additional?: boolean;
+    forceSelectAccount?: boolean;
     includeCalendarList?: boolean;
     includeMeetingFiles?: boolean;
     /** Include Follow-ups Mail permission for a new shared-web Calendar connection. */
@@ -356,11 +359,52 @@ export function connectCalendarInPlace(
   if (!input) return started("unsupported", async () => "stale");
   const { owner, accessLevel, includeCalendarList, includeMeetingFiles } = input;
   const accountId = input.accountId ?? "default";
-  const granted = (status: Awaited<ReturnType<typeof GoogleCalendarService.status>>) => {
-    const selected = calendarAccountStatus(status, accountId);
-    return selected?.connected === true && selected.status !== "needs_reauth" &&
+  const isAdditional = Boolean(input.additional || accountId !== "default");
+  const forceAccountPicker = Boolean(input.forceSelectAccount || isAdditional);
+  const resolvedLoginHint = forceAccountPicker
+    ? undefined
+    : owner.email?.trim() || undefined;
+  const resolveIncludeMailAccess = async (
+    idToken: string,
+    current: () => boolean,
+  ): Promise<boolean | "stale" | "cancelled"> => {
+    if (!input.includeMailAccess) return false;
+    if (input.additional && accountId === "default") return true;
+    const prior = await GoogleCalendarService.status(idToken, input.applicationOwnerId);
+    if (!current()) return "stale";
+    if (input.cancelSignal?.aborted) return "cancelled";
+    const selected = calendarAccountStatus(prior, accountId);
+    if (isAdditional) {
+      return Boolean(
+        !selected ||
+          selected.status === "disconnected" ||
+          ("gmail_read_enabled" in selected && selected.gmail_read_enabled),
+      );
+    }
+    // A targeted renewal must not silently expand an existing grant.
+    return !selected || selected.status === "disconnected";
+  };
+  const granted = (
+    status: Awaited<ReturnType<typeof GoogleCalendarService.status>> & {
+      completed_account_id?: string;
+    },
+  ) => {
+    const targetId =
+      input.additional && accountId === "default" && status.completed_account_id
+        ? status.completed_account_id
+        : accountId;
+    if (input.additional && targetId === "default" && !status.completed_account_id) {
+      return Boolean(
+        status.accounts?.some((item) => item.connected && item.status !== "needs_reauth"),
+      );
+    }
+    const selected = calendarAccountStatus(status, targetId);
+    return (
+      selected?.connected === true &&
+      selected.status !== "needs_reauth" &&
       (accessLevel !== "manage" || selected.access_level === "manage") &&
-      (!includeCalendarList || selected.calendar_list_access === true);
+      (!includeCalendarList || selected.calendar_list_access === true)
+    );
   };
 
   if (Capacitor.isNativePlatform()) {
@@ -368,7 +412,7 @@ export function connectCalendarInPlace(
       fenced(input, () => undefined, async (current) => {
         const privateAgent = await ownerRequiresByocIsolation();
         if (!current()) return 'stale';
-        if (privateAgent && accountId !== 'default') return 'not_connected';
+        if (privateAgent && isAdditional) return 'not_connected';
         if (privateAgent) {
           const connection = await connectPrivate('calendar', current, input);
           if (typeof connection === 'string') return connection;
@@ -378,12 +422,17 @@ export function connectCalendarInPlace(
         }
         const idToken = await owner.getIdToken();
         if (!current()) return "stale";
+        const includeMailAccess = await resolveIncludeMailAccess(idToken, current);
+        if (includeMailAccess === "stale") return "stale";
+        if (includeMailAccess === "cancelled") return "not_connected";
         const start = await GoogleCalendarService.startNativeConnect({
           idToken,
           accessLevel,
-          ...(accountId !== "default" ? { accountId, additional: true } : {}),
+          ...(isAdditional ? { additional: true } : {}),
+          ...(accountId !== "default" ? { accountId } : {}),
           ...(includeCalendarList ? { includeCalendarList: true } : {}),
           ...(includeMeetingFiles ? { includeMeetingFiles: true } : {}),
+          ...(includeMailAccess ? { includeMailAccess: true } : {}),
         });
         if (!current()) return "stale";
         const result = await HushhAuth.connectCalendar({
@@ -392,6 +441,9 @@ export function connectCalendarInPlace(
           ...(start.include_calendar_list ? { includeCalendarList: true } : {}),
           ...(start.include_guest_photos ? { includeGuestPhotos: true } : {}),
           ...(start.include_meeting_files ? { includeMeetingFiles: true } : {}),
+          ...(start.include_mail_access ? { includeMailAccess: true } : {}),
+          ...(resolvedLoginHint ? { loginHint: resolvedLoginHint } : {}),
+          ...(forceAccountPicker ? { forceSelectAccount: true } : {}),
         });
         if (!current()) return "stale";
         const status = await GoogleCalendarService.completeNativeConnect({
@@ -409,14 +461,15 @@ export function connectCalendarInPlace(
   const attempt = createGoogleOAuthPopupAttempt("calendar", {
     ownerId: input.applicationOwnerId,
     accessLevel,
-    ...(accountId !== "default" ? { calendarAdditional: true, targetAccountId: accountId } : {}),
+    ...(isAdditional ? { calendarAdditional: true } : {}),
+    ...(accountId !== "default" ? { targetAccountId: accountId } : {}),
     ...(includeMeetingFiles ? { meetingFiles: true } : {}),
   });
   const popup = openGoogleOAuthPopup(attempt);
   if (!popup) return started('checking', () => fenced(input, () => undefined, async (current) => {
     const privateAgent = await ownerRequiresByocIsolation();
     if (!current()) return 'stale';
-    if (privateAgent && accountId !== 'default') return 'not_connected';
+    if (privateAgent && isAdditional) return 'not_connected';
     if (privateAgent) { const result = await connectPrivate('calendar', current, input); return typeof result === 'string' ? result : 'not_connected'; }
     return 'window_blocked';
   }));
@@ -425,27 +478,23 @@ export function connectCalendarInPlace(
       try {
         const privateAgent = await ownerRequiresByocIsolation();
         if (!current()) return 'stale';
-        if (privateAgent && accountId !== 'default') return 'not_connected';
+        if (privateAgent && isAdditional) return 'not_connected';
         if (privateAgent) { popup.close(); const result = await connectPrivate('calendar', current, input); return typeof result === 'string' ? result : 'not_connected'; }
         // A popup callback settles to this window; it never routes to the
         // onboarding setup page.
         clearCalendarSetupOAuthReturn();
         const idToken = await owner.getIdToken();
         if (!current()) return "stale";
-        let includeMailAccess = false;
-        if (input.includeMailAccess) {
-          const prior = await GoogleCalendarService.status(idToken, input.applicationOwnerId);
-          if (!current()) return "stale";
-          if (input.cancelSignal?.aborted) return "not_connected";
-          const selected = calendarAccountStatus(prior, accountId);
-          // A targeted renewal must not silently expand an existing grant.
-          includeMailAccess = !selected || selected.status === "disconnected";
-        }
+        const includeMailAccess = await resolveIncludeMailAccess(idToken, current);
+        if (includeMailAccess === "stale") return "stale";
+        if (includeMailAccess === "cancelled") return "not_connected";
         const start = await GoogleCalendarService.startConnect({
           idToken,
           userId: input.applicationOwnerId,
           accessLevel,
-          ...(accountId !== "default" ? { accountId, additional: true } : {}),
+          ...(isAdditional ? { additional: true } : {}),
+          ...(accountId !== "default" ? { accountId } : {}),
+          ...(resolvedLoginHint ? { loginHint: resolvedLoginHint } : {}),
           ...(includeMeetingFiles ? { includeMeetingFiles: true } : {}),
           ...(includeMailAccess ? { includeMailAccess: true } : {}),
         });
@@ -481,7 +530,13 @@ export function connectCalendarInPlace(
   );
 }
 
-export type InPlaceConnectKind = "gmail_send" | "gmail_modify" | "gmail_compose" | "gmail_settings" | "calendar";
+export type InPlaceConnectKind =
+  | "gmail_read"
+  | "gmail_send"
+  | "gmail_modify"
+  | "gmail_compose"
+  | "gmail_settings"
+  | "calendar";
 
 /** The chat's one line of feedback for each finished in-place connect. */
 export function inPlaceConnectCopy(
@@ -489,6 +544,15 @@ export function inPlaceConnectCopy(
   outcome: Exclude<InPlaceConnectOutcome, 'stale'>,
 ): string {
   const copy: Record<InPlaceConnectKind, Record<typeof outcome, string>> = {
+    gmail_read: {
+      unlock_required: "Unlock your vault, then connect Gmail again.",
+      cleanup_unconfirmed: "Gmail connected. The previous Google connection still needs verification.",
+      window_blocked: OAUTH_WINDOW_BLOCKED_COPY,
+      phone_handoff: "Finish connecting Gmail on your phone, then ask One again.",
+      connected: "Gmail connected. Ask One again to check your inbox.",
+      not_connected: "Gmail was not connected.",
+      failed: "Could not connect Gmail. Try again.",
+    },
     gmail_send: {
       unlock_required: 'Unlock your vault, then connect Gmail again.',
       cleanup_unconfirmed: 'Gmail connected. The previous Google connection still needs verification.',
