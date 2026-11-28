@@ -114,6 +114,85 @@ def test_calendar_native_connect_uses_the_authenticated_owner(monkeypatch) -> No
     ]
 
 
+def test_calendar_native_connect_forwards_additional_and_mail_access(monkeypatch) -> None:
+    from hushh_mcp.services.google_calendar_meeting_grant import (
+        CALENDAR_MEET_DRIVE_READ_SCOPE,
+        CALENDAR_MEET_READ_SCOPE,
+        CALENDAR_SHARED_DRIVE_METADATA_SCOPE,
+        NATIVE_MAIL_SCOPES,
+        native_allowed_scope_sets,
+    )
+    from hushh_mcp.services.google_connection_contract import (
+        CALENDAR_GUEST_PHOTO_SCOPE,
+        CALENDAR_LIST_READ_SCOPE,
+    )
+
+    calls: list[dict[str, object]] = []
+
+    class _Connections:
+        async def start_native(self, **kwargs):
+            calls.append(kwargs)
+            return {
+                "configured": True,
+                "server_client_id": "calendar-client-id",
+                "state": "synthetic-additional-state",
+                "service": "calendar",
+                "access_level": "manage",
+                "include_calendar_list": True,
+                "include_meeting_files": True,
+                "include_mail_access": True,
+            }
+
+    monkeypatch.setattr(calendar, "get_google_connection_service", lambda: _Connections())
+    client = TestClient(_app())
+
+    start = client.post(
+        "/api/one/calendar/connect/native/start",
+        json={
+            "access_level": "manage",
+            "additional": True,
+            "include_calendar_list": True,
+            "include_meeting_files": True,
+            "include_mail_access": True,
+        },
+    )
+
+    assert start.status_code == 200
+    assert calls == [
+        {
+            "user_id": "calendar-user",
+            "service": "calendar",
+            "access_level": "manage",
+            "include_calendar_list": True,
+            "include_meeting_files": True,
+            "include_mail_access": True,
+            "calendar_additional": True,
+        }
+    ]
+
+    base = {
+        "openid",
+        "email",
+        "profile",
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/calendar.freebusy",
+    }
+    allowed = native_allowed_scope_sets(
+        "calendar", base, CALENDAR_LIST_READ_SCOPE, CALENDAR_GUEST_PHOTO_SCOPE
+    )
+    assert (base | NATIVE_MAIL_SCOPES) in allowed
+    assert (
+        base
+        | NATIVE_MAIL_SCOPES
+        | {
+            CALENDAR_LIST_READ_SCOPE,
+            CALENDAR_MEET_READ_SCOPE,
+            CALENDAR_MEET_DRIVE_READ_SCOPE,
+            CALENDAR_SHARED_DRIVE_METADATA_SCOPE,
+        }
+    ) in allowed
+
+
 def test_calendar_web_connect_routes_additional_and_targeted_reconnect_through_existing_start(
     monkeypatch,
 ) -> None:
