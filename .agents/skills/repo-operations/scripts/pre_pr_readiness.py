@@ -260,6 +260,26 @@ def _focused(args: argparse.Namespace, c: dict[str, Any], temp: Path, *, stream:
     return checks, commands
 
 
+def _dependency_security_advisories(base_ref: str, base_sha: str) -> dict[str, Any]:
+    script = (
+        REPO_ROOT
+        / ".agents/skills/dependency-security-hygiene/scripts/check_dependency_advisories.py"
+    )
+    if not script.is_file():
+        return {"status": "unavailable", "non_breaking_companion_pr": [], "breaking_project_79_issue": []}
+    result = _run(
+        ["python3", str(script), "--base-ref", base_ref, "--base-sha", base_sha, "--json"],
+        stream_output=False,
+    )
+    if not result["ok"] or not result["stdout_tail"].strip():
+        return {"status": "unavailable", "non_breaking_companion_pr": [], "breaking_project_79_issue": []}
+    try:
+        parsed = json.loads(result["stdout_tail"])
+        return parsed if isinstance(parsed, dict) else {"status": "unavailable"}
+    except json.JSONDecodeError:
+        return {"status": "unavailable", "non_breaking_companion_pr": [], "breaking_project_79_issue": []}
+
+
 def _render_text(payload: dict[str, Any]) -> str:
     lines = [
         f"Workflow: {payload['workflow_id']}",
@@ -278,6 +298,17 @@ def _render_text(payload: dict[str, Any]) -> str:
         for name, check in payload["checks"].items():
             status = "passing" if check["ok"] else "failing"
             lines.append(f"- {name}: {status}")
+    dep_sec = payload.get("dependency_security") or {}
+    if dep_sec.get("status") == "action_recommended":
+        lines.append("Dependency security advisories (advisory, route via dependency-security-hygiene):")
+        for item in dep_sec.get("non_breaking_companion_pr", []):
+            lines.append(
+                f"- companion PR needed: {item['package']} ({item['manifest_path']}) -> {item['first_patched_version']}"
+            )
+        for item in dep_sec.get("breaking_project_79_issue", []):
+            lines.append(
+                f"- breaking upgrade (track on Project 79): {item['package']} ({item['manifest_path']}) -> {item.get('first_patched_version') or 'no-patch'}"
+            )
     if payload.get("next_actions"):
         lines.append("Next actions:")
         for item in payload["next_actions"]:
@@ -318,6 +349,20 @@ def main() -> int:
             if c["lane_warning"]:
                 checks["lane_selection_fallback"] = {"ok": False, "stderr_tail": c["lane_warning"]}
             ok = all(check.get("ok", False) for check in checks.values())
+            dep_sec = _dependency_security_advisories(c["base_ref"], c["base"])
+            next_actions = [
+                "Open or update the pull request after all focused checks pass."
+                if ok
+                else "Resolve the reported failed checks before proceeding."
+            ]
+            if dep_sec.get("non_breaking_companion_pr"):
+                next_actions.append(
+                    "Follow .agents/skills/dependency-security-hygiene/SKILL.md to open a deduplicated companion security PR for non-breaking advisories."
+                )
+            if dep_sec.get("breaking_project_79_issue"):
+                next_actions.append(
+                    "Follow .agents/skills/dependency-security-hygiene/SKILL.md to ensure breaking security advisories are tracked on Project 79 without auto-applying major bumps."
+                )
             payload: OrderedDict[str, Any] = OrderedDict(
                 workflow_id="pre-pr-readiness", status="passing" if ok else "failing",
                 branch=c["branch"], base_ref=c["base_ref"], base_sha=c["base"], head_sha=c["head"],
@@ -328,8 +373,8 @@ def main() -> int:
                     (["Protocol Database (1/2)", "Protocol Database (2/2)"] if c["lanes"]["backend"] else []),
                 browser_validation="explicit diagnostic only; not executed locally",
                 include_advisory=False, commands=commands, checks=checks,
-                next_actions=["Open or update the pull request after all focused checks pass." if ok
-                              else "Resolve the reported failed checks before proceeding."],
+                dependency_security=dep_sec,
+                next_actions=next_actions,
             )
             if args.report_path:
                 report_path = Path(args.report_path)

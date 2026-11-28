@@ -54,6 +54,7 @@
   ],
   "handoff_chain": [
     "repo-operations",
+    "dependency-security-hygiene",
     "quality-contracts",
     "frontend",
     "backend",
