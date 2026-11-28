@@ -6,11 +6,23 @@ from dataclasses import dataclass
 import hashlib
 import json
 import re
+import time
 
 import production_phone_receipt as phone
 import release_artifact_receipts as receipts
 
 retention = receipts.retention
+_LOG_STYLE = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
+
+
+def _canonical_transcript(raw: bytes) -> str:
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise retention.UnsafeState(
+            "Cold health lease reconciliation required: expired cold lease job transcript is invalid"
+        ) from error
+    return "\n".join(_LOG_STYLE.sub("", line) for line in text.splitlines())
 
 
 @dataclass(frozen=True)
@@ -77,8 +89,8 @@ EXPIRED_RETIRED_LEASES = {
         intent_artifact_digest="f9ca1f4f4741efc273cd88e5f5fcc9ac881413b8f2c494863dcae9af1e665f97",
         lease_artifact_id=12904489582,
         lease_artifact_digest="901287564a9dd196cfb79e3a00ba70c0e691738ee3c0f00c3c243b25a64b728b",
-        log_size=978500,
-        log_sha256="b22fd60acc01968b21351a332a57736af260c4bf7116910a140127152dfdc887",
+        log_size=968178,
+        log_sha256="80b7ee06ffa7f8f7713100d131e834530fcd3a13d5121ec92a57a2c63580e934",
     ),
 }
 
@@ -386,24 +398,34 @@ def verify_expired_retired(
     )
     receipts._artifact_created(siblings[0], attempt, timestamp)
     _require(timeout > 0, "authority lookup deadline exhausted")
+    started_at = time.monotonic()
+    help_output = run_command(
+        ["gh", "api", "--help"],
+        timeout=min(timeout, 5),
+        text=False,
+    ).stdout
+    gh_args = ["gh", "api"]
+    if isinstance(help_output, bytes) and b"--allow-escape-sequences" in help_output:
+        gh_args.append("--allow-escape-sequences")
+    gh_args.append(f"repos/{repository}/actions/jobs/{record.job_id}/logs")
+    remaining = timeout - (time.monotonic() - started_at)
+    _require(remaining > 0, "authority lookup deadline exhausted")
     raw = run_command(
-        ["gh", "api", f"repos/{repository}/actions/jobs/{record.job_id}/logs"],
-        timeout=timeout,
+        gh_args,
+        timeout=remaining,
         text=False,
     ).stdout
     _require(
-        isinstance(raw, bytes)
-        and 0 < len(raw) <= 2 * 1024 * 1024
-        and len(raw) == record.log_size
-        and hashlib.sha256(raw).hexdigest() == record.log_sha256,
+        isinstance(raw, bytes) and 0 < len(raw) <= 2 * 1024 * 1024,
         "expired cold lease job transcript changed",
     )
-    try:
-        transcript = raw.decode("utf-8-sig")
-    except UnicodeDecodeError as error:
-        raise retention.UnsafeState(
-            "Cold health lease reconciliation required: expired cold lease job transcript is invalid"
-        ) from error
+    transcript = _canonical_transcript(raw)
+    canonical_bytes = transcript.encode("utf-8")
+    _require(
+        len(canonical_bytes) == record.log_size
+        and hashlib.sha256(canonical_bytes).hexdigest() == record.log_sha256,
+        "expired cold lease job transcript changed",
+    )
     _require(
         "##[error]" not in transcript
         and "The operation was canceled" not in transcript
