@@ -31,7 +31,7 @@ Phase = Literal[
 class BrowserTaskRequest(StrictContract):
     request_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{8,128}$")
     goal: str = Field(min_length=1, max_length=4096, repr=False)
-    allowed_origins: tuple[str, ...] = Field(min_length=1, max_length=20, repr=False)
+    allowed_origins: tuple[str, ...] = Field(default=(), max_length=20, repr=False)
     fields: tuple[InformationField, ...] = Field(default=(), max_length=16)
 
     @model_validator(mode="after")

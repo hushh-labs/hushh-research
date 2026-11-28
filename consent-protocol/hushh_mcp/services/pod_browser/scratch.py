@@ -36,7 +36,10 @@ def require_tmpfs_fd(descriptor: int) -> None:
 class MemoryScratch:
     # Fixed mount, not a fixed temporary filename: actual tmpfs is verified and
     # mkdtemp atomically creates an unpredictable, owner-only (0700) directory.
-    def __init__(self, root: Path = Path("/dev/shm")) -> None:  # noqa: S108 # nosec B108
+    def __init__(self, root: Path | None = None) -> None:
+        if root is None:
+            hussh_tmp = Path("/run/hussh-tmp")
+            root = hussh_tmp if hussh_tmp.is_dir() else Path("/dev/shm")  # noqa: S108 # nosec B108
         require_tmpfs(root)
         self.path = Path(tempfile.mkdtemp(prefix="browser-task-", dir=root))
         try:

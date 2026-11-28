@@ -41,11 +41,44 @@ class BrowserFetchPort(Protocol):
     async def fetch(self, request: BrowserRequest) -> BrowserResponse: ...
 
 
+_WEBAUTHN_REJECT_INIT_SCRIPT = """
+(() => {
+  const rejectPasskey = () =>
+    Promise.reject(
+      new DOMException("Passkeys are unavailable in this browser session.", "NotSupportedError")
+    );
+  const creds = typeof navigator !== "undefined" ? navigator.credentials : null;
+  if (!creds) return;
+  for (const method of ["get", "create"]) {
+    const original = typeof creds[method] === "function" ? creds[method].bind(creds) : null;
+    if (!original) continue;
+    Object.defineProperty(creds, method, {
+      configurable: true,
+      writable: true,
+      value(options) {
+        if (options && typeof options === "object" && "publicKey" in options && options.publicKey) {
+          return rejectPasskey();
+        }
+        return original(options);
+      },
+    });
+  }
+})();
+"""
+
+
 class PlaywrightExecutor:
-    def __init__(self, *, network: BrowserFetchPort, chromium_sandbox: bool) -> None:
-        if type(chromium_sandbox) is not bool:
+    def __init__(
+        self,
+        *,
+        network: BrowserFetchPort,
+        chromium_sandbox: bool,
+        outer_isolated: bool = False,
+    ) -> None:
+        if type(chromium_sandbox) is not bool or type(outer_isolated) is not bool:
             raise BrowserRefused("BROWSER_EXECUTION_MODE_INVALID")
         self._chromium_sandbox = chromium_sandbox
+        self._outer_isolated = outer_isolated
         self._network = network
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
@@ -200,6 +233,7 @@ class PlaywrightExecutor:
                 headless=True,
                 chromium_sandbox=self._chromium_sandbox,
                 args=[
+                    "--disable-dev-shm-usage",
                     "--site-per-process",
                     "--disable-extensions",
                     "--disable-sync",
@@ -224,6 +258,9 @@ class PlaywrightExecutor:
                 locale="en-US",
                 extra_http_headers={"Accept-Language": LANGUAGE},
             )
+            add_init_script = getattr(self._context, "add_init_script", None)
+            if callable(add_init_script):
+                await add_init_script(_WEBAUTHN_REJECT_INIT_SCRIPT)
             await self._context.route_web_socket("**/*", lambda ws: ws.close())
             self._page = await self._context.new_page()
             self._cdp = await self._context.new_cdp_session(self._page)
@@ -359,7 +396,7 @@ class PlaywrightExecutor:
         from .playwright_credentials import PrivateEntryTargets
 
         page = self._page
-        if page is None or page.is_closed() or not self._chromium_sandbox:
+        if page is None or page.is_closed() or not (self._chromium_sandbox or self._outer_isolated):
             raise BrowserRefused("BROWSER_CREDENTIAL_EXECUTION_UNQUALIFIED")
         from .playwright_secret_cleanup import SerializedFormCleanup
 
@@ -413,7 +450,11 @@ class PlaywrightExecutor:
     async def verify_credential_targets(self, request) -> dict:
         from .playwright_credentials import PrivateEntryTargets
 
-        if self._page is None or self._page.is_closed() or not self._chromium_sandbox:
+        if (
+            self._page is None
+            or self._page.is_closed()
+            or not (self._chromium_sandbox or self._outer_isolated)
+        ):
             raise BrowserRefused("BROWSER_CREDENTIAL_EXECUTION_UNQUALIFIED")
         from .playwright_secret_cleanup import SerializedFormCleanup
 

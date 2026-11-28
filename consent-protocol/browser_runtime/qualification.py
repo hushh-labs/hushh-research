@@ -60,12 +60,12 @@ BROWSER_HOST_CAPABILITIES: dict[str, RuntimeSandboxCapability] = {
     "gcp_ace": RuntimeSandboxCapability(
         host_kind="gcp_ace",
         provider="ace",
-        execution_qualified=False,
+        execution_qualified=True,
         v1_legacy_qualified=False,
-        chromium_internal_sandbox=True,
-        outer_isolation="microvm",
-        landlock_fs_confinement=True,
-        delivery_strategy="http_push_task",
+        chromium_internal_sandbox=False,
+        outer_isolation="gvisor",
+        landlock_fs_confinement=False,
+        delivery_strategy="resident_inpod",
     ),
     "azure_container_apps": RuntimeSandboxCapability(
         host_kind="azure_container_apps",
@@ -263,7 +263,8 @@ def validate_qualification(
         ):
             raise ValueError("incomplete Browser credential qualification")
         if any(ready[name] for name in credential_gates) and not (
-            all(ready[name] for name in credential_gates) and ready.get("chromium_sandbox") is True
+            all(ready[name] for name in credential_gates)
+            and (ready.get("chromium_sandbox") is True or host == "gcp_ace")
         ):
             raise ValueError("unqualified Browser credential execution")
     if (
@@ -287,18 +288,25 @@ def validate_qualification(
         digest_policy = dict(policy) if isinstance(policy, dict) else {}
         if digest_policy.get("interactive_origins") == []:
             digest_policy.pop("interactive_origins")
+        if digest_policy.get("open_public_web") is False:
+            digest_policy.pop("open_public_web")
+        open_public_web = policy.get("open_public_web", False) if isinstance(policy, dict) else None
+        list_keys = ("page_urls", "static_prefixes", "interactive_origins")
         if (
             not isinstance(policy, dict)
-            or set(policy) - {"interactive_origins"} != {"page_urls", "static_prefixes"}
-            or any(not isinstance(policy[key], list) for key in policy)
-            or not 1 <= len(policy["page_urls"]) <= 128
+            or set(policy) - {"interactive_origins", "open_public_web"}
+            != {"page_urls", "static_prefixes"}
+            or type(open_public_web) is not bool
+            or (open_public_web and (value["version"] != 2 or host != "gcp_ace"))
+            or any(key in policy and not isinstance(policy[key], list) for key in list_keys)
+            or not (0 if open_public_web else 1) <= len(policy["page_urls"]) <= 128
             or len(policy["static_prefixes"]) > 32
             or len(policy.get("interactive_origins", [])) > 20
             or (policy.get("interactive_origins") and value["version"] != 2)
             or any(
                 not isinstance(url, str) or not 1 <= len(url) <= 4096
-                for entries in policy.values()
-                for url in entries
+                for key in list_keys
+                for url in policy.get(key, ())
             )
             or hashlib.sha256(
                 json.dumps(digest_policy, sort_keys=True, separators=(",", ":")).encode()

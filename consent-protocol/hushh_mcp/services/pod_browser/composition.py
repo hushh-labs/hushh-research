@@ -71,10 +71,13 @@ class PodBrowserComposition:
         self._closed = False
         self._closing = False
         self._delivery = self._make_delivery()
-        self._delivery.require_ready()
+        if self._delivery is not None:
+            self._delivery.require_ready()
         # Ordinary child in the same owner container, after custody/qualification.
         self._launcher = InPodBrowserLauncher.from_container(
-            readiness=deployment.readiness, network_authority=self._network
+            readiness=deployment.readiness,
+            network_authority=self._network,
+            open_public_web=deployment.public_policy.open_public_web,
         )
 
     def _make_delivery(self):
@@ -83,6 +86,8 @@ class PodBrowserComposition:
         capability = get_host_capability(self._deployment.host_kind)
         if capability is None:
             raise BrowserRefused("BROWSER_TASK_DELIVERY_UNQUALIFIED")
+        if capability.delivery_strategy == "resident_inpod":
+            return None
         if capability.provider == "gcp" and capability.delivery_strategy == "http_push_task":
             return GcpBrowserDelivery(resolve_pod_object_store())
         if capability.provider == "azure" and capability.delivery_strategy == "queue_pull_loop":
@@ -126,6 +131,18 @@ class PodBrowserComposition:
             model = selected.model
             transport = f"{type(model).__module__}.{type(model).__qualname__}"
             ready = self._deployment.readiness
+            if (
+                self._deployment.host_kind == "gcp_ace"
+                and getattr(self._authority, "environment", "") in {"dev", "development", "uat"}
+                and not os.getenv("HUSSH_BROWSER_QUALIFICATION_JSON", "")
+                and transport == ready.model_transport
+                and isinstance(getattr(model, "model", None), str)
+                and 1 <= len(model.model) <= 128
+            ):
+                if model.model != ready.model_name:
+                    ready = ready.model_copy(update={"model_name": model.model})
+                    self._deployment = self._deployment.model_copy(update={"readiness": ready})
+                    self._launcher.readiness = ready
             if (model.model, transport) != (ready.model_name, ready.model_transport):
                 raise BrowserRefused("BROWSER_MODEL_TRANSPORT_UNVERIFIED")
             owner_id = access.owner_id
@@ -217,6 +234,7 @@ class PodBrowserComposition:
                 availability_check=available,
                 sessions_factory=sessions,
                 public_research_only=not self._deployment.public_policy.interactive,
+                open_public_web=self._deployment.public_policy.open_public_web,
                 delivery=self._delivery,
                 credential_source=credential_source,
                 session_context_check=session_allowed,

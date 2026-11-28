@@ -148,7 +148,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^actions\/(gcal|gmod)_[A-Za-z0-9_-]{16,64}\/status$/,
   /^actions\/(gcal|gmod|gdrv)_[A-Za-z0-9_-]{16,64}\/confirm$/,
-  /^browser\/tasks\/browser_[a-f0-9]{32}(\/(frame|control|input|review|session))?$/,
+  /^browser\/tasks\/browser_[a-f0-9]{32}(\/(frame|events|control|input|review|session))?$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/downloads\/[a-f0-9]{32}$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/credentials\/(use|transient)$/,
   /^connectors\/(gmail|calendar|drive|contacts)$/,
@@ -372,7 +372,7 @@ export async function ownerPodRequest(
       const read =
         route === "browser/capability" ||
         (route === "browser/tasks" && method === "GET") ||
-        /^browser\/tasks\/browser_[a-f0-9]{32}(\/frame)?$/.test(route);
+        /^browser\/tasks\/browser_[a-f0-9]{32}(\/(frame|events))?$/.test(route);
       const isDownloadSave =
         /^browser\/tasks\/browser_[a-f0-9]{32}\/downloads\/[a-f0-9]{32}$/.test(
           route,

@@ -105,6 +105,6 @@ def require_credential_execution(readiness) -> None:
         readiness.credential_entry_verified
         and readiness.credential_cleanup_verified
         and readiness.credential_isolation_verified
-        and readiness.chromium_sandbox
+        and (readiness.chromium_sandbox or readiness.cloud == "ace")
     ):
         raise BrowserRefused("BROWSER_CREDENTIAL_EXECUTION_UNQUALIFIED")

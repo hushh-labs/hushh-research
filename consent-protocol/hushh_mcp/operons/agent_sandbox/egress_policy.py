@@ -116,6 +116,8 @@ def _match_domain_rule(host: str, rules: DomainRuleMap | None) -> DomainRuleMode
         wildcard = "*." + ".".join(labels[idx:])
         if wildcard in normalized:
             return normalized[wildcard]
+    if "*" in normalized:
+        return normalized["*"]
     return None
 
 

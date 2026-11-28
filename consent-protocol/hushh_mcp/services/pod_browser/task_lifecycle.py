@@ -71,12 +71,14 @@ class BrowserTaskLifecycle:
                     executor=executor,
                     authority=task.authority,
                     wall_clock=self._clock,
+                    on_change=task.notify_observers,
                 )
                 await task.control.initialize()
                 if self._credentials_factory is not None:
                     task.control.credentials = self._credentials_factory(task)
             await task.control.require_model_observation()
             task.phase, task.code = "running", None
+            task.notify_observers()
             result = await self._model.run(
                 control=task.control, processing=task.processing, goal=task.request.goal
             )

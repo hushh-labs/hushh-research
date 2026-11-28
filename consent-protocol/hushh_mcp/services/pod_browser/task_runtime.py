@@ -14,7 +14,7 @@ import hashlib
 import hmac
 import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Literal
 from uuid import uuid4
 
@@ -72,6 +72,7 @@ class BrowserTaskRuntime:
         clock: Callable[[], float] = time.time,
         availability_check: Callable[[], None] | None = None,
         public_research_only: bool = False,
+        open_public_web: bool = False,
         delivery: BrowserDeliveryPort | None = None,
         environment: Literal["development", "uat"] = "development",
         credential_source=None,
@@ -89,6 +90,7 @@ class BrowserTaskRuntime:
             availability_check,
             public_research_only,
         )
+        self._open_public_web = bool(open_public_web)
         self._delivery = delivery
         self._credential_source = credential_source
         self._session_context_check = session_context_check
@@ -169,6 +171,7 @@ class BrowserTaskRuntime:
             self._check_private_context(task)
             task.phase, task.code = "needs_owner", "BROWSER_CREDENTIAL_OWNER_REQUIRED"
             task.revision += 1
+            task.notify_observers()
 
         return BrowserCredentialUse(
             task.control,
@@ -176,6 +179,7 @@ class BrowserTaskRuntime:
             task.consent,
             allowed_origins=task.request.allowed_origins,
             pending=pending,
+            open_public_web=self._open_public_web,
         )
 
     async def require_owner(self, access: BrowserOwnerAccess) -> None:
@@ -264,7 +268,7 @@ class BrowserTaskRuntime:
             summary=task.summary,
             activity_receipt=task.activity_receipt,
             review=task.review,
-            approved_origins=task.request.allowed_origins
+            approved_origins=self._effective_origins(task)
             if task.processing_approved and task.request is not None
             else (),
             viewport=control.viewport if control else None,
@@ -274,6 +278,20 @@ class BrowserTaskRuntime:
                 for worker in (task.input_worker, task.credential_worker)
             ),
         )
+
+    def _effective_origins(self, task: _Task) -> tuple[str, ...]:
+        if task.request is None:
+            return ()
+        if not self._open_public_web:
+            return task.request.allowed_origins
+        visited = task.control.visited_origins if task.control is not None else ()
+        ordered: list[str] = []
+        for origin in (*visited, *task.request.allowed_origins):
+            if origin not in ordered:
+                ordered.append(origin)
+            if len(ordered) >= 20:
+                break
+        return tuple(ordered)
 
     async def _checkpoint(self, task: _Task) -> None:
         if (
@@ -290,7 +308,24 @@ class BrowserTaskRuntime:
                 task_id=task.binding.task_id,
                 operation_id=task.control.credentials.selection.operation_id,
             )
+        elif (
+            task.closed
+            and (
+                task.activity_receipt is None
+                or task.activity_receipt.get("kind") == "browser_review"
+            )
+            and task.phase in {"cancelled", "completed"}
+        ):
+            from .activity_receipt import activity_receipt
+
+            task.activity_receipt = activity_receipt(
+                kind="browser_task",
+                state="cancelled" if task.phase == "cancelled" else "completed",
+                task_id=task.binding.task_id,
+                operation_id="task_" + task.binding.task_id[-24:],
+            )
         await checkpoint_browser_task(self._log, task, self._snapshot)
+        task.notify_observers()
 
     def _owner_snapshot(self, task: _Task) -> BrowserTaskSnapshot:
         snapshot = self._snapshot(task)
@@ -330,6 +365,8 @@ class BrowserTaskRuntime:
         capability = self.capability()
         if not capability.available:
             raise BrowserRefused(capability.code)
+        if not self._open_public_web and not request.allowed_origins:
+            raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
         async with self._lock:
             await self._hydrate()
             if self._draining:
@@ -566,11 +603,63 @@ class BrowserTaskRuntime:
             raise BrowserRefused("BROWSER_FRAME_NOT_READY")
         return self._snapshot(task), frame
 
+    async def watch_events(
+        self, access: BrowserOwnerAccess, task_id: str, *, heartbeat_seconds: float = 15.0
+    ) -> AsyncIterator[BrowserTaskSnapshot | None]:
+        snapshot = await self.read(access, task_id)
+        yield snapshot
+        if (
+            snapshot.phase in {"completed", "unavailable", "outcome_uncertain", "cancelled"}
+            or task_id in self._recovered
+        ):
+            return
+        task = await self._metadata_task(access, task_id)
+        observer = asyncio.Event()
+        task.observers.add(observer)
+        last_sig = self._event_signature(snapshot)
+        try:
+            while True:
+                if snapshot.phase in {"completed", "unavailable", "outcome_uncertain", "cancelled"}:
+                    return
+                try:
+                    await asyncio.wait_for(observer.wait(), timeout=heartbeat_seconds)
+                except TimeoutError:
+                    await self._access(access)
+                    yield None
+                    continue
+                observer.clear()
+                snapshot = await self.read(access, task_id)
+                sig = self._event_signature(snapshot)
+                if sig != last_sig:
+                    last_sig = sig
+                    yield snapshot
+        finally:
+            task.observers.discard(observer)
+
+    @staticmethod
+    def _event_signature(snapshot: BrowserTaskSnapshot) -> tuple:
+        return (
+            snapshot.revision,
+            snapshot.phase,
+            snapshot.control_owner,
+            snapshot.control_epoch,
+            snapshot.next_sequence,
+            snapshot.code,
+            snapshot.approved_origins,
+            snapshot.input_pending,
+            snapshot.credential_entry_active,
+            snapshot.review.review_id if snapshot.review else None,
+            (snapshot.credential_request or {}).get("operation_id")
+            if snapshot.credential_request
+            else None,
+            snapshot.activity_receipt,
+        )
+
     async def control(
         self,
         access: BrowserOwnerAccess,
         task_id: str,
-        operation: Literal["takeover", "resume", "cancel"],
+        operation: Literal["takeover", "halt", "resume", "cancel"],
         control_epoch: int,
     ) -> BrowserTaskSnapshot:
         # Current owner control may stop old work after its original processing
@@ -594,8 +683,12 @@ class BrowserTaskRuntime:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
             if task.closed or task.closing is not None or control is None:
                 raise BrowserRefused("BROWSER_CONTROL_UNAVAILABLE")
-            elif operation == "takeover":
-                if control.credentials is not None and control.credentials.selection is not None:
+            elif operation in {"takeover", "halt"}:
+                if (
+                    operation == "takeover"
+                    and control.credentials is not None
+                    and control.credentials.selection is not None
+                ):
                     task.private_context = True  # explicit Type myself handoff
                 await control.take_control(interrupt=lambda: self._lifecycle.cancel_worker(task))
                 credentials = control.credentials
@@ -612,7 +705,12 @@ class BrowserTaskRuntime:
                     credentials.owner_pending = False
                     if task.review is not None and task.review.purpose == "credential_fill":
                         task.review = None
-                task.phase, task.code = "needs_owner", None
+                if control.outcome_uncertain:
+                    task.phase, task.code = "outcome_uncertain", "BROWSER_OUTCOME_UNCERTAIN"
+                elif operation == "halt":
+                    task.phase, task.code = "needs_owner", "BROWSER_AGENT_HALTED"
+                else:
+                    task.phase, task.code = "needs_owner", None
             elif operation == "resume":
                 if task.model_completed:
                     raise BrowserRefused("BROWSER_DOWNLOAD_PENDING")
@@ -744,7 +842,7 @@ class BrowserTaskRuntime:
             if (
                 task.sessions is None
                 or task.request is None
-                or origin not in task.request.allowed_origins
+                or origin not in self._effective_origins(task)
             ):
                 raise BrowserRefused("BROWSER_SESSION_UNAVAILABLE")
             site = task.sessions.site_id(origin, account_id)

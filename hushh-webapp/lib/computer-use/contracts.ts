@@ -83,7 +83,7 @@ export interface ComputerUseTransport {
   read(binding: ComputerUseBinding, signal: AbortSignal): Promise<ComputerUseSnapshot>;
   control(
     binding: ComputerUseBinding,
-    action: "takeover" | "resume" | "cancel",
+    action: "takeover" | "halt" | "resume" | "cancel",
     controlEpoch: number,
     signal: AbortSignal,
   ): Promise<ComputerUseSnapshot>;
@@ -95,6 +95,12 @@ export interface ComputerUseTransport {
   review(binding: ComputerUseBinding, reviewId: string, signal: AbortSignal): Promise<ComputerUseSnapshot>;
   session(binding: ComputerUseBinding, operation: ComputerUseSessionOperation, origin: string,
     accountId: string, signal: AbortSignal): Promise<ComputerUseSessionReceipt>;
+  /** Server-pushed snapshot stream replacing background interval polling. */
+  watchEvents?(
+    binding: ComputerUseBinding,
+    signal: AbortSignal,
+    receive: (snapshot: ComputerUseSnapshot) => void,
+  ): Promise<void>;
   /** Preview observations must not count as task activity or extend the idle lease. */
   watchFrames(
     binding: ComputerUseBinding,

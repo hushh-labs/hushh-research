@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import Field, model_validator
 
@@ -173,7 +174,7 @@ def runtime(request: Request) -> BrowserTaskRuntime:
 class CreateTask(StrictContract):
     request_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{8,128}$")
     goal: str = Field(min_length=1, max_length=4096, repr=False)
-    allowed_origins: list[str] = Field(min_length=1, max_length=20, repr=False)
+    allowed_origins: list[str] = Field(default_factory=list, max_length=20, repr=False)
     fields: list[InformationField] = Field(default_factory=list, max_length=16)
 
     def task_request(self) -> BrowserTaskRequest:
@@ -189,7 +190,7 @@ class CreateTask(StrictContract):
 
 
 class ControlRequest(StrictContract):
-    operation: Literal["takeover", "resume", "cancel"]
+    operation: Literal["takeover", "halt", "resume", "cancel"]
     control_epoch: int = Field(ge=1)
 
 
@@ -335,6 +336,44 @@ async def task_status(request: Request, task_id: str, owner: ObserveOwner):
         return await runtime(request).read(owner, task_id)
     except BrowserRefused as exc:
         raise refusal(exc) from None
+
+
+@router.get("/tasks/{task_id}/events")
+async def task_events(request: Request, task_id: str, owner: ObserveOwner):
+    installed = runtime(request)
+    try:
+        initial = await installed.read(owner, task_id)
+    except BrowserRefused as exc:
+        raise refusal(exc) from None
+
+    async def event_stream():
+        first = True
+        try:
+            async for snapshot in installed.watch_events(owner, task_id):
+                if await request.is_disconnected():
+                    return
+                if first:
+                    first = False
+                    payload = (snapshot or initial).model_dump_json()
+                    yield f"event: snapshot\ndata: {payload}\n\n"
+                    continue
+                if snapshot is None:
+                    yield ": keepalive\n\n"
+                    continue
+                yield f"event: snapshot\ndata: {snapshot.model_dump_json()}\n\n"
+        except BrowserRefused:
+            return
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store, private",
+            "Pragma": "no-cache",
+            "X-Accel-Buffering": "no",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/tasks/{task_id}/frame")

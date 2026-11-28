@@ -46,23 +46,27 @@ _PUBLIC_NAVIGATION_KEYS = frozenset(
 class PublicResearchPolicy(StrictContract):
     # Full reviewed page/search URLs. Static resources need a separately
     # reviewed directory; they cannot carry a query or authentication.
-    page_urls: tuple[str, ...] = Field(min_length=1, max_length=128)
+    page_urls: tuple[str, ...] = Field(default=(), max_length=128)
     static_prefixes: tuple[str, ...] = Field(default=(), max_length=32)
     interactive_origins: tuple[str, ...] = Field(default=(), max_length=20)
+    open_public_web: bool = False
 
     @property
     def interactive(self) -> bool:
-        return bool(self.interactive_origins)
+        return bool(self.interactive_origins) or self.open_public_web
 
     @property
     def digest(self) -> str:
         import json
 
+        excluded: set[str] = set()
+        if not self.interactive_origins:
+            excluded.add("interactive_origins")
+        if not self.open_public_web:
+            excluded.add("open_public_web")
         return hashlib.sha256(
             json.dumps(
-                self.model_dump(mode="json", exclude={"interactive_origins"})
-                if not self.interactive_origins
-                else self.model_dump(mode="json"),
+                self.model_dump(mode="json", exclude=excluded),
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode()
@@ -70,6 +74,8 @@ class PublicResearchPolicy(StrictContract):
 
     @model_validator(mode="after")
     def validate_destinations(self):
+        if not self.open_public_web and not self.page_urls:
+            raise ValueError("Public Browser policy requires at least one page URL")
         if len(set(self.interactive_origins)) != len(self.interactive_origins) or any(
             public_origin(origin) != origin for origin in self.interactive_origins
         ):
@@ -85,6 +91,16 @@ class PublicResearchPolicy(StrictContract):
         return self
 
     def admits(self, request: BrowserRequest) -> bool:
+        if self.open_public_web:
+            if request.method not in {"GET", "HEAD"} or request.body:
+                return False
+            public_origin(request.url)
+            if any(
+                name.lower() in {"authorization", "proxy-authorization"}
+                for name, _ in request.headers
+            ):
+                return False
+            return True
         if (
             request.method != "GET"
             or request.body
@@ -140,21 +156,28 @@ class BrowserExecutionAuthority:
         if scope is not None:
             scope.require_action(action, binding)
         if self._policy.interactive and scope is not None:
-            if (
-                action.operation == "navigate"
-                and public_origin(action.url or "") not in self._policy.interactive_origins
-            ):
-                raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
+            if action.operation == "navigate":
+                origin = public_origin(action.url or "")
+                if (
+                    not self._policy.open_public_web
+                    and origin not in self._policy.interactive_origins
+                ):
+                    raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
             if scope.actor != "owner" and action.operation in {"type", "keys"}:
-                await self._consent.require(
-                    binding,
-                    "disclose",
-                    {
-                        "destination_origins": list(self._policy.interactive_origins),
-                        "action": action.model_dump(mode="json"),
-                        "scope": scope.model_dump(mode="json"),
-                    },
-                )
+                if not (
+                    self._policy.open_public_web
+                    and action.operation == "keys"
+                    and action.keys in _PUBLIC_NAVIGATION_KEYS
+                ):
+                    await self._consent.require(
+                        binding,
+                        "disclose",
+                        {
+                            "destination_origins": list(self._policy.interactive_origins),
+                            "action": action.model_dump(mode="json"),
+                            "scope": scope.model_dump(mode="json"),
+                        },
+                    )
             self._authorized_action = self._commitment(binding, action)
             return
         if action.operation == "navigate" and action.url in self._policy.page_urls:
@@ -226,7 +249,11 @@ class PublicResearchNetworkAuthority:
             or credential.binding != binding
             or request.scope != credential.scope
             or commitment != request.commitment()
-            or credential.origin not in self._policy.interactive_origins
+            or (
+                not self._policy.open_public_web
+                and credential.origin not in self._policy.interactive_origins
+            )
+            or public_origin(credential.origin) != credential.origin
         ):
             raise BrowserRefused("BROWSER_CREDENTIAL_REQUEST_REFUSED")
         await credential.check()
@@ -248,10 +275,11 @@ class PublicResearchNetworkAuthority:
         if self._policy.admits(request):
             return BrowserNetworkPermit(effect_receipt_required=False)
         scope = request.scope
+        origin = public_origin(request.url)
         if (
             not self._policy.interactive
             or scope is None
-            or public_origin(request.url) not in self._policy.interactive_origins
+            or (not self._policy.open_public_web and origin not in self._policy.interactive_origins)
             or scope.deadline_at > binding.expires_at
         ):
             raise BrowserRefused("BROWSER_REQUEST_NOT_QUALIFIED")
