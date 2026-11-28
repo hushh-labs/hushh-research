@@ -164,3 +164,50 @@ it("purges an old grant on cold start and preserves other encrypted resources", 
   await waitFor(async () => expect(await readEncryptedOwnerUiRecord(revoked)).toBeNull());
   expect((await readEncryptedOwnerUiRecord(other))?.value).toBe("keep");
 });
+
+it("bounds automatic grant rechecks with cooldown and circuit breaker while keeping manual retry open", async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.clear();
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+    mocks.list.mockReset().mockResolvedValue([
+      {accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}},
+    ]);
+    mocks.tasks.mockResolvedValue({tasks: []});
+    mocks.brief.mockReset().mockRejectedValue(new Error("409 conflict"));
+    function ManualRetry() {
+      const session = usePrivateMailSession()!;
+      return <button onClick={() => session.refresh()}>retry</button>;
+    }
+    render(<PrivateMailSessionProvider><ManualRetry /></PrivateMailSessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+
+    const recheck = () => window.dispatchEvent(new CustomEvent("test:grants", {detail: "recheck"}));
+    // First recheck executes; immediate burst within 15s cooldown is ignored.
+    act(() => { recheck(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    act(() => { recheck(); recheck(); recheck(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+
+    // After cooldown, second auto-recheck runs; third is stopped by the circuit breaker.
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    act(() => { recheck(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(3);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    act(() => { recheck(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(3);
+
+    // Manual owner retry resets the circuit breaker cleanly.
+    fireEvent.click(screen.getByRole("button", {name: "retry"}));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
