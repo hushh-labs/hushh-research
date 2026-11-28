@@ -1,4 +1,10 @@
 version: 2
+# Governed alert-only dependency registration across all hussh ecosystems.
+# Automated bulk version-bump PRs are intentionally disabled (open-pull-requests-limit: 0)
+# because unsigned bot PRs stall on repository DCO and UI/contract governance gates.
+# Instead, coding agents route live advisories through `.agents/skills/dependency-security-hygiene`
+# during `./bin/hushh agents pre-pr`, opening deduplicated non-breaking companion PRs
+# and tracking breaking major upgrades on Project 79 (Hussh Action Items).
 updates:
   - package-ecosystem: "npm"
     directory: "/hushh-webapp"
@@ -8,22 +14,7 @@ updates:
       day: "monday"
       time: "15:00"
       timezone: "UTC"
-    open-pull-requests-limit: 3
-    labels:
-      - "dependencies"
-      - "security"
-    groups:
-      web-patch-minor:
-        applies-to: version-updates
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-    ignore:
-      - dependency-name: "*"
-        update-types:
-          - "version-update:semver-major"
+    open-pull-requests-limit: 0
 
   - package-ecosystem: "npm"
     directory: "/packages/hushh-mcp"
@@ -33,22 +24,7 @@ updates:
       day: "tuesday"
       time: "15:00"
       timezone: "UTC"
-    open-pull-requests-limit: 2
-    labels:
-      - "dependencies"
-      - "security"
-    groups:
-      mcp-patch-minor:
-        applies-to: version-updates
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-    ignore:
-      - dependency-name: "*"
-        update-types:
-          - "version-update:semver-major"
+    open-pull-requests-limit: 0
 
   - package-ecosystem: "pip"
     directory: "/consent-protocol"
@@ -58,22 +34,7 @@ updates:
       day: "wednesday"
       time: "15:00"
       timezone: "UTC"
-    open-pull-requests-limit: 2
-    labels:
-      - "dependencies"
-      - "security"
-    groups:
-      protocol-patch-minor:
-        applies-to: version-updates
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-    ignore:
-      - dependency-name: "*"
-        update-types:
-          - "version-update:semver-major"
+    open-pull-requests-limit: 0
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -83,19 +44,34 @@ updates:
       day: "thursday"
       time: "15:00"
       timezone: "UTC"
-    open-pull-requests-limit: 2
-    labels:
-      - "dependencies"
-      - "security"
-    groups:
-      actions-patch-minor:
-        applies-to: version-updates
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-    ignore:
-      - dependency-name: "*"
-        update-types:
-          - "version-update:semver-major"
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: "gomod"
+    directory: "/hushh-webapp/e2e/fixtures/direct-calls-relay"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+      time: "15:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: "gradle"
+    directory: "/hushh-webapp/android/app"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+      time: "16:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 0
+
+  - package-ecosystem: "swift"
+    directory: "/hushh-webapp/ios/App/CapApp-SPM"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+      time: "17:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 0
