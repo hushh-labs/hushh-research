@@ -56,6 +56,8 @@ Start with [the development-system map](.agents/README.md), then the existing
 `./bin/hushh agents route-task <workflow-id>` command for the owning workflow.
 Route CI work through the existing `ci-watch-and-heal` or `release-readiness`
 workflow and the `repo-operations` skill; keep required checks and release
-authority intact.
+authority intact. During `./bin/hushh agents pre-pr`, route open GitHub
+security advisories through the `dependency-security-hygiene` skill to open
+deduplicated non-breaking companion PRs and track breaking upgrades on Project 79.
 
 Before changing a readiness check, probe, grader or instruction text that a live check grades, follow the [readiness guardrails](.agents/skills/repo-operations/references/managed-provider-readiness.md#readiness-and-live-check-guardrails).
