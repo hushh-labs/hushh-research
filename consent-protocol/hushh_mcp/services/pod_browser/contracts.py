@@ -70,7 +70,7 @@ class BrowserExecutionScope(StrictContract):
 
 _CLOUD_SHARED_CONTAINER_SANDBOX: dict[str, bool] = {
     "gcp": True,
-    "ace": True,
+    "ace": False,
     "azure": False,
     "aws": False,
 }

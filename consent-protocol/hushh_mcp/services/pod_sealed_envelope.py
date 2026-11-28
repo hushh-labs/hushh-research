@@ -44,7 +44,10 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from hushh_mcp.services.pod_session_authority import canonical_json
+
+def canonical_json(value: Mapping[str, Any]) -> str:
+    return json.dumps(dict(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
 
 ENVELOPE_VERSION = 1
 ENVELOPE_ALG = "X25519-HKDF-SHA256-AES256GCM"

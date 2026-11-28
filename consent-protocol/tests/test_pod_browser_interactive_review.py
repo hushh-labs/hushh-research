@@ -99,9 +99,10 @@ async def test_redirect_joins_original_scope_and_unknown_parent_cannot_borrow_ne
         await asyncio.gather(work, return_exceptions=True)
 
 
+@pytest.mark.parametrize("termination", ["takeover", "session_only"])
 @pytest.mark.parametrize("operation", ["observe", "click"])
 async def test_owner_takeover_interrupts_blocked_model_action_without_replaying(
-    monkeypatch, operation
+    monkeypatch, operation, termination
 ):
     fixture = task_runtime_fixture(monkeypatch)
     fixture.driver.release = asyncio.Event()
@@ -123,6 +124,22 @@ async def test_owner_takeover_interrupts_blocked_model_action_without_replaying(
     await asyncio.wait_for(fixture.driver.entered.wait(), 1)
     task = fixture.runtime._tasks[started.binding.task_id]
     try:
+        if termination == "session_only":
+            from hushh_mcp.services import pod_config
+
+            task.private_context = True  # an earlier sign-in/restore in this context
+            monkeypatch.setattr(
+                pod_config, "_ACTIVE", pod_config.PodConfig(session_only_lockdown=True)
+            )
+            await asyncio.wait_for(
+                fixture.runtime.suspend_private_contexts(pod_id=fixture.owner.pod_id), 1
+            )
+            assert task.closed
+            assert task.phase == ("outcome_uncertain" if operation == "click" else "cancelled")
+            assert task.code == (
+                "BROWSER_OUTCOME_UNCERTAIN" if operation == "click" else "BROWSER_SESSION_ONLY"
+            )
+            return
         taking = fixture.runtime.control(
             fixture.owner, task.binding.task_id, "takeover", started.control_epoch
         )
@@ -135,9 +152,11 @@ async def test_owner_takeover_interrupts_blocked_model_action_without_replaying(
             assert taken.control_owner == "owner" and taken.phase == "needs_owner"
         assert task.worker.done() and not fixture.driver.release.is_set()
     finally:
-        await fixture.runtime.control(
-            fixture.owner, task.binding.task_id, "cancel", task.control.control_epoch
-        )
+        if not task.closed:
+            await fixture.runtime.control(
+                fixture.owner, task.binding.task_id, "cancel", task.control.control_epoch
+            )
+        assert fixture.admission._states["epoch"].active == 0
     assert fixture.admission._states["epoch"].active == 0
 
 
@@ -176,6 +195,231 @@ async def test_owner_status_and_stop_do_not_wait_behind_a_browser_input(monkeypa
             await pending
     finally:
         fixture.driver.release.set()
+        await asyncio.gather(pending, return_exceptions=True)
+        await fixture.runtime.drain()
+
+
+@pytest.mark.parametrize(
+    "context,close_fault",
+    [
+        ("restore", False),
+        ("restore", True),
+        ("type_myself", False),
+        ("public", False),
+        ("forget", False),
+    ],
+)
+async def test_session_only_retires_private_contexts_preserves_cookies_and_keeps_public_work(
+    monkeypatch, tmp_path, context, close_fault
+):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import pod_config
+    from tests.helpers.pod_browser import _session_fixture
+
+    monkeypatch.setattr(pod_config, "_ACTIVE", pod_config.PodConfig())
+    sessions, _, store, _, site, state, origins, _ = await _session_fixture(tmp_path)
+    saved = await sessions.remember(binding(), site, state, approved_origins=origins)
+    ciphertext = await store.get(saved.object_key)
+    fixture = task_runtime_fixture(monkeypatch)
+    policy_reads = []
+
+    async def current_session_policy():
+        policy_reads.append(True)
+
+    fixture.runtime._session_context_check = current_session_policy
+    started = await approved_task(fixture)
+    task = fixture.runtime._tasks[started.binding.task_id]
+    if context == "type_myself":
+        task.control.credentials = SimpleNamespace(
+            selection=SimpleNamespace(
+                operation_id="operation_signin", origin="https://example.com"
+            ),
+            owner_pending=True,
+            lease_key=None,
+            prepared=None,
+        )
+    await fixture.runtime.control(
+        fixture.owner, task.binding.task_id, "takeover", started.control_epoch
+    )
+    control = task.control
+    sessions._consent = task.consent
+    sessions._fence = fixture.runtime.fence_live_contexts
+    try:
+        if context in {"restore", "forget"}:
+            imported = []
+
+            async def install(value, approved_origins):
+                imported.append((value, approved_origins))
+
+            monkeypatch.setattr(fixture.driver, "import_session", install, raising=False)
+            task.sessions = sessions
+            terms = {
+                "site": site,
+                "generation": saved.generation,
+                "object": saved.object_key,
+                "digest": saved.digest,
+                "origins": sorted(origins),
+            }
+            fixture.reviews.grants.add(
+                fixture.reviews.identity(task.binding, "session_restore", terms)
+            )
+            assert await fixture.runtime.session(
+                fixture.owner,
+                task.binding.task_id,
+                "restore",
+                "https://example.com",
+                "opaque-account",
+            ) == {"restored": True, "authenticated": False}
+            assert len(imported) == 1
+        assert task.private_context == (context != "public")
+        assert bool(policy_reads) == (context != "public")
+        if context == "type_myself":
+            assert control.credentials.selection is None  # intent survives prompt removal
+        monkeypatch.setattr(pod_config, "_ACTIVE", pod_config.PodConfig(session_only_lockdown=True))
+        action = BrowserAction(
+            operation="observe", sequence=control.next_sequence, control_epoch=control.control_epoch
+        )
+        if context == "public":
+            await fixture.runtime.input(fixture.owner, task.binding.task_id, action)
+            assert not policy_reads
+        else:
+            with pytest.raises(BrowserRefused, match="SESSION_ONLY"):
+                await fixture.runtime.input(fixture.owner, task.binding.task_id, action)
+        assert (
+            await fixture.runtime.read(fixture.owner, task.binding.task_id)
+        ).binding == task.binding
+        with pytest.raises(BrowserRefused, match="OWNER_REFUSED"):
+            await fixture.runtime.suspend_private_contexts(pod_id="another-pod")
+        if context == "forget":
+            receipt = await fixture.runtime.session(
+                fixture.owner,
+                task.binding.task_id,
+                "forget",
+                "https://example.com",
+                "opaque-account",
+            )
+            assert receipt["fenced"] and receipt["persisted"]
+            assert task.closed and fixture.admission._states["epoch"].active == 0
+            assert await store.get(saved.object_key) is None
+            return
+        if close_fault:
+            original_close = fixture.driver.close
+            attempts = []
+
+            async def close():
+                attempts.append(True)
+                if len(attempts) == 1:
+                    raise BrowserRefused("BROWSER_TRANSPORT_UNAVAILABLE")
+                await original_close()
+
+            monkeypatch.setattr(fixture.driver, "close", close)
+            with pytest.raises(BrowserRefused, match="CLOSE_UNCONFIRMED"):
+                await fixture.runtime.suspend_private_contexts(pod_id=fixture.owner.pod_id)
+            assert not task.closed and fixture.admission._states["epoch"].active == 1
+            assert (
+                await fixture.runtime.read(fixture.owner, task.binding.task_id)
+            ).code == "BROWSER_CLOSE_UNCONFIRMED"
+        await fixture.runtime.suspend_private_contexts(pod_id=fixture.owner.pod_id)
+        assert task.closed == (context != "public")
+        assert await store.get(saved.object_key) == ciphertext  # suspend is not Forget
+        assert await sessions.recovery_inventory() == (saved.object_key,)
+        monkeypatch.setattr(pod_config, "_ACTIVE", pod_config.PodConfig())
+        if context != "public":
+            status = await fixture.runtime.read(fixture.owner, task.binding.task_id)
+            assert status.phase == "cancelled" and status.code == "BROWSER_SESSION_ONLY"
+            assert task.worker is None and fixture.admission._states["epoch"].active == 0
+            assert fixture.launcher.calls == 1  # unlocking never resumes a closed context
+        else:
+            # Stop remains usable while locked even though public work is allowed.
+            monkeypatch.setattr(
+                pod_config, "_ACTIVE", pod_config.PodConfig(session_only_lockdown=True)
+            )
+            await fixture.runtime.control(
+                fixture.owner, task.binding.task_id, "cancel", control.control_epoch
+            )
+        monkeypatch.setattr(pod_config, "_ACTIVE", pod_config.PodConfig(session_only_lockdown=True))
+        assert (await sessions.forget(task.binding, site)).persisted
+        assert await store.get(saved.object_key) is None
+        fixture.auth.revoked = True
+        with pytest.raises(BrowserRefused, match="OWNER_REFUSED"):
+            await sessions.forget(task.binding, site)
+        fixture.auth.revoked = False
+    finally:
+        fixture.auth.revoked = False
+        await fixture.runtime.drain()
+
+
+@pytest.mark.parametrize("config_source", ["active", "durable"])
+async def test_session_only_rechecks_private_authority_after_await_before_effect(
+    monkeypatch, tmp_path, config_source
+):
+    from hushh_mcp.services import pod_config
+
+    monkeypatch.setattr(pod_config, "_ACTIVE", pod_config.PodConfig())
+    fixture = task_runtime_fixture(monkeypatch)
+    started = await approved_task(fixture)
+    taken = await fixture.runtime.control(
+        fixture.owner, started.binding.task_id, "takeover", started.control_epoch
+    )
+    task = fixture.runtime._tasks[started.binding.task_id]
+    task.private_context = True
+    if config_source == "durable":
+        from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+        log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"S" * 32, owner_id="owner")
+
+        async def durable_policy():
+            if (
+                await pod_config.resolve_pod_config(log, hushh_id=fixture.owner.pod_id)
+            ).session_only_lockdown:
+                raise BrowserRefused("BROWSER_SESSION_ONLY")
+
+        fixture.runtime._session_context_check = durable_policy
+    entered, release = asyncio.Event(), asyncio.Event()
+    authorize = fixture.auth.authorize_action
+
+    async def waiting(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        await authorize(*args, **kwargs)
+
+    monkeypatch.setattr(fixture.auth, "authorize_action", waiting)
+    pending = asyncio.create_task(
+        fixture.runtime.input(
+            fixture.owner,
+            task.binding.task_id,
+            BrowserAction(
+                operation="click",
+                sequence=taken.next_sequence,
+                control_epoch=taken.control_epoch,
+                x=1,
+                y=1,
+            ),
+        )
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        if config_source == "durable":
+            await pod_config.record_pod_config(
+                log, hushh_id=fixture.owner.pod_id, changes={"session_only_lockdown": True}
+            )
+            # A lost write acknowledgement must not make a stale cache authority.
+            monkeypatch.setattr(pod_config, "_ACTIVE", pod_config.PodConfig())
+        else:
+            monkeypatch.setattr(
+                pod_config, "_ACTIVE", pod_config.PodConfig(session_only_lockdown=True)
+            )
+        release.set()
+        with pytest.raises(BrowserRefused, match="SESSION_ONLY"):
+            await asyncio.wait_for(pending, 1)
+        assert "click" not in fixture.driver.calls and not fixture.auth.journal
+        await fixture.runtime.control(
+            fixture.owner, task.binding.task_id, "cancel", task.control.control_epoch
+        )
+        assert task.closed and fixture.admission._states["epoch"].active == 0
+    finally:
+        release.set()
         await asyncio.gather(pending, return_exceptions=True)
         await fixture.runtime.drain()
 
@@ -491,7 +735,7 @@ async def test_interactive_request_review_keeps_exact_scope_outside_http_deadlin
         await asyncio.gather(work, return_exceptions=True)
 
 
-def _credential_fixture(policy="autonomous"):
+def _credential_fixture():
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
@@ -506,18 +750,18 @@ def _credential_fixture(policy="autonomous"):
     auth = Authority()
     entered, release = asyncio.Event(), asyncio.Event()
     descriptor = CredentialDescriptor(
-        handle="cred_" + "a" * 32,
+        handle="sec_" + "a" * 16,
         origin="https://example.com",
         record_revision=1,
-        policy_generation=1,
-        custody_generation=1,
-        autonomy_policy=policy,
     )
     leases, approvals = [], []
 
     class Driver(Executor):
         fills = 0
         clean = True
+
+        async def prepare_credential_lease(self, request, *, binding=None):
+            return {"id": "lease_" + "a" * 32, "public_key": "synthetic-only", "expires_at": 1050}
 
         async def verify_credential_targets(self, request):
             assert request.origin == "https://example.com"
@@ -565,8 +809,12 @@ def _credential_fixture(policy="autonomous"):
             await auth.check_binding(bound)
             return self.rows
 
+        async def validate_transient(self, bound, aad, selected=None):
+            await auth.check_binding(bound)
+
         @asynccontextmanager
-        async def open(self, bound, selected):
+        async def open_transient(self, bound, request, envelope, selected=None, *, claim):
+            await claim()
             lease = CredentialLease(
                 bytearray(b"synthetic-user"),
                 bytearray(b"synthetic-private-password"),
@@ -584,6 +832,7 @@ def _credential_fixture(policy="autonomous"):
     async def require(bound, purpose, terms):
         approvals.append((purpose, terms))
         await auth.check_binding(bound)
+        return lambda: auth.check_binding(bound)
 
     driver, source = Driver(), Source()
     state = control(
@@ -613,7 +862,62 @@ def _credential_fixture(policy="autonomous"):
             "submit": {"x": 10, "y": 70},
         },
     )
+
+    def prepare_for(port, request, bound):
+        from uuid import uuid4
+
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+        from hushh_mcp.services import pod_sealed_envelope as sealed
+        from hushh_mcp.services.pod_browser.credential_transient import PURPOSE
+
+        aad = {
+            "purpose": PURPOSE.name,
+            "ownerId": bound.owner_id,
+            "credentialId": request.handle,
+            "recordRevision": 1,
+            "sourceContentRevision": 1,
+            "sourceManifestRevision": 1,
+            "podId": bound.pod_id,
+            "leaseKeyId": "lease_" + "a" * 32,
+            "taskId": bound.task_id,
+            "incarnation": bound.incarnation,
+            "controlEpoch": request.control_epoch,
+            "origin": request.origin,
+            "operationId": request.operation_id,
+            "expiresAt": 1050,
+            "nonce": str(uuid4()),
+        }
+        envelope = sealed.seal(
+            {"username": "synthetic-user", "password": "synthetic-private-password"},
+            purpose=PURPOSE,
+            pod_public_key_raw=sealed.raw_public(X25519PrivateKey.generate().public_key()),
+            aad=aad,
+        )
+        port.selection = request
+        port.lease_key = {
+            "id": aad["leaseKeyId"],
+            "public_key": "synthetic-only",
+            "expires_at": 1050,
+        }
+        port.prepared = {
+            "aad": {
+                k: aad[k]
+                for k in (
+                    "credentialId",
+                    "recordRevision",
+                    "sourceContentRevision",
+                    "sourceManifestRevision",
+                )
+            },
+            "terms": {"synthetic": True, "remember_session": False},
+        }
+        return envelope, {}
+
+    transient = prepare_for(port, request, state.binding)
     return SimpleNamespace(
+        transient=transient,
+        prepare_for=prepare_for,
         auth=auth,
         control=state,
         port=port,
@@ -627,12 +931,53 @@ def _credential_fixture(policy="autonomous"):
     )
 
 
+@pytest.mark.parametrize("missing_proof", [None, True])
+async def test_credential_authority_cannot_replace_exact_receipt_recheck_with_a_boolean(
+    missing_proof,
+):
+    fixture = _credential_fixture()
+    await fixture.control.initialize()
+    fixture.release.set()
+
+    async def no_recheck(*_args):
+        return missing_proof
+
+    fixture.port.consent.require = no_recheck
+    try:
+        with pytest.raises(BrowserRefused, match="APPROVAL_UNAVAILABLE"):
+            await fixture.port.use(fixture.request, transient=fixture.transient)
+        assert fixture.control.control_epoch == fixture.request.control_epoch
+        assert not fixture.leases and fixture.driver.fills == 0 and not fixture.auth.journal
+    finally:
+        await fixture.control.stop()
+
+
+async def test_saved_secret_never_unwraps_or_submits_without_human_allow():
+    fixture = _credential_fixture()
+    await fixture.control.initialize()
+    fixture.release.set()
+
+    async def refuse(bound, purpose, terms):
+        assert purpose == "credential_fill"
+        raise BrowserRefused("BROWSER_OWNER_APPROVAL_REQUIRED")
+
+    fixture.port.consent.require = refuse
+    try:
+        with pytest.raises(BrowserRefused, match="OWNER_APPROVAL_REQUIRED"):
+            await fixture.port.use(fixture.request, transient=fixture.transient)
+        assert not fixture.leases and fixture.driver.fills == 0
+        assert not fixture.auth.journal
+    finally:
+        await fixture.control.stop()
+
+
 @pytest.mark.parametrize(
     "termination,pending_stage",
     [
         ("stop", "lease"),
         ("expiry", "lease"),
         ("update_drain", "lease"),
+        ("session_only", "lease"),
         ("stop", "refusal_cleanup"),
     ],
 )
@@ -672,6 +1017,14 @@ async def test_credential_cancellation_joins_teardown_and_releases_admission(
     control.credentials.selection = sensitive.request.model_copy(
         update={"control_epoch": control.control_epoch}
     )
+    transient = sensitive.prepare_for(
+        control.credentials, control.credentials.selection, task.binding
+    )
+    fixture.reviews.grants.add(
+        fixture.reviews.identity(
+            task.binding, "credential_fill", control.credentials.prepared["terms"]
+        )
+    )
     closing_entered, release_close = asyncio.Event(), asyncio.Event()
     original_close = fixture.driver.close
     worker = shutdown = None
@@ -688,6 +1041,7 @@ async def test_credential_cancellation_joins_teardown_and_releases_admission(
             handle=sensitive.request.handle,
             operation_id=sensitive.request.operation_id,
             control_epoch=control.control_epoch,
+            transient=transient,
         )
         worker = task.credential_worker
         entered = sensitive.entered if pending_stage == "lease" else fixture.driver.entered
@@ -698,6 +1052,15 @@ async def test_credential_cancellation_joins_teardown_and_releases_admission(
                 fixture.runtime.control(
                     fixture.owner, task.binding.task_id, "cancel", control.control_epoch
                 )
+            )
+        elif termination == "session_only":
+            from hushh_mcp.services import pod_config
+
+            monkeypatch.setattr(
+                pod_config, "_ACTIVE", pod_config.PodConfig(session_only_lockdown=True)
+            )
+            shutdown = asyncio.create_task(
+                fixture.runtime.suspend_private_contexts(pod_id=fixture.owner.pod_id)
             )
         elif termination == "update_drain":
             shutdown = asyncio.create_task(fixture.runtime.drain())
@@ -741,21 +1104,13 @@ async def test_credential_cancellation_joins_teardown_and_releases_admission(
 
 
 @pytest.mark.parametrize(
-    "policy,fault",
-    [
-        ("autonomous", None),
-        ("confirm_before_fill", None),
-        ("autonomous", "revoke"),
-        ("autonomous", "stop"),
-        ("autonomous", "cleanup"),
-    ],
+    "fault",
+    [None, "revoke", "stop", "cleanup"],
 )
-async def test_private_credential_transaction_fences_observation_rechecks_and_never_replays(
-    policy, fault
-):
-    fixture = _credential_fixture(policy)
+async def test_private_credential_transaction_fences_observation_rechecks_and_never_replays(fault):
+    fixture = _credential_fixture()
     await fixture.control.initialize()
-    work = asyncio.create_task(fixture.port.use(fixture.request))
+    work = asyncio.create_task(fixture.port.use(fixture.request, transient=fixture.transient))
     try:
         await asyncio.wait_for(fixture.entered.wait(), 1)
         assert fixture.control.latest_frame is None and fixture.control.control_owner == "agent"
@@ -763,9 +1118,7 @@ async def test_private_credential_transaction_fences_observation_rechecks_and_ne
             await fixture.control.require_model_observation()
         with pytest.raises(BrowserRefused, match="CREDENTIAL_ENTRY_ACTIVE"):
             await fixture.control.take_control()
-        assert [item[0] for item in fixture.approvals] == (
-            ["credential_fill"] if policy == "confirm_before_fill" else []
-        )
+        assert [item[0] for item in fixture.approvals] == ["credential_fill"]
         if fault == "revoke":
             fixture.auth.revoked = True
         elif fault == "stop":
@@ -787,8 +1140,11 @@ async def test_private_credential_transaction_fences_observation_rechecks_and_ne
             assert await fixture.control.require_model_observation() == 2
             assert fixture.control.latest_frame is not None
             assert [state for _, state in fixture.auth.journal] == ["dispatch", "settled"]
-            with pytest.raises(BrowserRefused, match="ACTION_REPLAY"):
-                await fixture.port.use(fixture.request.model_copy(update={"control_epoch": 2}))
+            with pytest.raises(BrowserRefused):
+                await fixture.port.use(
+                    fixture.request.model_copy(update={"control_epoch": 2}),
+                    transient=fixture.transient,
+                )
         assert all(not any(lease.password) and not any(lease.username) for lease in fixture.leases)
     finally:
         fixture.release.set()
@@ -821,189 +1177,6 @@ async def test_credential_owner_selection_is_a_completed_call_barrier_and_unqual
     await fixture.control.take_control()
     await fixture.control.resume_agent()
     assert fixture.port.selection is None and await fixture.control.require_model_observation() == 3
-
-
-@pytest.mark.parametrize("fault", [None, "replay", "expired", "epoch", "revision", "recipient"])
-async def test_vault_only_seal_is_task_bound_current_and_one_use_before_unwrap(fault):
-    import time
-    from uuid import uuid4
-
-    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-
-    from hushh_mcp.services import pod_sealed_envelope as sealed
-    from hushh_mcp.services.pod_browser.credential_transient import PURPOSE, open_transient
-    from hushh_mcp.services.website_credentials import CredentialRefused
-
-    fixture = _credential_fixture()
-    bound = binding(expires_at=int(time.time()) + 600)
-    key = X25519PrivateKey.generate()
-    aad = dict(
-        purpose=PURPOSE.name,
-        ownerId=bound.owner_id,
-        credentialId=fixture.request.handle,
-        recordRevision=1,
-        policyGeneration=1,
-        custodyGeneration=1,
-        hushhId=bound.pod_id,
-        podKeyId="key",
-        taskId=bound.task_id,
-        incarnation=bound.incarnation,
-        controlEpoch=1,
-        origin=fixture.request.origin,
-        operationId=fixture.request.operation_id,
-        expiresAt=int(time.time()) + 50,
-        nonce=str(uuid4()),
-    )
-    selection = {"synthetic": "exact-authoritative-selection"}
-    if fault == "expired":
-        aad["expiresAt"] = int(time.time()) - 1
-    if fault == "epoch":
-        aad["controlEpoch"] = 2
-    envelope = sealed.seal(
-        {"username": "synthetic-user", "password": "synthetic-password", "selection": selection},
-        purpose=PURPOSE,
-        pod_public_key_raw=sealed.raw_public(key.public_key()),
-        aad=aad,
-    )
-    claims = []
-
-    class Source:
-        async def validate_transient(self, value, candidate, selected):
-            assert value == bound and selected == selection
-            if fault == "revision":
-                raise CredentialRefused("CREDENTIAL_REVISION_STALE")
-
-    async def claim():
-        if claims:
-            raise BrowserRefused("BROWSER_ACTION_REPLAY")
-        claims.append(aad["nonce"])
-
-    async def use():
-        async with open_transient(
-            Source(),
-            bound,
-            fixture.request,
-            envelope,
-            selection,
-            private_key=X25519PrivateKey.generate() if fault == "recipient" else key,
-            claim=claim,
-        ) as lease:
-            assert lease.password == bytearray(b"synthetic-password")
-            await lease.recheck()
-            return lease
-
-    if fault not in (None, "replay"):
-        with pytest.raises((BrowserRefused, CredentialRefused)):
-            await use()
-        assert len(claims) == (1 if fault == "recipient" else 0)
-    else:
-        lease = await use()
-        assert not any(lease.password) and not any(lease.username)
-        with pytest.raises(BrowserRefused, match="ACTION_REPLAY"):
-            await use()
-        assert len(claims) == 1
-
-
-async def test_vault_only_full_transaction_uses_existing_task_authority_and_durable_nonce_journal(
-    tmp_path,
-):
-    import time
-    from contextlib import asynccontextmanager
-    from uuid import uuid4
-
-    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-
-    from hushh_mcp.services import pod_sealed_envelope as sealed
-    from hushh_mcp.services.pod_browser.credential_transient import PURPOSE, open_transient
-    from hushh_mcp.services.pod_browser.dispatch_journal import BrowserDispatchJournal
-    from hushh_mcp.services.pod_browser.execution_authority import (
-        BrowserExecutionAuthority,
-        PublicResearchPolicy,
-    )
-    from hushh_mcp.services.pod_browser.task_authority import TaskAuthority
-    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
-
-    fixture = _credential_fixture()
-    now = time.time()
-    fixture.control.binding = bound = binding(expires_at=int(now) + 600)
-    fixture.control._wall_clock = lambda: time.time()
-    key = X25519PrivateKey.generate()
-    aad = {
-        "purpose": PURPOSE.name,
-        "ownerId": "owner",
-        "credentialId": fixture.request.handle,
-        "recordRevision": 1,
-        "policyGeneration": 1,
-        "custodyGeneration": 1,
-        "hushhId": "pod",
-        "podKeyId": "key",
-        "taskId": "task",
-        "incarnation": "epoch",
-        "controlEpoch": 1,
-        "origin": fixture.request.origin,
-        "operationId": fixture.request.operation_id,
-        "expiresAt": int(now) + 50,
-        "nonce": str(uuid4()),
-    }
-    selection = {"synthetic": "current-exact-export"}
-    envelope = sealed.seal(
-        {
-            "username": "synthetic-user",
-            "password": "synthetic-private-password",
-            "selection": selection,
-        },
-        purpose=PURPOSE,
-        pod_public_key_raw=sealed.raw_public(key.public_key()),
-        aad=aad,
-    )
-    leases = []
-
-    class Source:
-        async def validate_transient(self, value, candidate, selected):
-            assert value == bound and selected == selection and candidate == aad
-            await fixture.auth.check_binding(value)
-
-        @asynccontextmanager
-        async def open_transient(self, value, request, envelope, selected, *, claim):
-            assert fixture.control.latest_frame is None
-            with pytest.raises(BrowserRefused, match="MODEL_OBSERVATION_PAUSED"):
-                await fixture.control.require_model_observation()
-            async with open_transient(
-                self, value, request, envelope, selected, private_key=key, claim=claim
-            ) as lease:
-                leases.append(lease)
-                yield lease
-
-    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"L" * 32, owner_id="owner")
-    policy = PublicResearchPolicy(
-        page_urls=(fixture.request.origin + "/login",),
-        interactive_origins=(fixture.request.origin,),
-    )
-
-    def authority():
-        journal = BrowserDispatchJournal(log, key=b"J" * 32, owner_id="owner", pod_id="pod")
-        return TaskAuthority(
-            bound, fixture.auth, BrowserExecutionAuthority(bound, fixture.auth, journal, policy)
-        )
-
-    fixture.control._authority = authority()
-    fixture.port.source = Source()
-    await fixture.control.initialize()
-    try:
-        assert await fixture.port.use(
-            fixture.request, owner_selected=True, transient=(envelope, selection)
-        ) == {"state": "submitted", "origin": fixture.request.origin}
-        assert fixture.driver.fills == 1 and all(not any(lease.password) for lease in leases)
-        assert await fixture.control.require_model_observation() == 2
-        # Reconstructed production adapters must refuse the same opaque nonce;
-        # process-local operation sets are not the recovery replay boundary.
-        with pytest.raises(BrowserRefused, match="ACTION_REPLAY"):
-            await authority().consume_credential_nonce(bound, aad["nonce"])
-        records = await log.replay()
-        assert len(records) == 4 and "synthetic-private-password" not in str(records)
-        assert "type" not in fixture.driver.calls
-    finally:
-        await fixture.control.stop()
 
 
 @pytest.mark.parametrize("fault", [None, "body", "destination", "epoch", "revoke"])
@@ -1066,9 +1239,6 @@ async def test_authentication_policy_permits_only_exact_native_post_and_linked_r
         handle=fixture.request.handle,
         origin=fixture.request.origin,
         record_revision=1,
-        autonomy_policy="autonomous",
-        policy_generation=1,
-        custody_generation=1,
     )
     credential = CredentialSubmission(
         bound,

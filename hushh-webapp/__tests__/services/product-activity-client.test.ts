@@ -42,8 +42,6 @@ describe("private product observation lifecycle", () => {
     await vi.waitFor(() => expect(posts()).toHaveLength(1));
     expect(JSON.parse(posts()[0][1].body)).not.toHaveProperty("result");
   });
-
-
   it.each([
     ["gmail_connect_started", "full", "started"],
     ["gmail_connect_result", "complete", "returned"],

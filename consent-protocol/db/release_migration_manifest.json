@@ -399,7 +399,8 @@
     "464_one_location_chat_plans.sql",
     "465_one_product_activity_event_result.sql",
     "466_location_auto_approve_window.sql",
-    "467_one_location_chat_e2e.sql"
+    "467_one_location_chat_e2e.sql",
+    "468_browser_credential_fill_authority.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -421,14 +422,14 @@
       "029_setup_state_rename.sql",
       "036_relationship_share_grants.sql",
       "037_actor_identity_cache.sql",
+      "041_ria_pick_package_metadata.sql",
+      "042_ria_pick_single_active_record.sql",
+      "043_ria_pick_share_artifacts.sql",
       "047_actor_identity_phone_shadow.sql",
       "049_one_email_kyc_workflows.sql",
       "050_one_kyc_client_connector_registry.sql",
       "051_one_kyc_metadata_token_redaction.sql",
       "052_actor_verified_email_aliases.sql",
-      "041_ria_pick_package_metadata.sql",
-      "042_ria_pick_single_active_record.sql",
-      "043_ria_pick_share_artifacts.sql",
       "053_ria_onboarding_v2_fields.sql",
       "054_ria_license_verification_cache_index.sql",
       "056_public_investor_profiles.sql",
@@ -578,7 +579,8 @@
       "425_account_phone_transfers.sql",
       "427_workos_generation_memberships.sql",
       "466_location_auto_approve_window.sql",
-      "467_one_location_chat_e2e.sql"
+      "467_one_location_chat_e2e.sql",
+      "468_browser_credential_fill_authority.sql"
     ],
     "pkm": [
       "030_pkm_cutover.sql",
@@ -851,6 +853,7 @@
     "464_one_location_chat_plans.sql": "rollback/464_one_location_chat_plans.rollback.sql",
     "465_one_product_activity_event_result.sql": "rollback/465_one_product_activity_event_result.rollback.sql",
     "466_location_auto_approve_window.sql": "rollback/466_location_auto_approve_window.rollback.sql",
-    "467_one_location_chat_e2e.sql": "rollback/467_one_location_chat_e2e.rollback.sql"
+    "467_one_location_chat_e2e.sql": "rollback/467_one_location_chat_e2e.rollback.sql",
+    "468_browser_credential_fill_authority.sql": "rollback/468_browser_credential_fill_authority.rollback.sql"
   }
 }

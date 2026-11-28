@@ -119,7 +119,16 @@ def test_provider_and_browser_capability_registries_stay_in_lockstep() -> None:
 
 
 def test_unprobed_hosts_remain_fail_closed_in_qualification_until_receipt_landed() -> None:
-    for host in ("gcp_ace", "aws_fargate"):
+    ace_cap = get_host_capability("gcp_ace")
+    assert (
+        ace_cap is not None
+        and ace_cap.execution_qualified
+        and ace_cap.outer_isolation == "gvisor"
+        and ace_cap.chromium_internal_sandbox is False
+        and ace_cap.landlock_fs_confinement is False
+        and ace_cap.delivery_strategy == "resident_inpod"
+    )
+    for host in ("aws_fargate",):
         cap = get_host_capability(host)
         assert cap is not None and not cap.execution_qualified
         ready = BrowserReadiness(

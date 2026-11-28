@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from .task_runtime import BrowserTaskRuntime
     from .task_state import BrowserTaskState
 
-from .consent import BrowserConsentPort, Purpose
+from .consent import ApprovalRecheck, BrowserConsentPort, Purpose
 from .contracts import (
     BrowserAction,
     BrowserAuthorityPort,
@@ -74,15 +74,23 @@ class TaskConsent(BrowserConsentPort):
             raise BrowserRefused("BROWSER_BINDING_REFUSED")
         if self._check_runtime:
             await self._check_runtime()
-        await self._access.check()
-        await self._reviews.check_binding(binding)
+        await self.check_cleanup_binding(binding)
         if self._check_runtime:
             await self._check_runtime()
 
-    async def require(self, binding: BrowserBinding, purpose: Purpose, private_terms: dict) -> None:
+    async def check_cleanup_binding(self, binding: BrowserBinding) -> None:
+        """Current owner admission for erasure, never execution or observation."""
+        if binding != self._binding or binding.expires_at <= self._clock():
+            raise BrowserRefused("BROWSER_BINDING_REFUSED")
+        await self._access.check()
+        await self._reviews.check_binding(binding)
+
+    async def require(
+        self, binding: BrowserBinding, purpose: Purpose, private_terms: dict
+    ) -> ApprovalRecheck | None:
         await self.check_binding(binding)
         try:
-            await self._reviews.require(binding, purpose, private_terms)
+            approval = await self._reviews.require(binding, purpose, private_terms)
         except BrowserRefused as exc:
             if exc.code != "BROWSER_OWNER_APPROVAL_REQUIRED":
                 raise
@@ -101,8 +109,18 @@ class TaskConsent(BrowserConsentPort):
             # goal. Takeover, stop, expiry and drain cancel the waiting worker.
             await self._wait_for_review(offer)
             await self.check_binding(binding)
-            await self._reviews.require(binding, purpose, private_terms)
+            approval = await self._reviews.require(binding, purpose, private_terms)
         await self.check_binding(binding)
+        if purpose == "credential_fill":
+            if not callable(approval):
+                raise BrowserRefused("BROWSER_CREDENTIAL_APPROVAL_UNAVAILABLE")
+
+            async def recheck():
+                await self.check_binding(binding)
+                await approval()
+                await self.check_binding(binding)
+
+            return recheck
 
 
 class TaskAuthority(BrowserAuthorityPort):
@@ -166,6 +184,7 @@ async def prepare_task(
             "BROWSER_OWNER_APPROVAL_REQUIRED",
         )
         task.revision += 1
+        task.notify_observers()
 
     async def wait_for_review(offer: BrowserReviewOffer) -> None:
         if task.review is None or task.review.review_id != offer.review_id:
@@ -183,6 +202,7 @@ async def prepare_task(
     async def check_runtime() -> None:
         if task.closed or task.closing is not None:
             raise BrowserRefused("BROWSER_STOPPED")
+        await runtime._check_private_context_current(task)
         current = runtime.capability()
         if not current.available:
             raise BrowserRefused(current.code)
@@ -206,6 +226,7 @@ async def prepare_task(
             transport=runtime._model.transport,
             allowed_origins=request.allowed_origins,
             task_goal=request.goal,
+            open_public_web=runtime._open_public_web,
         )
         if runtime._sessions_factory:
             task.sessions = runtime._sessions_factory(task.consent)
