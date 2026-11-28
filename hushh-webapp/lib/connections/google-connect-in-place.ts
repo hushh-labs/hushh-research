@@ -375,7 +375,11 @@ export function connectCalendarInPlace(
     if (input.cancelSignal?.aborted) return "cancelled";
     const selected = calendarAccountStatus(prior, accountId);
     if (isAdditional) {
-      return Boolean(!selected || selected.status === "disconnected" || selected.gmail_read_enabled);
+      return Boolean(
+        !selected ||
+          selected.status === "disconnected" ||
+          ("gmail_read_enabled" in selected && selected.gmail_read_enabled),
+      );
     }
     // A targeted renewal must not silently expand an existing grant.
     return !selected || selected.status === "disconnected";
