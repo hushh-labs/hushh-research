@@ -247,3 +247,94 @@ async def test_mail_state_compare_and_set_and_mailbox_partition():
     assert (await latest_mail_state(log, original))[0] == {"revision": 1, "sealed": sealed}
     assert (await latest_mail_state(log, rotated))[0] is None
     current.assert_awaited_once()
+
+
+async def test_overlapping_scan_fails_fast_409_without_queueing_behind_admission(mail, monkeypatch):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    scan_calls = 0
+
+    def factory(connection, require_access):
+        async def scan(**kwargs):
+            nonlocal scan_calls
+            scan_calls += 1
+            started.set()
+            await release.wait()
+            return {"items": []}
+
+        return SimpleNamespace(_scan_page=scan), require_access
+
+    monkeypatch.setattr(route, "owner_receipt_service", factory)
+
+    def make_request():
+        sent = False
+
+        async def receive():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {
+                    "type": "http.request",
+                    "body": json.dumps({"credential_id": mail.second.credential_id}).encode(),
+                    "more_body": False,
+                }
+            await asyncio.Event().wait()
+            return {"type": "http.disconnect"}
+
+        return Request(
+            {"type": "http", "method": "POST", "path": target(mail), "headers": []}, receive
+        )
+
+    first = asyncio.create_task(
+        route.receipt_read(public_account_id(mail.second), "scan", make_request(), "Bearer owner")
+    )
+    await asyncio.wait_for(started.wait(), 2)
+    second = await asyncio.wait_for(
+        route.receipt_read(public_account_id(mail.second), "scan", make_request(), "Bearer owner"),
+        2,
+    )
+    assert second.status_code == 409
+    assert json.loads(second.body) == {"detail": {"code": "GMAIL_RECEIPT_SCAN_IN_PROGRESS"}}
+    assert scan_calls == 1
+    assert pod_commands.ADMISSION.acquire_turn.await_count == 1
+    release.set()
+    first_resp = await asyncio.wait_for(first, 2)
+    assert first_resp.status_code == 200
+
+
+async def test_scan_refuses_llm_launch_when_admission_queue_ate_budget(mail, monkeypatch):
+    scan_calls = 0
+
+    def factory(connection, require_access):
+        async def scan(**kwargs):
+            nonlocal scan_calls
+            scan_calls += 1
+            return {"items": []}
+
+        return SimpleNamespace(_scan_page=scan), require_access
+
+    monkeypatch.setattr(route, "owner_receipt_service", factory)
+    times = iter([1000.0, 1130.0])
+    monkeypatch.setattr(route, "_monotonic", lambda: next(times, 1130.0))
+
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {
+                "type": "http.request",
+                "body": json.dumps({"credential_id": mail.second.credential_id}).encode(),
+                "more_body": False,
+            }
+        await asyncio.Event().wait()
+        return {"type": "http.disconnect"}
+
+    req = Request({"type": "http", "method": "POST", "path": target(mail), "headers": []}, receive)
+    resp = await asyncio.wait_for(
+        route.receipt_read(public_account_id(mail.second), "scan", req, "Bearer owner"), 2
+    )
+    assert resp.status_code == 503
+    assert json.loads(resp.body) == {"detail": {"code": "GMAIL_RECEIPT_SCAN_BUSY"}}
+    assert scan_calls == 0

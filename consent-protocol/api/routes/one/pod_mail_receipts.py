@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from functools import partial
 from typing import Literal
 
@@ -25,6 +26,13 @@ router = APIRouter(prefix="/connectors/gmail/accounts", tags=["personal-agent"])
 # One owner per pod. Serialize all mailbox scans under the same admitted owner
 # budget; an account adapter must never open a hub DB advisory-lock session.
 _SCANS = asyncio.Lock()
+_SCAN_IN_PROGRESS_DETAIL = {"detail": {"code": "GMAIL_RECEIPT_SCAN_IN_PROGRESS"}}
+# Refuse to launch fresh LLM receipt extraction if queueing behind pod admission
+# already consumed so much of the 150s outer deadline that extraction would abort
+# mid-flight and waste upstream model tokens.
+_ADMISSION_TIMEOUT_SECONDS = 150.0
+_MIN_REMAINING_SCAN_BUDGET_SECONDS = 30.0
+_monotonic = time.monotonic
 
 
 class PriorNotice(BaseModel):
@@ -84,6 +92,13 @@ async def receipt_read(
     # The admission disconnect watcher also consumes ASGI receive. Finish the
     # bounded body read before it starts, while rejecting non-owners first.
     body = await _read_body(request)
+    if operation == "scan" and _SCANS.locked():
+        return JSONResponse(
+            status_code=409,
+            content=_SCAN_IN_PROGRESS_DETAIL,
+            headers={"Cache-Control": "no-store"},
+        )
+    admission_started_at = _monotonic()
     async with _admitted(authorization, request) as claims:
         if not ACCOUNT_ID.fullmatch(account_id):
             raise HTTPException(404, detail="not found")
@@ -99,54 +114,72 @@ async def receipt_read(
             connection = PodReceiptConnection(claims["user_id"], account_id, body.credential_id)
             service, current = owner_receipt_service(connection, require_access)
             await current()
-            async with asyncio.timeout(78 if operation == "notice" else 60), _SCANS:
-                if operation == "scan":
-                    result = await service._scan_page(
-                        user_id=claims["user_id"],
-                        consent_token="pod-owner-receipts",  # noqa: S106 -- invocation label, not a credential
-                        require_access=current,
-                        page=body.page,
-                        per_page=body.per_page,
-                        cursor=body.cursor,
-                        checkpoint=body.checkpoint,
-                        incremental=body.incremental,
-                        expected_account=account_id,
+            if operation == "scan":
+                if _SCANS.locked():
+                    raise GmailApiError(
+                        "A Gmail receipt scan is already running for this mailbox.",
+                        status_code=409,
+                        code="GMAIL_RECEIPT_SCAN_IN_PROGRESS",
                     )
-                elif operation in {"notice", "notice-source"}:
-                    notices = GmailReceiptNoticeService(
-                        live=service, runner=partial(_run_notice_gene, model=service._model)
+                elapsed = _monotonic() - admission_started_at
+                remaining = _ADMISSION_TIMEOUT_SECONDS - elapsed
+                if remaining < _MIN_REMAINING_SCAN_BUDGET_SECONDS:
+                    raise GmailApiError(
+                        "Receipt scanning is busy. Please try again shortly.",
+                        status_code=503,
+                        code="GMAIL_RECEIPT_SCAN_BUSY",
                     )
-                    if operation == "notice-source" and body.source_id:
-                        result = await notices.source(
+            async with _SCANS:
+                async with asyncio.timeout(78 if operation == "notice" else 60):
+                    if operation == "scan":
+                        result = await service._scan_page(
                             user_id=claims["user_id"],
-                            key=body.source_id,
+                            consent_token="pod-owner-receipts",  # noqa: S106 -- invocation label, not a credential
                             require_access=current,
+                            page=body.page,
+                            per_page=body.per_page,
+                            cursor=body.cursor,
+                            checkpoint=body.checkpoint,
+                            incremental=body.incremental,
                             expected_account=account_id,
                         )
-                    elif (
-                        operation == "notice"
-                        and body.receipt_keys
-                        and all(1 <= len(key) <= 340 for key in body.receipt_keys)
-                    ):
-                        result = await notices.analyze(
+                    elif operation in {"notice", "notice-source"}:
+                        notices = GmailReceiptNoticeService(
+                            live=service, runner=partial(_run_notice_gene, model=service._model)
+                        )
+                        if operation == "notice-source" and body.source_id:
+                            result = await notices.source(
+                                user_id=claims["user_id"],
+                                key=body.source_id,
+                                require_access=current,
+                                expected_account=account_id,
+                            )
+                        elif (
+                            operation == "notice"
+                            and body.receipt_keys
+                            and all(1 <= len(key) <= 340 for key in body.receipt_keys)
+                        ):
+                            result = await notices.analyze(
+                                user_id=claims["user_id"],
+                                consent_token="pod-owner-receipts",  # noqa: S106
+                                require_access=current,
+                                receipt_keys=body.receipt_keys,
+                                expected_account=account_id,
+                                prior=[item.model_dump() for item in body.prior],
+                            )
+                        else:
+                            raise HTTPException(
+                                422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"}
+                            )
+                    elif operation == "detail" and body.source_id:
+                        result = await service.detail(
                             user_id=claims["user_id"],
-                            consent_token="pod-owner-receipts",  # noqa: S106
+                            source_id=body.source_id,
+                            consent_token="pod-owner-receipts",  # noqa: S106 -- invocation label, not a credential
                             require_access=current,
-                            receipt_keys=body.receipt_keys,
-                            expected_account=account_id,
-                            prior=[item.model_dump() for item in body.prior],
                         )
                     else:
                         raise HTTPException(422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"})
-                elif operation == "detail" and body.source_id:
-                    result = await service.detail(
-                        user_id=claims["user_id"],
-                        source_id=body.source_id,
-                        consent_token="pod-owner-receipts",  # noqa: S106 -- invocation label, not a credential
-                        require_access=current,
-                    )
-                else:
-                    raise HTTPException(422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"})
             await current()
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
         except TimeoutError:
