@@ -6,7 +6,6 @@ import { agentChatRequest, ownerPodRequest } from "@/lib/services/pod-app-access
 import { requestPkmMemoryPreparation } from "@/lib/agent/agent-pkm-memory-preparation";
 import { canonical, openAsAgent } from "../lib/one/open-ai-selection";
 import { RECEIPT_TOOL_DECLARATIONS } from "@/lib/mail/receipt-analysis";
-import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const pod = vi.hoisted(() => ({
   currentPodConnection: vi.fn(),
