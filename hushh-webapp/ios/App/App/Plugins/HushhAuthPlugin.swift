@@ -693,6 +693,9 @@ public class HushhAuthPlugin: CAPPlugin, CAPBridgedPlugin {
         if call.getBool("preserveModify") == true {
             gmailScopes.append("https://www.googleapis.com/auth/gmail.modify")
         }
+        if call.getBool("forceSelectAccount") == true {
+            GIDSignIn.sharedInstance.signOut()
+        }
         let loginHint = call.getString("loginHint")?.trimmingCharacters(in: .whitespacesAndNewlines)
         GIDSignIn.sharedInstance.signIn(
             withPresenting: viewController,
@@ -776,6 +779,13 @@ public class HushhAuthPlugin: CAPPlugin, CAPBridgedPlugin {
             calendarScopes.append("https://www.googleapis.com/auth/meetings.space.readonly")
             calendarScopes.append("https://www.googleapis.com/auth/drive.meet.readonly")
             calendarScopes.append("https://www.googleapis.com/auth/drive.metadata.readonly")
+        }
+        if call.getBool("includeMailAccess") == true {
+            calendarScopes.append("https://www.googleapis.com/auth/gmail.readonly")
+            calendarScopes.append("https://www.googleapis.com/auth/gmail.send")
+        }
+        if call.getBool("forceSelectAccount") == true {
+            GIDSignIn.sharedInstance.signOut()
         }
         let loginHint = call.getString("loginHint")?.trimmingCharacters(in: .whitespacesAndNewlines)
         GIDSignIn.sharedInstance.signIn(

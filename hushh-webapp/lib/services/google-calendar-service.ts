@@ -44,6 +44,7 @@ type NativeOAuthStart = {
   include_calendar_list?: boolean;
   include_guest_photos?: boolean;
   include_meeting_files?: boolean;
+  include_mail_access?: boolean;
 };
 
 import type { CalendarEventTime, CalendarEventSummary, CalendarEventsResponse } from "@/lib/calendar/calendar-event-types";
@@ -194,6 +195,7 @@ export class GoogleCalendarService {
     accessLevel: "read" | "manage";
     includeCalendarList?: boolean;
     includeMeetingFiles?: boolean;
+    includeMailAccess?: boolean;
     additional?: boolean;
     accountId?: string;
   }): Promise<NativeOAuthStart> {
@@ -206,7 +208,7 @@ export class GoogleCalendarService {
           Authorization: `Bearer ${params.idToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ access_level: params.accessLevel, ...(params.includeCalendarList ? { include_calendar_list: true } : {}), ...(params.includeMeetingFiles ? { include_meeting_files: true } : {}), ...(params.additional ? { additional: true } : {}), ...(params.accountId ? { account_id: params.accountId } : {}) }),
+        body: JSON.stringify({ access_level: params.accessLevel, ...(params.includeCalendarList ? { include_calendar_list: true } : {}), ...(params.includeMeetingFiles ? { include_meeting_files: true } : {}), ...(params.includeMailAccess ? { include_mail_access: true } : {}), ...(params.additional ? { additional: true } : {}), ...(params.accountId ? { account_id: params.accountId } : {}) }),
       },
     );
     if (!response.ok)

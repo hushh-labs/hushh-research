@@ -262,6 +262,7 @@ export function connectGmailInPlace(
             purpose: start.purpose,
             preserveModify: before?.modify_permission_granted === true,
             ...(resolvedLoginHint ? { loginHint: resolvedLoginHint } : {}),
+            ...(input.forceSelectAccount ? { forceSelectAccount: true } : {}),
           });
         } catch (error) {
           GmailReceiptsService.recordConsentFailure(error, input.applicationOwnerId);
@@ -359,18 +360,51 @@ export function connectCalendarInPlace(
   const { owner, accessLevel, includeCalendarList, includeMeetingFiles } = input;
   const accountId = input.accountId ?? "default";
   const isAdditional = Boolean(input.additional || accountId !== "default");
-  const resolvedLoginHint =
-    input.forceSelectAccount || isAdditional
-      ? undefined
-      : owner.email?.trim() || undefined;
-  const granted = (status: Awaited<ReturnType<typeof GoogleCalendarService.status>>) => {
-    if (input.additional && accountId === "default") {
-      return Boolean(status.accounts?.some(item => item.connected && item.status !== "needs_reauth"));
+  const forceAccountPicker = Boolean(input.forceSelectAccount || isAdditional);
+  const resolvedLoginHint = forceAccountPicker
+    ? undefined
+    : owner.email?.trim() || undefined;
+  const resolveIncludeMailAccess = async (
+    idToken: string,
+    current: () => boolean,
+  ): Promise<boolean | "stale" | "cancelled"> => {
+    if (!input.includeMailAccess) return false;
+    if (input.additional && accountId === "default") return true;
+    const prior = await GoogleCalendarService.status(idToken, input.applicationOwnerId);
+    if (!current()) return "stale";
+    if (input.cancelSignal?.aborted) return "cancelled";
+    const selected = calendarAccountStatus(prior, accountId);
+    if (isAdditional) {
+      return Boolean(
+        !selected ||
+          selected.status === "disconnected" ||
+          ("gmail_read_enabled" in selected && selected.gmail_read_enabled),
+      );
     }
-    const selected = calendarAccountStatus(status, accountId);
-    return selected?.connected === true && selected.status !== "needs_reauth" &&
+    // A targeted renewal must not silently expand an existing grant.
+    return !selected || selected.status === "disconnected";
+  };
+  const granted = (
+    status: Awaited<ReturnType<typeof GoogleCalendarService.status>> & {
+      completed_account_id?: string;
+    },
+  ) => {
+    const targetId =
+      input.additional && accountId === "default" && status.completed_account_id
+        ? status.completed_account_id
+        : accountId;
+    if (input.additional && targetId === "default" && !status.completed_account_id) {
+      return Boolean(
+        status.accounts?.some((item) => item.connected && item.status !== "needs_reauth"),
+      );
+    }
+    const selected = calendarAccountStatus(status, targetId);
+    return (
+      selected?.connected === true &&
+      selected.status !== "needs_reauth" &&
       (accessLevel !== "manage" || selected.access_level === "manage") &&
-      (!includeCalendarList || selected.calendar_list_access === true);
+      (!includeCalendarList || selected.calendar_list_access === true)
+    );
   };
 
   if (Capacitor.isNativePlatform()) {
@@ -388,6 +422,9 @@ export function connectCalendarInPlace(
         }
         const idToken = await owner.getIdToken();
         if (!current()) return "stale";
+        const includeMailAccess = await resolveIncludeMailAccess(idToken, current);
+        if (includeMailAccess === "stale") return "stale";
+        if (includeMailAccess === "cancelled") return "not_connected";
         const start = await GoogleCalendarService.startNativeConnect({
           idToken,
           accessLevel,
@@ -395,6 +432,7 @@ export function connectCalendarInPlace(
           ...(accountId !== "default" ? { accountId } : {}),
           ...(includeCalendarList ? { includeCalendarList: true } : {}),
           ...(includeMeetingFiles ? { includeMeetingFiles: true } : {}),
+          ...(includeMailAccess ? { includeMailAccess: true } : {}),
         });
         if (!current()) return "stale";
         const result = await HushhAuth.connectCalendar({
@@ -403,7 +441,9 @@ export function connectCalendarInPlace(
           ...(start.include_calendar_list ? { includeCalendarList: true } : {}),
           ...(start.include_guest_photos ? { includeGuestPhotos: true } : {}),
           ...(start.include_meeting_files ? { includeMeetingFiles: true } : {}),
+          ...(start.include_mail_access ? { includeMailAccess: true } : {}),
           ...(resolvedLoginHint ? { loginHint: resolvedLoginHint } : {}),
+          ...(forceAccountPicker ? { forceSelectAccount: true } : {}),
         });
         if (!current()) return "stale";
         const status = await GoogleCalendarService.completeNativeConnect({
@@ -445,15 +485,9 @@ export function connectCalendarInPlace(
         clearCalendarSetupOAuthReturn();
         const idToken = await owner.getIdToken();
         if (!current()) return "stale";
-        let includeMailAccess = false;
-        if (input.includeMailAccess && !isAdditional) {
-          const prior = await GoogleCalendarService.status(idToken, input.applicationOwnerId);
-          if (!current()) return "stale";
-          if (input.cancelSignal?.aborted) return "not_connected";
-          const selected = calendarAccountStatus(prior, accountId);
-          // A targeted renewal must not silently expand an existing grant.
-          includeMailAccess = !selected || selected.status === "disconnected";
-        }
+        const includeMailAccess = await resolveIncludeMailAccess(idToken, current);
+        if (includeMailAccess === "stale") return "stale";
+        if (includeMailAccess === "cancelled") return "not_connected";
         const start = await GoogleCalendarService.startConnect({
           idToken,
           userId: input.applicationOwnerId,

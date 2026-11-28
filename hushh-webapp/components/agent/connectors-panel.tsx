@@ -1646,6 +1646,7 @@ function OwnerConnectorsPanel({
               preserveSend: nativePurpose === "compose" && gmail.status?.send_permission_granted === true,
               preserveModify: gmail.status?.modify_permission_granted === true,
               ...(resolvedLoginHint ? { loginHint: resolvedLoginHint } : {}),
+              ...(options?.forceSelectAccount ? { forceSelectAccount: true } : {}),
             });
           } catch (error) {
             GmailReceiptsService.recordConsentFailure(error, applicationOwnerId);
