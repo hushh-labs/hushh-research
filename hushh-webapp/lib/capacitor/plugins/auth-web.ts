@@ -100,6 +100,8 @@ export class HushhAuthWeb implements HushhAuthPlugin {
     purpose: "read" | "send" | "compose";
     preserveSend?: boolean;
     preserveModify?: boolean;
+    loginHint?: string;
+    forceSelectAccount?: boolean;
   }): Promise<{ serverAuthCode: string }> {
     throw new Error("Native Mail consent is only available in the mobile app.");
   }
@@ -110,6 +112,9 @@ export class HushhAuthWeb implements HushhAuthPlugin {
     includeCalendarList?: boolean;
     includeGuestPhotos?: boolean;
     includeMeetingFiles?: boolean;
+    includeMailAccess?: boolean;
+    loginHint?: string;
+    forceSelectAccount?: boolean;
   }): Promise<{ serverAuthCode: string }> {
     throw new Error(
       "Native Calendar consent is only available in the mobile app.",
