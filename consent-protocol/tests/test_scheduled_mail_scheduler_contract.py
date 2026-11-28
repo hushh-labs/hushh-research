@@ -108,7 +108,7 @@ def _run_scheduler_against(
             "FAKE_GCLOUD_CALLS": str(calls),
             "FAKE_PAUSE_TAKES": "1" if pause_takes else "0",
             "FAKE_JOB_EVIDENCE": "|".join(
-                ["* * * * *", URI, "POST", SERVICE_ACCOUNT, "https://api.uat.hushh.ai"]
+                ["*/15 * * * *", URI, "POST", SERVICE_ACCOUNT, "https://api.uat.hushh.ai"]
             ),
         }
     )
@@ -189,7 +189,7 @@ def test_dry_run_prints_the_exact_oidc_job_without_calling_gcloud(
     ]
     for job in lines[1:3]:
         assert " mail-scheduled-send-uat " in job
-        assert "'--schedule=* * * * *'" in job
+        assert "'--schedule=*/15 * * * *'" in job
         assert f"'--uri={URI}'" in job
         assert "--http-method=POST" in job
         assert f"--oidc-service-account-email={SERVICE_ACCOUNT}" in job
