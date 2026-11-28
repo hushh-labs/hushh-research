@@ -47,6 +47,7 @@ class CalendarConnectComplete(_UserRequest):
 class CalendarNativeConnectStart(BaseModel):
     include_calendar_list: bool = False
     include_meeting_files: bool = False
+    include_mail_access: bool = False
     additional: bool = False
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
     access_level: Literal["read", "manage"] = "read"
@@ -201,6 +202,7 @@ async def start_native_connect(
             **(
                 {"include_meeting_files": True} if payload and payload.include_meeting_files else {}
             ),
+            **({"include_mail_access": True} if payload and payload.include_mail_access else {}),
             **({"calendar_additional": True} if payload and payload.additional else {}),
             **(
                 {"calendar_account_id": payload.account_id}

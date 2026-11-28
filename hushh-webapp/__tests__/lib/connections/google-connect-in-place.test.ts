@@ -433,6 +433,54 @@ describe("connectCalendarInPlace", () => {
     const start = connectCalendarInPlace({ owner, accountId: "account-b", accessLevel: "manage" });
     await expect(start.result).resolves.toBe("connected");
     expect(mocks.calendarStartNative).toHaveBeenCalledWith(expect.objectContaining({ accountId: "account-b", additional: true }));
+    expect(mocks.connectCalendar).toHaveBeenCalledWith(expect.objectContaining({ forceSelectAccount: true }));
+  });
+
+  it("adds a new secondary Google account natively with combined Calendar + Mail access and fresh account chooser", async () => {
+    mocks.native = true;
+    mocks.calendarStartNative.mockResolvedValue({
+      server_client_id: "native-client",
+      access_level: "manage",
+      state: "additional-state",
+      include_calendar_list: true,
+      include_meeting_files: true,
+      include_mail_access: true,
+    });
+    mocks.connectCalendar.mockResolvedValue({ serverAuthCode: "synthetic-auth-code" });
+    mocks.calendarCompleteNative.mockResolvedValue({
+      connected: true,
+      completed_account_id: "acct_secondary",
+      accounts: [
+        { account_id: "default", connected: true, status: "connected", access_level: "manage", calendar_list_access: true },
+        { account_id: "acct_secondary", connected: true, status: "connected", access_level: "manage", calendar_list_access: true },
+      ],
+    });
+    const start = connectCalendarInPlace({
+      owner,
+      accessLevel: "manage",
+      additional: true,
+      forceSelectAccount: true,
+      includeCalendarList: true,
+      includeMeetingFiles: true,
+      includeMailAccess: true,
+    });
+    await expect(start.result).resolves.toBe("connected");
+    expect(mocks.calendarStartNative).toHaveBeenCalledWith(
+      expect.objectContaining({
+        additional: true,
+        includeCalendarList: true,
+        includeMeetingFiles: true,
+        includeMailAccess: true,
+      }),
+    );
+    expect(mocks.connectCalendar).toHaveBeenCalledWith({
+      serverClientId: "native-client",
+      accessLevel: "manage",
+      includeCalendarList: true,
+      includeMeetingFiles: true,
+      includeMailAccess: true,
+      forceSelectAccount: true,
+    });
   });
 
   it("does not report connected after denied Calendar consent", async () => {

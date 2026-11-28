@@ -1308,6 +1308,7 @@ class GoogleConnectionService:
         access_level: Literal["read", "manage"],
         include_calendar_list: bool = False,
         include_meeting_files: bool = False,
+        include_mail_access: bool = False,
         calendar_additional: bool = False,
         calendar_account_id: str | None = None,
     ) -> dict[str, Any]:
@@ -1315,6 +1316,7 @@ class GoogleConnectionService:
         if not self.is_configured():
             raise GoogleConnectionError("Google OAuth is not configured", status_code=503)
         include_calendar_list = include_calendar_list or include_meeting_files
+        effective_mail_access = bool(include_mail_access and service == "calendar")
         attempt = await self._create_oauth_attempt(
             user_id=user_id,
             service=service,
@@ -1324,6 +1326,7 @@ class GoogleConnectionService:
             calendar_additional=calendar_additional and service == "calendar",
             calendar_account_id=calendar_account_id,
             include_meeting_files=include_meeting_files,
+            include_mail_access=effective_mail_access,
             **(
                 {"include_calendar_list": True}
                 if include_calendar_list and service == "calendar"
@@ -1349,6 +1352,12 @@ class GoogleConnectionService:
             **(
                 {"include_meeting_files": True}
                 if include_meeting_files and service == "calendar"
+                else {}
+            ),
+            **(
+                {"include_mail_access": True}
+                if "https://www.googleapis.com/auth/gmail.readonly" in attempt["scopes"]
+                and service == "calendar"
                 else {}
             ),
         }

@@ -117,6 +117,7 @@ export interface HushhAuthPlugin extends NativeDeletionPhoneProofPlugin {
     preserveSend?: boolean;
     preserveModify?: boolean;
     loginHint?: string;
+    forceSelectAccount?: boolean;
   }): Promise<{
     serverAuthCode: string;
   }>;
@@ -131,7 +132,9 @@ export interface HushhAuthPlugin extends NativeDeletionPhoneProofPlugin {
     includeCalendarList?: boolean;
     includeGuestPhotos?: boolean;
     includeMeetingFiles?: boolean;
+    includeMailAccess?: boolean;
     loginHint?: string;
+    forceSelectAccount?: boolean;
   }): Promise<{
     serverAuthCode: string;
   }>;
