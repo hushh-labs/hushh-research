@@ -232,7 +232,9 @@ def test_attachment_quote_is_not_mislabelled_as_email_preview():
     assert result["cleaned_preview"] is None
 
 
-@pytest.mark.parametrize("failure", [None, "scanner", "timeout", "malformed", "network"])
+@pytest.mark.parametrize(
+    "failure", [None, "no_clamav", "parser", "timeout", "malformed", "network"]
+)
 async def test_optional_pdf_reuses_owner_reader_and_preserves_receipt_on_failure(
     monkeypatch, failure
 ):
@@ -273,11 +275,16 @@ async def test_optional_pdf_reuses_owner_reader_and_preserves_receipt_on_failure
             return _response({"messages": [{"id": message["id"]}]})
         return _response(message)
 
-    scan = AsyncMock(
-        side_effect=DriveReadError("scanner_unavailable") if failure == "scanner" else None
+    scan = AsyncMock(side_effect=DriveReadError("scanner_unavailable"))
+    parse_side_effect = (
+        TimeoutError()
+        if failure == "timeout"
+        else DriveReadError("parser_failed")
+        if failure == "parser"
+        else None
     )
     parse = AsyncMock(
-        side_effect=TimeoutError() if failure == "timeout" else None,
+        side_effect=parse_side_effect,
         return_value=ParsedText(("Invoice INV-1. Grand Total USD 42.00",), False),
     )
     monkeypatch.setattr(ClamAvScanner, "scan", scan)
@@ -289,7 +296,8 @@ async def test_optional_pdf_reuses_owner_reader_and_preserves_receipt_on_failure
         extractor=_extractor,
     )
     item = (await _scan(service))["items"][0]
-    assert item["amount"] == (42 if failure is None else None)
+    assert item["amount"] == (42 if failure in {None, "no_clamav"} else None)
+    scan.assert_not_awaited()
     assert any(path.endswith("/messages/pdf-receipt/attachments/safe-attachment") for path in calls)
 
 

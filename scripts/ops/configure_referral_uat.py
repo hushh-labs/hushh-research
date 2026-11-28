@@ -113,7 +113,7 @@ def configure_scheduler(*, run: bool) -> None:
         "http",
         JOB,
         f"--location={REGION}",
-        "--schedule=* * * * *",
+        "--schedule=*/15 * * * *",
         "--time-zone=Etc/UTC",
         f"--uri={ORIGIN}/api/internal/referral-scoring/drain",
         "--http-method=POST",
@@ -148,7 +148,7 @@ def configure_scheduler(*, run: bool) -> None:
         target.get("oidcToken"),
     ) != (
         "ENABLED",
-        "* * * * *",
+        "*/15 * * * *",
         f"{ORIGIN}/api/internal/referral-scoring/drain",
         "POST",
         {"serviceAccountEmail": ACCOUNT, "audience": ORIGIN},
