@@ -690,3 +690,224 @@ def test_published_emergency_branch_shas_reads_packed_and_loose_refs(tmp_path):
     )
     found = emergency_admission.published_emergency_branch_shas(tmp_path)
     assert found == frozenset({loose_sha, packed_sha})
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        None,
+        "unrecorded",
+        "source",
+        "active_artifact",
+        "duplicate_expired",
+        "step_window",
+        "missing_sibling",
+        "expired_sibling",
+        "sibling_digest",
+        "log_sha256",
+        "log_error",
+        "missing_upload_marker",
+        "tag_changed",
+    ],
+)
+def test_expired_recorded_operational_workos_observation_requires_exact_witness(
+    closed_workos, monkeypatch, defect
+):
+    import hashlib
+    import importlib
+    import subprocess
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    module = importlib.import_module("operational_workos_observation")
+    lease_documents = importlib.import_module("production_phone_lease_receipts")
+    receipts = importlib.import_module("release_artifact_receipts")
+    retention = importlib.import_module("cloudrun-retention")
+    recorded = module.EXPIRED_OPERATIONAL_OBSERVATIONS[(module.REPOSITORY, "40884680280", 1)]
+
+    origin = {
+        "run_id": recorded.run_id,
+        "run_attempt": recorded.run_attempt,
+        "workflow_sha": recorded.workflow_sha,
+        "artifact_id": recorded.artifact_id,
+        "artifact_digest": recorded.artifact_digest,
+    }
+    tag = {"commit": "c" * 40, "message": "healthy", "tag_oid": "d" * 40}
+    run = {
+        "id": int(recorded.run_id),
+        "run_attempt": recorded.run_attempt,
+        "head_sha": recorded.workflow_sha,
+        "head_branch": "main",
+        "path": ".github/workflows/deploy-production.yml",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": recorded.created_at,
+        "repository": {"id": 7, "full_name": module.REPOSITORY},
+        "head_repository": {"id": 7, "full_name": module.REPOSITORY},
+    }
+    steps = [
+        {
+            "name": name,
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": started_at,
+            "completed_at": completed_at,
+        }
+        for name, started_at, completed_at in recorded.step_windows
+    ]
+    if defect == "step_window":
+        steps[-1]["completed_at"] = "2026-10-29T14:37:27Z"
+    job = {
+        "id": recorded.job_id,
+        "run_id": int(recorded.run_id),
+        "run_attempt": recorded.run_attempt,
+        "head_sha": recorded.workflow_sha,
+        "head_branch": "main",
+        "name": recorded.job_name,
+        "status": "completed",
+        "conclusion": "success",
+        "steps": steps,
+    }
+    sibling = {
+        "id": recorded.sibling_artifact_id,
+        "name": recorded.sibling_artifact_name,
+        "expired": defect == "expired_sibling",
+        "digest": "sha256:" + "0" * 64
+        if defect == "sibling_digest"
+        else recorded.sibling_artifact_digest,
+        "created_at": "2026-10-29T14:11:20Z",
+        "workflow_run": {
+            "id": int(recorded.run_id),
+            "head_sha": recorded.workflow_sha,
+            "head_branch": "main",
+            "repository_id": 7,
+            "head_repository_id": 7,
+        },
+    }
+    artifacts = [] if defect == "missing_sibling" else [sibling]
+    if defect in {"active_artifact", "duplicate_expired"}:
+        expired_row = {
+            **sibling,
+            "id": recorded.artifact_id,
+            "name": recorded.artifact_name,
+            "expired": defect != "active_artifact",
+        }
+        artifacts.append(expired_row)
+        if defect == "duplicate_expired":
+            artifacts.append(dict(expired_row))
+
+    digest_hex = recorded.artifact_digest.removeprefix("sha256:")
+    raw_transcript = (
+        f"2026-10-29T14:37:26.3451747Z SHA256 digest of uploaded artifact zip is {digest_hex}\n"
+        f"2026-10-29T14:37:26.8783112Z Artifact {recorded.artifact_name}.zip successfully finalized. Artifact ID {recorded.artifact_id}\n"
+        "2026-10-29T14:37:27.6447873Z Cleaning up orphan processes\n"
+    ).encode()
+    canonical = lease_documents._canonical_transcript(raw_transcript).encode("utf-8")
+    patched = replace(
+        recorded,
+        log_size=len(canonical),
+        log_sha256=hashlib.sha256(canonical).hexdigest(),
+    )
+    payload = b"\xef\xbb\xbf" + raw_transcript.replace(
+        b"Cleaning up orphan processes", b"^[[36;1mCleaning up orphan processes^[[0m"
+    )
+    if defect == "log_sha256":
+        payload += b" "
+    elif defect == "log_error":
+        payload += b"2026-10-29T14:37:28.0000000Z ##[error]failed\n"
+        canonical_err = lease_documents._canonical_transcript(payload).encode("utf-8")
+        patched = replace(
+            patched,
+            log_size=len(canonical_err),
+            log_sha256=hashlib.sha256(canonical_err).hexdigest(),
+        )
+    elif defect == "missing_upload_marker":
+        payload = payload.replace(digest_hex.encode(), b"0" * 64)
+        canonical_miss = lease_documents._canonical_transcript(payload).encode("utf-8")
+        patched = replace(
+            patched,
+            log_size=len(canonical_miss),
+            log_sha256=hashlib.sha256(canonical_miss).hexdigest(),
+        )
+
+    calls = []
+
+    def run_command(args, **_kwargs):
+        calls.append(args)
+        if args == ["gh", "api", "--help"]:
+            return subprocess.CompletedProcess([], 0, b"--allow-escape-sequences", b"")
+        assert args == [
+            "gh",
+            "api",
+            "--allow-escape-sequences",
+            f"repos/{module.REPOSITORY}/actions/jobs/{recorded.job_id}/logs",
+        ]
+        return subprocess.CompletedProcess([], 0, payload, b"")
+
+    def uncached_api(repository, endpoint):
+        assert repository == module.REPOSITORY
+        return {
+            f"runs/{recorded.run_id}": run,
+            f"runs/{recorded.run_id}/attempts/{recorded.run_attempt}/jobs?per_page=100": {
+                "total_count": 1,
+                "jobs": [job],
+            },
+            f"runs/{recorded.run_id}/artifacts?per_page=100": {
+                "total_count": len(artifacts),
+                "artifacts": artifacts,
+            },
+        }[endpoint]
+
+    maint = importlib.import_module("uat-retention-maintenance")
+    owner = SimpleNamespace(
+        uncached_api=uncached_api,
+        governed_dispatch=lambda *_: True,
+        _github_timestamp=maint._github_timestamp,
+        retention=SimpleNamespace(run_command=run_command, UnsafeState=retention.UnsafeState),
+    )
+    proof = SimpleNamespace(
+        read_original=MagicMock(
+            side_effect=[tag, {**tag, "tag_oid": "e" * 40} if defect == "tag_changed" else tag]
+        ),
+        load=MagicMock(
+            side_effect=retention.UnsafeState("lease artifact is missing, expired or ambiguous")
+        ),
+    )
+    control = SimpleNamespace(record_anchor=MagicMock(return_value=None))
+    restoration_cont = SimpleNamespace(manual=MagicMock())
+    modules = {
+        "production_backend_successor_proof": proof,
+        "production_backend_successor_control": control,
+        "production_restoration_continuation": restoration_cont,
+        "production_phone_lease_receipts": lease_documents,
+        "release_artifact_receipts": receipts,
+    }
+    monkeypatch.setattr(module, "_authorities", lambda: owner)
+    monkeypatch.setattr(module, "_healthy_origin", lambda *_: origin)
+    monkeypatch.setattr(
+        module, "importlib", SimpleNamespace(import_module=lambda name: modules[name])
+    )
+    table = {} if defect == "unrecorded" else {(module.REPOSITORY, recorded.run_id, 1): patched}
+    monkeypatch.setattr(module, "EXPIRED_OPERATIONAL_OBSERVATIONS", table)
+
+    target_source = "a" * 40 if defect == "source" else recorded.source
+    if defect == "unrecorded":
+        with pytest.raises(retention.UnsafeState):
+            module.load(target_source)
+    elif defect:
+        with pytest.raises(ValueError):
+            module.load(target_source)
+    else:
+        observed = module.load(target_source)
+        assert observed["row"]["revision"] == module.REVISION
+        assert observed["history_until"] == recorded.history_until
+        assert observed["revision_uid"] == recorded.revision_uid
+        assert observed["provenance"] == {
+            "origin": origin,
+            "revision_uid": recorded.revision_uid,
+            "service_uid": recorded.service_uid,
+            "captured_at": recorded.captured_at,
+        }
+        assert calls[0] == ["gh", "api", "--help"]
