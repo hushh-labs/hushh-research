@@ -433,7 +433,11 @@ it("keeps only exact credential prepare/lease routes behind browser.control", as
   for (const [route, method] of [[root + "/use", "POST"], [root + "/transient", "POST"]]) {
     expect((await ownerPodRequest(route, { method, body: method === "POST" ? "{}" : undefined }, ports)).ok).toBe(true);
   }
-  expect(fetch).toHaveBeenCalledTimes(2);
+  connection.session.scopes = ["browser.observe"];
+  const eventsRoute = `browser/tasks/browser_${"a".repeat(32)}/events`;
+  expect((await ownerPodRequest(eventsRoute, { method: "GET" }, ports)).ok).toBe(true);
+  await expect(ownerPodRequest(eventsRoute, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_BROWSER_REQUEST_REFUSED");
+  expect(fetch).toHaveBeenCalledTimes(3);
   await expect(ownerPodRequest(root, { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
   await expect(ownerPodRequest("credentials/cred_" + "a".repeat(32), { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
   await expect(ownerPodRequest(root + "/unreviewed", { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
