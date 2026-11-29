@@ -1,0 +1,448 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Hussh
+"use client";
+
+import { ApiService } from "@/lib/services/api-service";
+
+export const MAX_CHAT_ATTACHMENTS = 10;
+export const MAX_CHAT_ATTACHMENT_BYTES = 50 * 1024 * 1024; // 50 MB per file
+export const MAX_CHAT_TURN_BYTES = 100 * 1024 * 1024; // 100 MB per turn
+export const CHAT_STAGING_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MB encrypted chunks
+const MOBILE_PHOTO_OPTIMIZE_THRESHOLD_BYTES = 3 * 1024 * 1024;
+const MOBILE_PHOTO_MAX_DIMENSION = 2048;
+
+export type ChatAttachmentLane = "perception" | "workspace";
+export type ChatAttachmentSource =
+  | "camera"
+  | "photos"
+  | "device"
+  | "one_files"
+  | "google_drive"
+  | "generated";
+
+/** Wire-safe compact handle sent in native ADK chat turns and persisted in history. */
+export interface AgentMediaAttachment {
+  fileId: string;
+  name: string;
+  mimeType: string;
+  byteSize: number;
+  lane: ChatAttachmentLane;
+  source: ChatAttachmentSource;
+  expiresAt?: number | null;
+  promoted?: boolean;
+  /** Session-only object URL for local image thumbnail previews; never sent over the wire. */
+  previewUrl?: string;
+}
+
+export interface PendingChatAttachment {
+  localId: string;
+  fileId?: string;
+  name: string;
+  mimeType: string;
+  byteSize: number;
+  lane: ChatAttachmentLane;
+  source: ChatAttachmentSource;
+  status: "optimizing" | "uploading" | "ready" | "error";
+  progress: number;
+  error?: string;
+  previewUrl?: string;
+  expiresAt?: number | null;
+  promoted?: boolean;
+  file?: File;
+}
+
+const BLOCKED_EXTENSIONS = new Set([
+  ".exe",
+  ".dll",
+  ".msi",
+  ".dmg",
+  ".pkg",
+  ".app",
+  ".bat",
+  ".cmd",
+  ".com",
+  ".scr",
+  ".pif",
+  ".vbs",
+  ".ps1",
+  ".elf",
+  ".so",
+  ".dylib",
+]);
+
+const WORKSPACE_EXTENSIONS = new Set([
+  ".csv",
+  ".tsv",
+  ".xlsx",
+  ".xls",
+  ".json",
+  ".jsonl",
+  ".md",
+  ".markdown",
+  ".txt",
+  ".yaml",
+  ".yml",
+  ".xml",
+  ".html",
+  ".docx",
+  ".pptx",
+  ".zip",
+  ".py",
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".sql",
+  ".sh",
+  ".swift",
+  ".kt",
+  ".go",
+  ".rs",
+  ".java",
+  ".log",
+]);
+
+function extensionOf(filename: string): string {
+  const lower = filename.trim().toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  return dot > 0 ? lower.slice(dot) : "";
+}
+
+export function normalizeClientMimeType(mimeType: string | undefined, filename: string): string {
+  const raw = (mimeType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (raw && raw !== "application/octet-stream") return raw;
+  const ext = extensionOf(filename);
+  const map: Record<string, string> = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+    ".pdf": "application/pdf",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".csv": "text/csv",
+    ".tsv": "text/tab-separated-values",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xls": "application/vnd.ms-excel",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".json": "application/json",
+    ".jsonl": "application/json",
+    ".md": "text/markdown",
+    ".markdown": "text/markdown",
+    ".txt": "text/plain",
+    ".zip": "application/zip",
+    ".yaml": "application/yaml",
+    ".yml": "application/yaml",
+    ".py": "text/x-python",
+    ".ts": "application/typescript",
+    ".tsx": "application/typescript",
+  };
+  return (map[ext] ?? raw) || "application/octet-stream";
+}
+
+export function classifyClientAttachmentLane(
+  mimeType: string | undefined,
+  filename: string,
+): ChatAttachmentLane | null {
+  const ext = extensionOf(filename);
+  if (BLOCKED_EXTENSIONS.has(ext)) return null;
+  const mime = normalizeClientMimeType(mimeType, filename);
+  if (mime.startsWith("image/") || mime.startsWith("audio/") || mime === "application/pdf") {
+    return "perception";
+  }
+  if (
+    mime.startsWith("text/") ||
+    WORKSPACE_EXTENSIONS.has(ext) ||
+    mime === "application/json" ||
+    mime === "application/xml" ||
+    mime === "application/zip" ||
+    mime === "application/x-zip-compressed" ||
+    mime === "application/vnd.ms-excel" ||
+    mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+    mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    mime === "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+  ) {
+    return "workspace";
+  }
+  return null;
+}
+
+export function formatAttachmentSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${Math.max(1, bytes)} B`;
+}
+
+export function validateIncomingChatFiles(
+  incoming: readonly File[],
+  existing: readonly { byteSize: number }[],
+): { accepted: File[]; rejected: Array<{ name: string; reason: string }> } {
+  const accepted: File[] = [];
+  const rejected: Array<{ name: string; reason: string }> = [];
+  let totalCount = existing.length;
+  let totalBytes = existing.reduce((sum, item) => sum + item.byteSize, 0);
+
+  for (const file of incoming) {
+    if (totalCount >= MAX_CHAT_ATTACHMENTS) {
+      rejected.push({
+        name: file.name,
+        reason: `Up to ${MAX_CHAT_ATTACHMENTS} files can be attached per message.`,
+      });
+      continue;
+    }
+    if (file.size <= 0) {
+      rejected.push({ name: file.name, reason: "Empty files cannot be attached." });
+      continue;
+    }
+    if (file.size > MAX_CHAT_ATTACHMENT_BYTES) {
+      rejected.push({ name: file.name, reason: "Exceeds the 50 MB per-file limit." });
+      continue;
+    }
+    if (!classifyClientAttachmentLane(file.type, file.name)) {
+      rejected.push({ name: file.name, reason: "Unsupported file type." });
+      continue;
+    }
+    if (totalBytes + file.size > MAX_CHAT_TURN_BYTES) {
+      rejected.push({ name: file.name, reason: "Exceeds the 100 MB per-message total limit." });
+      continue;
+    }
+    accepted.push(file);
+    totalCount += 1;
+    totalBytes += file.size;
+  }
+  return { accepted, rejected };
+}
+
+/**
+ * Auto-optimize oversized phone photos on-device (max 2048px, JPEG 0.86) so
+ * cellular uploads stay responsive while preserving crisp OCR and visual detail.
+ */
+export async function optimizeMobilePhotoIfNeeded(file: File): Promise<File> {
+  if (
+    typeof window === "undefined" ||
+    typeof document === "undefined" ||
+    !file.type.startsWith("image/") ||
+    file.type === "image/gif" ||
+    file.type === "image/svg+xml" ||
+    file.size < MOBILE_PHOTO_OPTIMIZE_THRESHOLD_BYTES
+  ) {
+    return file;
+  }
+  try {
+    const bitmap =
+      typeof createImageBitmap === "function" ? await createImageBitmap(file) : null;
+    if (!bitmap) return file;
+    const { width, height } = bitmap;
+    const scale = Math.min(1, MOBILE_PHOTO_MAX_DIMENSION / Math.max(width, height));
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      bitmap.close?.();
+      return file;
+    }
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    bitmap.close?.();
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.86),
+    );
+    if (!blob || blob.size >= file.size) return file;
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "photo";
+    return new File([blob], `${baseName}.jpg`, {
+      type: "image/jpeg",
+      lastModified: file.lastModified,
+    });
+  } catch {
+    return file;
+  }
+}
+
+export function stripAttachmentPreviewUrls(
+  attachments: readonly AgentMediaAttachment[],
+): Array<Omit<AgentMediaAttachment, "previewUrl">> {
+  return attachments.map(({ previewUrl: _preview, ...wire }) => wire);
+}
+
+export async function uploadStagedChatAttachment(input: {
+  file: File;
+  threadId?: string | null;
+  source: ChatAttachmentSource;
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
+}): Promise<AgentMediaAttachment> {
+  const { file, threadId, source, onProgress, signal } = input;
+  const mimeType = normalizeClientMimeType(file.type, file.name);
+  const lane = classifyClientAttachmentLane(mimeType, file.name);
+  if (!lane) {
+    throw new Error("Unsupported attachment file type.");
+  }
+  const requestId = `chat-att-${crypto.randomUUID()}`;
+  onProgress?.(5);
+
+  const createResponse = await ApiService.ownerPodRequest("files/chat-staging/create", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: file.name,
+      mimeType,
+      size: file.size,
+      requestId,
+      threadId: threadId ?? "",
+      source,
+    }),
+    signal,
+  });
+  if (!createResponse.ok) {
+    const err = (await createResponse.json().catch(() => null)) as {
+      detail?: { code?: string };
+    } | null;
+    throw new Error(err?.detail?.code ?? "Unable to start encrypted upload.");
+  }
+  const created = (await createResponse.json()) as {
+    id: string;
+    name: string;
+    size: number;
+    chunkBytes?: number;
+    chatStaging?: { lane?: ChatAttachmentLane; expiresAt?: number | null; promoted?: boolean };
+  };
+
+  const chunkBytes = created.chunkBytes && created.chunkBytes > 0 ? created.chunkBytes : CHAT_STAGING_CHUNK_BYTES;
+  const totalChunks = Math.max(1, Math.ceil(file.size / chunkBytes));
+  for (let index = 0; index < totalChunks; index += 1) {
+    if (signal?.aborted) throw new DOMException("Upload cancelled", "AbortError");
+    const start = index * chunkBytes;
+    const slice = file.slice(start, Math.min(file.size, start + chunkBytes));
+    const chunkResponse = await ApiService.ownerPodRequest(
+      `files/chat-staging/chunk?file_id=${encodeURIComponent(created.id)}&index=${index}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: slice,
+        signal,
+      },
+    );
+    if (!chunkResponse.ok) {
+      throw new Error("Encrypted chunk upload failed. Tap retry.");
+    }
+    const pct = Math.min(95, Math.round(10 + ((index + 1) / totalChunks) * 85));
+    onProgress?.(pct);
+  }
+
+  const completeResponse = await ApiService.ownerPodRequest("files/chat-staging/complete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ file_id: created.id }),
+    signal,
+  });
+  if (!completeResponse.ok) {
+    throw new Error("Could not finalize encrypted attachment.");
+  }
+  const completed = (await completeResponse.json()) as {
+    id: string;
+    name: string;
+    size: number;
+    chatStaging?: {
+      mimeType?: string;
+      lane?: ChatAttachmentLane;
+      expiresAt?: number | null;
+      promoted?: boolean;
+    };
+  };
+  onProgress?.(100);
+  return {
+    fileId: completed.id,
+    name: completed.name,
+    mimeType: completed.chatStaging?.mimeType ?? mimeType,
+    byteSize: completed.size,
+    lane: completed.chatStaging?.lane ?? lane,
+    source,
+    expiresAt: completed.chatStaging?.expiresAt ?? null,
+    promoted: Boolean(completed.chatStaging?.promoted),
+  };
+}
+
+export async function promoteChatAttachmentToFiles(input: {
+  fileId: string;
+  targetParent?: string;
+  threadId?: string | null;
+  messageId?: string | null;
+}): Promise<{ fileId: string; promoted: boolean; alreadyPromoted: boolean }> {
+  const response = await ApiService.ownerPodRequest("files/chat-staging/promote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fileId: input.fileId,
+      targetParent: input.targetParent ?? "root",
+      threadId: input.threadId ?? "",
+      messageId: input.messageId ?? "",
+    }),
+  });
+  if (!response.ok) {
+    throw new Error("Unable to save file to One Files.");
+  }
+  const payload = (await response.json()) as {
+    id?: string;
+    promoted?: boolean;
+    alreadyPromoted?: boolean;
+  };
+  return {
+    fileId: payload.id ?? input.fileId,
+    promoted: payload.promoted !== false,
+    alreadyPromoted: Boolean(payload.alreadyPromoted),
+  };
+}
+
+export async function downloadChatAttachment(input: {
+  fileId: string;
+  fileName: string;
+  download?: boolean;
+}): Promise<void> {
+  const response = await ApiService.ownerPodRequest(
+    `files/chat-staging/content?file_id=${encodeURIComponent(input.fileId)}&download=${input.download === false ? "false" : "true"}`,
+    { method: "GET", cache: "no-store" },
+  );
+  if (!response.ok) {
+    throw new Error("Unable to download encrypted file.");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  try {
+    if (input.download === false) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      return;
+    }
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = input.fileName || "attachment";
+    anchor.rel = "noopener";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function parseDeliverableA2uiIntent(
+  intent: string,
+): { action: "download" | "preview" | "save_to_files"; fileId: string } | null {
+  const match = /^deliverable\.(download|preview|save_to_files):([a-f0-9]{32})$/.exec(
+    intent.trim(),
+  );
+  if (!match) return null;
+  return {
+    action: match[1] as "download" | "preview" | "save_to_files",
+    fileId: match[2]!,
+  };
+}

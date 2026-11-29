@@ -101,6 +101,10 @@ import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/
 import { ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
 import { wakingChatTransport } from "@/lib/agent/one-chat-transport";
 import {
+  stripAttachmentPreviewUrls,
+  type AgentMediaAttachment,
+} from "@/lib/agent/chat-attachments";
+import {
   parsePortfolioContextRequest,
   PORTFOLIO_CONTEXT_CONTRACT,
   PORTFOLIO_CONTEXT_TOOL,
@@ -1429,6 +1433,8 @@ async function streamAgentChatAttempt(input: {
   locationChatReview?: boolean;
   locationChatConversation?: boolean;
   locationChatContinuation?: MainLocationContinuation;
+  /** Out-of-band encrypted pod attachment handles (up to 10 files / 100 MB). */
+  mediaAttachments?: AgentMediaAttachment[];
   signal?: AbortSignal;
   handlers?: AgentChatStreamHandlers;
   /** A keyed native interrupt recovered from the pod; never a new user turn. */
@@ -1547,6 +1553,9 @@ async function streamAgentChatAttempt(input: {
       const portfolio = visualMode && !recovered && input.vaultKey && input.vaultOwnerToken
         ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
         : undefined;
+      const wireMediaAttachments = input.mediaAttachments?.length
+        ? stripAttachmentPreviewUrls(input.mediaAttachments)
+        : [];
       const body = JSON.stringify({
         transport: NATIVE_CLOUD_CHAT_TRANSPORT,
         ...(visualMode ? { visualMode } : {}),
@@ -1554,10 +1563,14 @@ async function streamAgentChatAttempt(input: {
         threadId,
         runId,
         ...(recovered ? { decision: { interruptId: recovered.interruptId, confirmed: Boolean(approval) } }
-          : { message: input.message }),
+          : {
+              ...(input.message.trim() ? { message: input.message } : {}),
+              ...(wireMediaAttachments.length ? { attachments: wireMediaAttachments } : {}),
+            }),
         forwardedProps: {
           ...connectors, timezone, turnLocation, communicationPreferences, screenContext: input.screenContext,
           specialistFocus: input.specialistFocus, mainChat: input.mainChat,
+          ...(wireMediaAttachments.length ? { chatAttachments: wireMediaAttachments } : {}),
           ...(!nativeResume ? locationReviewProps : {}),
           ...(approval ? { mcpApproval: {
             directiveId: approval.directiveId, connectorId: approval.connectorId, toolName: approval.toolName,
@@ -1981,8 +1994,21 @@ async function streamAgentChatAttempt(input: {
       attemptProducedOutput = false;
       suppressTransientPodBusy = retryIndex < POD_CHAT_BUSY_RETRY_DELAYS_MS.length;
       liveness.start();
+      const wireChatAttachments = input.mediaAttachments?.length
+        ? { chatAttachments: stripAttachmentPreviewUrls(input.mediaAttachments) }
+        : {};
       try {
-        await agent.runAgent({ ...parameters, forwardedProps: { ...parameters.forwardedProps, ...locationReviewProps } }, subscriber);
+        await agent.runAgent(
+          {
+            ...parameters,
+            forwardedProps: {
+              ...parameters.forwardedProps,
+              ...locationReviewProps,
+              ...wireChatAttachments,
+            },
+          },
+          subscriber,
+        );
       } catch (err) {
         if (
           suppressTransientPodBusy &&
