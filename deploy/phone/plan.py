@@ -218,6 +218,53 @@ def _readers_qualified(*, emergency_sha: str | None = None) -> bool:
     )
 
 
+def _dark_hold_continuity(
+    emergency_sha: str | None, fallback_sha: str, primary_sha: str, *, mode: str
+) -> dict | None:
+    """Return verified dark-stage hold continuity context only for isolated live hotfixes."""
+    if emergency_sha is None or emergency_sha != primary_sha or mode != "existing":
+        return None
+    hold_path = ROOT / "deploy" / "production-dark-stage-hold.json"
+    if not hold_path.is_file():
+        return None
+    try:
+        hold = json.loads(hold_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(hold, dict) or hold.get("active") is not True:
+        return None
+    baseline_sha = str(hold.get("live_baseline_sha") or "")
+    train = str(hold.get("train") or "").strip()
+    if (
+        not train
+        or baseline_sha != fallback_sha
+        or not re.fullmatch(r"[0-9a-f]{40}", baseline_sha)
+    ):
+        return None
+    return {
+        "train": train,
+        "live_baseline_sha": baseline_sha,
+        "emergency_sha": emergency_sha,
+    }
+
+
+def _qualify_plan_consumers(
+    fallback_sha: str,
+    primary_sha: str,
+    *,
+    emergency_sha: str | None,
+    mode: str,
+) -> dict:
+    dark_hold = _dark_hold_continuity(
+        emergency_sha, fallback_sha, primary_sha, mode=mode
+    )
+    if dark_hold is not None:
+        return qualify_consumers(
+            fallback_sha, primary_sha, dark_hold_emergency=dark_hold
+        )
+    return qualify_consumers(fallback_sha, primary_sha)
+
+
 def prepare(args) -> dict:
     emergency_sha = validate_emergency_receipt(
         getattr(args, "emergency_receipt", None), root=ROOT
@@ -279,7 +326,12 @@ def prepare(args) -> dict:
         and chosen["source"] == args.primary_sha
     ):
         raise ValueError("phone_rollback_requires_independent_source")
-    compatibility = qualify_consumers(chosen["source"], args.primary_sha)
+    compatibility = _qualify_plan_consumers(
+        chosen["source"],
+        args.primary_sha,
+        emergency_sha=emergency_sha,
+        mode=chosen["mode"],
+    )
     recovery_enabled = args.enable_recovery == "true" and _readers_qualified(
         emergency_sha=emergency_sha
     )
@@ -322,7 +374,12 @@ def verify(args) -> dict:
         or probe.get("phone_reader") != qualify_image.EXPECTED
         or probe.get("probe_generation_admission") is not False
         or plan.get("consumer_compatibility")
-        != qualify_consumers(plan.get("source", ""), args.primary_sha)
+        != _qualify_plan_consumers(
+            plan.get("source", ""),
+            args.primary_sha,
+            emergency_sha=emergency_sha,
+            mode=str(plan.get("mode") or ""),
+        )
         or type(plan.get("recovery_enabled")) is not bool
         or (
             plan.get("recovery_enabled") is True
