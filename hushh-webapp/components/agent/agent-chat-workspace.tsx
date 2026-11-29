@@ -121,12 +121,12 @@ import {
   ChevronDown,
   ChevronLeft,
   Cloud,
-  Cpu,
   FileText,
   KeyRound,
   Laptop,
   LogIn,
   Send,
+  Sparkle,
   StopSquare,
   User,
   X,
@@ -3183,7 +3183,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
    * cancellable while Google's window is open; on success it is cleared, as
    * the old redirect-return did, and the person stays in this chat.
    */
-  const runDirectiveConnect = (kind: "gmail_modify" | "gmail_compose" | "gmail_settings" | "calendar", accountId = "default") => {
+  const runDirectiveConnect = (kind: "gmail_read" | "gmail_modify" | "gmail_compose" | "gmail_settings" | "calendar", accountId = "default") => {
     const owner = user;
     if (!owner?.uid || !applicationOwnerId) return;
     const ownerId = applicationOwnerId;
@@ -3202,6 +3202,15 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
               confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
               isCurrent,
             })
+          : kind === "gmail_read"
+            ? connectGmailInPlace({
+                owner,
+                purpose: "read",
+                ...controls,
+                vaultOwnerCapability: vaultOwnerToken ?? undefined,
+                confirmLegacyTransition: confirmTransition,
+                isCurrent,
+              })
           : kind === "gmail_compose"
             ? connectGmailInPlace({
                 owner,
@@ -10242,7 +10251,10 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     setOpen: handleHistoryDrawerOpenChange,
     openConnectors: openHistoryConnectors,
     openDriveReview: () => { setDriveActivityPage({ owner: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch, open: true }); },
-    openTodoList: () => { handleHistoryDrawerOpenChange(false); router.push(ROUTES.ONE_TASKS); },
+    pinnedOne: isPuppySurface ? undefined : {
+      id: pinnedOneConversationId, selected: isOneStreamActive, waiting: pendingOneActionCount, select: handleSidebarSelectOneStream,
+    },
+    categorize: isPuppySurface ? undefined : handleCategorizeConversation,
   });
   const getEmailDeliveryAuth = async (scope = emailScopeRef.current) => {
     const isCurrent = () => emailScopeRef.current === scope &&
@@ -10702,7 +10714,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   >
                     {/* The verified catalog owns labels; a short Gemini label
                         saves space without assuming the provider of other rows. */}
-                    <Cpu aria-hidden="true" className="agent-chat-model-icon size-3.5 shrink-0 text-muted-foreground" />
+                    <Sparkle aria-hidden="true" className="agent-chat-model-icon size-3.5 shrink-0 text-foreground/60 dark:text-foreground/70" />
                     <span className="truncate">
                       {(
                         modelPreference.choices.find(
@@ -12311,11 +12323,13 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                       if (type === "gmail.connect") {
                         const connectPurpose = String(payload.purpose ?? "modify");
                         runDirectiveConnect(
-                          connectPurpose === "compose"
-                            ? "gmail_compose"
-                            : connectPurpose === "settings"
-                              ? "gmail_settings"
-                              : "gmail_modify",
+                          connectPurpose === "read"
+                            ? "gmail_read"
+                            : connectPurpose === "compose"
+                              ? "gmail_compose"
+                              : connectPurpose === "settings"
+                                ? "gmail_settings"
+                                : "gmail_modify",
                         );
                         return;
                       }
