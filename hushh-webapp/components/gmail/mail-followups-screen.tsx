@@ -342,7 +342,12 @@ export function MailFollowupsScreen({
   }
 
   const lastPrepare = useRef<{ task: TodoItem; instruction?: string }>(undefined);
-  /** Open the draft dialog at once; the draft fills in while the mailbox answers. */
+  const [asking, setAsking] = useState(false);
+  const [say, setSay] = useState("");
+  /**
+   * Open the draft dialog at once; the draft fills in while the mailbox answers. When the owner
+   * must decide something, One asks for that one line first rather than inventing the answer.
+   */
   function startDraft(task: TodoItem, instruction?: string, sendTime?: string) {
     cancel();
     setActiveTask(task);
@@ -351,11 +356,16 @@ export function MailFollowupsScreen({
     setSendAt(sendTime ?? "");
     setDraft(task.mailFollowup?.draft);
     setView("draft");
-    prepare(task, instruction);
+    const item = task.mailFollowup!;
+    const decides = item.waiting_on === "owner" && !instruction && !sendTime && !item.draft && !item.received;
+    setSay("");
+    setAsking(decides);
+    if (!decides) prepare(task, instruction);
   }
   function prepare(task: TodoItem, instruction?: string) {
     const item = task.mailFollowup!;
     if (!box) return;
+    setAsking(false);
     lastPrepare.current = { task, instruction };
     void run(
       async (signal) => {
@@ -439,7 +449,7 @@ export function MailFollowupsScreen({
           : !(box && tasksReady)
             ? () => { setTasksReady(false); setRevision((n) => n + 1); }
             : undefined;
-  const preparing = view === "draft" && !draft && !error;
+  const preparing = view === "draft" && !draft && !error && !asking;
   const statusText = onDraftSaved && !draft ? "Preparing your reply…"
     : view === "evidence" ? "Opening email…"
     : !(box && tasksReady) ? "Loading follow-ups…" : "Working…";
@@ -454,7 +464,32 @@ export function MailFollowupsScreen({
           {retry && <button type="button" className={ui.link} onClick={retry}>Try again</button>}
         </p>
       )}
-      {preparing ? (
+      {view === "draft" && asking && activeTask ? (
+        <form
+          className={ui.body}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const line = say.trim();
+            prepare(activeTask, line ? `Reply to this message and say: ${line} Write a short, polite, complete reply.` : undefined);
+          }}
+        >
+          <h3 className={ui.heading}>{activeTask.title}</h3>
+          <label className={ui.field}>
+            <span className={ui.fieldLabel}>What would you like to say?</span>
+            <textarea
+              className={ui.textarea}
+              rows={3}
+              maxLength={240}
+              placeholder="Optional. For example: Use the north gate."
+              value={say}
+              onChange={(event) => setSay(event.target.value)}
+            />
+          </label>
+          <div className={ui.footer}>
+            <button type="submit" className={ui.cta}>Draft reply</button>
+          </div>
+        </form>
+      ) : preparing ? (
         <div className={ui.skeleton} role="status" aria-label="Preparing your draft">
           <i /><i /><i />
           <p className={ui.progress}>Preparing your draft…</p>
@@ -679,10 +714,7 @@ export function MailFollowupsScreen({
           }}
           onEvidence={openEvidence}
           onAction={plan}
-          onDraft={(task) => {
-            plan(task);
-            prepare(task);
-          }}
+          onDraft={(task) => startDraft(task)}
         />
       )}
       {notice && view === "board" && <p role="status">{notice}</p>}

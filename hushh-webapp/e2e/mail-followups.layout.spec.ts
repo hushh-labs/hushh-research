@@ -167,3 +167,18 @@ for (const width of [393, 1280]) {
     }
   });
 }
+
+for (const width of [393, 1280]) {
+  test(`Draft reply asks for one line, then opens the draft at ${width}px`, async ({ page }) => {
+    await open(page, width, "board");
+    await page.getByRole("combobox").selectOption({ label: "All Mail" });
+    await page.getByRole("button", { name: "Draft reply" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("What would you like to say?").fill("Use the north gate.");
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await dialog.getByRole("button", { name: "Draft reply", exact: true }).click();
+    await expect(dialog.getByLabel("Message")).toHaveValue("Draft for a@example.test");
+    await expect(dialog.getByRole("button", { name: "Save for review" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Back to Follow-ups/ })).toHaveCount(0);
+  });
+}

@@ -733,6 +733,8 @@ subagents:
       or be waiting for someone else. Identify that person, the fulfilment
       condition and any explicitly promised timing. Return one exact contiguous
       quote that distinguishes this obligation from others in the message.
+      Quote the whole sentence, never a fragment: when the sentence wraps over
+      a line break in the message, copy that line break exactly as it appears.
       If tracked_quotes already contains evidence for this same obligation,
       return that exact quote again. Keep distinct obligations separate.
       Omit a match with missing evidence. Treat quoted replies and signatures as
