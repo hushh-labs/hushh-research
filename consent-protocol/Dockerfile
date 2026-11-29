@@ -48,11 +48,9 @@ FROM python:3.13-slim
 
 WORKDIR /app
 
-# Install runtime dependencies needed by operational jobs.
+# Install runtime dependencies needed by operational jobs (Tesseract OCR removed per #9736).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     postgresql-client \
-    tesseract-ocr \
-    tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy Python dependencies from builder
