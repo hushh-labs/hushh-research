@@ -21,7 +21,7 @@ export function MailFollowupsBoard({
   tasks: readonly TodoItem[];
   mailboxes: readonly FollowupMailbox[];
   onTrack: () => void;
-  onEvidence: (item: MailFollowup) => void;
+  onEvidence: (item: MailFollowup, explain?: boolean) => void;
   onAction: (task: TodoItem) => void;
   onDraft?: (task: TodoItem) => void;
 }) {
@@ -128,7 +128,7 @@ export function MailFollowupsBoard({
                           View conversation
                         </button>
                       )}
-                      <button onClick={() => onEvidence(item)}>
+                      <button onClick={() => onEvidence(item, true)}>
                         Why this?
                       </button>
                     </footer>

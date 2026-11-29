@@ -3,6 +3,8 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { z } from "zod";
+import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
+import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-brief.module.css";
 import { MailActionButton } from "./mail-action-button";
 import { MailTaskReminder } from "./mail-task-reminder";
@@ -173,16 +175,19 @@ export function MailFollowupsScreen({
       if (!controller.signal.aborted) setBusy(false);
     }
   }
-  function openEvidence(item: MailFollowup) {
+  const [explanation, setExplanation] = useState<MailFollowup>();
+  function openEvidence(item: MailFollowup, explain = false) {
     if (
       !box ||
       item.account !== box.account ||
       item.connection !== box.connection
     )
       return;
+    cancel();
+    setExplanation(explain ? item : undefined);
     setView("evidence");
     setEvidence(undefined);
-    void run((signal) => mail.open(box, item.source, signal), setEvidence);
+    if (!explain) void run((signal) => mail.open(box, item.source, signal), setEvidence);
   }
   const openHandoff = useEffectEvent(
     (task: TodoItem, action: "plan" | "evidence") => {
@@ -344,19 +349,8 @@ export function MailFollowupsScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [box, draftRequest, draftAttempt]);
 
-  return (
-    <section>
-      {!onDraftSaved && view !== "board" && (
-        <MailActionButton
-          onClick={() => {
-            cancel();
-            setPendingDraft(undefined);
-            setView("board");
-          }}
-        >
-          Back to Follow-ups
-        </MailActionButton>
-      )}
+  const details = (
+    <>
       {error && (
         <p role="alert">
           {error}{" "}
@@ -371,36 +365,8 @@ export function MailFollowupsScreen({
         </p>
       )}
       {(busy || (!error && !(box && tasksReady))) && <p role="status">{onDraftSaved && !draft ? "Preparing your reply…" : "Checking…"}</p>}
-      {!onDraftSaved && box && tasksReady && view === "board" && (
-        <MailFollowupsBoard
-          tasks={items}
-          mailboxes={[box]}
-          onTrack={() => {
-            cancel();
-            setTrackOpen(true);
-          }}
-          onEvidence={openEvidence}
-          onAction={plan}
-          onDraft={(task) => {
-            plan(task);
-            prepare(task);
-          }}
-        />
-      )}
-      {notice && view === "board" && <p role="status">{notice}</p>}
-      {box && (
-        <MailTrackDialog
-          open={trackOpen}
-          onClose={() => setTrackOpen(false)}
-          mail={mail}
-          box={box}
-          session={session}
-          existing={items}
-          onTracked={(saved) => setItems(saved.tasks)}
-        />
-      )}
       {box && activeTask?.mailFollowup && view === "plan" && (
-        <section className="grid gap-3">
+        <section className={styles.planDetails}>
           <h2>{activeTask.title}</h2>
           <p>{activeTask.mailFollowup.fulfilment}</p>
           <MailTaskReminder
@@ -411,9 +377,12 @@ export function MailFollowupsScreen({
             onCancel={() => changeReminder(activeTask)}
           />
           {activeTask.status === "pending" && (
+            <div className={styles.planOption}>
+              <p>One checks this conversation for the promised reply while your vault is unlocked.</p>
             <MailActionButton disabled={busy} onClick={() => watch(activeTask)}>
               Watch for a reply
             </MailActionButton>
+            </div>
           )}
           {activeTask.mailFollowup.received && (
             <MailActionButton
@@ -483,6 +452,8 @@ export function MailFollowupsScreen({
                 </MailActionButton>
               </>
             )}
+          <div className={styles.planOption}>
+            <p>Check for a reply first. If the promise is still open, One prepares a draft for you to edit.</p>
           <MailActionButton
             disabled={
               busy ||
@@ -495,6 +466,7 @@ export function MailFollowupsScreen({
           >
             Prepare for my review
           </MailActionButton>
+          </div>
           {activeTask.status === "pending" &&
             !activeTask.mailFollowup.scheduleId && (
               <>
@@ -539,7 +511,6 @@ export function MailFollowupsScreen({
       )}
       {view === "draft" && box && (activeTask || pendingDraft) && draft && (
         <section className={styles.draftForm}>
-          {!onDraftSaved && <h2>Review draft</h2>}
           <div className={styles.letter}>
             <dl className={styles.draftEnvelope}>
               <dt>To</dt><dd>{draft.to}</dd>
@@ -676,6 +647,13 @@ export function MailFollowupsScreen({
           </div>
         </section>
       )}
+      {view === "evidence" && explanation && (
+        <article className={styles.planDetails}>
+          <p>{explanation.reason || explanation.fulfilment}</p>
+          <blockquote>{explanation.quote}</blockquote>
+          <MailActionButton onClick={() => openEvidence(explanation)}>View source email</MailActionButton>
+        </article>
+      )}
       {view === "evidence" && evidence && (
         <article>
           <h2>{evidence.subject}</h2>
@@ -685,6 +663,47 @@ export function MailFollowupsScreen({
           </p>
           {evidence.body_truncated && <p>Showing part of this email.</p>}
         </article>
+      )}
+    </>
+  );
+  return (
+    <section>
+      {!onDraftSaved && box && tasksReady && (
+        <MailFollowupsBoard
+          tasks={items}
+          mailboxes={[box]}
+          onTrack={() => {
+            cancel();
+            setTrackOpen(true);
+          }}
+          onEvidence={openEvidence}
+          onAction={plan}
+          onDraft={(task) => {
+            plan(task);
+            prepare(task);
+          }}
+        />
+      )}
+      {notice && view === "board" && <p role="status">{notice}</p>}
+      {box && (
+        <MailTrackDialog
+          open={trackOpen}
+          onClose={() => setTrackOpen(false)}
+          mail={mail}
+          box={box}
+          session={session}
+          existing={items}
+          onTracked={(saved) => setItems(saved.tasks)}
+        />
+      )}
+      {view === "board" || onDraftSaved ? details : (
+        <AdaptiveDetailSurface open onOpenChange={(open) => {
+          if (!open) { cancel(); setPendingDraft(undefined); setView("board"); }
+        }} title={view === "plan" ? "Plan follow-up" : view === "draft" ? "Review draft" : explanation ? "Why this?" : "Source email"}
+          mobilePresentation="sheet" desktopMaxWidthClassName="sm:!max-w-[560px]"
+          surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`} bodyClassName={styles.planDetails}>
+          {details}
+        </AdaptiveDetailSurface>
       )}
     </section>
   );
