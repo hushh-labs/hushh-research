@@ -65,6 +65,12 @@ import {
   WorkspaceSplitPaneProvider,
 } from "@/components/computer-use/workspace-split-pane";
 import { useOneDisplayName } from "@/lib/agent/use-one-display-name";
+import {
+  AgentAttachmentDraftTray,
+  AgentAttachmentLeadingControls,
+} from "@/components/agent/agent-attachment-composer";
+import { type AgentMediaAttachment } from "@/lib/agent/chat-attachments";
+import { useChatAttachments } from "@/lib/agent/use-chat-attachments";
 import { beginChatPreferredNameTurn } from "@/lib/agent/chat-preferred-name-turn";
 import { saveChatPreferredName } from "@/lib/agent/owner-style-settings-writer";
 import { reconcileChatOnboardingNameChoice } from "@/lib/agent/chat-onboarding/chat-onboarding-session";
@@ -2027,15 +2033,27 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   const recoveryInspectionPending = Boolean(
     applicationOwnerId && vaultKey && vaultOwnerToken && recoveryCheckedForUid !== applicationOwnerId,
   );
+  const {
+    pendingAttachments: pendingMediaAttachments,
+    readyAttachments: readyMediaAttachments,
+    hasUploadingAttachments: hasUploadingMediaAttachments,
+    selectLocalFiles: handleSelectLocalFiles,
+    selectOneFile: handleSelectOneFile,
+    removeAttachment: handleRemoveMediaAttachment,
+    retryAttachment: handleRetryMediaAttachment,
+    clearAttachments: clearMediaAttachments,
+    restoreReadyAttachments: restoreMediaAttachments,
+  } = useChatAttachments(conversationId);
   const canSend =
     !recoveryInspectionPending &&
     !isVoiceConnecting &&
     !voiceActive &&
+    !hasUploadingMediaAttachments &&
     // A pending mail draft keeps the composer open: follow-ups revise it, and
     // sending still happens only from the card's own Send control.
     // Do not trim a potentially very large expanded attachment on every
     // keystroke. The submit path performs the authoritative empty check.
-    (input.length > 0 || longPromptAttachment !== null);
+    (input.length > 0 || longPromptAttachment !== null || readyMediaAttachments.length > 0);
   const canToggleVoice =
     agentVoiceEnabled && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
   const historyInteractionDisabled =
@@ -5979,7 +5997,8 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     const attachments = [...(meetingAttachment ? [meetingAttachment] : []), ...(options.attachments ?? []), ...(invitationContext
       ? [createAgentTextAttachment(invitationContext, "Selected Calendar invitation.txt")] : []), ...(slotContext
       ? [createAgentTextAttachment(slotContext, "Selected Calendar time.txt")] : [])];
-    if ((!text && attachments.length === 0) || !hasChatAccess || !applicationOwnerId) return;
+    const mediaAttachments = options.mediaAttachments ?? [];
+    if ((!text && attachments.length === 0 && mediaAttachments.length === 0) || !hasChatAccess || !applicationOwnerId) return;
     // The whole turn as the person supplied it (typed text, then any pasted
     // attachment). On-device lanes that read the turn whole -- private-memory
     // lookup and memory capture -- use this. The wire and the transcript keep
@@ -6511,6 +6530,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       role: "user",
       text,
       ...(attachments.length ? { attachments } : {}),
+      ...(mediaAttachments.length ? { mediaAttachments } : {}),
       timestamp,
       sentAtMs,
       gmailInformationRequestWorkflowId: options.gmailInformationRequestWorkflowId,
@@ -7007,6 +7027,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         message: text,
         timeZoneOverride: options.timeZoneOverride,
         attachments,
+        ...(mediaAttachments.length ? { mediaAttachments } : {}),
         messageId: options.queuedPrompts?.[0]?.id,
         conversationId: turnConversationId,
         vaultOwnerToken: token,
@@ -8522,19 +8543,21 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     personSelectionHandle?: string,
     options: Pick<
       AgentRunTurnOptions,
-      "deferPkmContext" | "driveSearchSelection" | "attachments" | "calendarMeeting" | "timeZoneOverride" | "directLocationComposer" | "locationShareSubmission"
+      "deferPkmContext" | "driveSearchSelection" | "attachments" | "mediaAttachments" | "calendarMeeting" | "timeZoneOverride" | "directLocationComposer" | "locationShareSubmission"
     > & { offerToLiveTurn?: boolean } = {},
   ) => {
     const chatEpoch = chatSessionRef.current.value;
     const text = textInput.trim();
     const attachments = options.attachments ?? [];
-    if (!text && attachments.length === 0) return;
+    const mediaAttachments = options.mediaAttachments ?? [];
+    if (!text && attachments.length === 0 && mediaAttachments.length === 0) return;
     // Before it can queue behind, or join, the turn that raised the card.
-    if (attachments.length === 0 && !personSelectionHandle && interceptBareReviewReply(text)) return;
+    if (attachments.length === 0 && mediaAttachments.length === 0 && !personSelectionHandle && interceptBareReviewReply(text)) return;
     const prompt: QueuedAgentPrompt = {
       id: crypto.randomUUID(),
       text,
       ...(attachments.length ? { attachments } : {}),
+      ...(mediaAttachments.length ? { mediaAttachments } : {}),
       createdAtMs: Date.now(),
       deferPkmContext: options.deferPkmContext,
       driveSearchSelection: options.driveSearchSelection,
@@ -8545,8 +8568,8 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       // instead ("remove the account number"), so it confirms no save.
       kycInformationSaveConfirmed:
         Boolean(gmailKycReplyRequest?.workflow_id) && !emailDraftOpen,
-      // Plain typed text only; a picker choice carries its own authority.
-      joinable: hasChatAccess && !personSelectionHandle && !options.calendarMeeting && !options.timeZoneOverride,
+      // Plain typed text only; a picker choice or file attachment keeps its own turn.
+      joinable: hasChatAccess && !mediaAttachments.length && !personSelectionHandle && !options.calendarMeeting && !options.timeZoneOverride,
       placement: "waiting",
     };
     const operation: QueuedWorkspaceOperation = {
@@ -8587,6 +8610,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
             personSelectionHandle,
             calendarMeeting: options.calendarMeeting,
             attachments: current.attachments,
+            mediaAttachments: current.mediaAttachments,
             deferPkmContext: current.deferPkmContext,
             driveSearchSelection: current.driveSearchSelection,
             timeZoneOverride: current.timeZoneOverride,
@@ -9331,12 +9355,18 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     },
   ): Promise<void> => {
     const attachment = longPromptAttachment;
+    const mediaToSend = readyMediaAttachments;
     const draftText = nativeText ?? input;
     // An opened attachment is edited in the composer itself, so the editor
     // text IS the attachment; otherwise the composer holds the typed message.
     const attachmentText = attachment?.isExpanded ? draftText : attachment?.text ?? null;
     const typedText = attachment?.isExpanded ? "" : draftText;
-    if ((!typedText.trim() && !attachmentText?.trim()) || isVoiceConnecting || voiceActive) {
+    if (
+      (!typedText.trim() && !attachmentText?.trim() && mediaToSend.length === 0) ||
+      hasUploadingMediaAttachments ||
+      isVoiceConnecting ||
+      voiceActive
+    ) {
       submitOptions?.onSettled?.(false);
       return;
     }
@@ -9364,16 +9394,18 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     setPendingDriveSearchSelection(null);
     generatedDriveSearchDraftRef.current = false;
     setLongPromptAttachment(null);
+    clearMediaAttachments(false);
     setComposerExpanded(false);
     const guard = enqueueGuardedTurn({
       typedText,
-      directLocationComposer: Boolean(submitOptions?.trustedComposer && !attachment && !driveSearchSelection),
+      directLocationComposer: Boolean(submitOptions?.trustedComposer && !attachment && !driveSearchSelection && mediaToSend.length === 0),
       locationShareSubmission,
       // The paste leaves as its own attachment part: a chip in the transcript
       // and a separate document for One, never text folded into the message.
       attachments: attachmentText?.trim()
         ? [createAgentTextAttachment(attachmentText.trimEnd())]
         : [],
+      mediaAttachments: mediaToSend,
       fromPaste: attachment !== null,
       driveSearchSelection,
       offerToLiveTurn: submitOptions?.offerToLiveTurn,
@@ -9382,6 +9414,9 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         setInput((current) => current || typedText);
         if (attachmentText?.trim()) {
           setLongPromptAttachment((current) => current ?? createPendingTextAttachment(attachmentText));
+        }
+        if (mediaToSend.length > 0) {
+          restoreMediaAttachments(mediaToSend);
         }
       },
     });
@@ -9434,6 +9469,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   const enqueueGuardedTurn = async ({
     typedText,
     attachments,
+    mediaAttachments = [],
     fromPaste,
     driveSearchSelection,
     directLocationComposer,
@@ -9443,6 +9479,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   }: {
     typedText: string;
     attachments: AgentTextAttachment[];
+    mediaAttachments?: AgentMediaAttachment[];
     fromPaste: boolean;
     driveSearchSelection?: AgentRunTurnOptions["driveSearchSelection"];
     directLocationComposer?: boolean;
@@ -9526,6 +9563,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       deferPkmContext: fromPaste,
       driveSearchSelection,
       attachments: submittedAttachments,
+      mediaAttachments,
       offerToLiveTurn,
     });
     return true;
@@ -12879,6 +12917,11 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                         }}><X className="h-4 w-4" /></Button>
                     </div>
                   ) : null}
+                  <AgentAttachmentDraftTray
+                    attachments={pendingMediaAttachments}
+                    onRemove={handleRemoveMediaAttachment}
+                    onRetry={handleRetryMediaAttachment}
+                  />
                   {longPromptAttachment ? (
                     <AgentComposerTextAttachment
                       attachment={longPromptAttachment}
@@ -12901,6 +12944,22 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                     embedded={isCanonicalChatRoute}
                     ref={composerSurfaceRef}
                     data-testid={composerExpanded ? "agent-chat-composer-expanded" : "agent-chat-composer"}
+                    onDragOver={(event) => {
+                      if (event.dataTransfer?.types?.includes("Files")) {
+                        event.preventDefault();
+                      }
+                    }}
+                    onDrop={(event) => {
+                      const dropped = Array.from(event.dataTransfer?.files ?? []);
+                      if (dropped.length > 0) {
+                        event.preventDefault();
+                        if (!isVaultUnlocked) {
+                          setVaultDialogOpen(true);
+                          return;
+                        }
+                        handleSelectLocalFiles(dropped, "device");
+                      }
+                    }}
                     className={cn(
                       composerExpanded
                         ? "agent-chat-composer-surface relative mb-2 block overflow-hidden rounded-[24px]"
@@ -12915,6 +12974,18 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                           : "bg-foreground/[0.045] shadow-[0_18px_55px_-42px_rgba(0,0,0,0.55)]",
                     )}
                   >
+                    {!composerExpanded ? (
+                      <AgentAttachmentLeadingControls
+                        disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
+                        showQuickCamera={input.length === 0 && pendingMediaAttachments.length === 0}
+                        vaultUnlocked={isVaultUnlocked}
+                        attachmentCount={pendingMediaAttachments.length}
+                        onSelectLocalFiles={handleSelectLocalFiles}
+                        onSelectOneFile={handleSelectOneFile}
+                        onOpenGoogleDrive={() => openConnectorSurface("drive")}
+                        onRequireVault={() => setVaultDialogOpen(true)}
+                      />
+                    ) : null}
                     <div
                       className={
                         composerExpanded
