@@ -80,7 +80,7 @@ vi.mock("@/lib/utils/browser-navigation", () => ({
   requestInternalAppNavigation: (value: unknown) => harness.navigate(value),
 }));
 vi.mock("@capacitor/core", () => ({
-  Capacitor: { isNativePlatform: () => false },
+  Capacitor: { isNativePlatform: () => false, getPlatform: () => "web" },
   // `lib/capacitor/account.ts` calls registerPlugin at import time, so the mock
   // has to answer it or the module graph fails to load and the whole file is
   // reported as a collection error rather than a test failure. Same stub the
