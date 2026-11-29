@@ -11162,13 +11162,6 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
             </div>
           </div>
 
-          <OneAppNotificationBanner
-            enabled={isCanonicalChatRoute && hasChatAccess && isVaultUnlocked && !isHistoryDrawerOpen}
-            pathname="/"
-            maxWidthClassName="max-w-3xl"
-            className="shrink-0 pt-1 pb-1.5"
-          />
-
           <OneAgentProfileSheet presenceState={onePresenceState} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={setIsOneProfileOpen} triggerRef={oneProfileTriggerRef}
             nativeReady={isCanonicalChatRoute && hasChatAccess && isVaultUnlocked}
             modelControl={modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
@@ -11394,6 +11387,13 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
               aria-label="Agent conversation history"
             >
             <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-5">
+              <OneAppNotificationBanner
+                enabled={isCanonicalChatRoute && hasChatAccess && isVaultUnlocked && !isHistoryDrawerOpen}
+                pathname="/"
+                maxWidthClassName="max-w-3xl"
+                className="shrink-0 px-0 pt-1 pb-1.5"
+              />
+
               {accessMessage ? (
                 <div className="flex flex-col gap-3 rounded-[20px] bg-foreground/[0.045] px-4 py-4 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
                   <span>{accessMessage}</span>
