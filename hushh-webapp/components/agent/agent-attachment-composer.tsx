@@ -80,10 +80,16 @@ async function captureNativePhoto(source: "camera" | "photos"): Promise<File | n
       source: source === "camera" ? CameraSource.Camera : CameraSource.Photos,
     });
     if (!photo.dataUrl) return null;
-    const response = await fetch(photo.dataUrl);
-    const blob = await response.blob();
+    const match = /^data:([^;,]+)?;base64,(.+)$/i.exec(photo.dataUrl);
+    if (!match) return null;
     const ext = photo.format && /^[a-z0-9]+$/i.test(photo.format) ? photo.format.toLowerCase() : "jpg";
-    const mime = blob.type || `image/${ext === "jpg" ? "jpeg" : ext}`;
+    const mime = match[1] || `image/${ext === "jpg" ? "jpeg" : ext}`;
+    const binary = atob(match[2] ?? "");
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    const blob = new Blob([bytes], { type: mime });
     return new File([blob], `one-${source}-${Date.now()}.${ext}`, { type: mime });
   } catch (error) {
     const message = error instanceof Error ? error.message.toLowerCase() : "";
