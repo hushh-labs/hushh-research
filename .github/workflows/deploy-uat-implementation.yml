@@ -359,6 +359,21 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3
 
+      - name: Detect retired standalone Drive workers in UAT
+        id: detect-drive-workers
+        shell: bash
+        run: |
+          set -euo pipefail
+          services="$(gcloud run services list \
+            --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" \
+            --format='value(metadata.name)')"
+          if printf '%s\n' "$services" | grep -qxE 'consent-protocol-drive-worker|consent-protocol-drive-v1-worker'; then
+            echo "retired=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "retired=true" >> "$GITHUB_OUTPUT"
+            echo "Standalone UAT Drive workers are retired (absent); excluding retired Drive worker candidates from capacity admission."
+          fi
+
       - name: Wait for scope-aware UAT capacity
         id: admission
         env:
@@ -369,6 +384,7 @@ jobs:
           RELEASE_APPLICATION_SHA: ${{ needs.deployment-security.outputs.application_sha }}
           REQUESTED_SCOPE: ${{ inputs.scope }}
           PRESERVE_PAUSED_DRIVE_WORKER: ${{ inputs.preserve_paused_drive_worker }}
+          DRIVE_WORKERS_RETIRED: ${{ steps.detect-drive-workers.outputs.retired }}
           DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED: ${{ vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED || 'false' }}
           DRIVE_V1_WORK_DRAIN_UAT_ENABLED: ${{ vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED }}
           CI_RUN_ID: ${{ inputs.ci_run_id }}
