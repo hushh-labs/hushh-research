@@ -28,6 +28,7 @@ import {
   SheetDescription,
   SheetHeader,
   SheetTitle,
+  SheetTrigger,
 } from "@/components/ui/sheet";
 import {
   classifyClientAttachmentLane,
@@ -212,24 +213,25 @@ export function AgentAttachmentLeadingControls({
   };
 
   return (
-    <>
+    <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
       <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
-        <button
-          type="button"
-          data-testid="agent-chat-attach-trigger"
-          aria-label="Attach files or media"
-          aria-haspopup="dialog"
-          aria-expanded={sheetOpen}
-          disabled={disabled}
-          onClick={() => setSheetOpen(true)}
-          className={cn(
-            "inline-flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors",
-            "hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50",
-            "disabled:cursor-not-allowed disabled:opacity-45",
-          )}
-        >
-          <Plus className="size-[19px]" aria-hidden="true" />
-        </button>
+        <SheetTrigger asChild>
+          <button
+            type="button"
+            data-testid="agent-chat-attach-trigger"
+            aria-label="Attach files or media"
+            aria-haspopup="dialog"
+            aria-expanded={sheetOpen}
+            disabled={disabled}
+            className={cn(
+              "inline-flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors",
+              "hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50",
+              "disabled:cursor-not-allowed disabled:opacity-45",
+            )}
+          >
+            <Plus className="size-[19px]" aria-hidden="true" />
+          </button>
+        </SheetTrigger>
 
         {showQuickCamera ? (
           <button
@@ -281,141 +283,139 @@ export function AgentAttachmentLeadingControls({
         onChange={(event) => handleFileInputChange(event, "device")}
       />
 
-      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-        <SheetContent
-          side="bottom"
-          data-testid="agent-chat-attach-sheet"
-          className="mx-auto sm:max-w-lg rounded-t-[26px] border-t border-[color:var(--app-separator)] bg-[color:var(--app-surface-elevated,var(--background))]/95 px-4 pb-6 pt-3 backdrop-blur-xl"
-        >
-          <SheetHeader className="pb-2 text-left">
-            <SheetTitle className="text-base font-semibold">
-              {oneFilesView ? "Attach from One Files" : "Attach to One"}
-            </SheetTitle>
-            <SheetDescription className="text-xs text-muted-foreground">
-              {oneFilesView
-                ? "Encrypted files attach instantly without re-uploading."
-                : `Up to ${MAX_CHAT_ATTACHMENTS} files (50 MB each, 100 MB per message). Encrypted in 90-day staging until saved.`}
-            </SheetDescription>
-          </SheetHeader>
+      <SheetContent
+        side="bottom"
+        data-testid="agent-chat-attach-sheet"
+        className="mx-auto sm:max-w-lg rounded-t-[26px] border-t border-[color:var(--app-separator)] bg-[color:var(--app-surface-elevated,var(--background))]/95 px-4 pb-6 pt-3 backdrop-blur-xl"
+      >
+        <SheetHeader className="pb-2 text-left">
+          <SheetTitle className="text-base font-semibold">
+            {oneFilesView ? "Attach from One Files" : "Attach to One"}
+          </SheetTitle>
+          <SheetDescription className="text-xs text-muted-foreground">
+            {oneFilesView
+              ? "Encrypted files attach instantly without re-uploading."
+              : `Up to ${MAX_CHAT_ATTACHMENTS} files (50 MB each, 100 MB per message). Encrypted in 90-day staging until saved.`}
+          </SheetDescription>
+        </SheetHeader>
 
-          {oneFilesView ? (
-            <div className="mt-2 space-y-2">
-              <div className="flex items-center justify-between">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-8 px-2 text-xs"
-                  onClick={() => setOneFilesView(false)}
-                >
-                  Back to sources
-                </Button>
+        {oneFilesView ? (
+          <div className="mt-2 space-y-2">
+            <div className="flex items-center justify-between">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 px-2 text-xs"
+                onClick={() => setOneFilesView(false)}
+              >
+                Back to sources
+              </Button>
+            </div>
+            {oneFilesLoading ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                <span>Loading encrypted files…</span>
               </div>
-              {oneFilesLoading ? (
-                <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  <span>Loading encrypted files…</span>
-                </div>
-              ) : oneFilesError ? (
-                <p className="rounded-2xl border border-destructive/20 bg-destructive/[0.06] px-3 py-3 text-xs text-foreground">
-                  {oneFilesError}
-                </p>
-              ) : oneFilesEntries.length === 0 ? (
-                <p className="rounded-2xl bg-foreground/[0.04] px-3 py-6 text-center text-xs text-muted-foreground">
-                  No ready files in your One Files root yet.
-                </p>
-              ) : (
-                <div className="max-h-[42dvh] space-y-1.5 overflow-y-auto pr-1">
-                  {oneFilesEntries.map((entry) => {
-                    const mimeType = normalizeClientMimeType(undefined, entry.name);
-                    const lane = classifyClientAttachmentLane(mimeType, entry.name);
-                    return (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        disabled={!lane || atLimit}
-                        onClick={() => {
-                          if (!lane) return;
-                          onSelectOneFile({
-                            fileId: entry.id,
-                            name: entry.name,
-                            mimeType,
-                            byteSize: Math.max(1, entry.size),
-                            lane,
-                            source: "one_files",
-                            promoted: true,
-                          });
-                          setSheetOpen(false);
-                        }}
-                        className="flex w-full items-center gap-3 rounded-2xl border border-[color:var(--app-separator)] bg-foreground/[0.03] px-3 py-2.5 text-left transition-colors hover:bg-foreground/[0.06] disabled:opacity-45"
-                      >
-                        <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-medium text-foreground">
-                            {entry.name}
-                          </div>
-                          <div className="text-[11px] text-muted-foreground">
-                            {formatAttachmentSize(entry.size)} · Already saved in Files
-                          </div>
+            ) : oneFilesError ? (
+              <p className="rounded-2xl border border-destructive/20 bg-destructive/[0.06] px-3 py-3 text-xs text-foreground">
+                {oneFilesError}
+              </p>
+            ) : oneFilesEntries.length === 0 ? (
+              <p className="rounded-2xl bg-foreground/[0.04] px-3 py-6 text-center text-xs text-muted-foreground">
+                No ready files in your One Files root yet.
+              </p>
+            ) : (
+              <div className="max-h-[42dvh] space-y-1.5 overflow-y-auto pr-1">
+                {oneFilesEntries.map((entry) => {
+                  const mimeType = normalizeClientMimeType(undefined, entry.name);
+                  const lane = classifyClientAttachmentLane(mimeType, entry.name);
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      disabled={!lane || atLimit}
+                      onClick={() => {
+                        if (!lane) return;
+                        onSelectOneFile({
+                          fileId: entry.id,
+                          name: entry.name,
+                          mimeType,
+                          byteSize: Math.max(1, entry.size),
+                          lane,
+                          source: "one_files",
+                          promoted: true,
+                        });
+                        setSheetOpen(false);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-2xl border border-[color:var(--app-separator)] bg-foreground/[0.03] px-3 py-2.5 text-left transition-colors hover:bg-foreground/[0.06] disabled:opacity-45"
+                    >
+                      <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-foreground">
+                          {entry.name}
                         </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="mt-2 grid grid-cols-1 gap-1.5">
+                        <div className="text-[11px] text-muted-foreground">
+                          {formatAttachmentSize(entry.size)} · Already saved in Files
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="mt-2 grid grid-cols-1 gap-1.5">
+            <AttachSourceRow
+              testId="attach-source-camera"
+              icon={<Camera className="size-[18px]" aria-hidden="true" />}
+              title="Camera"
+              subtitle="Capture a document, whiteboard, or photo"
+              disabled={atLimit}
+              onClick={() => void triggerCamera()}
+            />
+            <AttachSourceRow
+              testId="attach-source-photos"
+              icon={<ImageIcon className="size-[18px]" aria-hidden="true" />}
+              title="Photos"
+              subtitle="Choose images from your library"
+              disabled={atLimit}
+              onClick={() => void triggerPhotos()}
+            />
+            <AttachSourceRow
+              testId="attach-source-device"
+              icon={<FileUp className="size-[18px]" aria-hidden="true" />}
+              title="Device File"
+              subtitle="PDF, audio, CSV, Excel, Markdown, code, or ZIP"
+              disabled={atLimit}
+              onClick={triggerDeviceFiles}
+            />
+            <AttachSourceRow
+              testId="attach-source-one-files"
+              icon={<FolderLock className="size-[18px]" aria-hidden="true" />}
+              title="From One Files"
+              subtitle="Attach directly from your encrypted Files library"
+              disabled={atLimit}
+              onClick={() => void openOneFilesBrowser()}
+            />
+            {onOpenGoogleDrive ? (
               <AttachSourceRow
-                testId="attach-source-camera"
-                icon={<Camera className="size-[18px]" aria-hidden="true" />}
-                title="Camera"
-                subtitle="Capture a document, whiteboard, or photo"
+                testId="attach-source-google-drive"
+                icon={<Cloud className="size-[18px]" aria-hidden="true" />}
+                title="From Google Drive"
+                subtitle="Pick from your connected Google Drive accounts"
                 disabled={atLimit}
-                onClick={() => void triggerCamera()}
+                onClick={() => {
+                  setSheetOpen(false);
+                  onOpenGoogleDrive();
+                }}
               />
-              <AttachSourceRow
-                testId="attach-source-photos"
-                icon={<ImageIcon className="size-[18px]" aria-hidden="true" />}
-                title="Photos"
-                subtitle="Choose images from your library"
-                disabled={atLimit}
-                onClick={() => void triggerPhotos()}
-              />
-              <AttachSourceRow
-                testId="attach-source-device"
-                icon={<FileUp className="size-[18px]" aria-hidden="true" />}
-                title="Device File"
-                subtitle="PDF, audio, CSV, Excel, Markdown, code, or ZIP"
-                disabled={atLimit}
-                onClick={triggerDeviceFiles}
-              />
-              <AttachSourceRow
-                testId="attach-source-one-files"
-                icon={<FolderLock className="size-[18px]" aria-hidden="true" />}
-                title="From One Files"
-                subtitle="Attach directly from your encrypted Files library"
-                disabled={atLimit}
-                onClick={() => void openOneFilesBrowser()}
-              />
-              {onOpenGoogleDrive ? (
-                <AttachSourceRow
-                  testId="attach-source-google-drive"
-                  icon={<Cloud className="size-[18px]" aria-hidden="true" />}
-                  title="From Google Drive"
-                  subtitle="Pick from your connected Google Drive accounts"
-                  disabled={atLimit}
-                  onClick={() => {
-                    setSheetOpen(false);
-                    onOpenGoogleDrive();
-                  }}
-                />
-              ) : null}
-            </div>
-          )}
-        </SheetContent>
-      </Sheet>
-    </>
+            ) : null}
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
   );
 }
 
