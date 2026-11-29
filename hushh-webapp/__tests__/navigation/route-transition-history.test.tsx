@@ -122,4 +122,31 @@ describe("route transition History compatibility observer", () => {
       else Reflect.deleteProperty(document, "startViewTransition");
     }
   });
+
+  it("retires a rejected capture while preserving its admitted navigation", async () => {
+    const skip = vi.fn();
+    const navigate = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: (update: () => Promise<void>) => ({
+        ready: Promise.reject(new DOMException("Capture unavailable", "InvalidStateError")),
+        finished: update(),
+        skipTransition: skip,
+      }),
+    });
+    const view = render(<RouteTransitionHarness />);
+    try {
+      beginRouteTransition("/one/pkm", navigate, "tap", "full");
+      await Promise.resolve();
+      expect(navigate).toHaveBeenCalledOnce();
+      expect(skip).toHaveBeenCalledOnce();
+      expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
+      expect(document.documentElement.dataset.routeTransition).toBe("idle");
+    } finally {
+      view.unmount();
+      if (original) Object.defineProperty(document, "startViewTransition", original);
+      else Reflect.deleteProperty(document, "startViewTransition");
+    }
+  });
 });

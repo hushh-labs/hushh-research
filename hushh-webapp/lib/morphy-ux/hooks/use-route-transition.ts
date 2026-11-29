@@ -331,6 +331,13 @@ export function beginRouteTransition(
             });
           });
           activeViewTransition = transition;
+          // Skipping a visual transition rejects ready even when navigation
+          // succeeds. Retire only this capture; leave the route intent alive.
+          void transition.ready.catch(() => {
+            if (activeViewTransition === transition) {
+              cancelActiveViewTransition();
+            }
+          });
           void transition.finished.catch(() => undefined).finally(() => {
             if (activeViewTransition === transition) {
               activeViewTransition = null;
