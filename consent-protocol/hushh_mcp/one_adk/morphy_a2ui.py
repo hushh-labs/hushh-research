@@ -530,3 +530,96 @@ def build_browser_live_preview_surface(
             },
         }
     )
+
+
+def build_deliverable_preview_surface(
+    *,
+    file_id: str,
+    file_name: str,
+    mime_type: str,
+    byte_size: int,
+    summary: str = "",
+    thread_id: str = "",
+    promoted: bool = False,
+    retention_days: int = 90,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a validated Morphy-One A2UI v1.0 inline preview card for generated deliverables.
+
+    Uses the official ``DocumentPreviewTile`` and ``ActionRow`` primitives so PDF,
+    CSV, and Markdown deliverables render natively with Download plus a subtle
+    Save-to-Files tick (O(1) promotion with bidirectional chat provenance).
+    """
+    sid = surface_id or f"deliverable_{file_id[:16]}"
+    size_label = (
+        f"{byte_size / (1024 * 1024):.1f} MB"
+        if byte_size >= 1024 * 1024
+        else f"{max(1, round(byte_size / 1024))} KB"
+    )
+    badge = "Saved in Files" if promoted else f"Encrypted staging · {retention_days}d"
+    subtitle_parts = [size_label, mime_type]
+    if summary.strip():
+        subtitle_parts.append(summary.strip()[:160])
+    components: list[dict[str, Any]] = [
+        {
+            "id": "root",
+            "component": "SurfaceCard",
+            "title": file_name,
+            "subtitle": (
+                "Saved permanently in your encrypted One Files library."
+                if promoted
+                else "Ready in encrypted staging. Download or tap Save to Files to keep permanently."
+            ),
+            "capabilityAccent": "files",
+            "surfaceTone": "default",
+            "children": ["document_tile", "actions"],
+        },
+        {
+            "id": "document_tile",
+            "component": "DocumentPreviewTile",
+            "fileName": file_name,
+            "subtitle": " · ".join(subtitle_parts),
+            "badge": badge,
+            "previewIntent": f"deliverable.preview:{file_id}",
+        },
+        {
+            "id": "actions",
+            "component": "ActionRow",
+            "align": "end",
+            "actions": [
+                {
+                    "label": "Download",
+                    "intent": f"deliverable.download:{file_id}",
+                    "variant": "outline",
+                    "semanticRole": "neutral",
+                    "density": "compact",
+                },
+                {
+                    "label": "Saved to Files" if promoted else "Save to Files",
+                    "intent": f"deliverable.save_to_files:{file_id}",
+                    "variant": "secondary" if promoted else "primary",
+                    "semanticRole": "success" if promoted else "action",
+                    "density": "compact",
+                },
+            ],
+        },
+    ]
+    return validate_surface_message(
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": sid,
+                "catalogId": ONE_A2UI_CATALOG_ID,
+                "components": components,
+                "dataModel": {
+                    "fileId": file_id,
+                    "fileName": file_name,
+                    "mimeType": mime_type,
+                    "byteSize": byte_size,
+                    "threadId": thread_id,
+                    "promoted": promoted,
+                    "retentionDays": retention_days,
+                },
+            },
+        }
+    )

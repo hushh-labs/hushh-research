@@ -63,6 +63,10 @@ from hushh_mcp.one_adk.location_chat_proposal import (
 )
 from hushh_mcp.one_adk.mcp_call_approval import STATE_MCP_APPROVAL, admit_resume_receipt
 from hushh_mcp.one_adk.mcp_turn_scope import STATE_MCP_CONFIGURATION, admit_turn_configurations
+from hushh_mcp.one_adk.multimodal_attachments import (
+    STATE_CHAT_ATTACHMENTS,
+    validate_turn_attachments,
+)
 from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn, NativeMcpDecision
 from hushh_mcp.one_adk.native_portfolio_context import (
     NativePortfolioContext,
@@ -249,9 +253,23 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             nativeLocationChatConversation=True,
         )
 
+    from hushh_mcp.services.pod_files.chat_staging import (
+        CHAT_STAGING_RETENTION_DAYS,
+        MAX_CHAT_ATTACHMENT_BYTES,
+        MAX_CHAT_ATTACHMENTS_PER_TURN,
+        MAX_CHAT_TURN_TOTAL_BYTES,
+    )
+
     return {
         **_authenticated_capabilities,
         **native,
+        "nativeMultimodalAttachments": True,
+        "chatAttachmentLimits": {
+            "maxFiles": MAX_CHAT_ATTACHMENTS_PER_TURN,
+            "maxFileBytes": MAX_CHAT_ATTACHMENT_BYTES,
+            "maxTurnBytes": MAX_CHAT_TURN_TOTAL_BYTES,
+            "retentionDays": CHAT_STAGING_RETENTION_DAYS,
+        },
         "podCommandCheckpointVersion": 1,
         "receiptToolVersion": 1,
         "plaidConnectorToolVersion": 1,
@@ -406,6 +424,7 @@ def _trusted_turn_state(
         STATE_WIKI_CLIENT_READY: wiki_client_ready,
         STATE_PLAID_POSTURE: plaid_posture,
         STATE_PLAID_CLIENT_READY: plaid_client_ready,
+        STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         **({"hussh:thread_title": "One"} if forwarded.get("mainChat") is True else {}),
     }
     return state, options
@@ -422,9 +441,12 @@ def _stream_response(frames) -> EventSourceResponse:
 
 
 async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> EventSourceResponse:
+    forwarded = dict(input.forwarded_props)
+    if input.attachments and "chatAttachments" not in forwarded:
+        forwarded["chatAttachments"] = [item.to_descriptor() for item in input.attachments]
     try:
-        state, options = _trusted_turn_state(input.thread_id, dict(input.forwarded_props), owner)
-    except (ValidationError, owner_style.OwnerStyleError):
+        state, options = _trusted_turn_state(input.thread_id, forwarded, owner)
+    except (ValidationError, ValueError, owner_style.OwnerStyleError):
         raise HTTPException(400, detail={"code": "POD_CHAT_REQUEST_INVALID"}) from None
     except ActionDirectiveAuthorityError:
         raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"}) from None

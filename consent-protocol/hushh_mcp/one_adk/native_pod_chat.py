@@ -22,8 +22,13 @@ from hushh_mcp.one_adk.mcp_turn_scope import (
     consume_turn_configurations,
     private_chat_mcp_resources,
 )
+from hushh_mcp.one_adk.multimodal_attachments import (
+    STATE_CHAT_ATTACHMENTS,
+    attachment_turn_summary_line,
+)
 from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
 from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.pod_mcp_restore import resolve_pending_mcp_reviews
 from hushh_mcp.services.action_directive_ledger import ActionDirectiveAuthorityError
 from hushh_mcp.services.pod_upgrade_admission import ADMISSION, PodUpgradeAdmission
@@ -70,10 +75,12 @@ async def run_native_pod_chat(
 
     async def open_source() -> AsyncGenerator[Event, None]:
         nonlocal memory
+        has_attachments = bool(turn.state.get(STATE_CHAT_ATTACHMENTS))
+        has_user_input = bool((turn.text or "").strip()) or has_attachments
         if (
             turn.state.get("hussh:user_id") != owner.owner
             or turn.state.get("hussh:conversation_id") != turn.thread_id
-            or (turn.text is None) == (turn.decision is None)
+            or has_user_input == (turn.decision is not None)
         ):
             raise PermissionError("Unadmitted private chat turn.")
 
@@ -109,7 +116,10 @@ async def run_native_pod_chat(
                         await owner.sessions.create_session(
                             app_name=app.name, user_id=owner.owner, session_id=turn.thread_id
                         )
-                    message = types.Content(role="user", parts=[types.Part(text=turn.text)])
+                    prompt_text = (turn.text or "").strip() or attachment_turn_summary_line(
+                        list(turn.state.get(STATE_CHAT_ATTACHMENTS) or [])
+                    )
+                    message = types.Content(role="user", parts=[types.Part(text=prompt_text)])
                 else:
                     (review,) = await resolve_pending_mcp_reviews(
                         owner, turn.thread_id, [turn.decision.interrupt_id], use_native_ids=True
@@ -118,6 +128,7 @@ async def run_native_pod_chat(
                     expected_handle = review.reference["pendingHandle"]
                     message = review.confirmation_message(confirmed=turn.decision.confirmed)
                     await prepare_memory(turn)
+                artifact_service = PodEncryptedArtifactService(owner_id=owner.owner)
                 async with (
                     pending_resume_scope(approval),
                     queued_input.run_scope(
@@ -127,7 +138,10 @@ async def run_native_pod_chat(
                         accepting=queued_input.clubbing_admitted(turn.state, resuming=resuming),
                     ) as queued,
                     Runner(
-                        app=app, session_service=owner.sessions, memory_service=memory
+                        app=app,
+                        session_service=owner.sessions,
+                        memory_service=memory,
+                        artifact_service=artifact_service,
                     ) as runner,
                 ):
                     try:
