@@ -67,7 +67,7 @@ vi.mock("@/lib/agent/agent-runtime-context", () => ({
 }));
 vi.mock("@capacitor/core", async (load) => ({
   ...(await load<typeof import("@capacitor/core")>()),
-  Capacitor: { isNativePlatform: () => false },
+  Capacitor: { isNativePlatform: () => false, getPlatform: () => "web" },
   registerPlugin: () => ({}),
 }));
 vi.mock("@capacitor/app", () => ({ App: {} }));

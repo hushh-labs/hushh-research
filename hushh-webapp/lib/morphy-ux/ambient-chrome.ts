@@ -352,7 +352,14 @@ const AMBIENT_PRIME_FRAMES = 8;
  * fallback, never the first answer: a full-height wrapper frequently paints a
  * neutral canvas behind a shorter, meaningful route surface.
  */
-function surfaceAt(x: number, y: number, skipScaffold = false): Rgb | null {
+type SampledSurface = { color: Rgb | null; rect: DOMRect | null };
+
+function surfaceAt(
+  x: number,
+  y: number,
+  skipScaffold: boolean,
+  surfaces: Map<Element, SampledSurface>,
+): Rgb | null {
   if (
     typeof document === "undefined" ||
     typeof document.elementsFromPoint !== "function"
@@ -362,17 +369,28 @@ function surfaceAt(x: number, y: number, skipScaffold = false): Rgb | null {
   const viewportHeight = window.innerHeight || 1;
   let documentFallback: Rgb | null = null;
   let firstSolid: Rgb | null = null;
+  const visited = new Set<Element>();
   for (const hit of document.elementsFromPoint(x, y)) {
     if (hit.closest(TRANSIENT_OVERLAY_SELECTOR)) continue;
     let node: Element | null = hit;
     while (node) {
+      // Hit stacks contain both children and their ancestors. Once this
+      // ancestry was walked at this point, walking it again adds no paint.
+      if (visited.has(node)) break;
+      visited.add(node);
       if (node.closest(TRANSIENT_OVERLAY_SELECTOR)) break;
-      const style = getComputedStyle(node);
-      const color =
-        parseCssColor(style.backgroundColor) ??
-        parseGradientSurface(style.backgroundImage);
       const isDocumentPaint =
         node === document.body || node === document.documentElement;
+      let surface = surfaces.get(node);
+      if (!surface) {
+        const style = getComputedStyle(node);
+        const color =
+          parseCssColor(style.backgroundColor) ??
+          parseGradientSurface(style.backgroundImage);
+        surface = { color, rect: color && !isDocumentPaint ? node.getBoundingClientRect() : null };
+        surfaces.set(node, surface);
+      }
+      const { color, rect } = surface;
       if (color && isDocumentPaint) {
         // The body is a theme fallback, not route paint. Prefer the shared
         // Foundation canvas below so a mobile WebKit fallback cannot turn a
@@ -380,8 +398,7 @@ function surfaceAt(x: number, y: number, skipScaffold = false): Rgb | null {
         documentFallback ??= color;
       } else if (color) {
         firstSolid ??= color;
-        const rect = node.getBoundingClientRect();
-        if (rect.width >= viewportWidth * AMBIENT_MIN_SURFACE_WIDTH) {
+        if (rect && rect.width >= viewportWidth * AMBIENT_MIN_SURFACE_WIDTH) {
           const isScaffold =
             rect.height >= viewportHeight - 1 &&
             !node.hasAttribute(AMBIENT_CHROME_FULL_BLEED_ATTR);
@@ -409,9 +426,10 @@ function sampleSurfaceAtDepth(
   columns: number[],
   y: number,
   skipScaffold: boolean,
+  surfaces: Map<Element, SampledSurface>,
 ): Rgb | null {
   for (const x of columns) {
-    const color = surfaceAt(x, y, skipScaffold);
+    const color = surfaceAt(x, y, skipScaffold, surfaces);
     if (color) return color;
   }
   return null;
@@ -427,17 +445,20 @@ function sampleSurfaceAcrossMask(
   contentY: number,
   solidY: number,
 ): Rgb | null {
+  // One synchronous, read-only mask sample sees one paint state. Reuse its
+  // element measurements across probe points, never across frames or routes.
+  const surfaces = new Map<Element, SampledSurface>();
   const depths = Array.from(
     { length: AMBIENT_SAMPLE_COUNT },
     (_, index) =>
       solidY + ((contentY - solidY) * index) / (AMBIENT_SAMPLE_COUNT - 1),
   );
   for (const y of depths) {
-    const color = sampleSurfaceAtDepth(columns, y, true);
+    const color = sampleSurfaceAtDepth(columns, y, true, surfaces);
     if (color) return color;
   }
   for (const y of depths) {
-    const color = sampleSurfaceAtDepth(columns, y, false);
+    const color = sampleSurfaceAtDepth(columns, y, false, surfaces);
     if (color) return color;
   }
   return null;

@@ -3,6 +3,28 @@ import { expect, it, vi } from "vitest";
 import { isCurrentNativeControlAppearance, useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }));
+const platform = vi.hoisted(() => ({ current: "ios" }));
+vi.mock("@capacitor/core", async (load) => {
+  const actual = await load<typeof import("@capacitor/core")>();
+  return { ...actual, Capacitor: { ...actual.Capacitor, getPlatform: () => platform.current } };
+});
+
+it.each(["android", "web"])("keeps %s free of iOS appearance reads and observers", (name) => {
+  platform.current = name;
+  const computed = vi.spyOn(window, "getComputedStyle");
+  const observe = vi.spyOn(MutationObserver.prototype, "observe");
+  const view = renderHook(() => useNativeControlAppearance());
+  try {
+    expect(view.result.current).toBeNull();
+    expect(computed).not.toHaveBeenCalled();
+    expect(observe).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    computed.mockRestore();
+    observe.mockRestore();
+    platform.current = "ios";
+  }
+});
 
 it("projects committed on-accent ink and rejects an unresolved foreground", async () => {
   const root = document.documentElement;

@@ -10259,14 +10259,20 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       const atEnd =
         transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop <= 120 ||
         (transcriptStuckToEndRef.current && !transcriptUserScrollRef.current);
-      transcript.style.setProperty(
-        "--agent-chat-composer-stack-height",
-        `${Math.ceil(isCanonicalChatRoute && nativeDockPorts?.layout ? nativeDockPorts.layout.frame.height : stack.getBoundingClientRect().height)}px`,
-      );
+      const height = `${Math.ceil(isCanonicalChatRoute && nativeDockPorts?.layout ? nativeDockPorts.layout.frame.height : stack.getBoundingClientRect().height)}px`;
       const nativeLayout = isCanonicalChatRoute && nativeDockPorts?.owned ? nativeDockPorts.layout : null;
-      if (nativeLayout && nativeLayout.viewport.width === window.innerWidth && nativeLayout.viewport.height === window.innerHeight)
-        transcript.style.setProperty("--agent-chat-native-occlusion", `${Math.max(0, Math.ceil(transcript.getBoundingClientRect().bottom - nativeLayout.frame.y + 16))}px`);
-      else transcript.style.removeProperty("--agent-chat-native-occlusion");
+      const occlusion = nativeLayout && nativeLayout.viewport.width === window.innerWidth && nativeLayout.viewport.height === window.innerHeight
+        ? `${Math.max(0, Math.ceil(transcript.getBoundingClientRect().bottom - nativeLayout.frame.y + 16))}px`
+        : "";
+      // Read geometry before changing padding, and leave identical observer
+      // deliveries alone. Following below still uses the updated scroll range.
+      if (transcript.style.getPropertyValue("--agent-chat-composer-stack-height") !== height) {
+        transcript.style.setProperty("--agent-chat-composer-stack-height", height);
+      }
+      if (transcript.style.getPropertyValue("--agent-chat-native-occlusion") !== occlusion) {
+        if (occlusion) transcript.style.setProperty("--agent-chat-native-occlusion", occlusion);
+        else transcript.style.removeProperty("--agent-chat-native-occlusion");
+      }
       // A keyboard can move the dock without changing its measured height.
       // Follow the displayed turn only while the composer owns the keyboard
       // and the reader was following the end before the viewport changed.
@@ -10286,12 +10292,12 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       scheduleMessagesBelowCount();
     };
     publish();
-    const observer = new ResizeObserver(publish);
-    observer.observe(stack);
     let layoutFrame = 0;
     const scheduleLayout = () => {
       if (!layoutFrame) layoutFrame = requestAnimationFrame(() => { layoutFrame = 0; publish(); });
     };
+    const observer = new ResizeObserver(scheduleLayout);
+    observer.observe(stack);
     const unsubscribe = nativeDockPorts?.subscribeLayout(scheduleLayout);
     const keyboardSlot = stack.closest("[data-bottom-shell-agent-slot]");
     const onDockTransition = (event: Event) => {
