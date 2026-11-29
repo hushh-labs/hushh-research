@@ -1,0 +1,325 @@
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  A2uiSurfaceView,
+  type A2uiAgentBridgeInstance,
+} from "@/components/a2ui/a2ui-surface-view";
+import { A2uiCatalogMatrixSpecimen } from "@/components/design-system/a2ui-catalog-matrix-specimen";
+import {
+  ONE_A2UI_CATALOG,
+  ONE_A2UI_CATALOG_COMPONENTS,
+  applyA2uiMessage,
+} from "@/lib/a2ui/surface-store";
+import { toMorphyAxA2uiSummary } from "@/lib/a2ui/agent-bridge";
+import {
+  buildMorphyAxSnapshot,
+  toOneVoiceContextSnapshot,
+} from "@/lib/morphy-ax";
+import type { OneVoiceContextSnapshot } from "@/lib/voice/screen-context-builder";
+
+function baseVoiceFixture(): OneVoiceContextSnapshot {
+  return {
+    schema_version: "one_voice_context.v1",
+    snapshot_id: "ctx_a2ui_test",
+    revisions: { route: "r1", ui: "u1", cache: "c1", persona: "p1", voice: 1 },
+    route: {
+      screen: "one_chat",
+      playbook_id: "route.one.chat",
+      route_family: "/one",
+      nav_stack: [],
+    },
+    ui: {
+      visible_modules: ["One chat"],
+      visible_control_ids: ["chat-composer"],
+      selected_entity_present: false,
+    },
+    available_action_ids: ["chat.send"],
+    pending_settlement: false,
+    cache: {
+      vault_ready: true,
+      portfolio_ready: true,
+      busy_operations: [],
+      freshness: "fresh",
+    },
+    persona: {
+      active: "investor",
+      primary_nav: "investor",
+      available: ["investor"],
+    },
+    onboarding: {
+      phase: "ready",
+      active_capability: null,
+      root_resolved: true,
+      return_route: "/one",
+      phone_verified: true,
+      callback_state: "none",
+      setup_capability_ids: [],
+    },
+    voice: {
+      state: "idle",
+      transition_seq: 1,
+      session_id: null,
+      source_id: null,
+      last_transition: null,
+    },
+    world_model: { summary_available: false, mode: "redacted_summary_only" },
+    privacy: {
+      redacted: true,
+      excludes: ["raw_transcript", "credentials", "vault_material"],
+    },
+  };
+}
+
+describe("Morphy-One A2UI v1.0 catalog and Semantic Agent Bridge", () => {
+  it("exposes all 64 synced Morphy-One catalog components and rejects raw CSS/hex props", () => {
+    expect(ONE_A2UI_CATALOG).toBe("hussh.ai:morphy-one/v1");
+    expect(ONE_A2UI_CATALOG_COMPONENTS).toHaveLength(64);
+
+    // Reject arbitrary raw Tailwind className / inline style / hex color on SurfaceCard
+    const rawCssRejected = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "bad_css",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Injected",
+            className: "bg-red-500",
+            children: ["t"],
+          },
+          { id: "t", component: "TextBlock", text: "hi" },
+        ],
+      },
+    });
+    expect(rawCssRejected.size).toBe(0);
+
+    // Reject unknown capabilityAccent / raw hex token
+    const rawHexRejected = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "bad_accent",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            capabilityAccent: "#007aff",
+            children: ["t"],
+          },
+          { id: "t", component: "TextBlock", text: "hi" },
+        ],
+      },
+    });
+    expect(rawHexRejected.size).toBe(0);
+
+    // Reject PasswordField missing secretRef
+    const missingSecretRef = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "bad_secret",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "PasswordField",
+            fieldName: "pwd",
+            label: "Password",
+          },
+        ],
+      },
+    });
+    expect(missingSecretRef.size).toBe(0);
+  });
+
+  it("enforces secretRef redaction, blocked_secret writes, and batched act with allow policy", async () => {
+    const surfaceMap = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "ria_ask",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Ask Manish",
+            capabilityAccent: "ria",
+            children: ["fmt", "offer", "monthly", "pwd", "otp", "actions"],
+          },
+          {
+            id: "fmt",
+            component: "SegmentedFilter",
+            fieldName: "format",
+            label: "Format",
+            defaultValue: "pdf",
+            options: [
+              { value: "pdf", label: "Official PDF" },
+              { value: "either", label: "Either" },
+            ],
+          },
+          {
+            id: "offer",
+            component: "CurrencyField",
+            fieldName: "offerUsd",
+            label: "Offer",
+            defaultAmount: 25,
+          },
+          {
+            id: "monthly",
+            component: "SwitchRow",
+            fieldName: "remindMonthly",
+            label: "Remind monthly",
+            defaultChecked: false,
+          },
+          {
+            id: "pwd",
+            component: "PasswordField",
+            fieldName: "portalPassword",
+            label: "Portal password",
+            secretRef: "sec.schwab.password",
+          },
+          {
+            id: "otp",
+            component: "OtpField",
+            fieldName: "portalOtp",
+            label: "Authenticator code",
+            secretRef: "sec.schwab.otp",
+            length: 6,
+            masked: true,
+          },
+          {
+            id: "actions",
+            component: "ActionRow",
+            actions: [
+              {
+                label: "Send request",
+                intent: "confirm_open_ended_request",
+                variant: "primary",
+                requiresConfirmation: true,
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const surface = surfaceMap.get("ria_ask")!;
+    let bridge: A2uiAgentBridgeInstance | null = null;
+    const onSurfaceAction = vi.fn();
+
+    const view = render(
+      <A2uiSurfaceView
+        surfaceId="ria_ask"
+        surface={surface}
+        onSurfaceAction={onSurfaceAction}
+        onBridgeReady={(instance) => {
+          bridge = instance;
+        }}
+      />,
+    );
+
+    await waitFor(() => expect(bridge).not.toBeNull());
+
+    // Simulate owner typing a real password locally into PasswordField
+    const pwdInput = view.getByLabelText("Portal password", {
+      selector: "input",
+    }) as HTMLInputElement;
+    fireEvent.change(pwdInput, { target: { value: "SuperSecretSchwab!2026" } });
+
+    // Snapshot MUST redact secretRef plaintext and report hasValue=true only
+    const snap = bridge!.snapshot();
+    expect(JSON.stringify(snap)).not.toContain("SuperSecretSchwab!2026");
+    const pwdSnap = snap.surfaces[0]!.fields.find((f) => f.fieldName === "portalPassword");
+    expect(pwdSnap).toMatchObject({
+      secret: true,
+      value: "[redacted-secret-ref]",
+      hasValue: true,
+      actions: [],
+    });
+
+    // Batched act: updates format + offer + switch, blocks secret write, denies unconfirmed action
+    let deniedRun!: Awaited<ReturnType<A2uiAgentBridgeInstance["act"]>>;
+    await act(async () => {
+      deniedRun = await bridge!.act({
+        steps: [
+          { ref: "ria_ask:format", action: "select", args: ["either"] },
+          { ref: "ria_ask:offerUsd", action: "setValue", args: [50] },
+          { ref: "ria_ask:remindMonthly", action: "toggle" },
+          { ref: "ria_ask:portalPassword", action: "setValue", args: ["hijack"] },
+          { ref: "confirm_open_ended_request", action: "triggerAction" },
+        ],
+      });
+    });
+
+    expect(deniedRun.results.map((r) => r.status)).toEqual([
+      "applied",
+      "applied",
+      "applied",
+      "blocked_secret",
+      "denied",
+    ]);
+    expect(deniedRun.appliedCount).toBe(3);
+    expect(onSurfaceAction).not.toHaveBeenCalled();
+
+    // Explicitly allowed confirmation action executes with updated field values and opaque secretRef IDs only
+    let allowedRun!: Awaited<ReturnType<A2uiAgentBridgeInstance["act"]>>;
+    await act(async () => {
+      allowedRun = await bridge!.act({
+        steps: [{ ref: "confirm_open_ended_request", action: "triggerAction" }],
+        allow: () => true,
+      });
+    });
+    expect(allowedRun.results[0]?.status).toBe("applied");
+    expect(onSurfaceAction).toHaveBeenCalledTimes(1);
+    const [, calledIntent, calledPayload] = onSurfaceAction.mock.calls[0]!;
+    expect(calledIntent).toBe("confirm_open_ended_request");
+    expect(calledPayload.fieldValues).toMatchObject({
+      format: "either",
+      offerUsd: 50,
+      remindMonthly: true,
+    });
+    expect(calledPayload.secretRefsPresent).toEqual(["sec.schwab.password"]);
+    expect(JSON.stringify(calledPayload)).not.toContain("SuperSecretSchwab!2026");
+
+    // Morphy AX integration stays redacted and preserves legacy One Voice wire projection
+    const axSummary = toMorphyAxA2uiSummary(allowedRun.snapshot);
+    expect(axSummary.surface_ids).toEqual(["ria_ask"]);
+    expect(axSummary.redacted_secret_field_count).toBe(2);
+
+    const baseline = baseVoiceFixture();
+    const axSnapshot = buildMorphyAxSnapshot(baseline, { a2uiSurfaces: axSummary });
+    expect(axSnapshot.context.a2ui_surfaces).toEqual(axSummary);
+    expect(toOneVoiceContextSnapshot(axSnapshot, baseline)).toEqual(baseline);
+  });
+
+  it("renders all 3 Golden Journeys and primitive matrix tabs inside A2uiCatalogMatrixSpecimen", async () => {
+    const logs: string[] = [];
+    const view = render(<A2uiCatalogMatrixSpecimen onActionLog={(msg) => logs.push(msg)} />);
+
+    expect(view.getByText("Ask Manish for latest brokerage statements")).toBeTruthy();
+
+    // Switch through all 4 RIA statement sharing stages
+    fireEvent.click(view.getByTestId("a2ui-ria-stage-manish_arrival"));
+    expect(view.getByText("0 LLM tokens used so far")).toBeTruthy();
+
+    fireEvent.click(view.getByTestId("a2ui-ria-stage-manish_fulfill"));
+    expect(view.getByText("Choose how One should fetch your Schwab statement")).toBeTruthy();
+
+    fireEvent.click(view.getByTestId("a2ui-ria-stage-vault_release"));
+    expect(view.getByText("schwab-brokerage-statement-2026-11.pdf")).toBeTruthy();
+
+    // Switch to Computer Use journey and run batched act to verify blocked_secret
+    fireEvent.click(view.getByTestId("a2ui-journey-computer_use"));
+    expect(view.getByText("Confidential Sandbox Browser · Schwab Portal")).toBeTruthy();
+    fireEvent.click(view.getByTestId("a2ui-bridge-act-btn"));
+    await waitFor(() => {
+      expect(view.getByTestId("a2ui-bridge-result").textContent).toContain("blocked_secret");
+    });
+
+    // Switch to Core Owner Daily journey
+    fireEvent.click(view.getByTestId("a2ui-journey-daily_owner"));
+    expect(view.getByText("Morning Portfolio & Vault Brief")).toBeTruthy();
+  });
+});

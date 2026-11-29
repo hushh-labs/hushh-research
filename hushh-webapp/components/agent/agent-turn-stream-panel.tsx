@@ -5,7 +5,11 @@ export { onePerPersonSharedCard } from "@/lib/agent/structured-experience-order"
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
+import {
+  A2uiSurfaceView,
+  type A2uiAgentBridgeInstance,
+  type A2uiSurfaceActionHandler,
+} from "@/components/a2ui/a2ui-surface-view";
 import {
   AppStreamPanel,
   type AppStreamProgressItem,
@@ -227,6 +231,12 @@ export type AgentTurnStreamPanelProps = {
   }>;
   /** Turn-local surfaces from an admitted stream. Keep these out of saved history. */
   nativeSurfaces?: A2uiSurfaces;
+  /** Optional interactive action handler for Morphy-One A2UI surfaces. */
+  onA2uiSurfaceAction?: A2uiSurfaceActionHandler;
+  /** Optional follow-up prompt handler for A2UI FollowUpChips. */
+  onA2uiFollowUpPrompt?: (prompt: string) => void;
+  /** Optional Semantic Agent Bridge observer per mounted A2UI surface. */
+  onA2uiBridgeReady?: (surfaceId: string, bridge: A2uiAgentBridgeInstance) => void;
   /** The live assistant message that may offer owner-controlled Finance actions. */
   nativeFinanceActionMessageId?: string;
   allowNativePortfolioRead?: boolean;
@@ -414,6 +424,9 @@ export function AgentTurnStreamPanel({
   structuredExperience = null,
   structuredExperiences = [],
   nativeSurfaces,
+  onA2uiSurfaceAction,
+  onA2uiFollowUpPrompt,
+  onA2uiBridgeReady,
   nativeFinanceActionMessageId,
   allowNativePortfolioRead = false,
   onOpenConnections,
@@ -529,12 +542,15 @@ export function AgentTurnStreamPanel({
         experienceItems.length > 0 || nativeSurfaces?.size ? (
           <div className="space-y-3">
             {nativeSurfaces && [...nativeSurfaces].map(([id, surface]) => (
-              <A2uiSurfaceView key={id} surface={surface}
+              <A2uiSurfaceView key={id} surfaceId={id} surface={surface}
                 allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
                 financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError
                   ? JSON.stringify([nativeFinanceActionMessageId, id]) : undefined}
                 onConfirmFinanceAnalysis={nativeFinanceActionMessageId && !isStreaming && !isError
                   ? onConfirmFinanceAnalysis : undefined}
+                onSurfaceAction={!isStreaming && !isError ? onA2uiSurfaceAction : undefined}
+                onFollowUpPrompt={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
+                onBridgeReady={onA2uiBridgeReady ? (bridge) => onA2uiBridgeReady(id, bridge) : undefined}
                 portfolioConversationId={allowNativePortfolioRead && !isError ? conversationId ?? undefined : undefined} />
             ))}
             {experienceItems.map(({ id, experience }) => {
