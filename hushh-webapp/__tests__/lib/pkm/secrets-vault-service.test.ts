@@ -268,4 +268,22 @@ describe("canonical Secrets website logins", () => {
     expect(Object.keys(JSON.parse(await decryptData(stored!, testVaultKey)).items)).toEqual(Object.keys(once.items));
     expect(JSON.stringify(old)).toBe(legacyBytes);
   });
+
+  it("triggers fail-safe cascade wipe of Core Postgres secret shares when removing a website login", async () => {
+    const { InformationExchangeService } = await import("@/lib/services/information-exchange-service");
+    const wipeSpy = vi
+      .spyOn(InformationExchangeService, "cascadeWipeSecrets")
+      .mockResolvedValue({ wiped_count: 1, share_ids: ["shs_1"], reason: "secrets_vault_remove" });
+    try {
+      await SecretsVaultService.saveWebsiteLogin(guarded, input);
+      const [saved] = await SecretsVaultService.listWebsiteLogins(guarded);
+      expect(await SecretsVaultService.removeWebsiteLogin(guarded, saved!)).toBe(true);
+      expect(wipeSpy).toHaveBeenCalledWith(
+        { secret_id: saved!.id, reason: "secrets_vault_remove" },
+        CONTEXT.vaultOwnerToken,
+      );
+    } finally {
+      wipeSpy.mockRestore();
+    }
+  });
 });

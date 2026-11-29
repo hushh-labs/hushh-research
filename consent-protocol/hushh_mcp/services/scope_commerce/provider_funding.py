@@ -343,9 +343,22 @@ class FundingReceipt(ProviderContext):
             )
             if not bank_quote_id or funding["erased_at"] or funding["status"] != "reserved":
                 await self.store.settle_funding(**receipt_fields)
+                from hushh_mcp.services.information_exchange.envelope_escrow import (
+                    EnvelopeEscrowService,
+                )
+
+                await EnvelopeEscrowService().release_on_payment_settled(
+                    funding_id=operation_id,
+                    purchase_id=bank_quote_id,
+                    provider_event_id=event_id,
+                    conn=connection,
+                )
                 return
 
             from hushh_mcp.consent.paid_admission import record_paid_funded
+            from hushh_mcp.services.information_exchange.envelope_escrow import (
+                EnvelopeEscrowService,
+            )
             from hushh_mcp.services.scope_commerce_requests import CommerceRequestError
 
             try:
@@ -357,6 +370,12 @@ class FundingReceipt(ProviderContext):
                         idempotency_key=operation_id,
                         on_reserved=record_paid_funded,
                         bank_funding_id=operation_id,
+                        conn=connection,
+                    )
+                    await EnvelopeEscrowService().release_on_payment_settled(
+                        funding_id=operation_id,
+                        purchase_id=bank_quote_id,
+                        provider_event_id=event_id,
                         conn=connection,
                     )
             except (CommerceError, CommerceRequestError) as error:

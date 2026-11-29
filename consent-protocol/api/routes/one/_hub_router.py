@@ -40,6 +40,7 @@ from .gmail_information_requests import router as gmail_information_requests_rou
 from .google import router as google_router
 from .hosted_memory_pilot import router as hosted_memory_pilot_router
 from .information_chat import router as information_chat_router
+from .information_exchange import router as information_exchange_router
 from .information_requests import router as information_requests_router
 from .insurance_agents import router as insurance_agents_router
 from .location import public_router as public_location_router
@@ -202,4 +203,5 @@ router.include_router(shared_files_router)
 router.include_router(calendar_workspace_router)
 router.include_router(hosted_memory_pilot_router)
 router.include_router(requester_document_payment_source_router)
+router.include_router(information_exchange_router)
 router.include_router(source_journal_router)

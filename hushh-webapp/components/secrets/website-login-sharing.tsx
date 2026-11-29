@@ -10,6 +10,7 @@ import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { usePathname } from "next/navigation";
 import { useProfilePanePresentation } from "@/lib/navigation/use-profile-pane-presentation";
 import type { WebsiteLoginSummary } from "@/lib/pkm/website-credential";
+import { SecretFragmentLinkShare } from "./secret-fragment-link-share";
 import type { WebsiteLoginsModel } from "./use-website-logins";
 
 export function WebsiteLoginSharing({ item, model, onClose, onBusy }: {
@@ -77,6 +78,7 @@ export function WebsiteLoginSharing({ item, model, onClose, onBusy }: {
       <div className="space-y-2"><Label htmlFor="website-login-recipient">Registered recipient application ID</Label>
         <Input id="website-login-recipient" value={appId} maxLength={128} onChange={event => setAppId(event.target.value)} disabled={busy} autoComplete="off" /></div>
       <Button disabled={busy || !appId.trim()} isLoading={busy} onClick={() => { void run(false); }} data-voice-control-id="website-login-share-review">Review recipient and access</Button>
+      <SecretFragmentLinkShare item={item} model={model} disabled={busy} />
     </> : null}
     <Button variant="secondary" disabled={busy} onClick={() => { void cancel(); }} data-voice-control-id="website-login-share-cancel">{receipt ? "Done" : "Cancel"}</Button>
   </section>;
