@@ -200,6 +200,69 @@ def test_hosted_reader_target_and_rollback_use_actual_source_not_current_tooling
     assert not module.reader_supported(git("rev-parse", "HEAD"), reader)
 
 
+def test_verify_readers_admits_retired_absent_drive_worker_while_keeping_present_and_core_guards(
+    monkeypatch, reader_repository
+):
+    module, old, reader, _git = reader_repository
+    active = {"configured": True, "enabled": True}
+    monkeypatch.setattr(module, "background_reader_supported", lambda _sha: True)
+    monkeypatch.setattr(module, "_serving_intake_off", lambda *_args: False)
+    monkeypatch.setattr(module, "_database_empty", lambda _project, **_kwargs: False)
+
+    retired_previous = {
+        "consent-protocol": {
+            "revision": "consent-protocol-cur",
+            "sha": reader,
+            "image": "image@sha256:" + "a" * 64,
+        },
+        "hushh-webapp": {
+            "revision": "hushh-webapp-cur",
+            "sha": reader,
+            "image": "image@sha256:" + "b" * 64,
+        },
+        "consent-protocol-drive-worker": {"revision": "", "sha": "", "image": ""},
+    }
+    monkeypatch.setattr(
+        module,
+        "_previous_sources",
+        lambda _project: ({k: dict(v) for k, v in retired_previous.items()}, None),
+    )
+    report = module.verify_readers(active, project="hushh-pda-uat", target=reader, ancestor=reader)
+    assert report["bootstrapEmpty"] is False
+    assert report["previous"]["consent-protocol-drive-worker"]["retired"] is True
+    assert report["previous"]["consent-protocol-drive-worker"]["readerCompatible"] is True
+
+    # Negative control 1: a present Drive worker on an old non-reader SHA still fails closed.
+    present_old_worker = {
+        **retired_previous,
+        "consent-protocol-drive-worker": {
+            "revision": "consent-protocol-drive-worker-old",
+            "sha": old,
+            "image": "image@sha256:" + "c" * 64,
+        },
+    }
+    monkeypatch.setattr(
+        module,
+        "_previous_sources",
+        lambda _project: ({k: dict(v) for k, v in present_old_worker.items()}, None),
+    )
+    with pytest.raises(ValueError, match="rollback baseline"):
+        module.verify_readers(active, project="hushh-pda-uat", target=reader, ancestor=reader)
+
+    # Negative control 2: a missing core service (backend or frontend) still fails closed.
+    missing_core = {
+        **retired_previous,
+        "hushh-webapp": {"revision": "", "sha": "", "image": ""},
+    }
+    monkeypatch.setattr(
+        module,
+        "_previous_sources",
+        lambda _project: ({k: dict(v) for k, v in missing_core.items()}, None),
+    )
+    with pytest.raises(ValueError, match="rollback baseline"):
+        module.verify_readers(active, project="hushh-pda-uat", target=reader, ancestor=reader)
+
+
 def test_hosted_only_serving_drain_preserves_legacy_drive_off():
     module = _module("resolve_prod_release_mode.py")
     revision = {
