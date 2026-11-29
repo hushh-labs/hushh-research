@@ -261,7 +261,7 @@ def test_inspection_refuses_changed_or_unprovable_source_and_live_base(monkeypat
         ("scope", "backend"),
         ("backend_image_source", "build-from-source"),
         ("run_live_model_checks", True),
-        ("preserve_paused_drive_worker", "false"),
+        ("preserve_paused_drive_worker", "true"),
     ],
 )
 def test_inspection_refuses_release_overrides_before_authentication(monkeypatch, key, value):
