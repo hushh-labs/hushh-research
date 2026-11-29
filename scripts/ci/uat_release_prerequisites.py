@@ -34,6 +34,10 @@ def validate_inspection(inputs: dict) -> None:
     for key, value in inputs.items():
         if key == "source_branch" and value in exact.SOURCE_BRANCHES:
             continue
+        if key == "preserve_paused_drive_worker":
+            if value not in (None, "", True, "true"):
+                raise Refused("Inspection accepts no application, qualification or release overrides")
+            continue
         if key in allowed:
             if value != allowed[key]:
                 raise Refused("Inspection accepts only the default target and scope")
