@@ -1,5 +1,9 @@
-import { Sparkle } from "@/components/icons";
+import { GeminiLogo } from "@/components/brand/gemini-logo";
+import { MicrosoftAzureLogo } from "@/components/brand/microsoft-azure-logo";
+import { OpenAiLogo } from "@/components/brand/openai-logo";
+import { Cpu } from "@/components/icons";
 import type { ModelPreference } from "@/lib/services/model-preference-service";
+import { cn } from "@/lib/utils";
 
 const INTERNAL_DEPLOYMENT_SLUGS = new Set([
   "one-chat",
@@ -50,6 +54,43 @@ export function formatOwnerModelDisplayLabel(
   return `${provider} · ${trimmed}`;
 }
 
+/** Official theme-adaptive monochrome provider emblem for header model controls. */
+export function OneModelProviderIcon({
+  providerKey,
+  modelId,
+  className,
+}: {
+  providerKey?: string;
+  modelId?: string;
+  className?: string;
+}) {
+  const provider = String(providerKey ?? "").trim().toLowerCase();
+  const model = String(modelId ?? "").trim().toLowerCase();
+  const markClass = cn(
+    "size-3.5 shrink-0 text-foreground/80 dark:text-foreground/85",
+    className,
+  );
+
+  if (provider === "gemini" || /^gemini(?:[-_ ]|$)/.test(model)) {
+    return <GeminiLogo tone="monochrome" decorative className={markClass} />;
+  }
+  if (provider === "azure_openai" || provider === "azure") {
+    return <MicrosoftAzureLogo tone="monochrome" decorative className={markClass} />;
+  }
+  if (provider === "openai" || /^(?:gpt|o1|o3|o4)(?:[-_ ]|$)/.test(model)) {
+    return <OpenAiLogo decorative className={markClass} />;
+  }
+  return (
+    <Cpu
+      aria-hidden="true"
+      className={cn(
+        "size-3.5 shrink-0 text-foreground/65 dark:text-foreground/75",
+        className,
+      )}
+    />
+  );
+}
+
 /** A configured connection is a calm consumer label; only an admitted catalog is a picker. */
 export function OneModelConnection({
   connection,
@@ -70,7 +111,10 @@ export function OneModelConnection({
       title={displayLabel}
       className={`flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)]/85 px-3 text-[12px] font-medium tracking-[-0.01em] text-foreground/85 shadow-[0_1px_2px_rgba(0,0,0,0.03)] backdrop-blur-md dark:border-white/[0.11] dark:bg-white/[0.06] dark:text-foreground/90 dark:shadow-none ${fullWidth ? "min-h-10 w-full py-2" : "h-9 max-w-[7.5rem] shrink-0 sm:max-w-[9.5rem]"}`}
     >
-      <Sparkle aria-hidden="true" className="size-3.5 shrink-0 text-foreground/60 dark:text-foreground/70" />
+      <OneModelProviderIcon
+        providerKey={connection.effective_provider}
+        modelId={connection.effective_model}
+      />
       <span className={`min-w-0 leading-4 ${fullWidth ? "break-all" : "truncate"}`}>
         {displayLabel}
       </span>
