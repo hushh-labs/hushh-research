@@ -14,8 +14,8 @@ import { ExchangeEnvelopeOpenPanel } from "./exchange-envelope-open-panel";
 import { HostedDocumentPanel } from "./hosted-document-panel";
 import { SecretShareOpenPanel } from "@/components/secrets/secret-share-open-panel";
 
-const SECRET_SHARE_ID_RE = /^shs_[a-f0-9]{16,48}$/;
-const EXCHANGE_ENVELOPE_ID_RE = /^env_[a-f0-9]{16,48}$/;
+const SECRET_SHARE_ID_RE = /^(?:secsh_[a-f0-9]{16,48}|cs_[A-Za-z0-9_-]{16,48}|shs_[a-f0-9]{16,48})$/;
+const EXCHANGE_ENVELOPE_ID_RE = /^(?:ie_[a-f0-9]{16,48}|env_[a-f0-9]{16,48})$/;
 
 export function HostedDocumentsPage() {
   const query = useSearchParams();
@@ -46,12 +46,12 @@ export function HostedDocumentsPage() {
   return <AppPageShell width="reading">
     <AppPageHeaderRegion><PageHeader title={title} /></AppPageHeaderRegion>
     <AppPageContentRegion>
-      {!valid ? <HelperText>This protected link is unavailable.</HelperText> : !user ? <>
+      {!valid ? <HelperText>This protected link is unavailable.</HelperText> : validSecret ? (
+        <SecretShareOpenPanel shareId={secretShareId} />
+      ) : !user ? <>
         <HelperText>Sign in to the One account this item was shared with.</HelperText>
         <Button asChild><Link href={`/login?redirect=${encodeURIComponent(redirectTarget)}`}>Sign in</Link></Button>
-      </> : validSecret ? (
-        <SecretShareOpenPanel shareId={secretShareId} />
-      ) : validExchange ? (
+      </> : validExchange ? (
         <ExchangeEnvelopeOpenPanel envelopeId={exchangeId} />
       ) : !isVaultUnlocked ? <>
         <HelperText>Unlock your vault to open this document.</HelperText>

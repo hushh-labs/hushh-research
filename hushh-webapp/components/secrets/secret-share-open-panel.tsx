@@ -29,6 +29,8 @@ function shareErrorMessage(error: unknown): string {
       return "This secret link has reached its maximum view limit.";
     case "secret_share_not_found":
       return "This secret link is no longer available.";
+    case "secret_share_auth_required":
+      return "Sign in to the One account this secret was shared with.";
     case "secret_share_recipient_refused":
       return "This shared secret is restricted to a different Hussh account.";
     default:
@@ -81,12 +83,11 @@ export function SecretShareOpenPanel({ shareId }: { shareId: string }) {
     };
   }, [plaintext]);
 
-  const resolveAuthToken = useCallback(async (): Promise<string> => {
+  const resolveAuthToken = useCallback(async (): Promise<string | null> => {
     const ownerToken = getVaultOwnerToken();
     if (ownerToken) return ownerToken;
-    const idToken = await user?.getIdToken();
-    if (!idToken) throw new InformationExchangeError("auth_required", 401);
-    return idToken;
+    const idToken = await user?.getIdToken().catch(() => null);
+    return idToken || null;
   }, [getVaultOwnerToken, user]);
 
   const handleReveal = async () => {

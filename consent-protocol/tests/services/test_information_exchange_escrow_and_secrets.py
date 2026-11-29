@@ -371,6 +371,79 @@ async def test_secret_share_authority_fragment_link_hash_chain_and_cascade_wipe(
     assert verify_broken["broken_at_seq"] == 2
 
 
+@pytest.mark.asyncio
+async def test_secret_share_authority_supports_search_console_cs_id_and_unauth_fragment_open():
+    import base64
+
+    conn = _FakeConn()
+    authority = SecretShareAuthority(hmac_key=b"test-secret-audit-hmac-key-2026")
+    item_id = "sec_" + "b" * 16
+    custom_share_id = "cs_" + "a" * 22
+
+    req = SecretShareCreateRequest(
+        share_id=custom_share_id,
+        secret_id=item_id,
+        share_mode="fragment_link",
+        ciphertext_b64="ZW5jcnlwdGVkX3NlY3JldF9wYXlsb2Fk",
+        iv_b64="MTIzNDU2Nzg5MDEy",
+        aad_b64="aHVzc2g6Y3JlZC1zaGFyZTp2MQ==",
+        ciphertext_sha256="e" * 64,
+        max_views=10000,
+        expires_in_hours=8760,
+        label_hint='{"ciphertext":"abc","iv":"def","tag":"ghi"}',
+    )
+    created = await authority.create_share(owner_user_id="manish", payload=req, conn=conn)
+    assert created["share_id"] == custom_share_id
+
+    # Duplicate client-supplied share_id is rejected with 409.
+    with pytest.raises(ExchangeError) as dup_exc:
+        await authority.create_share(owner_user_id="manish", payload=req, conn=conn)
+    assert dup_exc.value.status == 409
+    assert dup_exc.value.code == "secret_share_already_exists"
+
+    # Unauthenticated #k= fragment-link open succeeds and logs fragment_link_recipient + reason.
+    opened = await authority.access_share(
+        share_id=custom_share_id,
+        actor_user_id=None,
+        action="revealed",
+        reason="link_accessed",
+        conn=conn,
+    )
+    assert opened["view_count"] == 1
+    assert opened["audit_entry"]["actor_user_id"] == "fragment_link_recipient"
+    assert opened["audit_entry"]["reason"] == "link_accessed"
+
+    # Named-connection shares strictly refuse unauthenticated callers (401) and wrong actors (403).
+    named_req = SecretShareCreateRequest(
+        secret_id=item_id,
+        share_mode="named_connection",
+        recipient_user_id="chris",
+        recipient_key_id="rk_chris_1",
+        recipient_key_fingerprint="f" * 64,
+        wrapped_key_b64=base64.b64encode(b"fixture-wrapped-secret-key").decode(),
+        ciphertext_b64="ZW5jcnlwdGVkX3NlY3JldF9wYXlsb2Fk",
+        iv_b64="MTIzNDU2Nzg5MDEy",
+        aad_b64="c2VjX2FhZA==",
+        ciphertext_sha256="e" * 64,
+    )
+    named = await authority.create_share(owner_user_id="manish", payload=named_req, conn=conn)
+    assert named["share_id"].startswith("secsh_")
+
+    with pytest.raises(ExchangeError) as unauth_exc:
+        await authority.access_share(
+            share_id=named["share_id"], actor_user_id=None, action="revealed", conn=conn
+        )
+    assert unauth_exc.value.status == 401
+    assert unauth_exc.value.code == "secret_share_auth_required"
+
+    with pytest.raises(ExchangeError) as wrong_exc:
+        await authority.access_share(
+            share_id=named["share_id"], actor_user_id="mallory", action="revealed", conn=conn
+        )
+    assert wrong_exc.value.status == 403
+    assert wrong_exc.value.code == "secret_share_recipient_refused"
+
+
 def test_provider_funding_settlement_wires_information_exchange_escrow_release():
     from pathlib import Path
 

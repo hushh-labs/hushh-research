@@ -156,6 +156,10 @@ class EnvelopeAllowRequest(StrictExchangeModel):
 
 
 class SecretShareCreateRequest(StrictExchangeModel):
+    share_id: str | None = Field(
+        default=None,
+        pattern=r"^(?:secsh_[a-f0-9]{16,48}|cs_[A-Za-z0-9_-]{16,48}|shs_[a-f0-9]{16,48})$",
+    )
     secret_id: str = Field(pattern=r"^sec_[a-f0-9]{16}$")
     share_mode: Literal["named_connection", "fragment_link"]
     recipient_user_id: str | None = Field(default=None, min_length=2, max_length=128)
@@ -166,9 +170,9 @@ class SecretShareCreateRequest(StrictExchangeModel):
     iv_b64: str = Field(min_length=12, max_length=64)
     aad_b64: str = Field(min_length=4, max_length=2048)
     ciphertext_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    expires_in_hours: int = Field(default=24, ge=1, le=720)
-    max_views: int = Field(default=5, ge=1, le=100)
-    label_hint: str = Field(default="Shared secret", min_length=1, max_length=120)
+    expires_in_hours: int = Field(default=24, ge=1, le=8760)
+    max_views: int = Field(default=5, ge=1, le=10000)
+    label_hint: str = Field(default="Shared secret", min_length=1, max_length=2048)
 
     @model_validator(mode="after")
     def validate_mode_fields(self) -> SecretShareCreateRequest:

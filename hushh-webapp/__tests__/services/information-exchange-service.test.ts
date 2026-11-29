@@ -137,20 +137,42 @@ describe("InformationExchangeService & zero-knowledge client sealing", () => {
   });
 
   it("builds and parses server-blind #k= secret share URLs and envelope URLs", () => {
+    const shareId = `secsh_${"a".repeat(24)}`;
+    const envelopeId = `ie_${"b".repeat(24)}`;
     const url = buildSecretShareUrl(
-      "shs_0123456789abcdef01234567",
+      shareId,
       "ephemeralKeyFragment12345678",
       "https://one.hussh.si",
     );
     expect(url).toBe(
-      "https://one.hussh.si/one/documents/open?secret=shs_0123456789abcdef01234567#k=ephemeralKeyFragment12345678",
+      `https://one.hussh.si/one/documents/open?secret=${shareId}#k=ephemeralKeyFragment12345678`,
     );
     expect(extractFragmentKeyFromHash("#k=ephemeralKeyFragment12345678")).toBe(
       "ephemeralKeyFragment12345678",
     );
     expect(extractFragmentKeyFromHash("#other=1")).toBeNull();
     expect(
-      buildEnvelopeShareUrl("env_0123456789abcdef01234567", "https://one.hussh.si"),
-    ).toBe("https://one.hussh.si/one/documents/open?exchange=env_0123456789abcdef01234567");
+      buildEnvelopeShareUrl(envelopeId, "https://one.hussh.si"),
+    ).toBe(`https://one.hussh.si/one/documents/open?exchange=${envelopeId}`);
+  });
+
+  it("omits Authorization on unauthenticated fragment share access and decodes structured error codes", async () => {
+    const shareId = `secsh_${"c".repeat(24)}`;
+    const fetchSpy = vi.spyOn(ApiService, "apiFetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          detail: { code: "secret_share_revoked", message: "secret_share_revoked" },
+        }),
+        { status: 410, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    await expect(
+      InformationExchangeService.accessSecretShare(shareId, "revealed", null, "link_accessed"),
+    ).rejects.toMatchObject({ code: "secret_share_revoked", status: 410 });
+
+    const [, init] = fetchSpy.mock.calls[0]!;
+    expect((init?.headers as Record<string, string>)?.Authorization).toBeUndefined();
+    expect(init?.body).toBe(JSON.stringify({ action: "revealed", reason: "link_accessed" }));
   });
 });

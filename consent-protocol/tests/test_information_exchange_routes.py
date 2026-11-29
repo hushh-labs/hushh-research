@@ -150,11 +150,17 @@ def test_hub_read_and_dual_auth_routes(monkeypatch):
         actor_user_id="recipient-fb-1", role="recipient", limit=50
     )
 
-    list_shares = client.get("/api/one/information-exchange/secrets/shares")
+    list_shares = client.get(
+        "/api/one/information-exchange/secrets/shares",
+        headers={"Authorization": "Bearer fb-jwt-token"},
+    )
     assert list_shares.status_code == 200
     assert list_shares.json()["shares"][0]["share_id"] == "shs_1"
 
-    audit = client.get("/api/one/information-exchange/secrets/shares/shs_1/audit")
+    audit = client.get(
+        "/api/one/information-exchange/secrets/shares/shs_1/audit",
+        headers={"Authorization": "Bearer fb-jwt-token"},
+    )
     assert audit.status_code == 200
     assert audit.json()["valid"] is True
     assert audit.json()["events"][0]["action"] == "created"
@@ -166,5 +172,19 @@ def test_hub_read_and_dual_auth_routes(monkeypatch):
     )
     assert access.status_code == 200
     fake_secrets.access_share.assert_awaited_once_with(
-        share_id="shs_1", actor_user_id="recipient-fb-1", action="revealed"
+        share_id="shs_1", actor_user_id="recipient-fb-1", action="revealed", reason=""
+    )
+
+    # Unauthenticated #k= fragment-link open omits Authorization and passes actor_user_id=None.
+    fake_secrets.access_share.reset_mock()
+    anon_access = client.post(
+        "/api/one/information-exchange/secrets/shares/cs_aaaaaaaaaaaaaaaaaaaaaa/access",
+        json={"action": "revealed", "reason": "link_accessed"},
+    )
+    assert anon_access.status_code == 200
+    fake_secrets.access_share.assert_awaited_once_with(
+        share_id="cs_aaaaaaaaaaaaaaaaaaaaaa",
+        actor_user_id=None,
+        action="revealed",
+        reason="link_accessed",
     )

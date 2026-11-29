@@ -9,21 +9,23 @@ import {
 } from "@/lib/services/information-exchange-service";
 
 const getIdTokenMock = vi.fn(async () => "firebase-jwt-token");
+let mockUser: { getIdToken: () => Promise<string> } | null = { getIdToken: getIdTokenMock };
 
 vi.mock("@/hooks/use-auth", () => ({
-  useAuth: () => ({ user: { getIdToken: getIdTokenMock }, userId: "recipient-1" }),
+  useAuth: () => ({ user: mockUser, userId: mockUser ? "recipient-1" : null }),
 }));
 
 vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ getVaultOwnerToken: () => null }),
 }));
 
-const TEST_SHARE_ID = `shs_${"a".repeat(24)}`;
+const TEST_SHARE_ID = `secsh_${"a".repeat(24)}`;
 const TEST_SECRET_ID = `sec_${"a".repeat(16)}`;
 
 describe("SecretShareOpenPanel", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    mockUser = { getIdToken: getIdTokenMock };
     window.history.replaceState(null, "", `/one/documents/open?secret=${TEST_SHARE_ID}`);
   });
 
@@ -118,5 +120,44 @@ describe("SecretShareOpenPanel", () => {
     expect(
       await screen.findByText(/missing its decryption key fragment/i),
     ).toBeInTheDocument();
+  });
+
+  it("allows unauthenticated recipients to decrypt #k= fragment links", async () => {
+    mockUser = null;
+    const sealed = await createFragmentSecretSharePayload({
+      secretId: TEST_SECRET_ID,
+      plaintext: "anon-demo-secret",
+      labelHint: "Shared staging login",
+      maxViews: 5,
+    });
+    window.history.replaceState(
+      null,
+      "",
+      `/one/documents/open?secret=${TEST_SHARE_ID}#k=${encodeURIComponent(sealed.fragmentKey)}`,
+    );
+    const accessSpy = vi
+      .spyOn(InformationExchangeService, "accessSecretShare")
+      .mockResolvedValueOnce({
+        share_id: TEST_SHARE_ID,
+        owner_user_id: "owner-1",
+        secret_id: TEST_SECRET_ID,
+        scope: `attr.secrets.items.${TEST_SECRET_ID}`,
+        share_mode: "fragment_link",
+        status: "active",
+        label_hint: "Shared staging login",
+        view_count: 1,
+        max_views: 5,
+        expires_at: "2026-12-01T00:00:00Z",
+        ciphertext_b64: sealed.upload.ciphertext_b64,
+        iv_b64: sealed.upload.iv_b64,
+        aad_b64: sealed.upload.aad_b64,
+        ciphertext_sha256: sealed.upload.ciphertext_sha256,
+      });
+
+    render(<SecretShareOpenPanel shareId={TEST_SHARE_ID} />);
+    fireEvent.click(screen.getByRole("button", { name: "Reveal shared secret" }));
+
+    expect(await screen.findByText("anon-demo-secret")).toBeInTheDocument();
+    expect(accessSpy).toHaveBeenCalledWith(TEST_SHARE_ID, "revealed", null);
   });
 });
