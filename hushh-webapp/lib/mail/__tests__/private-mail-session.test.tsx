@@ -133,7 +133,7 @@ it("restores the authorized mailbox after a reload while one live refresh is pen
   let finish!: (value: object) => void;
   mocks.brief.mockReset().mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
-  await screen.findByText(account);
+  await screen.findByText(account, {selector: "p"});
   act(() => { window.dispatchEvent(new Event("focus")); });
   expect(mocks.brief).toHaveBeenCalledTimes(1);
   let finishInventory!: (rows: unknown[]) => void;
@@ -141,7 +141,7 @@ it("restores the authorized mailbox after a reload while one live refresh is pen
   const attempts = mocks.list.mock.calls.length;
   const recheck = () => window.dispatchEvent(new CustomEvent("test:grants", {detail: "recheck"}));
   act(() => { recheck(); });
-  expect(screen.getByText(account)).toBeDefined();
+  expect(screen.getByText(account, {selector: "p"})).toBeDefined();
   await waitFor(() => expect(finishInventory).toBeTypeOf("function"));
   act(() => { recheck(); });
   expect(mocks.list).toHaveBeenCalledTimes(attempts + 1);

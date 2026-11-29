@@ -347,6 +347,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             </button>
           ) : null}
         </div>
+        {brief.data?.scanInProgress && !briefFailure ? <p className={styles.state} role="status">Checked {brief.data.coverage.messages} messages · Scan in progress</p> : null}
         {briefLoading ? (
           <p className={styles.state} role="status" aria-label="Checking recent mail">Checking recent mail…</p>
         ) : null}
@@ -374,7 +375,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
           </ul>
         ) : null}
         {brief.data?.incomplete?.includes("attention") ? <SectionState {...state}>Some actions could not be verified.</SectionState> : null}
-        {brief.data && !brief.data.incomplete?.includes("attention") && !attention.length ? (
+        {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention") && !attention.length ? (
           <SectionState {...state}>
             {brief.data.coverage.messages === 0
               ? "No recent mail to check yet."
@@ -412,7 +413,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             </ul>
           ) : null}
           {brief.data?.incomplete?.includes("updates") ? <SectionState {...state}>Some updates could not be verified.</SectionState> : null}
-          {brief.data && !brief.data.incomplete?.includes("updates") && !updates.length && !receiptUpdates.length ? (
+          {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("updates") && !updates.length && !receiptUpdates.length ? (
             <SectionState {...state}>No changes to report.</SectionState>
           ) : null}
         </section>

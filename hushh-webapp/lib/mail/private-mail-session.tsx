@@ -228,8 +228,25 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       }
       pending = true;
       setSummary({scope: briefScope, updating: true, error: false});
-      void MailFollowupsService.brief({account, connection, address}, abort.signal, wire => {
-        if (current()) void writeEncryptedOwnerUiRecord({ ...cache, value: wire }).catch(() => {});
+      void MailFollowupsService.brief({account, connection, address}, abort.signal, (wire, partial) => {
+        if (!current()) return;
+        if (partial) {
+          const brief = parseMailBrief(wire);
+          setSaved(old => {
+            const previous = old[briefScope]?.brief;
+            // Retain saved cards until the complete window confirms removals.
+            const preview = previous ? {
+              ...brief,
+              attention: [...brief.attention, ...previous.attention.filter(
+                item => !brief.attention.some(fresh => fresh.id === item.id))].slice(0, 8),
+              updates: [...brief.updates, ...previous.updates.filter(
+                item => !brief.updates.some(fresh => fresh.id === item.id))].slice(0, 5),
+            } : brief;
+            return { ...old, [briefScope]: { ...old[briefScope], brief: preview } };
+          });
+          return;
+        }
+        void writeEncryptedOwnerUiRecord({ ...cache, value: wire }).catch(() => {});
       }).then(brief => {
         if (!current()) return;
         liveResult = true;

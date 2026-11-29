@@ -44,6 +44,7 @@ from hushh_mcp.services.calendar_email_followup_account import (
 from hushh_mcp.services.gmail_message_text import MessageTextError, cap_utf8, message_text
 from hushh_mcp.services.gmail_receipt_amounts import SUFFIX_TOTAL as _SUFFIX_TOTAL
 from hushh_mcp.services.gmail_receipt_amounts import TOTAL as _TOTAL
+from hushh_mcp.services.gmail_receipt_amounts import TRANSACTION_TOTAL
 from hushh_mcp.services.gmail_receipt_amounts import receipt_currency as _currency
 from hushh_mcp.services.gmail_receipt_continuity import (
     bootstrap_checkpoint,
@@ -453,6 +454,31 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
         )
         if len(total_candidates) >= 12:
             break
+
+    if receipt_signals and not total_candidates:
+        for match in TRANSACTION_TOTAL.finditer(combined):
+            marker, number = match.groups()
+            currency = (
+                _currency(marker, None, None)
+                if marker.upper() in {"INR", "USD", "EUR", "GBP"}
+                else _currency(None, marker, None)
+            )
+            amount = float(number.replace(",", ""))
+            if any(
+                row["currency"] == currency and row["amount"] == amount for row in total_candidates
+            ):
+                continue
+            total_candidates.append(
+                {
+                    "id": f"transaction:{len(total_candidates)}",
+                    "label": "transaction amount",
+                    "amount": amount,
+                    "currency": currency,
+                    "excerpt": _text(match.group(0), 180),
+                }
+            )
+            if len(total_candidates) >= 12:
+                break
 
     # A bare "transaction" subject also matches bank alerts, so admit it as a
     # receipt signal only when message evidence independently contains an order
@@ -1520,15 +1546,39 @@ class GmailLiveReceiptsService:
         params: dict[str, Any],
         budget: list[int],
     ) -> dict[str, Any]:
-        token = authority.access_token
-        try:
-            return await self._get_once(
-                client=client, authority=authority, path=path, params=params, budget=budget
-            )
-        except _GmailTokenRejected:
-            await self._refresh_rejected_token(authority=authority, rejected_token=token)
-            return await self._get_once(
-                client=client, authority=authority, path=path, params=params, budget=budget
+        refreshed = False
+        retried = False
+        while True:
+            token = authority.access_token
+            try:
+                return await self._get_once(
+                    client=client, authority=authority, path=path, params=params, budget=budget
+                )
+            except _GmailTokenRejected:
+                if refreshed:
+                    raise
+                await self._refresh_rejected_token(authority=authority, rejected_token=token)
+                refreshed = True
+                continue
+            except httpx.TransportError as exc:
+                failure = GmailApiError(
+                    "Gmail is temporarily unavailable.",
+                    status_code=503,
+                    code="GMAIL_PROVIDER_UNAVAILABLE",
+                )
+                reason = type(exc).__name__
+            except GmailApiError as exc:
+                if exc.provider_status_code not in {502, 503, 504}:
+                    raise
+                failure = exc
+                reason = str(exc.provider_status_code)
+            _logger.warning("gmail_receipt_read reason=%s retried=%s", reason, retried)
+            if retried or authority.require_access is None:
+                raise failure from None
+            retried = True
+            await asyncio.sleep(0.25)
+            await self._require_current(
+                authority=authority, require_access=authority.require_access
             )
 
     async def _get_once(

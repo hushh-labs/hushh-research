@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from api.routes.one.pod_todo_sources import _admit, _door, _refuse, private_workspace_model
@@ -67,6 +68,7 @@ async def mail_followups(
                 selection = REQUEST_TYPES[operation].model_validate_json(data)
             except ValidationError:
                 raise _refuse(422, "INVALID_MAIL_REQUEST") from None
+            stream = operation == "brief" and request.headers.get("accept") == "text/event-stream"
             result = await run_mail(
                 operation,
                 selection,
@@ -74,7 +76,10 @@ async def mail_followups(
                 check=check,
                 consent_token=door["consent_token"],
                 model_factory=private_workspace_model,
+                **({"progressive": True} if stream else {}),
             )
+            if stream:
+                return StreamingResponse(brief_events(result), media_type="text/event-stream")
             return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
     except HTTPException:
         raise
@@ -100,6 +105,26 @@ async def mail_followups(
             "private_mail_read operation=%s code=unexpected", operation
         )
         raise _refuse(503, "MAIL_FOLLOWUP_UNAVAILABLE") from None
+
+
+async def brief_events(batches):
+    try:
+        async for batch in batches:
+            yield f"event: brief\ndata: {json.dumps(batch)}\n\n"
+    except Exception as exc:
+        code = "MAIL_FOLLOWUP_UNAVAILABLE"
+        if isinstance(exc, GmailMetadataError):
+            code = "MAIL_" + exc.code.upper()
+        elif isinstance(exc, MailOverviewError):
+            code = exc.code
+        elif isinstance(exc, HTTPException) and exc.status_code in {401, 403, 409}:
+            code = "MAIL_CONNECTION_CHANGED"
+        logging.getLogger(__name__).warning(
+            "private_mail_read operation=brief_stream code=%s", code
+        )
+        yield f"event: error\ndata: {json.dumps({'code': code})}\n\n"
+    finally:
+        await batches.aclose()
 
 
 def register(operation: MailOperation) -> None:
