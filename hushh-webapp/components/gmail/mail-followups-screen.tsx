@@ -373,7 +373,9 @@ export function MailFollowupsScreen({
               next?.filename
                 ? "Prepare a reply after my review of the received document."
                 : next ? "Draft an acknowledgement of the received reply."
-                : instruction ?? "Ask for this outstanding item: " + item.fulfilment,
+                : instruction ??
+                  (item.waiting_on === "owner" ? "Reply to this message: " : "Ask for this outstanding item: ") +
+                    item.fulfilment,
               signal,
             )),
         };
