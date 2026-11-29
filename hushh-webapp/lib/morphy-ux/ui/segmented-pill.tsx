@@ -133,7 +133,7 @@ export const SegmentedPill = React.forwardRef<
     const springRef = React.useRef<SpringDriverHandle | null>(null);
     const slotPositionRef = React.useRef<number | null>(null);
     const slotVelocityRef = React.useRef(0);
-    const suppressClickUntilRef = React.useRef(0);
+    const suppressScrubClickRef = React.useRef(false);
     const scrubStateRef = React.useRef<{
       pointerId: number;
       startX: number;
@@ -229,7 +229,8 @@ export const SegmentedPill = React.forwardRef<
 
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
       if (!liquidGlide || options.length < 2) return;
-      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (event.isPrimary === false || event.button !== 0) return;
+      suppressScrubClickRef.current = false;
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
@@ -241,7 +242,8 @@ export const SegmentedPill = React.forwardRef<
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
-        startSlot: slotPositionRef.current ?? activeIndex,
+        // The finger can start on any tab, independently of the animated indicator.
+        startSlot: (event.clientX - rect.left - 4) / slotWidth - 0.5,
         slotWidth,
         scrubbing: false,
         velocityTracker,
@@ -280,7 +282,6 @@ export const SegmentedPill = React.forwardRef<
       slotPositionRef.current = clampedSlot;
       slotVelocityRef.current = slotVel;
       writeIndicatorTransform(clampedSlot, slotVel * 0.65);
-      suppressClickUntilRef.current = performance.now() + 360;
     };
 
     const finishScrub = (event: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
@@ -293,10 +294,12 @@ export const SegmentedPill = React.forwardRef<
         ? 0
         : scrub.velocityTracker.velocityPxPerSec(event.timeStamp) / scrub.slotWidth;
       slotVelocityRef.current = slotVel;
-      const projected = currentPos + Math.max(-0.65, Math.min(0.65, slotVel * 0.08));
+      // Momentum animates the indicator. The release location selects the route.
+      const releaseSlot = scrub.startSlot + (event.clientX - scrub.startX) / scrub.slotWidth;
+      suppressScrubClickRef.current = !cancelled;
       const nearestIndex = cancelled
         ? activeIndex
-        : Math.max(0, Math.min(options.length - 1, Math.round(projected)));
+        : Math.max(0, Math.min(options.length - 1, Math.round(releaseSlot)));
       const targetOption = options[nearestIndex];
       if (!cancelled && targetOption && !targetOption.disabled && targetOption.value !== value) {
         onValueChange(targetOption.value);
@@ -341,7 +344,8 @@ export const SegmentedPill = React.forwardRef<
         onClickCapture={
           liquidGlide
             ? (e) => {
-                if (performance.now() < suppressClickUntilRef.current) {
+                if (suppressScrubClickRef.current && e.detail > 0) {
+                  suppressScrubClickRef.current = false;
                   e.preventDefault();
                   e.stopPropagation();
                 }

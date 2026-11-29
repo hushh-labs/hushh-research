@@ -329,6 +329,55 @@ export function createDirectComputerUseTransport(
       }
       throw new Error("BROWSER_SESSION_RESPONSE_REFUSED");
     },
+    watchEvents: async (binding, signal, receive) => {
+      const response = await request(`${path(binding)}/events`, {
+        signal,
+        cache: "no-store",
+        headers: {
+          Accept: "text/event-stream",
+          "X-Browser-Pod-Incarnation": binding.incarnation,
+        },
+      });
+      if (signal.aborted) return;
+      if (!response.ok || !response.body) throw new Error("BROWSER_EVENTS_UNAVAILABLE");
+      const contentType = response.headers.get("Content-Type")?.split(";")[0]?.trim();
+      if (contentType !== "text/event-stream") throw new Error("BROWSER_EVENTS_REFUSED");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        while (!signal.aborted) {
+          const part = await reader.read();
+          if (part.done) break;
+          buffer += decoder.decode(part.value, { stream: true }).replaceAll("\r\n", "\n");
+          if (buffer.length > 256 * 1024) throw new Error("BROWSER_EVENTS_REFUSED");
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary !== -1) {
+            const rawBlock = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            boundary = buffer.indexOf("\n\n");
+            if (!rawBlock.trim()) continue;
+            let eventName = "message";
+            const dataLines: string[] = [];
+            for (const line of rawBlock.split("\n")) {
+              if (!line || line.startsWith(":")) continue;
+              if (line.startsWith("event:")) {
+                eventName = line.slice(6).trim();
+              } else if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).trimStart());
+              }
+            }
+            if ((eventName === "snapshot" || eventName === "message") && dataLines.length > 0) {
+              const parsed = parseComputerUseSnapshot(JSON.parse(dataLines.join("\n")), binding);
+              if (!signal.aborted) receive(parsed);
+            }
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    },
     watchFrames: async (binding, signal, receive) => {
       let waitingSince: number | undefined;
       while (!signal.aborted) {

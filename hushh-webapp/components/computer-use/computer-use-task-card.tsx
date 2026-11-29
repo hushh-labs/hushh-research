@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Lock } from "@/components/icons";
+import { Globe, Lock } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
+import { createComputerUseCanvas } from "@/lib/computer-use/preview-canvas";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import {
   type ComputerUseBinding,
@@ -31,8 +33,80 @@ const PHASE_COPY: Record<ComputerUsePhase, string> = {
   needs_owner: "Waiting for you.",
   outcome_uncertain: "An action may have completed. Review it before continuing.",
   completed: "Browser task complete.",
-  cancelled: "Browser task stopped.",
+  cancelled: "Browser task closed.",
 };
+
+function InlineBrowserThumbnail({
+  controller,
+  snapshot,
+  onOpen,
+}: {
+  controller: ComputerUseTaskController;
+  snapshot: ComputerUseSnapshot;
+  onOpen: () => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [hasFrame, setHasFrame] = useState(false);
+  const activeStreaming =
+    snapshot.phase === "running"
+    && snapshot.controlOwner === "agent"
+    && !snapshot.credentialEntryActive
+    && Boolean(controller.transport.watchEvents);
+
+  useEffect(() => {
+    const surface = canvasRef.current;
+    if (!surface || !activeStreaming || document.hidden) return;
+    const renderer = createComputerUseCanvas(
+      surface,
+      (frame) => controller.acceptsFrame(frame),
+      () => setHasFrame(true),
+    );
+    const session = new AbortController();
+    void controller.transport
+      .watchFrames(controller.binding, session.signal, (frame) => {
+        void renderer.paint(frame).catch(() => undefined);
+      })
+      .catch(() => undefined);
+    return () => {
+      session.abort();
+      renderer.close();
+    };
+  }, [activeStreaming, controller, snapshot.controlEpoch]);
+
+  const domain = extractVerifiedDomain(snapshot);
+  return (
+    <button
+      type="button"
+      data-testid="browser-inline-thumbnail"
+      onClick={onOpen}
+      aria-label="Open browser preview"
+      className="group relative flex w-full min-w-0 items-center gap-3 overflow-hidden rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-foreground/[0.025] p-2.5 text-left transition-colors hover:bg-foreground/[0.05]"
+    >
+      <div className="relative flex aspect-video w-28 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[color:var(--app-separator)] bg-muted">
+        <canvas
+          ref={canvasRef}
+          width={snapshot.viewport?.width ?? 1280}
+          height={snapshot.viewport?.height ?? 720}
+          className={`h-full w-full object-cover ${hasFrame ? "opacity-100" : "opacity-0"}`}
+          aria-hidden
+        />
+        {!hasFrame ? (
+          <Globe className="size-4 text-muted-foreground" aria-hidden />
+        ) : null}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-xs font-medium text-foreground">
+          {domain ? `https://${domain}` : "Live browser session"}
+        </p>
+        <p className="truncate text-xs text-muted-foreground">
+          {snapshot.code === "BROWSER_AGENT_HALTED"
+            ? "Paused on current page. Click to inspect, take control, or resume."
+            : "Click to open live browser workspace."}
+        </p>
+      </div>
+    </button>
+  );
+}
 
 /** Mount in One's task area with the current admitted pod transport. */
 export function ComputerUseTaskCard({
@@ -78,23 +152,53 @@ export function ComputerUseTaskCard({
 
   useEffect(() => {
     controller.connect();
-    void controller.refresh().catch(() => undefined);
-    const interval = setInterval(() => {
-      const current = controller.getSnapshot();
-      if (document.hidden || current.pending || (!isComputerUseActivelyStreaming(current.snapshot)
-        && !(current.snapshot?.credentialEntryActive && current.snapshot.phase === "running"))) return;
+    let activeStream: AbortController | null = null;
+    const stopStream = () => {
+      activeStream?.abort();
+      activeStream = null;
+    };
+    const startStream = () => {
+      stopStream();
+      if (document.hidden) return;
+      const watchEvents = controller.transport.watchEvents;
+      if (watchEvents) {
+        const session = new AbortController();
+        activeStream = session;
+        void watchEvents(controller.binding, session.signal, (incoming) => {
+          try {
+            controller.applyEvent(incoming);
+          } catch {
+            session.abort();
+          }
+        }).catch(() => {
+          if (!session.signal.aborted && !document.hidden) {
+            void controller.refresh().catch(() => undefined);
+          }
+        });
+        return;
+      }
       void controller.refresh().catch(() => undefined);
-    }, 2_000);
+    };
+    startStream();
     const visibility = () => {
+      if (document.hidden) {
+        stopStream();
+        return;
+      }
       const current = controller.getSnapshot();
-      if (!document.hidden && !current.pending && (!current.verified || isComputerUseActivelyStreaming(current.snapshot)
-        || (current.snapshot?.credentialEntryActive && current.snapshot.phase === "running"))) {
-        void controller.refresh().catch(() => undefined);
+      if (
+        !current.pending
+        && (!current.verified
+          || isComputerUseActivelyStreaming(current.snapshot)
+          || current.snapshot?.phase === "needs_owner"
+          || (current.snapshot?.credentialEntryActive && current.snapshot.phase === "running"))
+      ) {
+        startStream();
       }
     };
     document.addEventListener("visibilitychange", visibility);
     return () => {
-      clearInterval(interval);
+      stopStream();
       document.removeEventListener("visibilitychange", visibility);
       controller.dispose();
     };
@@ -106,13 +210,18 @@ export function ComputerUseTaskCard({
   }, [onSnapshotChange, snapshot, state.verified]);
   useEffect(() => {
     if (
-      !state.verified || !isComputerUseActivelyStreaming(snapshot) || !snapshot?.approvedOrigins?.length
-      || snapshot.review?.purpose === "model_process" || openedTaskRef.current === taskIdentity
-    ) return;
-    // Approved origins appear only after processing consent, unlike a worker wait.
-    // Show actual work once, including reconnects. Status refreshes must respect
-    // an owner's Close or Back instead of opening the same task again.
-    openedTaskRef.current = taskIdentity;
+      !state.verified
+      || !snapshot
+      || snapshot.phase !== "needs_owner"
+      || snapshot.code === "BROWSER_AGENT_HALTED"
+      || snapshot.review?.purpose === "model_process"
+      || snapshot.credentialRequest
+    ) {
+      return;
+    }
+    const promptKey = `${taskIdentity}:${snapshot.controlEpoch}:${snapshot.review?.id ?? snapshot.code ?? "owner"}`;
+    if (openedTaskRef.current === promptKey) return;
+    openedTaskRef.current = promptKey;
     setOpen(true);
   }, [snapshot, state.verified, taskIdentity]);
   useEffect(() => {
@@ -129,22 +238,44 @@ export function ComputerUseTaskCard({
     else setOpen(true);
   }, [openReviewSignal, snapshot]);
   const usable = state.verified && snapshot?.capability === "ready" && !isComputerUseTerminal(snapshot.phase);
-  const canPreview = usable && !snapshot?.credentialEntryActive && Boolean(snapshot?.approvedOrigins?.length) && snapshot?.review?.purpose !== "model_process";
+  const canPreview =
+    usable
+    && !snapshot?.credentialEntryActive
+    && snapshot?.code !== "BROWSER_WAITING_FOR_WORKER"
+    && snapshot?.review?.purpose !== "model_process"
+    && Boolean(snapshot?.approvedOrigins?.length || !snapshot?.review);
   const verifiedDomain = extractVerifiedDomain(snapshot);
+  const canHaltInPlace =
+    usable
+    && snapshot?.phase === "running"
+    && snapshot.controlOwner === "agent"
+    && !snapshot.credentialEntryActive
+    && snapshot.code !== "BROWSER_WAITING_FOR_WORKER"
+    && snapshot.review?.purpose !== "model_process";
+  const headerTitle =
+    snapshot?.phase === "running"
+      ? "Browser · Working"
+      : snapshot?.code === "BROWSER_AGENT_HALTED" || snapshot?.controlOwner === "owner"
+        ? "Browser · Paused"
+        : snapshot?.phase === "needs_owner"
+          ? "Browser · Waiting for you"
+          : "Browser";
   const message = !state.verified && !state.pending ? "Couldn’t reach the browser. Check again to reconnect."
     : snapshot?.credentialEntryActive ? "Signing in privately. AI screen viewing is paused."
     : snapshot?.code === "BROWSER_CREDENTIAL_SUBMITTED" ? "Sign-in submitted. Checking the website…"
     : snapshot?.code === "BROWSER_MODEL_RATE_LIMITED" ? "Your AI is busy. Try this task again later."
     : snapshot?.code === "BROWSER_WAITING_FOR_WORKER" ? "Waiting for current background work to finish…"
     : snapshot?.code === "BROWSER_DOWNLOAD_READY" ? "Download ready to save."
+    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Agent stopped on this page. Resume, take over, or close."
     : snapshot?.controlOwner === "owner" ? "You’re in control. Agent paused."
     : snapshot ? PHASE_COPY[snapshot.phase] : "Checking browser availability…";
 
-  const control = useCallback((action: "takeover" | "resume" | "cancel"): void => {
+  const control = useCallback((action: "takeover" | "halt" | "resume" | "cancel"): void => {
     const labels = {
       takeover: ["Pausing the agent…", "You’re in control."],
+      halt: ["Stopping the agent…", "Agent stopped on current page."],
       resume: ["Resuming the agent…", "Agent resumed."],
-      cancel: ["Stopping the browser task…", "Browser task stopped."],
+      cancel: ["Closing the browser session…", "Browser task closed."],
     } as const;
     const operation = controller.control(action);
     morphyToast.promise(operation, {
@@ -184,15 +315,21 @@ export function ComputerUseTaskCard({
           Take control
         </ShellActionSurface>
       )}
-      <ShellActionSurface variant="pill" className="min-h-11" disabled={!usable} onClick={() => control("cancel")}>
-        Stop
-      </ShellActionSurface>
+      {canHaltInPlace ? (
+        <ShellActionSurface variant="pill" className="min-h-11" disabled={state.pending} onClick={() => control("halt")}>
+          Stop
+        </ShellActionSurface>
+      ) : (
+        <ShellActionSurface variant="pill" className="min-h-11" disabled={!usable} onClick={() => control("cancel")}>
+          {snapshot?.controlOwner === "owner" ? "Close" : "Stop"}
+        </ShellActionSurface>
+      )}
       {usable && snapshot?.controlOwner === "owner" && !snapshot.publicResearchOnly && snapshot.rememberedSessionsAvailable
         && snapshot.approvedOrigins?.length ? (
           <ComputerUseSessions key={snapshot.controlEpoch} controller={controller} snapshot={snapshot} pending={state.pending} />
         ) : null}
     </div>
-  ), [canPreview, control, controller, snapshot, state.pending, usable]);
+  ), [canHaltInPlace, canPreview, control, controller, snapshot, state.pending, usable]);
 
   const renderSplitPaneContent = useCallback(
     (showMobileHeaderClose: boolean) => (
@@ -228,16 +365,61 @@ export function ComputerUseTaskCard({
     };
   }, [mobile, open, renderSplitPaneContent, splitPaneHost, taskId]);
 
+  if (state.verified && snapshot?.phase === "cancelled") {
+    const receiptText = snapshot.activityReceipt
+      ? compactActivityLabel(snapshot.activityReceipt)
+      : PHASE_COPY.cancelled;
+    return (
+      <section
+        data-testid="browser-compact-receipt"
+        className="flex w-full min-w-0 items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-foreground/[0.02] px-3.5 py-2 text-xs text-muted-foreground"
+        aria-label="Browser task"
+      >
+        <span className="truncate font-medium text-foreground">
+          {verifiedDomain ? `Browser · ${verifiedDomain}` : "Browser"}
+        </span>
+        <span className="truncate" role="status">{receiptText}</span>
+      </section>
+    );
+  }
+
   return (
     <section className="w-full min-w-0 space-y-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] p-4" aria-label="Browser task">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold">Browser</h3>
+          <h3 className="text-sm font-semibold">{headerTitle}</h3>
+          {verifiedDomain ? (
+            <p className="truncate font-mono text-xs text-muted-foreground">{verifiedDomain}</p>
+          ) : null}
           <p className="text-sm text-muted-foreground" role="status">{message}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-        {usable && !open ? (
-          <ShellActionSurface variant="pill" className="min-h-11" onClick={() => control("cancel")}>
+        {usable && snapshot?.controlOwner === "owner" && !open ? (
+          <>
+            <ShellActionSurface
+              variant="pill"
+              className="min-h-11"
+              disabled={state.pending || Boolean(snapshot?.review) || snapshot.goalCompleted}
+              onClick={() => control("resume")}
+            >
+              {snapshot.goalCompleted ? "Task finished" : "Resume agent"}
+            </ShellActionSurface>
+            <ShellActionSurface
+              variant="pill"
+              className="min-h-11"
+              disabled={state.pending}
+              onClick={() => control("cancel")}
+            >
+              Close
+            </ShellActionSurface>
+          </>
+        ) : usable && !open ? (
+          <ShellActionSurface
+            variant="pill"
+            className="min-h-11"
+            disabled={state.pending}
+            onClick={() => control(canHaltInPlace ? "halt" : "cancel")}
+          >
             Stop
           </ShellActionSurface>
         ) : null}
@@ -249,11 +431,14 @@ export function ComputerUseTaskCard({
         ) : (
           <ShellActionSurface variant="pill" className="min-h-11" disabled={!canPreview}
             onClick={() => setOpen(true)} aria-expanded={open}>
-            View browser
+            Open browser
           </ShellActionSurface>
         )}
         </div>
       </div>
+      {!open && canPreview && snapshot && (snapshot.phase === "running" || snapshot.controlOwner === "owner") ? (
+        <InlineBrowserThumbnail controller={controller} snapshot={snapshot} onOpen={() => setOpen(true)} />
+      ) : null}
       {usable && snapshot?.phase === "needs_owner" && snapshot.controlOwner !== "owner" ? (
         <div
           data-testid="browser-protected-entry-card"

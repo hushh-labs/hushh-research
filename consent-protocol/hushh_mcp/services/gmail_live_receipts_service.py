@@ -97,10 +97,9 @@ _QUERY = (
 _MAX_PAGE = 50
 _MAX_PER_PAGE = 6
 _FETCH_CONCURRENCY = 6
-# One page's candidates are assessed together. The owner scan lease already
-# allows one receipt scan per owner, so this caps receipt model calls at one
-# page (six) per owner without touching any shared model or Mail limit.
-_EXTRACTOR_CONCURRENCY = _MAX_PER_PAGE
+# Bound concurrent receipt model calls per page to 3 so one mailbox scan never
+# fans out 6 simultaneous Vertex requests at once.
+_EXTRACTOR_CONCURRENCY = 3
 _DEADLINE_SECONDS = 55.0
 _EXTRACTOR_TIMEOUT_SECONDS = 15.0
 _EXTRACTOR_RETRIES = 1

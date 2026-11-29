@@ -78,6 +78,7 @@
     "contributor-onboarding",
     "subtree-upstream-governance",
     "uat-scoped-deploy",
+    "dependency-security-hygiene",
     "release-train-parity",
     "backend",
     "security-audit"
@@ -92,6 +93,7 @@
     "contributor-onboarding",
     "subtree-upstream-governance",
     "uat-scoped-deploy",
+    "dependency-security-hygiene",
     "release-train-parity"
   ],
   "risk_tags": [

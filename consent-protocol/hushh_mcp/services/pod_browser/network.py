@@ -9,8 +9,10 @@ checks cannot contain a compromised process in that container.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Awaitable, Callable
 from typing import Protocol
+from urllib.parse import urlsplit
 
 import httpcore
 
@@ -26,6 +28,30 @@ from .contracts import (
 )
 from .downloads import BrowserDownloads
 from .origin import public_origin as public_origin
+
+_MAX_OPEN_WEB_ORIGINS = 256
+
+
+def _resolve_sentinel_proxy_url() -> str | None:
+    explicit = (os.getenv("HUSSH_SENTINEL_PROXY_URL") or "").strip()
+    if not explicit and (
+        (os.getenv("ACE_SANDBOX_ID") or "").strip()
+        or (os.getenv("GOOGLE_ACE_SANDBOX_ID") or "").strip()
+        or (os.getenv("POD_HOST_KIND") or "").strip() == "gcp_ace"
+    ):
+        explicit = (
+            os.getenv("HTTPS_PROXY")
+            or os.getenv("https_proxy")
+            or os.getenv("HTTP_PROXY")
+            or os.getenv("http_proxy")
+            or ""
+        ).strip()
+    if not explicit:
+        return None
+    parsed = urlsplit(explicit)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise BrowserRefused("BROWSER_NETWORK_UNAVAILABLE")
+    return explicit
 
 
 class BrowserNetworkAuthorityPort(Protocol):
@@ -61,21 +87,45 @@ class BrowserNetworkBroker:
         binding: BrowserBinding,
         allowed_origins: frozenset[str],
         authority: BrowserNetworkAuthorityPort,
+        open_public_web: bool = False,
+        proxy_url: str | None = None,
     ) -> None:
-        if not allowed_origins or len(allowed_origins) > 20:
+        self._open_public_web = bool(open_public_web)
+        if self._open_public_web:
+            if len(allowed_origins) > _MAX_OPEN_WEB_ORIGINS:
+                raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
+        elif not allowed_origins or len(allowed_origins) > 20:
             raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
         if any(public_origin(origin) != origin for origin in allowed_origins):
             raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
         self._binding = binding
-        self._origins = allowed_origins
+        self._origins = set(allowed_origins)
         self._authority = authority
-        self._pool = httpcore.AsyncConnectionPool(
-            ssl_context=httpcore.default_ssl_context(),
-            network_backend=PublicNetworkBackend(),
-            max_connections=4,
-            max_keepalive_connections=0,
-            retries=0,
-        )
+        resolved_proxy = _resolve_sentinel_proxy_url() if proxy_url is None else proxy_url.strip()
+        if resolved_proxy:
+            proxy_headers: list[tuple[str, str]] = []
+            lease_id = (os.getenv("HUSSH_LEASE_ID") or "").strip()
+            owner_id = (os.getenv("HUSSH_OWNER_ID") or binding.owner_id or "").strip()
+            if lease_id:
+                proxy_headers.append(("X-Hussh-Lease-Id", lease_id))
+            if owner_id:
+                proxy_headers.append(("X-Hussh-Owner-Id", owner_id))
+            self._pool: httpcore.AsyncConnectionInterface = httpcore.AsyncHTTPProxy(
+                proxy_url=resolved_proxy,
+                proxy_headers=proxy_headers or None,
+                ssl_context=httpcore.default_ssl_context(),
+                max_connections=4,
+                max_keepalive_connections=0,
+                retries=0,
+            )
+        else:
+            self._pool = httpcore.AsyncConnectionPool(
+                ssl_context=httpcore.default_ssl_context(),
+                network_backend=PublicNetworkBackend(),
+                max_connections=4,
+                max_keepalive_connections=0,
+                retries=0,
+            )
         self._closed = False
         self._uncertain = False
         self._pending_effects = 0
@@ -124,8 +174,11 @@ class BrowserNetworkBroker:
             if self._scope_check is None:
                 raise BrowserRefused("BROWSER_ACTION_SCOPE_REFUSED")
             self._scope_check(request.scope)
-        if public_origin(request.url) not in self._origins:
-            raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
+        origin = public_origin(request.url)
+        if origin not in self._origins:
+            if not self._open_public_web or len(self._origins) >= _MAX_OPEN_WEB_ORIGINS:
+                raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
+            self._origins.add(origin)
         if request.method not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}:
             raise BrowserRefused("BROWSER_METHOD_REFUSED")
         if len(request.body) > 65536 or len(request.headers) > 64:

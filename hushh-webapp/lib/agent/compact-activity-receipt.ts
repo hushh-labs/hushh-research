@@ -1,11 +1,11 @@
 /** Content-free host receipts. Never restore a live Browser controller from history. */
-export type CompactActivityReceipt = Readonly<{ v: 1; kind: "browser_sign_in" | "browser_review";
+export type CompactActivityReceipt = Readonly<{ v: 1; kind: "browser_sign_in" | "browser_review" | "browser_task";
   state: "allowed" | "completed" | "cancelled" | "superseded"; task_id: string; operation_id: string }>;
 export function parseCompactActivityReceipt(value: unknown): CompactActivityReceipt | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
   if (Object.keys(row).sort().join(",") !== "kind,operation_id,state,task_id,v" || row.v !== 1 ||
-    !["browser_sign_in", "browser_review"].includes(String(row.kind)) || !["allowed", "completed", "cancelled", "superseded"].includes(String(row.state)) ||
+    !["browser_sign_in", "browser_review", "browser_task"].includes(String(row.kind)) || !["allowed", "completed", "cancelled", "superseded"].includes(String(row.state)) ||
     typeof row.task_id !== "string" || !/^browser_[a-f0-9]{32}$/.test(row.task_id) ||
     typeof row.operation_id !== "string" || !/^[A-Za-z0-9_.:-]{8,64}$/.test(row.operation_id) ||
     new TextEncoder().encode(JSON.stringify(row)).length > 256) return null;
@@ -24,6 +24,12 @@ export function compactActivityReceipts(value: unknown): CompactActivityReceipt[
   return [...rows.values()];
 }
 export function compactActivityLabel(receipt: CompactActivityReceipt): string {
+  if (receipt.kind === "browser_task") {
+    if (receipt.state === "completed") return "Browser task completed.";
+    if (receipt.state === "cancelled") return "Browser task closed.";
+    if (receipt.state === "allowed") return "Browser task allowed.";
+    return "Browser task updated.";
+  }
   const signIn = receipt.kind === "browser_sign_in";
   if (receipt.state === "allowed") return signIn ? "Sign-in allowed." : "Browser request allowed.";
   if (receipt.state === "completed") return signIn ? "Private sign-in submitted." : "Browser review completed.";

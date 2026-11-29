@@ -184,6 +184,7 @@ async def prepare_task(
             "BROWSER_OWNER_APPROVAL_REQUIRED",
         )
         task.revision += 1
+        task.notify_observers()
 
     async def wait_for_review(offer: BrowserReviewOffer) -> None:
         if task.review is None or task.review.review_id != offer.review_id:
@@ -225,6 +226,7 @@ async def prepare_task(
             transport=runtime._model.transport,
             allowed_origins=request.allowed_origins,
             task_goal=request.goal,
+            open_public_web=runtime._open_public_web,
         )
         if runtime._sessions_factory:
             task.sessions = runtime._sessions_factory(task.consent)

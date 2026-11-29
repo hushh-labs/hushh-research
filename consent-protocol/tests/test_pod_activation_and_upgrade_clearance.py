@@ -390,4 +390,4 @@ def test_multi_cloud_release_and_upgrade_clearance_matrix(
     assert "sandbox_not_execution_qualified" in matrix["user_aws"]["blockingGates"]
     assert matrix["ace"]["cleared"] is False
     assert "hosted_target_not_sql_admitted" in matrix["ace"]["blockingGates"]
-    assert "sandbox_not_execution_qualified" in matrix["ace"]["blockingGates"]
+    assert "missing_browser_qualification:gcp_ace" in matrix["ace"]["blockingGates"]

@@ -579,3 +579,119 @@ async def test_credential_source_fences_feature_signed_owner_revision_and_regist
         assert response.json() == {"current": True} and resolved.await_count == 2
     elif fault == "registry_changed":
         assert resolved.await_count == 2
+
+
+async def test_halt_in_place_stop_compact_receipt_and_sse_events_stream(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from api.routes.one import pod_browser
+    from tests.helpers.pod_browser import approved_task, task_runtime_fixture
+
+    entered = asyncio.Event()
+    never_finishes = asyncio.Event()
+
+    async def long_running_model(*, control, processing, goal):
+        await processing.require()
+        entered.set()
+        await never_finishes.wait()
+        return {"outcome": "completed", "summary": "Done"}
+
+    fixture = task_runtime_fixture(monkeypatch)
+    fixture.model.run = long_running_model
+
+    async def held():
+        return None
+
+    authority = SimpleNamespace(environment="dev", epoch=1, require_held=held)
+    monkeypatch.setattr(
+        pod_browser,
+        "verified_session",
+        lambda authorization, *, role, scope: (
+            authority,
+            {"user_id": fixture.owner.owner_id, "hushh_id": fixture.owner.pod_id, "exp": 1900},
+        ),
+    )
+    monkeypatch.setattr(pod_browser, "pod_incarnation", lambda: fixture.owner.incarnation)
+    app = FastAPI()
+    app.state.browser_task_runtime = fixture.runtime
+    app.include_router(pod_browser.router)
+
+    started = await approved_task(fixture, started=entered)
+    task_id = started.binding.task_id
+    headers = {
+        "Authorization": "Bearer owner-session",
+        "X-Browser-Pod-Incarnation": started.binding.incarnation,
+    }
+
+    received_events: list[dict] = []
+
+    async def consume_live_events():
+        async for snap in fixture.runtime.watch_events(fixture.owner, task_id):
+            if snap is not None:
+                received_events.append(snap.model_dump(mode="json"))
+
+    sse_task = asyncio.create_task(consume_live_events())
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://pod") as client:
+        try:
+            for _ in range(40):
+                if received_events:
+                    break
+                await asyncio.sleep(0.02)
+            assert received_events and received_events[0]["phase"] == "running"
+
+            # Halt stops the agent worker in-place while keeping live Chromium open in needs_owner.
+            halt_resp = await client.post(
+                f"/api/one/pod/browser/tasks/{task_id}/control",
+                headers=headers,
+                json={"operation": "halt", "control_epoch": received_events[0]["control_epoch"]},
+            )
+            assert halt_resp.status_code == 200
+            halted = halt_resp.json()
+            assert halted["phase"] == "needs_owner"
+            assert halted["control_owner"] == "owner"
+            assert halted["code"] == "BROWSER_AGENT_HALTED"
+            assert not fixture.runtime._tasks[task_id].closed
+
+            # Close ("cancel") tears down compute and emits compact one-line browser_task receipt.
+            close_resp = await client.post(
+                f"/api/one/pod/browser/tasks/{task_id}/control",
+                headers=headers,
+                json={"operation": "cancel", "control_epoch": halted["control_epoch"]},
+            )
+            assert close_resp.status_code == 200
+            closed = close_resp.json()
+            assert closed["phase"] == "cancelled"
+            assert closed["control_owner"] == "stopped"
+            assert closed["activity_receipt"]["kind"] == "browser_task"
+            assert closed["activity_receipt"]["state"] == "cancelled"
+
+            await asyncio.wait_for(sse_task, timeout=2.0)
+            phases = [item["phase"] for item in received_events]
+            assert "needs_owner" in phases and phases[-1] == "cancelled"
+
+            # Verify HTTP /events SSE route framing and headers.
+            events_resp = await client.get(
+                f"/api/one/pod/browser/tasks/{task_id}/events", headers=headers
+            )
+            assert events_resp.status_code == 200
+            assert events_resp.headers["content-type"].startswith("text/event-stream")
+            assert events_resp.headers["x-accel-buffering"] == "no"
+            assert "no-store" in events_resp.headers["cache-control"]
+            assert "event: snapshot\ndata: " in events_resp.text
+            sse_payload = json.loads(
+                next(
+                    line[6:] for line in events_resp.text.splitlines() if line.startswith("data: ")
+                )
+            )
+            assert sse_payload["phase"] == "cancelled"
+            assert sse_payload["activity_receipt"]["kind"] == "browser_task"
+        finally:
+            if not sse_task.done():
+                sse_task.cancel()
+                await asyncio.gather(sse_task, return_exceptions=True)
+            await fixture.runtime.drain()

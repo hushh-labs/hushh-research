@@ -275,7 +275,11 @@ def run_worker(descriptor: int, mode: str) -> None:
             raise LaunchRefused()
         worker = ConnectedBrowserWorker(binding)
         sandbox = mode == "enabled"
-        executor = PlaywrightExecutor(network=worker, chromium_sandbox=sandbox)
+        executor = PlaywrightExecutor(
+            network=worker,
+            chromium_sandbox=sandbox,
+            outer_isolated=(mode == "outer_isolated"),
+        )
         connection.sendall(execution_ack(sandbox))
         connection.settimeout(None)
         asyncio.run(worker.serve(connection, executor))
@@ -285,7 +289,7 @@ def main() -> None:
     if (
         len(sys.argv) != 4
         or sys.argv[1] not in {"--supervise", "--worker"}
-        or sys.argv[3] not in {"enabled", "disabled"}
+        or sys.argv[3] not in {"enabled", "disabled", "outer_isolated"}
     ):
         raise LaunchRefused()
     descriptor = int(sys.argv[2])
