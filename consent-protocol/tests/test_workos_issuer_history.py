@@ -690,3 +690,224 @@ def test_published_emergency_branch_shas_reads_packed_and_loose_refs(tmp_path):
     )
     found = emergency_admission.published_emergency_branch_shas(tmp_path)
     assert found == frozenset({loose_sha, packed_sha})
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        None,
+        "unexpired_uses_live_proof",
+        "carried_uid",
+        "carried_captured_at",
+        "wrong_source",
+        "lease_unverified",
+        "missing_upload_digest",
+        "missing_finalization",
+        "step_window",
+        "tag_changed",
+        "run_changed",
+    ],
+)
+def test_expired_operational_workos_observation_authenticates_log_and_carried_provenance(
+    sealed_workos_case, monkeypatch, defect
+):
+    from types import SimpleNamespace
+
+    import operational_workos_observation as module
+
+    leases_mod = importlib.import_module("production_phone_lease_receipts")
+    proof_mod = importlib.import_module("production_backend_successor_proof")
+    tag = {"commit": "c" * 40, "message": "healthy", "tag_oid": "d" * 40}
+    carried = copy.deepcopy(module.EXPIRED_OPERATIONAL_CARRIED)
+    if defect == "carried_uid":
+        carried["revision_uid"] = "tampered-uid"
+    elif defect == "carried_captured_at":
+        carried["captured_at"] = "2026-10-29T14:37:22Z"
+
+    cold_run = {
+        "id": 40884680280,
+        "run_attempt": 1,
+        "head_sha": module.EXPIRED_OPERATIONAL_ORIGIN["workflow_sha"],
+        "status": "completed",
+        "conclusion": "success",
+    }
+    healthy_run = {"id": 100, "run_attempt": 1, "head_sha": tag["commit"]}
+    release = {
+        "status": "healthy",
+        "sha": tag["commit"],
+        "phone_rollback": {"revision": "cold"},
+        "final": {"backend_revision": "current-backend", "frontend_revision": "current-frontend"},
+    }
+    step_map = {
+        name: {
+            "name": name,
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": "2026-10-29T14:00:00Z",
+            "completed_at": "2026-10-29T14:01:00Z",
+        }
+        for name in proof_mod.STEPS
+    }
+    for name, started_at, completed_at in module.EXPIRED_OPERATIONAL_STEPS:
+        step_map[name] = {
+            "name": name,
+            "status": "completed",
+            "conclusion": "success",
+            "started_at": started_at,
+            "completed_at": "2026-10-29T14:37:20Z" if defect == "step_window" else completed_at,
+        }
+    cold_job = {
+        "id": 123486786024,
+        "name": "Deploy Production Scope",
+        "conclusion": "success",
+        "steps": list(step_map.values()),
+    }
+    cold_run_reads = iter(
+        [
+            copy.deepcopy(cold_run),
+            {**cold_run, "run_attempt": 2} if defect == "run_changed" else copy.deepcopy(cold_run),
+        ]
+    )
+    artifact_rows = (
+        [{"name": "prod-phone-operational-40884680280-1", "expired": False}]
+        if defect == "unexpired_uses_live_proof"
+        else [{"name": "prod-db-governance-40884680280", "expired": False}]
+    )
+
+    def api(repository, endpoint):
+        assert repository == "hushh-labs/hushh-research"
+        if endpoint == "runs/40884680280":
+            return next(cold_run_reads)
+        if endpoint == "runs/40884680280/artifacts?per_page=100":
+            return {"total_count": len(artifact_rows), "artifacts": artifact_rows}
+        if endpoint == "runs/40884680280/attempts/1/jobs?per_page=100":
+            return {"total_count": 1, "jobs": [cold_job]}
+        if endpoint == "runs/100":
+            return healthy_run
+        if endpoint == "artifacts/12906460842":
+            return {
+                "id": 12906460842,
+                "digest": module.EXPIRED_OPERATIONAL_ORIGIN["artifact_digest"],
+                "expired": False,
+                "created_at": module.EXPIRED_OPERATIONAL_ARTIFACT_CREATED,
+            }
+        raise KeyError(endpoint)
+
+    transcript_lines = [
+        f"SHA256 digest of uploaded artifact zip is {module.EXPIRED_OPERATIONAL_UPLOAD_DIGEST}",
+        "Artifact prod-phone-operational-40884680280-1.zip successfully finalized. Artifact ID 12906460842",
+    ]
+    if defect == "missing_upload_digest":
+        transcript_lines.pop(0)
+    elif defect == "missing_finalization":
+        transcript_lines.pop(1)
+
+    def run_command(args, **_kwargs):
+        if args[:3] == ["gh", "api", "--help"]:
+            return SimpleNamespace(stdout=b"--allow-escape-sequences\n")
+        return SimpleNamespace(stdout=("\n".join(transcript_lines) + "\n").encode("utf-8"))
+
+    class FakeUnsafeState(RuntimeError):
+        pass
+
+    owner = SimpleNamespace(
+        uncached_api=api,
+        governed_dispatch=lambda *_: True,
+        _github_timestamp=lambda *_: None,
+        retention=SimpleNamespace(run_command=run_command, UnsafeState=FakeUnsafeState),
+        LANES={"production": {}},
+        find_release=lambda *_a, **kw: (
+            kw["on_phone_rollback"](
+                {
+                    "release_run_id": 100,
+                    "run_attempt": 1,
+                    "artifact_id": 100,
+                    "artifact_digest": "sha256:" + "1" * 64,
+                }
+            ),
+            (100, release),
+        )[1],
+    )
+    live_anchor = copy.deepcopy(sealed_workos_case.anchor)
+    live_anchor["origin"] = copy.deepcopy(module.EXPIRED_OPERATIONAL_ORIGIN)
+    live_workos = live_anchor["sealed_boundary"]["installed_schema"]["workos"]
+    live_workos["receipt"]["history_until"] = module.EXPIRED_OPERATIONAL_HISTORY_UNTIL
+    live_workos["receipt"]["captured_at"] = module.EXPIRED_OPERATIONAL_CARRIED["captured_at"]
+    live_workos["digest"] = proof_mod.digest(live_workos["receipt"])
+    proof = SimpleNamespace(
+        STEPS=proof_mod.STEPS,
+        read_original=MagicMock(
+            side_effect=[tag, {**tag, "tag_oid": "e" * 40} if defect == "tag_changed" else tag]
+        ),
+        reference=SimpleNamespace(
+            split=lambda *_: ("healthy", None),
+            healthy_fields=lambda *_: {
+                "run": "https://github.com/hushh-labs/hushh-research/actions/runs/100",
+                **release["final"],
+            },
+        ),
+        load=MagicMock(return_value=live_anchor),
+        digest=proof_mod.digest,
+    )
+    control = SimpleNamespace(record_anchor=MagicMock(return_value=None))
+    documents = {
+        "prod-release-status.json": release,
+        "phone-rollback/workos-after.json": {
+            "qualification": "passed",
+            "operational_observation": carried,
+        },
+    }
+    continuation = SimpleNamespace(
+        ORIGIN="prod-activation-origin.json",
+        manual=MagicMock(),
+        phone=SimpleNamespace(_document=lambda _content, name: documents[name]),
+        receipts=SimpleNamespace(
+            current_attempt_artifact=MagicMock(
+                return_value=({"id": 100, "digest": "sha256:" + "1" * 64}, cold_job)
+            ),
+            immutable_archive=MagicMock(return_value=b"archive"),
+        ),
+        archive_context=MagicMock(return_value=None),
+    )
+    fake_leases = SimpleNamespace(
+        EXPIRED_RETIRED_LEASES=leases_mod.EXPIRED_RETIRED_LEASES,
+        _canonical_transcript=leases_mod._canonical_transcript,
+        verify_expired_retired=MagicMock(
+            side_effect=FakeUnsafeState("bad") if defect == "lease_unverified" else None,
+            return_value=True,
+        ),
+    )
+    modules = {
+        "production_backend_successor_proof": proof,
+        "production_backend_successor_control": control,
+        "production_activation_continuation": continuation,
+        "production_restoration_continuation": continuation,
+        "production_phone_lease_receipts": fake_leases,
+    }
+    monkeypatch.setattr(module, "_authorities", lambda: owner)
+    monkeypatch.setattr(
+        module, "importlib", SimpleNamespace(import_module=lambda name: modules[name])
+    )
+    source = "a" * 40 if defect == "wrong_source" else module.EXPIRED_OPERATIONAL_SOURCE
+
+    if defect == "unexpired_uses_live_proof":
+        observed = module.load(source)
+        assert proof.load.call_count == 1
+        assert fake_leases.verify_expired_retired.call_count == 0
+        assert observed["provenance"]["origin"] == module.EXPIRED_OPERATIONAL_ORIGIN
+    elif defect:
+        with pytest.raises(ValueError, match="workos_historical_observation_unqualified"):
+            module.load(source)
+    else:
+        observed = module.load(source)
+        assert proof.load.call_count == 0
+        fake_leases.verify_expired_retired.assert_called_once()
+        assert observed["row"]["revision"] == module.REVISION
+        assert observed["history_until"] == module.EXPIRED_OPERATIONAL_HISTORY_UNTIL
+        assert observed["revision_uid"] == module.EXPIRED_OPERATIONAL_CARRIED["revision_uid"]
+        assert observed["provenance"] == {
+            "origin": module.EXPIRED_OPERATIONAL_ORIGIN,
+            "revision_uid": module.EXPIRED_OPERATIONAL_CARRIED["revision_uid"],
+            "service_uid": module.EXPIRED_OPERATIONAL_CARRIED["service_uid"],
+            "captured_at": module.EXPIRED_OPERATIONAL_CARRIED["captured_at"],
+        }
