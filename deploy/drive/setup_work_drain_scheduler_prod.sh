@@ -44,7 +44,7 @@ fi
 valid_stage=false
 if [[ "${JOB_NAME}" == "drive-work-drain-prod" \
   && "${STAGE}" == "documents" \
-  && "${CRON}" == "*/4 * * * *" ]]; then
+  && ( "${CRON}" == "*/4 * * * *" || "${CRON}" == "*/30 * * * *" ) ]]; then
   valid_stage=true
 elif [[ "${JOB_NAME}" == "drive-work-suggestions-prod" \
   && "${STAGE}" == "suggestions" \

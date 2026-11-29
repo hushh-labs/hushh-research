@@ -18,7 +18,7 @@ set -euo pipefail
 readonly UAT_PROJECT_ID="hushh-pda-uat"
 readonly UAT_SCHEDULER_LOCATION="us-central1"
 readonly UAT_JOB_NAME="mail-scheduled-send-uat"
-readonly UAT_CRON="* * * * *"
+readonly UAT_CRON="*/15 * * * *"
 readonly UAT_TIMEZONE="Etc/UTC"
 readonly UAT_SCHEDULER_SERVICE_ACCOUNT_NAME="mail-scheduled-send"
 # The scheduler mints a bearer token for its target. Keep that target to the
