@@ -67,6 +67,7 @@ export const AGENT_PKM_CAPTURE_DEADLINE_MS = 4 * 60_000;
 export const AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS = 8 * 60_000;
 
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
+import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 import type { LocationConversationScope } from "@/lib/agent/main-chat-location-conversation";
 
 export type AgentMessage = {
@@ -90,6 +91,8 @@ export type AgentMessage = {
   text: string;
   /** Pasted text sent with a user turn: rendered as a chip, never as `text`. */
   attachments?: AgentTextAttachment[];
+  /** Encrypted staged media/files sent with a user turn (compact handles only). */
+  mediaAttachments?: AgentMediaAttachment[];
   timestamp: string;
   /**
    * When the message was sent or created (epoch ms): the live send moment or
@@ -446,6 +449,8 @@ export type AgentRunTurnOptions = {
   deferPkmContext?: boolean;
   /** Pasted text sent as separate document parts beside the typed text. */
   attachments?: AgentTextAttachment[];
+  /** Encrypted staged media/files sent via out-of-band pod staging handles. */
+  mediaAttachments?: AgentMediaAttachment[];
   /**
    * Queued messages sent together as this one turn, in order. Each shows as
    * its own bubble; the first one's id identifies the turn's message.

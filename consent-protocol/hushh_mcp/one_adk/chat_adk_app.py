@@ -17,6 +17,7 @@ from hushh_mcp.one_adk.finance_a2ui import (
     dev_finance_presentation_enabled,
     send_a2ui_json_to_client,
 )
+from hushh_mcp.one_adk.multimodal_attachments import PodMultimodalAttachmentPlugin
 from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
 from hushh_mcp.services.generated_contracts import generated_contract_path
 
@@ -25,7 +26,38 @@ try:
 except ImportError:  # pragma: no cover - older google-adk runtimes lack ContextCacheConfig
     ContextCacheConfig = None  # type: ignore[assignment,misc]
 
+try:
+    from google.adk.apps.app import EventsCompactionConfig
+except ImportError:  # pragma: no cover - older google-adk runtimes lack EventsCompactionConfig
+    EventsCompactionConfig = None  # type: ignore[assignment,misc]
+
 _APP_ACCEPTS_CONTEXT_CACHE = "context_cache_config" in inspect.signature(App).parameters
+_APP_ACCEPTS_EVENTS_COMPACTION = "events_compaction_config" in inspect.signature(App).parameters
+
+
+def _adk_events_compaction_config() -> Any | None:
+    """Enable ADK 2.15 sliding-window event compaction for long multi-turn threads."""
+    if EventsCompactionConfig is None or not _APP_ACCEPTS_EVENTS_COMPACTION:
+        return None
+    if os.getenv("HUSHH_ADK_EVENTS_COMPACTION_DISABLED", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }:
+        return None
+    if (
+        os.getenv("PYTEST_CURRENT_TEST")
+        and os.getenv("HUSHH_ADK_EVENTS_COMPACTION_FORCE_TEST") != "1"
+    ):
+        return None
+    params = inspect.signature(EventsCompactionConfig).parameters
+    kwargs: dict[str, Any] = {
+        "compaction_interval": 12,
+        "overlap_size": 2,
+        "token_threshold": 48000,
+        "event_retention_size": 8,
+    }
+    return EventsCompactionConfig(**{k: v for k, v in kwargs.items() if k in params})
 
 
 def _adk_context_cache_config(root_agent: Any) -> Any | None:
@@ -70,6 +102,9 @@ def build_chat_adk_app(
     resolved_plugins = list(plugins or [])
     if not any(isinstance(plugin, SafeSchemaRetryToolPlugin) for plugin in resolved_plugins):
         resolved_plugins.append(SafeSchemaRetryToolPlugin())
+    if not any(isinstance(plugin, PodMultimodalAttachmentPlugin) for plugin in resolved_plugins):
+        resolved_plugins.append(PodMultimodalAttachmentPlugin())
+    compaction = _adk_events_compaction_config()
     return App(
         name=app_name,
         root_agent=root_agent,
@@ -80,6 +115,7 @@ def build_chat_adk_app(
             if allow_context_cache and (cache := _adk_context_cache_config(root_agent)) is not None
             else {}
         ),
+        **({"events_compaction_config": compaction} if compaction is not None else {}),
     )
 
 
