@@ -108,3 +108,63 @@ def test_pod_prepare_route_runs_in_pod_with_verified_session(monkeypatch):
     )
     assert resp.status_code == 200
     assert resp.json()["assessment"]["coverage_status"] == "no_match"
+
+
+def test_hub_read_and_dual_auth_routes(monkeypatch):
+    fake_reads = MagicMock()
+    fake_reads.list_envelopes = AsyncMock(
+        return_value={"envelopes": [{"envelope_id": "env_1", "status": "released"}], "count": 1}
+    )
+    fake_reads.list_owner_secret_shares = AsyncMock(
+        return_value={"shares": [{"share_id": "shs_1", "status": "active"}], "count": 1}
+    )
+    fake_reads.get_secret_share_audit = AsyncMock(
+        return_value={
+            "share_id": "shs_1",
+            "secret_id": "sec_" + "a" * 16,
+            "valid": True,
+            "count": 1,
+            "head_hash": "a" * 64,
+            "broken_at_seq": None,
+            "events": [{"seq": 1, "action": "created"}],
+        }
+    )
+    fake_secrets = MagicMock()
+    fake_secrets.access_share = AsyncMock(
+        return_value={"share_id": "shs_1", "status": "active", "ciphertext_b64": "Y2lwaGVy"}
+    )
+    monkeypatch.setattr(hub_route, "_reads", lambda: fake_reads)
+    monkeypatch.setattr(hub_route, "_secrets", lambda: fake_secrets)
+    monkeypatch.setattr(
+        hub_route, "require_firebase_auth_read_only", AsyncMock(return_value="recipient-fb-1")
+    )
+
+    client = _hub_client()
+    list_env = client.get(
+        "/api/one/information-exchange/envelopes?role=recipient",
+        headers={"Authorization": "Bearer fb-jwt-token"},
+    )
+    assert list_env.status_code == 200
+    assert list_env.json()["count"] == 1
+    fake_reads.list_envelopes.assert_awaited_once_with(
+        actor_user_id="recipient-fb-1", role="recipient", limit=50
+    )
+
+    list_shares = client.get("/api/one/information-exchange/secrets/shares")
+    assert list_shares.status_code == 200
+    assert list_shares.json()["shares"][0]["share_id"] == "shs_1"
+
+    audit = client.get("/api/one/information-exchange/secrets/shares/shs_1/audit")
+    assert audit.status_code == 200
+    assert audit.json()["valid"] is True
+    assert audit.json()["events"][0]["action"] == "created"
+
+    access = client.post(
+        "/api/one/information-exchange/secrets/shares/shs_1/access",
+        headers={"Authorization": "Bearer fb-jwt-token"},
+        json={"action": "revealed"},
+    )
+    assert access.status_code == 200
+    fake_secrets.access_share.assert_awaited_once_with(
+        share_id="shs_1", actor_user_id="recipient-fb-1", action="revealed"
+    )

@@ -573,8 +573,8 @@ export function AgentAttachmentDraftTray({
             {isBusy ? (
               <span
                 aria-hidden="true"
-                className="absolute inset-x-0 bottom-0 h-0.5 bg-[color:var(--app-accent)]/75 transition-all"
-                style={{ width: `${Math.max(8, item.progress)}%` }}
+                className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-[color:var(--app-accent)]/75 transition-transform"
+                style={{ transform: `scaleX(${Math.max(0.08, Math.min(1, item.progress / 100))})` }}
               />
             ) : null}
           </div>

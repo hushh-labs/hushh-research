@@ -37,6 +37,10 @@ export function fileRequestError(
     case "delivery_unavailable":
     case "delivery_schema_unavailable":
       return "Secure One links are unavailable. Try again later.";
+    case "server_readable_copy_retired":
+      return "Legacy background copies are retired. Approve this request using zero-knowledge sealed sharing inside One instead.";
+    case "information_exchange_disabled":
+      return "Unified information exchange is temporarily paused in this environment. Try again shortly.";
     case "delivery_actor_not_supported":
       return "Secure One links support personal requests. Choose Google Drive to request as a verified RIA.";
     case "connection_required":

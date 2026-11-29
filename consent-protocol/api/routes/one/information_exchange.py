@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.middleware import require_vault_owner_token
+from api.middleware import require_firebase_auth_read_only, require_vault_owner_token
 from hushh_mcp.services.information_exchange.contracts import (
     EnvelopeAllowRequest,
     ExchangeError,
@@ -21,6 +21,7 @@ from hushh_mcp.services.information_exchange.contracts import (
 )
 from hushh_mcp.services.information_exchange.envelope_escrow import EnvelopeEscrowService
 from hushh_mcp.services.information_exchange.preparation_dispatcher import PreparationDispatcher
+from hushh_mcp.services.information_exchange.read_queries import InformationExchangeReadQueries
 from hushh_mcp.services.information_exchange.secret_share_authority import SecretShareAuthority
 
 router = APIRouter(prefix="/api/one/information-exchange", tags=["Information Exchange"])
@@ -36,6 +37,26 @@ def _secrets() -> SecretShareAuthority:
 
 def _dispatcher() -> PreparationDispatcher:
     return PreparationDispatcher()
+
+
+def _reads() -> InformationExchangeReadQueries:
+    return InformationExchangeReadQueries()
+
+
+async def _require_actor_user_id(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    hushh_consent: str | None = Header(default=None, alias="X-Hushh-Consent"),
+) -> str:
+    """Accept either a Vault Owner HCT token or a Firebase ID token for recipient reads."""
+    if (hushh_consent and hushh_consent.strip()) or (authorization and "HCT:" in authorization):
+        token = await require_vault_owner_token(
+            request=request,
+            authorization=authorization,
+            hushh_consent=hushh_consent,
+        )
+        return str(token["user_id"])
+    return await require_firebase_auth_read_only(authorization)
 
 
 def _http(exc: Exception) -> HTTPException:
@@ -92,15 +113,31 @@ async def allow_and_seal_envelope(
         raise _http(exc) from exc
 
 
+@router.get("/envelopes")
+async def list_envelopes(
+    role: Literal["all", "owner", "recipient"] = Query(default="all"),
+    limit: int = Query(default=50, ge=1, le=100),
+    actor_user_id: str = Depends(_require_actor_user_id),
+):
+    try:
+        return await _reads().list_envelopes(
+            actor_user_id=actor_user_id,
+            role=role,
+            limit=limit,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _http(exc) from exc
+
+
 @router.get("/envelopes/{envelope_id}")
 async def get_envelope_status(
     envelope_id: str,
-    token: dict = Depends(require_vault_owner_token),
+    actor_user_id: str = Depends(_require_actor_user_id),
 ):
     try:
         return await _escrow().get_status(
             envelope_id=envelope_id,
-            actor_user_id=str(token["user_id"]),
+            actor_user_id=actor_user_id,
         )
     except Exception as exc:  # noqa: BLE001
         raise _http(exc) from exc
@@ -109,12 +146,12 @@ async def get_envelope_status(
 @router.get("/envelopes/{envelope_id}/open")
 async def open_released_envelope(
     envelope_id: str,
-    token: dict = Depends(require_vault_owner_token),
+    actor_user_id: str = Depends(_require_actor_user_id),
 ):
     try:
         return await _escrow().open_released_envelope(
             envelope_id=envelope_id,
-            recipient_user_id=str(token["user_id"]),
+            recipient_user_id=actor_user_id,
         )
     except Exception as exc:  # noqa: BLE001
         raise _http(exc) from exc
@@ -129,6 +166,22 @@ async def cancel_or_revoke_envelope(
         return await _escrow().cancel_or_revoke(
             envelope_id=envelope_id,
             actor_user_id=str(token["user_id"]),
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _http(exc) from exc
+
+
+@router.get("/secrets/shares")
+async def list_secret_shares(
+    secret_id: str | None = Query(default=None, pattern=r"^sec_[a-f0-9]{16}$"),
+    limit: int = Query(default=50, ge=1, le=100),
+    token: dict = Depends(require_vault_owner_token),
+):
+    try:
+        return await _reads().list_owner_secret_shares(
+            owner_user_id=str(token["user_id"]),
+            secret_id=secret_id,
+            limit=limit,
         )
     except Exception as exc:  # noqa: BLE001
         raise _http(exc) from exc
@@ -152,12 +205,12 @@ async def create_secret_share(
 async def access_secret_share(
     share_id: str,
     payload: SecretShareAccessBody,
-    token: dict = Depends(require_vault_owner_token),
+    actor_user_id: str = Depends(_require_actor_user_id),
 ):
     try:
         return await _secrets().access_share(
             share_id=share_id,
-            actor_user_id=str(token["user_id"]),
+            actor_user_id=actor_user_id,
             action=payload.action,
         )
     except Exception as exc:  # noqa: BLE001
@@ -188,6 +241,20 @@ async def cascade_wipe_secret_shares(
             owner_user_id=str(token["user_id"]),
             secret_id=payload.secret_id,
             reason=payload.reason,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _http(exc) from exc
+
+
+@router.get("/secrets/shares/{share_id}/audit")
+async def get_secret_share_audit_history(
+    share_id: str,
+    token: dict = Depends(require_vault_owner_token),
+):
+    try:
+        return await _reads().get_secret_share_audit(
+            share_id=share_id,
+            owner_user_id=str(token["user_id"]),
         )
     except Exception as exc:  # noqa: BLE001
         raise _http(exc) from exc

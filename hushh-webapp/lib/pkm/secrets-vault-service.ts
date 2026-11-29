@@ -34,6 +34,7 @@ import type { SecretFileTo, SecretKind } from "@/lib/pkm/secret-patterns";
 import type { ResolvedSecret, SecretCapture } from "@/lib/pkm/secret-span-guard";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
+import { InformationExchangeService } from "@/lib/services/information-exchange-service";
 import { buildWebsiteCredentialItem, parseWebsiteCredentialItem, websiteCredentialSummary, websiteLoginInput, WEBSITE_SECRET_ID,
   WebsiteCredentialError, type WebsiteLoginInput, type WebsiteLoginSummary } from "./website-credential";
 
@@ -323,12 +324,19 @@ export class SecretsVaultService {
   }
 
   static async removeWebsiteLogin(context: SecretsVaultContext, selected: WebsiteLoginSummary): Promise<boolean> {
-    const result = await writeItems({ context: requireUnlocked(context), beforeEffect: context.beforeEffect,
+    const unlocked = requireUnlocked(context);
+    const result = await writeItems({ context: unlocked, beforeEffect: context.beforeEffect,
       confirmation: { confirmedByUser: true, source: "secrets_vault_remove", surface: "web" }, mutate: items => {
         const item = parseWebsiteCredentialItem(selected.id, items[selected.id]);
         if (!item || item.revision !== selected.revision || item.updated_at !== selected.updatedAt) throw new WebsiteCredentialError("WEBSITE_REVISION_STALE");
         delete items[selected.id]; return items;
       } });
+    if (result.success) {
+      await InformationExchangeService.cascadeWipeSecrets(
+        { secret_id: selected.id, reason: "secrets_vault_remove" },
+        unlocked.vaultOwnerToken,
+      ).catch(() => undefined);
+    }
     return result.success;
   }
 
@@ -414,6 +422,12 @@ export class SecretsVaultService {
         return items;
       },
     });
+    if (result.success) {
+      await InformationExchangeService.cascadeWipeSecrets(
+        { secret_id: context.secretId, reason: "secrets_vault_remove" },
+        unlocked.vaultOwnerToken,
+      ).catch(() => undefined);
+    }
     return result.success;
   }
 
