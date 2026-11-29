@@ -322,7 +322,7 @@ async def write_generated_deliverable(
         entry["updatedAt"] = int(time.time() * 1000)
         await library._write(path, entry, generation)
         completed = library.public(entry)
-    return completed
+    return dict(completed)
 
 
 async def promote_staged_attachment(
