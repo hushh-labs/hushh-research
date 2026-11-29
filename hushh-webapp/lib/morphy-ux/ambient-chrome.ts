@@ -561,6 +561,11 @@ export function createAmbientChromeEngine(enabled = true): () => void {
       const sampled = sampleMask(mask, edge);
       if (sampled) samples.push({ edge, color: sampled });
     }
+    // A route without top chrome must use the system-bar theme fallback,
+    // rather than retain contrast sampled from the previous route.
+    if (!samples.some(({ edge }) => edge === "top")) {
+      root.removeAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR);
+    }
     // Sample both edges before publishing. Writing the top mask first would
     // invalidate style immediately before the bottom mask's geometry reads.
     for (const { edge, color: sampled } of samples) {
