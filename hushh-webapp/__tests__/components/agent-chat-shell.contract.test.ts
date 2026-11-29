@@ -113,6 +113,8 @@ describe("private-agent chat shell contract", () => {
     expect(workspace).toContain("agent-chat-composer-surface");
     expect(workspace).toContain("agent-chat-composer-field");
     expect(workspace).not.toContain("<Sparkles className=\"h-3.5 w-3.5\" />");
+    expect(workspace).not.toContain("<Sparkle");
+    expect(read("components/agent/one-model-connection.tsx")).not.toContain("<Sparkle");
     expect(workspace).not.toContain("agent-chat-composer\"\n                      className=\"flex min-h-16 items-end gap-2 rounded-2xl border");
     expect(workspace).toContain('"flex shrink-0 items-center gap-1.5"');
     // One text box serves both sizes: two separate ones were swapped when a

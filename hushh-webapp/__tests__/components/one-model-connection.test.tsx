@@ -22,9 +22,12 @@ describe("OneModelConnection", () => {
     expect(screen.getByText("Azure AI")).toBeVisible();
     expect(screen.queryByText(/one-chat/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/not verified/i)).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("group", { name: "One's AI: Azure AI" }),
-    ).toBeVisible();
+    const azureGroup = screen.getByRole("group", { name: "One's AI: Azure AI" });
+    expect(azureGroup).toBeVisible();
+    expect(azureGroup.querySelector('svg[data-brand-mark="microsoft-azure"]')).toHaveAttribute(
+      "data-brand-tone",
+      "monochrome",
+    );
   });
 
   it("humanizes Gemini preview identifiers and falls back to Private AI without provider metadata", () => {
@@ -60,6 +63,11 @@ describe("OneModelConnection", () => {
     expect(screen.getByText("Gemini 4")).toBeVisible();
     expect(screen.queryByText(/hydrogen/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Gemini · 4/)).not.toBeInTheDocument();
+    const geminiMark = screen
+      .getByTestId("agent-chat-model-connection")
+      .querySelector('svg[data-brand-mark="gemini"]');
+    expect(geminiMark).toHaveAttribute("data-brand-tone", "monochrome");
+    expect(geminiMark?.querySelector("path")).toHaveAttribute("fill", "currentColor");
 
     rerender(
       <OneModelConnection
