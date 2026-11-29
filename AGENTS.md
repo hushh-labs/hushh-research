@@ -74,5 +74,9 @@ read-only `./bin/hushh agents admin-merge` preflight receipt and run `--apply`
 only when the owner explicitly authorizes landing that exact verified head.
 Never waive required CI, never substitute raw `--admin` merge bypasses, and
 keep merge, deployment, and native release transitions separately authorized.
+When monitoring active CI runs, merge queues, deployments, or native builds,
+use short 2-minute check intervals rather than long blind waits (such as 10 to
+18 minutes) so fast failures at minutes 2 to 5 are diagnosed and fixed
+immediately.
 
 Before changing a readiness check, probe, grader or instruction text that a live check grades, follow the [readiness guardrails](.agents/skills/repo-operations/references/managed-provider-readiness.md#readiness-and-live-check-guardrails).
