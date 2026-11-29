@@ -895,6 +895,36 @@ async def test_receipt_value_before_paid_is_extracted_ahead_of_item_prices(prefi
     assert item["currency"] == currency
 
 
+@pytest.mark.parametrize(
+    ("body", "expected", "currency"),
+    [
+        (
+            "Merchant received payment of INR 480.00 for two notebooks. Balance due INR 0.00.",
+            480,
+            "INR",
+        ),
+        ("Cafe payment receipt. Paid INR 260.00 for lunch.", 260, "INR"),
+        ("The stationery shop refunded INR 240.00 for one notebook.", 240, "INR"),
+        ("Studio invoice PS-4105 for INR 750.00. Payment has not been received.", 750, "INR"),
+        ("Day Desk received USD 12.50 for a pass. Balance USD 0.00.", 12.50, "USD"),
+        ("The estimate for shelving is INR 3200. No order was placed.", None, None),
+        ("We have not paid USD 300. A unit price is USD 12.", None, None),
+        ("Merchant received USD 12.50. Merchant received USD 9.00.", None, None),
+    ],
+)
+async def test_receipt_narrative_supplies_only_unambiguous_amount_evidence(
+    body, expected, currency
+):
+    message = _message(
+        "msg-narrative",
+        sender="Fixture <orders@example.test>",
+        subject="Receipt for order #FICTION-100",
+        body=body,
+    )
+    result = (await _scan(_service([message])))["items"][0]
+    assert (result["amount"], result["currency"]) == (expected, currency)
+
+
 async def test_zero_and_unformatted_four_digit_totals_are_preserved_when_explicit():
     messages = [
         _message(
@@ -1018,6 +1048,28 @@ async def test_malformed_provider_message_is_an_error_not_empty():
     with pytest.raises(GmailApiError) as caught:
         await _scan(_service([malformed]))
     assert caught.value.code == "GMAIL_RECEIPT_INVALID_RESPONSE"
+
+
+@pytest.mark.parametrize("failure", ["transport", "upstream"])
+async def test_interrupted_list_recovers_on_same_request(failure):
+    attempts = []
+
+    def provider(request):
+        attempts.append(request.url)
+        if len(attempts) == 1:
+            if failure == "transport":
+                raise httpx.ConnectError("synthetic drop")
+            return _response({}, status=503)
+        return _response({"messages": []})
+
+    service = GmailLiveReceiptsService(
+        gmail=_Gmail(),
+        transport=httpx.MockTransport(provider),
+        source_secret=b"s" * 32,
+        extractor=_extractor,
+    )
+    assert (await _scan(service))["items"] == []
+    assert len(attempts) >= 2 and attempts[0] == attempts[1]
 
 
 async def test_provider_timeout_is_typed_and_never_partial_empty():
