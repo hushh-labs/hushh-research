@@ -13,7 +13,7 @@ import type { useMarketingPreference } from "./use-marketing-preference";
 
 type EmailPreferenceModel = ReturnType<typeof useMarketingPreference>;
 
-export const EMAIL_UPDATES_DESCRIPTION = "Tips, demos and news. Unsubscribe anytime.";
+export const EMAIL_UPDATES_DESCRIPTION = "Weekly workflow guides, agent tips and product updates. Unsubscribe in one click.";
 
 function EmailFrequencySelect({ model }: { model: EmailPreferenceModel }) {
   const [frequencyMenu, setFrequencyMenu] = useState<{
@@ -86,9 +86,16 @@ export function MarketingPreferencePanel({ model }: { model: EmailPreferenceMode
       />
       {model.value && model.showFrequency ? <EmailFrequencySelect model={model} /> : null}
       {model.hasChanges || model.busy ? (
-        <div className="flex justify-end px-4 pb-1">
-          <Button data-voice-control-id="one_email_updates_save" type="submit" variant="link" className="min-h-11 px-2" disabled={model.busy} aria-label="Save email preference">
-            {model.busy ? "Saving…" : "Save"}
+        <div className="mx-4 mb-2 mt-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5">
+          <span className="text-xs font-medium text-foreground">
+            {model.busy
+              ? "Saving your email preference…"
+              : model.enabledDraft
+                ? "Confirm to turn on optional email updates."
+                : "Confirm to turn off optional email updates."}
+          </span>
+          <Button data-voice-control-id="one_email_updates_save" type="submit" size="sm" className="min-h-9 px-4" disabled={model.busy} aria-label="Save email preference">
+            {model.busy ? "Saving…" : "Save preference"}
           </Button>
         </div>
       ) : null}
