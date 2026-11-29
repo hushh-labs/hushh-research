@@ -1,144 +1,173 @@
+/* Follow-ups board. Connect's calm type scale: 22 title, 16 card title, 14 body, 12 meta. */
 .board {
-  composes: scale from "../../lib/morphy-ux/ui/connect-type-scale.module.css";
-  --foundation-title2-size: var(--type-section-label-size);
-  --foundation-title2-line: var(--type-section-label-line);
-  --foundation-title2-weight: var(--type-section-label-weight);
-  --foundation-title3-size: var(--type-section-label-size);
-  --foundation-title3-line: var(--type-section-label-line);
-  --foundation-title3-weight: var(--type-section-label-weight);
-  --foundation-headline-size: var(--type-row-label-size);
-  --foundation-headline-line: var(--type-row-label-line);
-  --foundation-headline-weight: var(--type-row-label-weight);
   container-type: inline-size;
   color: var(--foreground);
 }
-.head,
-.title,
-.documents,
-.board footer {
+.head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-}
-.head {
   justify-content: space-between;
-  padding-block: 0.75rem;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-block: 4px 16px;
+}
+.title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
 }
 .title h2 {
-  font-size: var(--type-section-label-size, 14px);
-  font-weight: var(--type-section-label-weight);
-  letter-spacing: -0.035em;
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 .title span,
-.head p,
-.board small,
-.empty {
-  color: var(--muted-foreground);
-  font-size: var(--type-row-description-size, 12px);
+.head p {
+  margin: 0;
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 18px;
 }
-.board button {
+.head p {
+  margin-top: 2px;
+}
+.primary {
   min-height: 44px;
-  color: var(--app-accent);
-  cursor: pointer;
-}
-.board .primary {
+  padding-inline: 20px;
+  border: 0;
+  border-radius: 999px;
   background: var(--app-accent);
-  border-radius: 2rem;
-  color: var(--app-accent-fg);
-  padding: 0.6rem 1rem;
+  color: var(--app-accent-fg, #fff);
+  font: inherit;
+  font-size: 15px;
   font-weight: 600;
+  cursor: pointer;
+  transition: opacity 120ms ease;
 }
-.documents {
-  margin: 0.5rem 0 1rem;
-}
-.documents button,
-.stack {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-}
-.documents button {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  padding: 0.4rem 0.85rem;
+.primary:active {
+  opacity: 0.8;
 }
 .columns {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.8rem;
+  gap: 16px;
+  align-items: start;
 }
-.columns h3 {
-  font-weight: var(--type-section-label-weight);
-  margin: 0.65rem 0;
-}
-.columns h3 span {
-  border-radius: 1rem;
-  background: var(--secondary);
-  padding: 0.1rem 0.45rem;
-  font-size: 0.8rem;
-}
-.stack {
-  padding: 0 0.95rem;
-  overflow-wrap: anywhere;
-}
-.stack article,
-.empty {
-  padding: 0.9rem 0;
-}
-.stack article + article {
-  border-top: 1px solid var(--border);
-}
-.stack h4 {
-  font-weight: var(--type-section-label-weight);
-  font-size: var(--type-row-label-size, 14px);
-  margin: 0.25rem 0;
-}
-.stack article p {
-  margin: 0.25rem 0 0.5rem;
-}
-.board footer {
-  justify-content: space-between;
-  border-top: 1px solid var(--border);
-  margin-top: 0.6rem;
-}
-@container (max-width: 580px) {
+@container (max-width: 700px) {
   .columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
-
-.documents button {
-  text-align: left;
-  color: var(--foreground);
+.columnHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
 }
-.documents button svg {
+.count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--app-neutral-fill);
+  color: var(--app-secondary-label);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  text-align: center;
+}
+.stack {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.card {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 14px 16px 6px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 16px;
+  background: var(--app-card-surface-default-solid);
+  overflow-wrap: anywhere;
+}
+.eyebrow {
+  color: var(--app-secondary-label);
+  font-size: 12px;
+  line-height: 16px;
+}
+.cardTitle {
+  margin: 0;
+  font-size: 16px;
+  line-height: 21px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.reason {
+  margin: 2px 0 0;
+  color: var(--app-secondary-label);
+  font-size: 14px;
+  line-height: 19px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.meta {
+  margin-top: 2px;
+  color: var(--app-secondary-label);
+  font-size: 12px;
+  line-height: 16px;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--app-card-border-standard);
+}
+.action,
+.quiet {
+  min-height: 44px;
+  border: 0;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
   color: var(--app-accent);
 }
-.documents small {
-  display: block;
-  font-size: var(--type-row-description-size);
+.action {
+  padding-inline: 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--app-accent) 10%, transparent);
+  font-weight: 600;
 }
-.columns > section:first-child h3 span {
-  color: var(--app-accent);
-  background: color-mix(in srgb, var(--app-accent) 12%, var(--card));
+.quiet {
+  padding-inline: 4px;
+  background: transparent;
 }
-.columns > section:nth-child(2) h3 span {
-  color: var(--foreground);
-  background: color-mix(in srgb, orange 18%, var(--card));
+.action:active,
+.quiet:active {
+  opacity: 0.6;
 }
-.columns > section:last-child h3 span {
-  background: color-mix(in srgb, seagreen 14%, var(--card));
+.action:focus-visible,
+.quiet:focus-visible,
+.primary:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
 }
-.stack footer button:first-child {
-  background: color-mix(in srgb, var(--app-accent) 9%, var(--card));
-  border-radius: 2rem;
-  margin: 0.5rem 0;
-  padding: 0 0.85rem;
-}
-
-.board .plan {
-  padding-inline: 0.4rem;
-  font-size: var(--type-row-description-size, 12px);
+.empty {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px dashed var(--app-card-border-standard);
+  border-radius: 16px;
+  color: var(--app-secondary-label);
+  font-size: 14px;
+  line-height: 19px;
 }

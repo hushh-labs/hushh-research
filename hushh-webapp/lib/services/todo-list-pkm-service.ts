@@ -571,7 +571,7 @@ export const TodoListPkmService = {
       title: item.title, date: item.due_date ?? null, time: item.due_time ?? null, notes: item.fulfilment });
     return write(persistence, "one_todo_list_gmail_follow_up", `one_todo_list:create:${task.id}`,
       current => current.tasks.some(existing => existing.id === task.id)
-        ? current.tasks : [{ ...task, mailFollowup: item }, ...current.tasks]);
+        ? current.tasks : [{ ...task, mailFollowup: { ...item, watching: item.watching ?? true } }, ...current.tasks]);
   },
 
   updateMail(persistence: TodoWriteParams, task: TodoItem, change:

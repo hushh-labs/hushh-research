@@ -1,15 +1,41 @@
 "use client";
 
-import { FileText } from "@/components/icons";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import {
   mailboxTasks,
   type FollowupMailbox,
   type MailFollowup,
 } from "@/lib/mail/mail-followup-model";
+import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import styles from "./mail-followups-board.module.css";
 
 const columns = ["To Do", "In Progress", "Done"] as const;
+const emptyCopy = {
+  "To Do": "Nothing needs you.",
+  "In Progress": "Nothing waiting.",
+  Done: "Nothing done yet.",
+} as const;
+
+/** One action per card: what the owner does next. The reason lives behind "Why this?". */
+function nextAction(task: TodoItem, item: MailFollowup) {
+  if (task.status === "done")
+    return item.received?.filename
+      ? { label: "Review document", kind: "plan" as const }
+      : item.received
+        ? { label: "View reply", kind: "plan" as const }
+        : { label: "View email", kind: "evidence" as const };
+  if (item.draft) return { label: "Review draft", kind: "draft" as const };
+  if (item.waiting_on === "owner") return { label: "Draft reply", kind: "draft" as const };
+  return { label: "Follow up", kind: "plan" as const };
+}
+
+function meta(task: TodoItem, item: MailFollowup) {
+  if (task.status === "done") return item.promised_wording ? `Promised ${item.promised_wording}` : "";
+  if (item.draftPlan) return `Draft ${formatLocalDateTime(item.draftPlan.dueAt)}`;
+  if (task.personalReminder?.state === "pending") return `Reminder ${formatLocalDateTime(task.personalReminder.dueAt)}`;
+  return item.promised_wording ? `Promised ${item.promised_wording}` : "";
+}
+
 export function MailFollowupsBoard({
   tasks,
   mailboxes,
@@ -29,7 +55,6 @@ export function MailFollowupsBoard({
   const conversations = new Set(
     cards.map(({ item }) => JSON.stringify([item.connection, item.thread])),
   ).size;
-  const documents = cards.filter(({ item }) => item.document);
   const count = (column: string) =>
     cards.filter((card) => card.column === column).length;
   return (
@@ -47,93 +72,62 @@ export function MailFollowupsBoard({
             {count("To Do")} need you · {count("In Progress")} waiting
           </p>
         </div>
-        <button className={styles.primary} onClick={onTrack}>
+        <button type="button" className={styles.primary} onClick={onTrack}>
           Track a conversation
         </button>
       </header>
-      {documents.length > 0 && (
-        <div className={styles.documents}>
-          {documents.map(({ item, task }) => (
-            <button key={task.id} onClick={() => onEvidence(item)}>
-              <FileText aria-hidden="true" size={18} />
-              <span>
-                {item.document}
-                <small>
-                  {item.received ? "Received" : "Awaiting document"}
-                </small>
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
       <div className={styles.columns}>
         {columns.map((column) => (
           <section key={column} aria-label={column}>
-            <h3>
-              {column} <span>{count(column)}</span>
+            <h3 className={styles.columnHead}>
+              {column} <span className={styles.count}>{count(column)}</span>
             </h3>
             <div className={styles.stack}>
               {cards
                 .filter((card) => card.column === column)
-                .map(({ task, item }) => (
-                  <article key={task.id}>
-                    <small>
-                      {column === "Done"
-                        ? item.participant
-                        : item.draft ? `Draft ready · ${item.participant}`
-                          : item.waiting_on === "owner"
-                          ? `Waiting on you · ${item.participant}`
-                          : `Waiting on ${item.participant}`}
-                    </small>
-                    <h4>{task.title}</h4>
-                    <p>
-                      {item.received
-                        ? item.received.filename
-                          ? "The requested document arrived."
-                          : "The expected reply arrived."
-                        : item.reason || item.fulfilment}
-                    </p>
-                    {item.promised_wording && (
-                      <small>Promised {item.promised_wording}</small>
-                    )}
-                    {item.draftPlan && <small>Draft scheduled</small>}
-                    {task.status === "pending" && (
-                      <button
-                        className={styles.plan}
-                        onClick={() => onAction(task)}
-                      >
-                        Plan follow-up
-                      </button>
-                    )}
-                    <footer>
-                      {task.status === "done" ? (
-                        <button onClick={() => onAction(task)}>
-                          {item.received && !item.received.filename ? "View reply" : "Review outcome"}
+                .map(({ task, item }) => {
+                  const action = nextAction(task, item);
+                  const when = meta(task, item);
+                  return (
+                    <article key={task.id} className={styles.card}>
+                      <small className={styles.eyebrow}>
+                        {column === "In Progress" ? `Waiting on ${item.participant}` : item.participant}
+                      </small>
+                      <h4 className={styles.cardTitle}>{task.title}</h4>
+                      <p className={styles.reason}>
+                        {item.received
+                          ? item.received.filename
+                            ? "The requested document arrived."
+                            : "The expected reply arrived."
+                          : item.reason || item.fulfilment}
+                      </p>
+                      {when && <small className={styles.meta}>{when}</small>}
+                      <footer className={styles.actions}>
+                        <button
+                          type="button"
+                          className={styles.action}
+                          onClick={() =>
+                            action.kind === "draft" && onDraft
+                              ? onDraft(task)
+                              : action.kind === "evidence"
+                                ? onEvidence(item)
+                                : onAction(task)
+                          }
+                        >
+                          {action.label}
                         </button>
-                      ) : (item.waiting_on === "owner" || item.draft) && onDraft ? (
-                        <button onClick={() => onDraft(task)}>
-                          {item.draft ? "Review draft" : "Draft follow-up"}
+                        <button
+                          type="button"
+                          className={styles.quiet}
+                          onClick={() => onEvidence(item, true)}
+                        >
+                          Why this?
                         </button>
-                      ) : (
-                        <button onClick={() => onEvidence(item)}>
-                          View conversation
-                        </button>
-                      )}
-                      <button onClick={() => onEvidence(item, true)}>
-                        Why this?
-                      </button>
-                    </footer>
-                  </article>
-                ))}
-              {!count(column) && (
-                <p className={styles.empty}>
-                  {column === "To Do"
-                    ? "Nothing needs you here."
-                    : column === "Done"
-                      ? "No completed follow-ups yet."
-                      : "No conversations waiting for a reply."}
-                </p>
-              )}
+                      </footer>
+                    </article>
+                  );
+                })}
+              {!count(column) && <p className={styles.empty}>{emptyCopy[column]}</p>}
             </div>
           </section>
         ))}

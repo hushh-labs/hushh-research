@@ -17,12 +17,14 @@ export function MailFollowupsEntry(
 ) {
   const { session, onBack } = props;
   const [placement, setPlacement] = useState<"private" | "shared" | "error">();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     const epoch = snapshotVaultSessionEpoch();
     const current = () =>
       !controller.signal.aborted && isVaultSessionEpochCurrent(epoch);
-    setPlacement(undefined);
+    // A board that is already open stays open while its hosting is checked again.
+    setPlacement((known) => (known === "private" ? known : undefined));
 
     async function load() {
       const { hostingMode } =
@@ -36,10 +38,10 @@ export function MailFollowupsEntry(
       setPlacement("shared");
     }
     void load().catch(() => {
-      if (current()) setPlacement("error");
+      if (current()) setPlacement((known) => (known === "private" ? known : "error"));
     });
     return () => controller.abort();
-  }, [session.userId, session.vaultOwnerToken]);
+  }, [session.userId, session.vaultOwnerToken, attempt]);
   if (placement === "private") return <MailFollowupsWorkspace {...props} />;
 
   return (
@@ -49,9 +51,12 @@ export function MailFollowupsEntry(
         {placement === "shared"
           ? "Mail Follow-ups requires a connected private agent."
           : placement === "error"
-            ? "Mail could not verify access to this mailbox. Reopen Follow-ups to try again."
-            : "Loading mailbox…"}
+            ? "Couldn’t reach Mail."
+            : "Loading…"}
       </p>
+      {placement === "error" && (
+        <MailActionButton onClick={() => setAttempt((n) => n + 1)}>Try again</MailActionButton>
+      )}
     </>
   );
 }

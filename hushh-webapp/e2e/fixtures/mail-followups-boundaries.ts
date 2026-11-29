@@ -121,8 +121,11 @@ if (fixture.journey === "board") {
 export const TODO_LIST_PKM_DOMAIN = "one_todos";
 export const TodoListPkmService = {
   load: async () => ({ tasks }),
-  trackMail: async (_: unknown, item: MailFollowup) => {
-    if (!tasks.some((r) => r.id === item.key)) tasks = [...tasks, row(item)];
+  trackMail: async (session: { userId: string }, item: MailFollowup) => {
+    if (!tasks.some((r) => r.id === item.key))
+      tasks = [...tasks, row({ ...item, watching: item.watching ?? true })];
+    // Like the real write: other open surfaces, and the session watch, hear about the new Task.
+    dispatchLocalPkmDomainChanged({ userId: session.userId, domain: TODO_LIST_PKM_DOMAIN, dataVersion: null, updatedAt: null, operation: "stored" });
     return { success: true };
   },
   updateMail: async (
