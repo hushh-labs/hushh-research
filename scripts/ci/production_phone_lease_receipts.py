@@ -2,13 +2,97 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import hashlib
 import json
 import re
+import time
 
 import production_phone_receipt as phone
 import release_artifact_receipts as receipts
 
 retention = receipts.retention
+_LOG_STYLE = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
+
+
+def _canonical_transcript(raw: bytes) -> str:
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise retention.UnsafeState(
+            "Cold health lease reconciliation required: expired cold lease job transcript is invalid"
+        ) from error
+    return "\n".join(_LOG_STYLE.sub("", line) for line in text.splitlines())
+
+
+@dataclass(frozen=True)
+class ExpiredRetiredLease:
+    repository: str
+    run_id: int
+    run_attempt: int
+    head_sha: str
+    created_at: str
+    job_id: int
+    job_name: str
+    step_windows: tuple[tuple[str, str, str], ...]
+    sibling_artifact_id: int
+    sibling_artifact_name: str
+    sibling_artifact_digest: str
+    intent_artifact_id: int
+    intent_artifact_digest: str
+    lease_artifact_id: int
+    lease_artifact_digest: str
+    log_size: int
+    log_sha256: str
+
+
+EXPIRED_RETIRED_LEASES = {
+    ("hushh-labs/hushh-research", 40884680280, 1): ExpiredRetiredLease(
+        repository="hushh-labs/hushh-research",
+        run_id=40884680280,
+        run_attempt=1,
+        head_sha="efe2989790647d163f5f68267400a00a474f387b",
+        created_at="2026-10-29T13:44:16Z",
+        job_id=123486786024,
+        job_name="Deploy Production Scope",
+        step_windows=(
+            (
+                "Record initial cold health-tag lease",
+                "2026-10-29T14:15:11Z",
+                "2026-10-29T14:15:17Z",
+            ),
+            (
+                "Publish initial cold health-tag intent",
+                "2026-10-29T14:15:17Z",
+                "2026-10-29T14:15:18Z",
+            ),
+            (
+                "Deploy backend using Cloud Build",
+                "2026-10-29T14:15:18Z",
+                "2026-10-29T14:32:58Z",
+            ),
+            (
+                "Retire initial cold health-tag lease",
+                "2026-10-29T14:33:25Z",
+                "2026-10-29T14:33:34Z",
+            ),
+            (
+                "Publish cold health-tag reconciliation evidence",
+                "2026-10-29T14:33:34Z",
+                "2026-10-29T14:33:35Z",
+            ),
+        ),
+        sibling_artifact_id=12902794280,
+        sibling_artifact_name="prod-db-governance-40884680280",
+        sibling_artifact_digest="sha256:57f5774153f2e19bf876838255714571f5e6423c98877eda9a225f69a9ed7734",
+        intent_artifact_id=12904885531,
+        intent_artifact_digest="f9ca1f4f4741efc273cd88e5f5fcc9ac881413b8f2c494863dcae9af1e665f97",
+        lease_artifact_id=12904489582,
+        lease_artifact_digest="901287564a9dd196cfb79e3a00ba70c0e691738ee3c0f00c3c243b25a64b728b",
+        log_size=968178,
+        log_sha256="80b7ee06ffa7f8f7713100d131e834530fcd3a13d5121ec92a57a2c63580e934",
+    ),
+}
 
 
 def _require(condition, reason):
@@ -213,3 +297,154 @@ def bind_final(final, original):
         ),
         "final lease differs from its immutable intent",
     )
+
+
+def verify_expired_retired(
+    repository,
+    attempt,
+    result,
+    job,
+    protocol,
+    *,
+    api,
+    timestamp,
+    run_command,
+    timeout,
+) -> bool:
+    """Admit only a recorded 30-day-expired retired cold lease via its immutable log."""
+    run_id, run_attempt = attempt.get("id"), attempt.get("run_attempt")
+    if type(run_id) is not int or type(run_attempt) is not int:
+        return False
+    record = EXPIRED_RETIRED_LEASES.get((repository, run_id, run_attempt))
+    if record is None:
+        return False
+    intent_name = f"prod-phone-health-intent-{record.run_id}-{record.run_attempt}"
+    lease_name = f"prod-phone-health-lease-{record.run_id}-{record.run_attempt}"
+    inventory = api(repository, f"runs/{record.run_id}/artifacts?per_page=100")
+    rows = inventory.get("artifacts")
+    _require(
+        isinstance(rows, list)
+        and len(rows) <= 100
+        and inventory.get("total_count") == len(rows)
+        and all(isinstance(row, dict) for row in rows),
+        "lease artifact inventory is incomplete",
+    )
+    intent_rows = [row for row in rows if row.get("name") == intent_name]
+    lease_rows = [row for row in rows if row.get("name") == lease_name]
+    if any(row.get("expired") is False for row in (*intent_rows, *lease_rows)):
+        return False
+    _require(
+        len(intent_rows) <= 1
+        and len(lease_rows) <= 1
+        and all(row.get("expired") is True for row in (*intent_rows, *lease_rows)),
+        "lease artifact is missing, expired or ambiguous",
+    )
+    raw_steps = job.get("steps")
+    steps = (
+        {step["name"]: step for step in raw_steps}
+        if isinstance(raw_steps, list)
+        and all(isinstance(step, dict) and isinstance(step.get("name"), str) for step in raw_steps)
+        else {}
+    )
+    _require(
+        protocol == "intent"
+        and attempt.get("head_sha") == record.head_sha
+        and attempt.get("head_branch") == "main"
+        and attempt.get("path") == ".github/workflows/deploy-production.yml"
+        and attempt.get("event") == "workflow_dispatch"
+        and attempt.get("status") == "completed"
+        and attempt.get("conclusion") == "success"
+        and attempt.get("created_at") == record.created_at
+        and (attempt.get("repository") or {}).get("full_name") == record.repository
+        and (attempt.get("head_repository") or {}).get("full_name") == record.repository
+        and type(job.get("id")) is int
+        and job["id"] == record.job_id
+        and type(job.get("run_id")) is int
+        and job["run_id"] == record.run_id
+        and type(job.get("run_attempt")) is int
+        and job["run_attempt"] == record.run_attempt
+        and job.get("head_sha") == record.head_sha
+        and job.get("head_branch") == "main"
+        and job.get("name") == record.job_name
+        and job.get("status") == "completed"
+        and job.get("conclusion") == "success"
+        and isinstance(raw_steps, list)
+        and len(steps) == len(raw_steps)
+        and all(
+            steps.get(name, {}).get("status") == "completed"
+            and steps[name].get("conclusion") == "success"
+            and steps[name].get("started_at") == started_at
+            and steps[name].get("completed_at") == completed_at
+            for name, started_at, completed_at in record.step_windows
+        ),
+        "expired cold lease origin or step chronology changed",
+    )
+    for step_name in (record.step_windows[1][0], record.step_windows[4][0]):
+        receipts._upload_window(
+            result,
+            attempt,
+            record.run_attempt,
+            {"deploy_job": record.job_name, "upload_step": step_name},
+            timestamp,
+        )
+    siblings = [row for row in rows if row.get("name") == record.sibling_artifact_name]
+    _require(
+        len(siblings) == 1
+        and type(siblings[0].get("id")) is int
+        and siblings[0]["id"] == record.sibling_artifact_id
+        and siblings[0].get("expired") is False
+        and siblings[0].get("digest") == record.sibling_artifact_digest,
+        "expired cold lease sibling artifact changed",
+    )
+    receipts._artifact_created(siblings[0], attempt, timestamp)
+    _require(timeout > 0, "authority lookup deadline exhausted")
+    started_at = time.monotonic()
+    help_output = run_command(
+        ["gh", "api", "--help"],
+        timeout=min(timeout, 5),
+        text=False,
+    ).stdout
+    gh_args = ["gh", "api"]
+    if isinstance(help_output, bytes) and b"--allow-escape-sequences" in help_output:
+        gh_args.append("--allow-escape-sequences")
+    gh_args.append(f"repos/{repository}/actions/jobs/{record.job_id}/logs")
+    remaining = timeout - (time.monotonic() - started_at)
+    _require(remaining > 0, "authority lookup deadline exhausted")
+    raw = run_command(
+        gh_args,
+        timeout=remaining,
+        text=False,
+    ).stdout
+    _require(
+        isinstance(raw, bytes) and 0 < len(raw) <= 2 * 1024 * 1024,
+        "expired cold lease job transcript changed",
+    )
+    transcript = _canonical_transcript(raw)
+    canonical_bytes = transcript.encode("utf-8")
+    _require(
+        len(canonical_bytes) == record.log_size
+        and hashlib.sha256(canonical_bytes).hexdigest() == record.log_sha256,
+        "expired cold lease job transcript changed",
+    )
+    _require(
+        "##[error]" not in transcript
+        and "The operation was canceled" not in transcript
+        and transcript.count(
+            f"SHA256 digest of uploaded artifact zip is {record.intent_artifact_digest}"
+        )
+        == 1
+        and transcript.count(
+            f"Artifact {intent_name}.zip successfully finalized. Artifact ID {record.intent_artifact_id}"
+        )
+        == 1
+        and transcript.count(
+            f"SHA256 digest of uploaded artifact zip is {record.lease_artifact_digest}"
+        )
+        == 1
+        and transcript.count(
+            f"Artifact {lease_name}.zip successfully finalized. Artifact ID {record.lease_artifact_id}"
+        )
+        == 1,
+        "expired cold lease upload finalization markers changed",
+    )
+    return True
