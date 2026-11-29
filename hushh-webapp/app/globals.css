@@ -8580,6 +8580,7 @@ html.native-full-window-overlays:not([data-native-full-window-covered]) :is(
     padding-top: calc(16px + var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px))) !important;
     padding-left: max(16px, env(safe-area-inset-left, 0px)) !important;
     padding-right: max(68px, calc(52px + env(safe-area-inset-right, 0px))) !important;
+    background: transparent;
   }
   html:not(.native-reserved-chrome) :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-header--inner,
   html.native-full-window-overlays :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-header--inner {
@@ -8601,8 +8602,10 @@ html.native-full-window-overlays:not([data-native-full-window-covered]) :is(
   }
   html:not(.native-reserved-chrome) [data-agent-history-sidebar="drawer"] [data-agent-history-header],
   html.native-full-window-overlays [data-agent-history-sidebar="drawer"] [data-agent-history-header] {
-    /* The drawer owns the safe area; its header has one action row. */
+    /* The drawer owns the safe area; its header has one action row and stays
+       transparent so the status bar never reads as a darker band above a wash. */
     height: 60px;
+    background: transparent;
   }
 }
 
