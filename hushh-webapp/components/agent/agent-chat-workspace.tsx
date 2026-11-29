@@ -11164,7 +11164,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                 enabled={isCanonicalChatRoute && hasChatAccess && isVaultUnlocked && !isHistoryDrawerOpen}
                 pathname="/"
                 maxWidthClassName="max-w-3xl"
-                className="shrink-0 pt-1 pb-1.5"
+                className="shrink-0 px-0 pt-1 pb-1.5"
               />
 
               {accessMessage ? (

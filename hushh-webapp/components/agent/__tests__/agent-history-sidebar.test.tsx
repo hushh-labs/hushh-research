@@ -465,6 +465,10 @@ describe("AgentHistorySidebar", () => {
     expect(within(pinnedOne).getByText("Main chat")).toBeInTheDocument();
     expect(within(pinnedOne).queryByText(/primary stream/i)).toBeNull();
     expect(screen.getByTestId("agent-history-pinned-one-badge")).toHaveTextContent("2");
+    // Mobile drawer header already titles the view "Chats"; do not repeat the word
+    // as a second uppercase section label directly below the pinned One row.
+    expect(screen.getAllByText(/^Chats$/i)).toHaveLength(1);
+    expect(document.querySelector("[data-agent-history-chats-label]")).toBeNull();
 
     const newChat = screen.getByRole("button", { name: "Create new chat" });
     const search = screen.getByRole("searchbox", { name: "Search chats" });
