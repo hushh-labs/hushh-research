@@ -1,6 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 469,
+  "expected_migration_version": 470,
+  "expected_schema_head": 470,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -2752,6 +2753,67 @@
       "source_hash",
       "updated_at_ms"
     ],
+    "information_exchange_envelopes": [
+      "amount_cents",
+      "artifacts_json",
+      "commitment_digest",
+      "created_at",
+      "currency",
+      "envelope_id",
+      "exchange_kind",
+      "expires_at",
+      "funding_id",
+      "owner_user_id",
+      "payment_event_id",
+      "purchase_id",
+      "recipient_key_fingerprint",
+      "recipient_key_id",
+      "recipient_user_id",
+      "released_at",
+      "request_id",
+      "revoked_at",
+      "scope",
+      "status",
+      "view_only",
+      "wrapped_key_b64",
+      "wrapping_alg"
+    ],
+    "information_exchange_secret_share_audit": [
+      "action",
+      "actor_user_id",
+      "created_at",
+      "entry_hash",
+      "hmac_sig",
+      "owner_user_id",
+      "prev_hash",
+      "reason",
+      "secret_id",
+      "seq",
+      "share_id"
+    ],
+    "information_exchange_secret_shares": [
+      "aad_b64",
+      "ciphertext_b64",
+      "ciphertext_sha256",
+      "created_at",
+      "expires_at",
+      "iv_b64",
+      "label_hint",
+      "max_views",
+      "owner_user_id",
+      "recipient_key_fingerprint",
+      "recipient_key_id",
+      "recipient_user_id",
+      "revoked_at",
+      "scope",
+      "secret_id",
+      "share_id",
+      "share_mode",
+      "status",
+      "view_count",
+      "wiped_at",
+      "wrapped_key_b64"
+    ],
     "investor_profiles": [
       "admission_status",
       "aum_billions",
@@ -5100,6 +5162,5 @@
       "sign_count",
       "user_id"
     ]
-  },
-  "expected_schema_head": 469
+  }
 }

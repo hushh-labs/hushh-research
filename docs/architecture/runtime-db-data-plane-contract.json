@@ -2056,6 +2056,23 @@
       "expected_row_growth": "low_per_user"
     },
     {
+      "id": "information_exchange_zero_knowledge",
+      "owner": "iam-consent-governance",
+      "data_class": "personal_encrypted",
+      "lifecycle_status": "customer0",
+      "exact_tables": [
+        "information_exchange_envelopes",
+        "information_exchange_secret_share_audit",
+        "information_exchange_secret_shares"
+      ],
+      "primary_access_path": "Unified Zero-Knowledge Information Exchange (/api/one/information-exchange/*): Single-Allow recipient-bound X25519-AES256-GCM envelope escrow ($0 immediate release, >$0 automatic release on verified Stripe settlement) and core Postgres single-item Secrets sharing (attr.secrets.items.<sec_id>) for named connections and client-held #k= fragment links with SHA-256 hash-chained HMAC-signed audit entries.",
+      "retention_policy": "Envelopes and secret shares expire automatically and erase ciphertext immediately on revoke or cascade wipe; tamper-evident audit rows record lifecycle hashes only.",
+      "deletion_behavior": "Cascade-wipe erases ciphertext and wrapped keys immediately on secrets_vault_remove, vault rotation, or account reset; account deletion erases owner/recipient envelopes and shares.",
+      "trust_boundary": "Zero-knowledge ciphertext, recipient-wrapped keys, commitment digests, and tamper-evident HMAC audit hashes only. Plaintext values, raw document bytes, vault keys, and #k= fragment keys never touch Postgres.",
+      "plaintext_posture": "ciphertext_or_hash_only",
+      "expected_row_growth": "low_per_user"
+    },
+    {
       "id": "pkm_answer_settlement",
       "owner": "iam-consent-governance",
       "data_class": "workflow_state",
