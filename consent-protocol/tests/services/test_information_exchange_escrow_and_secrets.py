@@ -406,3 +406,61 @@ def test_tesseract_ocr_and_pytesseract_removed_from_runtime_container():
     assert "tesseract-ocr" not in dockerfile
     assert "pytesseract" not in pyproject
     assert "pytesseract" not in requirements
+
+
+def test_read_queries_serialize_migration_470_rows_without_ciphertext():
+    from datetime import timedelta
+
+    from hushh_mcp.services.information_exchange.read_queries import (
+        _serialize_envelope_summary,
+        _serialize_share_summary,
+    )
+
+    now = datetime.now(UTC)
+    env_summary = _serialize_envelope_summary(
+        {
+            "envelope_id": "env_0123456789abcdef01234567",
+            "request_id": "req_1",
+            "owner_user_id": "manish",
+            "recipient_user_id": "chris",
+            "exchange_kind": "document_copy",
+            "scope": "attr.drive.statements.2025",
+            "status": "escrowed",
+            "amount_cents": 2500,
+            "currency": "usd",
+            "commitment_digest": "a" * 64,
+            "recipient_key_id": "k1",
+            "recipient_key_fingerprint": "b" * 64,
+            "wrapping_alg": "X25519-AES256-GCM",
+            "wrapped_key_b64": "SECRET_WRAP",
+            "artifacts_json": [{"ciphertext_b64": "SECRET_BYTES"}],
+            "view_only": True,
+            "created_at": now,
+            "expires_at": now + timedelta(hours=24),
+        },
+        actor_user_id="chris",
+    )
+    assert env_summary["actor_role"] == "recipient"
+    assert env_summary["amount_cents"] == 2500
+    assert "wrapped_key_b64" not in env_summary
+    assert "artifacts_json" not in env_summary
+
+    share_summary = _serialize_share_summary(
+        {
+            "share_id": "shs_" + "a" * 24,
+            "secret_id": "sec_" + "a" * 16,
+            "owner_user_id": "manish",
+            "scope": "attr.secrets.items.sec_" + "a" * 16,
+            "share_mode": "fragment_link",
+            "status": "active",
+            "ciphertext_b64": "SECRET_CIPHERTEXT",
+            "ciphertext_sha256": "c" * 64,
+            "label_hint": "Schwab login",
+            "view_count": 1,
+            "max_views": 3,
+            "created_at": now,
+            "expires_at": now + timedelta(hours=24),
+        }
+    )
+    assert share_summary["status"] == "active"
+    assert "ciphertext_b64" not in share_summary

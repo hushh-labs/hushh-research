@@ -58,16 +58,20 @@ export type ExchangeEnvelopeRecord = {
   owner_user_id: string;
   recipient_user_id: string;
   exchange_kind: ExchangeKind;
+  scope?: string;
   status: EscrowStatus;
   amount_cents: number;
   currency: string;
+  commitment_digest?: string;
   funding_id?: string | null;
+  purchase_id?: string | null;
   recipient_key_id: string;
   recipient_key_fingerprint: string;
-  ciphertext_sha256: string;
+  ciphertext_sha256?: string;
   view_only: boolean;
-  coverage: CoverageStatus;
+  coverage?: CoverageStatus;
   summary_hint?: string | null;
+  artifact_count?: number;
   created_at?: string | null;
   released_at?: string | null;
   expires_at?: string | null;
@@ -128,6 +132,54 @@ export type FragmentSecretSharePayload = {
   /** Client-held ephemeral key placed exclusively in URL #k=<fragmentKey>. */
   fragmentKey: string;
 };
+
+export type SecretShareAuditEntry = {
+  seq: number;
+  share_id: string;
+  secret_id: string;
+  action: "created" | "revealed" | "copied" | "revoked" | "wiped";
+  actor_user_id: string;
+  reason: string;
+  entry_hash: string;
+  created_at: string | null;
+};
+
+export type SecretShareAuditHistory = {
+  share_id: string;
+  secret_id: string;
+  valid: boolean;
+  count: number;
+  head_hash?: string | null;
+  broken_at_seq?: number | null;
+  events: SecretShareAuditEntry[];
+};
+
+export function buildSecretShareUrl(
+  shareId: string,
+  fragmentKey: string,
+  origin?: string,
+): string {
+  const base =
+    origin ?? (typeof window !== "undefined" ? window.location.origin : "");
+  return `${base}/one/documents/open?secret=${encodeURIComponent(shareId)}#k=${encodeURIComponent(fragmentKey)}`;
+}
+
+export function buildEnvelopeShareUrl(
+  envelopeId: string,
+  origin?: string,
+): string {
+  const base =
+    origin ?? (typeof window !== "undefined" ? window.location.origin : "");
+  return `${base}/one/documents/open?exchange=${encodeURIComponent(envelopeId)}`;
+}
+
+export function extractFragmentKeyFromHash(hash: string): string | null {
+  const trimmed = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!trimmed) return null;
+  const params = new URLSearchParams(trimmed);
+  const value = params.get("k")?.trim() ?? "";
+  return value.length >= 16 ? value : null;
+}
 
 export class InformationExchangeError extends Error {
   status: number;
@@ -429,13 +481,35 @@ export const InformationExchangeService = {
     return parseJson<ExchangeEnvelopeRecord>(res);
   },
 
+  async listEnvelopes(
+    authToken: string,
+    role: "all" | "owner" | "recipient" = "all",
+  ): Promise<{ envelopes: ExchangeEnvelopeRecord[]; count: number }> {
+    const res = await ApiService.apiFetch(
+      `/api/one/information-exchange/envelopes?role=${encodeURIComponent(role)}`,
+      { method: "GET", headers: authHeaders(authToken) },
+    );
+    return parseJson(res);
+  },
+
+  async getEnvelopeStatus(
+    envelopeId: string,
+    authToken: string,
+  ): Promise<ExchangeEnvelopeRecord> {
+    const res = await ApiService.apiFetch(
+      `/api/one/information-exchange/envelopes/${encodeURIComponent(envelopeId)}`,
+      { method: "GET", headers: authHeaders(authToken) },
+    );
+    return parseJson<ExchangeEnvelopeRecord>(res);
+  },
+
   async openEnvelope(
     envelopeId: string,
-    vaultOwnerToken: string,
+    authToken: string,
   ): Promise<ExchangeEnvelopeRecord> {
     const res = await ApiService.apiFetch(
       `/api/one/information-exchange/envelopes/${encodeURIComponent(envelopeId)}/open`,
-      { method: "GET", headers: authHeaders(vaultOwnerToken) },
+      { method: "GET", headers: authHeaders(authToken) },
     );
     return parseJson<ExchangeEnvelopeRecord>(res);
   },
@@ -449,6 +523,18 @@ export const InformationExchangeService = {
       { method: "POST", headers: authHeaders(vaultOwnerToken) },
     );
     return parseJson<ExchangeEnvelopeRecord>(res);
+  },
+
+  async listSecretShares(
+    vaultOwnerToken: string,
+    secretId?: string,
+  ): Promise<{ shares: SecretShareRecord[]; count: number }> {
+    const query = secretId ? `?secret_id=${encodeURIComponent(secretId)}` : "";
+    const res = await ApiService.apiFetch(
+      `/api/one/information-exchange/secrets/shares${query}`,
+      { method: "GET", headers: authHeaders(vaultOwnerToken) },
+    );
+    return parseJson(res);
   },
 
   async createSecretShare(
@@ -480,17 +566,28 @@ export const InformationExchangeService = {
   async accessSecretShare(
     shareId: string,
     action: "revealed" | "copied",
-    vaultOwnerToken: string,
+    authToken: string,
   ): Promise<SecretShareRecord> {
     const res = await ApiService.apiFetch(
       `/api/one/information-exchange/secrets/shares/${encodeURIComponent(shareId)}/access`,
       {
         method: "POST",
-        headers: authHeaders(vaultOwnerToken),
+        headers: authHeaders(authToken),
         body: JSON.stringify({ action }),
       },
     );
     return parseJson<SecretShareRecord>(res);
+  },
+
+  async getSecretShareAudit(
+    shareId: string,
+    vaultOwnerToken: string,
+  ): Promise<SecretShareAuditHistory> {
+    const res = await ApiService.apiFetch(
+      `/api/one/information-exchange/secrets/shares/${encodeURIComponent(shareId)}/audit`,
+      { method: "GET", headers: authHeaders(vaultOwnerToken) },
+    );
+    return parseJson<SecretShareAuditHistory>(res);
   },
 
   async revokeSecretShare(

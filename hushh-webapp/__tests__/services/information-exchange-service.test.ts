@@ -1,7 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   InformationExchangeService,
+  buildEnvelopeShareUrl,
+  buildSecretShareUrl,
   createFragmentSecretSharePayload,
+  extractFragmentKeyFromHash,
   openFragmentSecretSharePayload,
   sealExchangeEnvelopePayload,
   openSealedExchangeEnvelope,
@@ -131,5 +134,23 @@ describe("InformationExchangeService & zero-knowledge client sealing", () => {
         headers: expect.objectContaining({ Authorization: "Bearer vault_token_xyz" }),
       }),
     );
+  });
+
+  it("builds and parses server-blind #k= secret share URLs and envelope URLs", () => {
+    const url = buildSecretShareUrl(
+      "shs_0123456789abcdef01234567",
+      "ephemeralKeyFragment12345678",
+      "https://one.hussh.si",
+    );
+    expect(url).toBe(
+      "https://one.hussh.si/one/documents/open?secret=shs_0123456789abcdef01234567#k=ephemeralKeyFragment12345678",
+    );
+    expect(extractFragmentKeyFromHash("#k=ephemeralKeyFragment12345678")).toBe(
+      "ephemeralKeyFragment12345678",
+    );
+    expect(extractFragmentKeyFromHash("#other=1")).toBeNull();
+    expect(
+      buildEnvelopeShareUrl("env_0123456789abcdef01234567", "https://one.hussh.si"),
+    ).toBe("https://one.hussh.si/one/documents/open?exchange=env_0123456789abcdef01234567");
   });
 });

@@ -257,10 +257,13 @@ GET /api/one/information-requests/shared-with-me
 GET /api/one/information-requests/{bundle_id}
 POST /api/one/information-requests/{bundle_id}/cancel
 POST /api/one/information-exchange/prepare
+GET /api/one/information-exchange/envelopes
 GET /api/one/information-exchange/envelopes/{envelope_id}
 POST /api/one/information-exchange/envelopes/{envelope_id}/cancel
+GET /api/one/information-exchange/secrets/shares
 POST /api/one/information-exchange/secrets/shares/{share_id}/revoke
 POST /api/one/information-exchange/secrets/shares/cascade-wipe
+GET /api/one/information-exchange/secrets/shares/{share_id}/audit
 GET /api/one/information-exchange/secrets/shares/{share_id}/audit-verify
 GET /api/one/location/activity
 PATCH /api/one/location/auto-approve-preference
