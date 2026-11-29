@@ -3,8 +3,9 @@
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { createNativeWorkspaceHandles, useNativeWorkspaceHandoff } from "@/lib/capacitor/use-native-workspace-handoff";
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { prefetchInternalRoute } from "@/lib/utils/browser-navigation";
 import { OneAgentRosterBody, useOneAgentRosterModel, type OneAgentMode, type OneAgentRosterProps } from "./one-agent-roster";
 import { useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { PublicProfileDiscoveryEntryBody, usePublicProfileDiscoveryEntry } from "@/components/profile/public-profile-discovery-card";
@@ -14,7 +15,8 @@ import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { WalletEntryWarmup } from "@/components/wallet/wallet-entry-warmup";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { AGENT_ICON_MAP } from "@/components/icons/agents/agent-icons";
-import { nativeColorTokenHex } from "@/lib/capacitor/native-control-appearance";
+import { nativeColorTokenHex, readNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
+import { AGENT_PROFILE_LAUNCHER_PALETTE } from "@/lib/design/agent-theme-registry";
 import { resolvedAccentHex, useAccent } from "@/lib/theme/accent";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { useNativeWorkspace, useNativeWorkspacePresentation } from "@/lib/capacitor/use-native-workspace";
@@ -79,10 +81,17 @@ function LauncherPresentation({ fallback, ...model }: LauncherModel & { fallback
   return <LauncherBody {...model} presentation={presentation} openDiscovery={openDiscovery} activationRevision={handoff.activationRevision} />;
 }
 export function nativeLauncherAgent(mode: OneAgentMode, id: string, accentHex: string) {
+  let iconHex = accentHex;
+  if (mode.id === "location") iconHex = nativeColorTokenHex("--agent-location-blue") ?? resolvedAccentHex().toUpperCase();
+  if (mode.id === "goals") {
+    const palette = AGENT_PROFILE_LAUNCHER_PALETTE;
+    const style = palette[((mode.paletteIndex % palette.length) + palette.length) % palette.length]!;
+    iconHex = style[readNativeControlAppearance("accent")?.appearance === "dark" ? "--agent-icon-profile-fg-dark" : "--agent-icon-profile-fg"]!;
+  }
   return { id, label: mode.title, description: mode.description, metricValue: mode.primaryMetric.value,
-    metricLabel: mode.primaryMetric.label, artworkId: `roster-${Object.hasOwn(AGENT_ICON_MAP, mode.id) ? mode.id : "default"}`,
-    // Fixed glyph colors are generated from the authored SVG, not app tones.
-    iconHex: mode.id === "location" ? nativeColorTokenHex("--agent-location-blue") ?? resolvedAccentHex().toUpperCase() : accentHex };
+    metricLabel: mode.primaryMetric.label, artworkId: `roster-${mode.id === "goals" || Object.hasOwn(AGENT_ICON_MAP, mode.id) ? mode.id : "default"}`,
+    // Fixed artwork colors and the authored Goals palette retain their Web treatment.
+    iconHex };
 }
 function LauncherBody({ roster, discovery, tasks, pushPrompt, frame, presentation, openDiscovery, activationRevision }: LauncherModel & {
   presentation: ReturnType<typeof useNativeWorkspacePresentation>; openDiscovery: () => Promise<void>; activationRevision: number;
@@ -95,6 +104,13 @@ function LauncherBody({ roster, discovery, tasks, pushPrompt, frame, presentatio
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useLayoutEffect(() => { live.current = { roster, discovery, tasks, pathname }; });
   useLayoutEffect(() => { setPage(0); }, [tasks.open]);
+  const visibleModeHrefsKey = roster.visibleModes.map((mode) => mode.href).join("\0");
+  useEffect(() => {
+    if (pathname !== ROUTES.ONE_HOME || tasks.open || typeof router.prefetch !== "function") return;
+    for (const href of visibleModeHrefsKey ? visibleModeHrefsKey.split("\0") : []) {
+      if (href) prefetchInternalRoute(router, href);
+    }
+  }, [pathname, router, tasks.open, visibleModeHrefsKey]);
   const owner = roster.userId!;
   const current = () => mounted.current && live.current.pathname === ROUTES.ONE_HOME && live.current.roster.userId === owner;
   const handles = useMemo(() => createNativeWorkspaceHandles(String(owner)), [owner]);
