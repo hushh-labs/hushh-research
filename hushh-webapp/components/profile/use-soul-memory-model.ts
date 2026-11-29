@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
+import { trackEvent } from "@/lib/observability/client";
+import { captureProductAttempt } from "@/lib/observability/product-activity-client";
 import { clearAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
 import {
   loadMarkdownMemory,
@@ -207,11 +209,13 @@ export function useSoulMemoryModel({
       )
         throw new DOMException("Session changed", "AbortError");
     };
+    const attempt = captureProductAttempt("pkm.edit_memory", userId);
     saveInFlight.current = true;
     setSavingSession(session);
     setConflict(false);
     try {
       await assertCurrent();
+      attempt.started();
       const result = await replaceMarkdownMemoryDocument({
         userId,
         vaultKey,
@@ -223,6 +227,12 @@ export function useSoulMemoryModel({
       });
       await assertCurrent();
       if (!result.success) {
+        attempt.settled(result.conflict ? "blocked" : "failed");
+        trackEvent("one_memory_action", {
+          route_id: "pkm",
+          action: "detail_edited",
+          result: result.conflict ? "expected_error" : "error",
+        });
         setConflict(Boolean(result.conflict));
         morphyToast.error(
           result.message ||
@@ -230,18 +240,38 @@ export function useSoulMemoryModel({
         );
         return;
       }
+      attempt.settled("returned");
+      trackEvent("one_memory_action", {
+        route_id: "pkm",
+        action: "detail_edited",
+        result: "success",
+      });
       clearAgentPkmContext(userId, { preserveMarkdown: true });
       const document = { markdown: result.markdown ?? "", persisted: true };
       setState({ session, document, draft: document.markdown, editing: false });
       morphyToast.success("memory.md saved");
-    } catch {
+    } catch (error) {
       if (
         currentSession.current === session &&
         isVaultSessionEpochCurrent(epoch)
-      )
+      ) {
+        if (
+          !(
+            (error instanceof Error || error instanceof DOMException) &&
+            ["AbortError", "TimeoutError"].includes(error.name)
+          )
+        ) {
+          attempt.settled("failed");
+          trackEvent("one_memory_action", {
+            route_id: "pkm",
+            action: "detail_edited",
+            result: "error",
+          });
+        }
         morphyToast.error(
           "memory.md could not be saved. Your draft is still here.",
         );
+      }
     } finally {
       saveInFlight.current = false;
       if (currentSession.current === session) setSavingSession(null);
