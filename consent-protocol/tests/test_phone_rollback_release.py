@@ -429,3 +429,197 @@ def test_inspect_cold_retries_transient_tag_dns_propagation_url_error(release_pl
     receipt = revision_qualification.inspect_cold(sha=FALLBACK, image=IMAGE, run_id="42")
     assert receipt["health"] == "passed"
     assert opener.open.call_count == 2
+
+
+def _dark_hold_schema_bytes(version: int, *, extra_col: str | None = None, drop_col: bool = False):
+    cols = ["id"] if drop_col else ["id", "event_id"]
+    if extra_col:
+        cols.append(extra_col)
+    return json.dumps(
+        {
+            "expected_migration_version": version,
+            "expected_schema_head": version,
+            "migration_version_policy": "exact",
+            "required_tables": {"one_product_activity_observations": cols},
+            "required_functions": ["verify_fn"],
+        }
+    ).encode("utf-8")
+
+
+def _dark_hold_runtime_bytes(
+    *,
+    extra_entries: dict[str, str] | None = None,
+    extra_code: str = "",
+    drop_existing: bool = False,
+) -> bytes:
+    entries = {} if drop_existing else {"existing_key": "EXISTING_KEY"}
+    if extra_entries:
+        entries.update(extra_entries)
+    items = ",\n".join(f'    "{k}": "{v}"' for k, v in entries.items())
+    return (
+        "def helper() -> int:\n"
+        "    return 1\n\n"
+        "_BACKEND_RUNTIME_ENV_MAP: dict[str, str] = {\n"
+        f"{items},\n"
+        "}\n"
+        f"{extra_code}\n"
+    ).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        None,
+        "no_dark_hold",
+        "baseline_mismatch",
+        "auth_module_changed",
+        "schema_downgrade",
+        "schema_dropped_column",
+        "schema_unreviewed_column",
+        "runtime_logic_changed",
+        "runtime_dropped_key",
+        "runtime_forbidden_auth_key",
+        "runtime_unreviewed_key",
+    ],
+)
+def test_dark_hold_emergency_continuity_preserves_security_locks(release_plan, monkeypatch, defect):
+    compat = release_plan.compat
+    fallback, primary = "a" * 40, "e" * 40
+    original = compat._source
+
+    prev_schema = _dark_hold_schema_bytes(448)
+    curr_schema = _dark_hold_schema_bytes(465, extra_col="event_result")
+    main_schema = _dark_hold_schema_bytes(465, extra_col="event_result")
+
+    prev_runtime = _dark_hold_runtime_bytes()
+    added_key = "one_metrics_feature_observations_binding_json"
+    added_env = "ONE_METRICS_FEATURE_OBSERVATIONS_BINDING_JSON"
+    curr_runtime = _dark_hold_runtime_bytes(extra_entries={added_key: added_env})
+    main_runtime = _dark_hold_runtime_bytes(
+        extra_entries={added_key: added_env, "other_main_key": "OTHER_MAIN_KEY"}
+    )
+
+    if defect == "schema_downgrade":
+        curr_schema = _dark_hold_schema_bytes(447)
+    elif defect == "schema_dropped_column":
+        curr_schema = _dark_hold_schema_bytes(465, extra_col="event_result", drop_col=True)
+    elif defect == "schema_unreviewed_column":
+        curr_schema = _dark_hold_schema_bytes(465, extra_col="unreviewed_col")
+    elif defect == "runtime_logic_changed":
+        curr_runtime = _dark_hold_runtime_bytes(
+            extra_entries={added_key: added_env}, extra_code="EXTRA_FLAG = True"
+        )
+    elif defect == "runtime_dropped_key":
+        curr_runtime = _dark_hold_runtime_bytes(
+            extra_entries={added_key: added_env}, drop_existing=True
+        )
+    elif defect == "runtime_forbidden_auth_key":
+        bad_key, bad_env = "custom_auth_bypass_key", "CUSTOM_AUTH_BYPASS_KEY"
+        curr_runtime = _dark_hold_runtime_bytes(extra_entries={bad_key: bad_env})
+        main_runtime = _dark_hold_runtime_bytes(extra_entries={bad_key: bad_env})
+    elif defect == "runtime_unreviewed_key":
+        curr_runtime = _dark_hold_runtime_bytes(
+            extra_entries={"one_metrics_unreviewed_key": "ONE_METRICS_UNREVIEWED_KEY"}
+        )
+
+    def source(sha, path):
+        if path == compat.DARK_HOLD_SCHEMA_PATH:
+            return {fallback: prev_schema, primary: curr_schema, "origin/main": main_schema}[sha]
+        if path == compat.DARK_HOLD_RUNTIME_SETTINGS_PATH:
+            return {fallback: prev_runtime, primary: curr_runtime, "origin/main": main_runtime}[sha]
+        if defect == "auth_module_changed" and path == "api/utils/firebase_auth.py":
+            return b"mutated-auth" if sha == primary else b"baseline-auth"
+        return original(FALLBACK, path)
+
+    monkeypatch.setattr(compat, "_source", source)
+    dark_hold = (
+        None
+        if defect == "no_dark_hold"
+        else {
+            "train": "train-2026-11-49-one-agentic-os",
+            "live_baseline_sha": ("f" * 40) if defect == "baseline_mismatch" else fallback,
+            "emergency_sha": primary,
+        }
+    )
+
+    if defect is not None:
+        with pytest.raises(ValueError, match="consumer_change_unqualified"):
+            compat.qualify_consumers(fallback, primary, dark_hold_emergency=dark_hold)
+        return
+
+    proof = compat.qualify_consumers(fallback, primary, dark_hold_emergency=dark_hold)
+    assert set(proof["source_sha256"]) == {*compat.UNCHANGED, *compat.REVIEWED_EXCEPTIONS}
+    assert proof["dark_hold_continuity"] == {
+        "train": "train-2026-11-49-one-agentic-os",
+        "live_baseline_sha": fallback,
+        "added_runtime_keys": [added_key],
+    }
+
+
+def test_plan_prepare_and_verify_bind_dark_hold_continuity_only_for_active_emergency(
+    release_plan, monkeypatch, tmp_path
+):
+    state = release_plan
+    hold_dir = tmp_path / "deploy"
+    hold_dir.mkdir()
+    hold_file = hold_dir / "production-dark-stage-hold.json"
+    hold_file.write_text(
+        json.dumps(
+            {
+                "active": True,
+                "train": "train-2026-11-49-one-agentic-os",
+                "live_baseline_sha": FALLBACK,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(state.plan, "ROOT", tmp_path)
+    monkeypatch.setattr(state.plan, "validate_emergency_receipt", lambda _path, *, root: PRIMARY)
+
+    captured = []
+
+    def fake_qualify(fallback, primary, *, dark_hold_emergency=None):
+        captured.append(dark_hold_emergency)
+        assert dark_hold_emergency == {
+            "train": "train-2026-11-49-one-agentic-os",
+            "live_baseline_sha": FALLBACK,
+            "emergency_sha": PRIMARY,
+        }
+        return {
+            "fallback": fallback,
+            "primary": primary,
+            "source_sha256": {},
+            "dark_hold_continuity": {
+                "train": dark_hold_emergency["train"],
+                "live_baseline_sha": FALLBACK,
+                "added_runtime_keys": ["one_metrics_feature_observations_binding_json"],
+            },
+        }
+
+    monkeypatch.setattr(state.plan, "qualify_consumers", fake_qualify)
+    prepared = state.plan.prepare(state.args)
+    assert (
+        prepared["consumer_compatibility"]["dark_hold_continuity"]["live_baseline_sha"] == FALLBACK
+    )
+    verified = state.plan.verify(_verify_args(state))
+    assert verified["revision"] == REVISION
+    assert len(captured) == 2
+
+    # When hold becomes inactive, verify() must not silently reuse dark-hold continuity.
+    hold_file.write_text(
+        json.dumps(
+            {
+                "active": False,
+                "train": "train-2026-11-49-one-agentic-os",
+                "live_baseline_sha": FALLBACK,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        state.plan,
+        "qualify_consumers",
+        lambda fallback, primary: {"fallback": fallback, "primary": primary, "source_sha256": {}},
+    )
+    with pytest.raises(ValueError, match="preparation_evidence_mismatch"):
+        state.plan.verify(_verify_args(state))
