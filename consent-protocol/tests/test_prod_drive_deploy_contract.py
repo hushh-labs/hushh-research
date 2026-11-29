@@ -302,6 +302,37 @@ def test_quarantined_drive_job_restores_exact_prior_state(monkeypatch, tmp_path,
     module.verify(snapshot, worker_origin=worker_origin)
 
 
+def test_production_drive_drain_accepts_30m_phase1_safety_cadence(monkeypatch, tmp_path):
+    """#9736 Phase 1 slows drive-work-drain-prod to */30 * * * * without breaking release capture."""
+    module = _module("work_drain_scheduler_snapshot_prod.py")
+    worker_origin = "https://consent-protocol-drive-worker-test.a.run.app"
+    name = "drive-work-drain-prod"
+    job = module._candidate_job(name, worker_origin)
+    raw = {
+        "name": f"projects/{module.PROJECT}/locations/{module.LOCATION}/jobs/{name}",
+        "httpTarget": {
+            "uri": job["uri"],
+            "httpMethod": job["httpMethod"],
+            "body": base64.b64encode(job["body"].encode()).decode(),
+            "headers": dict(job["headers"]),
+            "oidcToken": {
+                "serviceAccountEmail": job["serviceAccountEmail"],
+                "audience": job["audience"],
+            },
+        },
+        "schedule": "*/30 * * * *",
+        "timeZone": job["timeZone"],
+        "state": "ENABLED",
+        "attemptDeadline": job["attemptDeadline"],
+        "retryConfig": dict(job["retryConfig"]),
+    }
+    monkeypatch.setattr(module, "_job_names", lambda: {name})
+    monkeypatch.setattr(module, "_describe", lambda _: raw)
+    snapshot = tmp_path / "scheduler-30m.json"
+    module.capture(snapshot, worker_origin=worker_origin)
+    module.verify(snapshot, worker_origin=worker_origin)
+
+
 def test_production_preflight_rejects_unattested_oauth_and_wrong_picker(monkeypatch):
     module = _module("verify_prod_prerequisites.py")
     with pytest.raises(module.PrerequisiteError, match="attestation is missing"):

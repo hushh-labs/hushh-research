@@ -142,7 +142,7 @@ def _run_scheduler_against(
         FAKE_CREATE_FAILURES=str(create_failures),
         FAKE_CREATE_ERROR=create_error,
         FAKE_JOB_EVIDENCE="|".join(
-            ["* * * * *", URI, "POST", SERVICE_ACCOUNT, "https://api.uat.hushh.ai"]
+            ["*/15 * * * *", URI, "POST", SERVICE_ACCOUNT, "https://api.uat.hushh.ai"]
         ),
     )
     result = subprocess.run(  # noqa: S603 - fixed repository-owned shell helper
