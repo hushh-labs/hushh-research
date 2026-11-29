@@ -4,6 +4,7 @@ import com.hussh.app.plugins.HushhVoiceInvocation.HushhVoiceInvocationPlugin
 import android.net.Uri
 import android.content.pm.ApplicationInfo
 import android.content.res.AssetManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -20,7 +21,6 @@ import android.webkit.WebResourceResponse
 import android.widget.FrameLayout
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import com.getcapacitor.Bridge
 import com.getcapacitor.BridgeActivity
@@ -209,10 +209,7 @@ class MainActivity : BridgeActivity() {
     private var sessionPrivacyCause = "inactive"
     private val sessionPrivacyObservedDocuments = mutableSetOf<String>()
     private val sessionPrivacyRetiredDocuments = mutableSetOf<String>()
-    private var sessionPrivacyRecoveryActions: LinearLayout? = null
-    private var sessionPrivacyProgress: ProgressBar? = null
-    private var sessionPrivacyTitle: TextView? = null
-    private var sessionPrivacyDetail: TextView? = null
+    private var sessionPrivacyRecoveryPanel: LinearLayout? = null
     private var sessionPrivacyRecoveryRunnable: Runnable? = null
     internal var sessionPrivacyStateListener: ((SessionPrivacyState, String) -> Unit)? = null
     private var sessionPrivacyActivityResumed = false
@@ -446,18 +443,13 @@ class MainActivity : BridgeActivity() {
 
     private fun scheduleSessionPrivacyRecovery() {
         sessionPrivacyRecoveryRunnable?.let { nativeTestHandler.removeCallbacks(it) }
-        sessionPrivacyProgress?.visibility = View.VISIBLE
-        sessionPrivacyTitle?.text = "Protecting private information\u2026"
-        sessionPrivacyDetail?.text = "Your private information stays hidden while the app resumes."
-        sessionPrivacyOverlay?.contentDescription = "Protecting private information. Your private information stays hidden while the app resumes."
+        sessionPrivacyRecoveryPanel?.visibility = View.GONE
+        sessionPrivacyOverlay?.contentDescription = "Private view hidden"
         val generation = sessionPrivacyGeneration
         val work = Runnable {
             if (sessionPrivacyShielded && generation == sessionPrivacyGeneration) {
-                sessionPrivacyProgress?.visibility = View.GONE
-                sessionPrivacyTitle?.text = "Unable to restore the private view"
-                sessionPrivacyDetail?.text = "Your private information is still hidden. Try again, or restart this session."
-                sessionPrivacyOverlay?.contentDescription = "Unable to restore the private view. Your private information is still hidden."
-                sessionPrivacyRecoveryActions?.visibility = View.VISIBLE
+                sessionPrivacyOverlay?.contentDescription = null
+                sessionPrivacyRecoveryPanel?.visibility = View.VISIBLE
             }
         }
         sessionPrivacyRecoveryRunnable = work
@@ -488,75 +480,27 @@ class MainActivity : BridgeActivity() {
         }
 
         val density = resources.displayMetrics.density
-        val content = LinearLayout(this).apply {
+        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val recoveryPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-
-            addView(
-                ProgressBar(context).also { sessionPrivacyProgress = it },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
-
-            addView(
-                TextView(context).apply {
-                    sessionPrivacyTitle = this
-                    text = "Protecting private information\u2026"
-                    setTextColor(Color.rgb(56, 53, 64))
-                    textSize = 17f
-                    gravity = Gravity.CENTER
-                    setPadding(0, (20 * density).toInt(), 0, 0)
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
-
-            addView(
-                TextView(context).apply {
-                    sessionPrivacyDetail = this
-                    text = "Your private information stays hidden while the app resumes."
-                    setTextColor(Color.rgb(105, 101, 113))
-                    textSize = 14f
-                    gravity = Gravity.CENTER
-                    setPadding(
-                        (32 * density).toInt(),
-                        (10 * density).toInt(),
-                        (32 * density).toInt(),
-                        0
-                    )
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
-        }
-
-        val overlay = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(248, 247, 252))
-            isClickable = true
-            isFocusable = true
-            contentDescription =
-                "Protecting private information. Your private information stays hidden while the app resumes."
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             visibility = View.GONE
-            elevation = 10_000f * density
-            addView(
-                content,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
-        }
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+            setBackgroundColor(if (dark) Color.rgb(17, 17, 17) else Color.rgb(250, 249, 252))
+
+            addView(TextView(context).apply {
+                text = "Unable to restore the private view"
+                setTextColor(if (dark) Color.WHITE else Color.rgb(56, 53, 64))
+                textSize = 17f
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(context).apply {
+                text = "Your private information is still hidden. Try again, or restart this session."
+                setTextColor(if (dark) Color.LTGRAY else Color.rgb(105, 101, 113))
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding((32 * density).toInt(), (10 * density).toInt(), (32 * density).toInt(), 0)
+            })
             addView(Button(context).apply {
                 text = "Try again"
                 minHeight = (48 * density).toInt()
@@ -568,8 +512,24 @@ class MainActivity : BridgeActivity() {
                 setOnClickListener { restartSessionDocument() }
             })
         }
-        content.addView(actions)
-        sessionPrivacyRecoveryActions = actions
+        val overlay = FrameLayout(this).apply {
+            // The same opaque splash drawn at launch protects the background snapshot.
+            setBackgroundResource(R.drawable.splash)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Private view hidden"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            visibility = View.GONE
+            elevation = 10_000f * density
+            addView(
+                recoveryPanel,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        sessionPrivacyRecoveryPanel = recoveryPanel
         sessionPrivacyOverlay = overlay
 
         addContentView(
@@ -583,6 +543,10 @@ class MainActivity : BridgeActivity() {
 
     private fun showSessionPrivacyOverlay() {
         installSessionPrivacyOverlay()
+        if (!sessionPrivacyActivityResumed) {
+            sessionPrivacyRecoveryPanel?.visibility = View.GONE
+            sessionPrivacyOverlay?.contentDescription = "Private view hidden"
+        }
         hideSessionContentFromAccessibility()
 
         if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) == 0) {
@@ -598,7 +562,7 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun hideSessionPrivacyOverlay() {
-        sessionPrivacyRecoveryActions?.visibility = View.GONE
+        sessionPrivacyRecoveryPanel?.visibility = View.GONE
         sessionPrivacyOverlay?.apply {
             visibility = View.GONE
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
