@@ -137,7 +137,7 @@ for (const width of [320, 393, 768, 1440]) {
     await expect(preview.getByRole("heading", { name: "Second Degree Person", exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath(`network-connect-row-${width}.png`) });
     await preview.getByRole("button", { name: "Open Second Degree Person's profile" }).click();
-    await expect(preview.getByText("2nd connection", { exact: true })).toBeVisible();
+    await expect(preview.getByText("2nd connection", { exact: true })).toHaveCount(0);
     await preview.getByRole("button", { name: "1 mutual connection", exact: true }).click();
     await expect(preview.getByRole("heading", { name: "Maya Singh", exact: true })).toBeVisible();
     await page.evaluate(() => history.back());
@@ -172,7 +172,7 @@ for (const width of [320, 393, 768, 1440]) {
     await expect(preview.getByRole("button", { name: "Open Aarav Sharma's profile" })).toBeVisible();
     await expect(preview.getByTestId("mutual-avatar-stack")).toHaveCount(4);
     await expect(preview).toHaveCSS("opacity", "1");
-    const filters = preview.getByRole("group", { name: "Connection degree filters" });
+    const filters = preview.getByRole("group", { name: "Network filters" });
     expect(await filters.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(await preview.locator("[data-network-scroll-owner]").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     const stackWidths = await preview.getByTestId("mutual-avatar-stack").evaluateAll(stacks =>
@@ -189,7 +189,7 @@ for (const width of [320, 393, 768, 1440]) {
     expect(await extended.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`extended-network-established-${width}.png`) });
     await preview.getByRole("button", { name: "Open Third Degree Person's profile" }).click();
-    await expect(preview.getByText("3rd connection", { exact: true })).toBeVisible();
+    await expect(preview.getByText("3rd connection", { exact: true })).toHaveCount(0);
     await expect(preview.getByRole("button", { name: /mutual connection/ })).toHaveCount(0);
     await expect(preview.locator('[data-voice-control-id="person-network-connections"]')).toHaveCount(0);
     await back();
@@ -218,7 +218,7 @@ for (const width of [320, 393, 1440]) {
     await expect(preview.getByText("No profiles to show right now.")).toBeVisible();
     await preview.getByRole("button", { name: "Extended network", exact: true }).click();
     const results = preview.getByRole("list", { name: "Extended network people" });
-    const guidance = preview.getByText("No 3rd-degree connections to show yet. Connect with people you know to grow your network.");
+    const guidance = preview.getByText("No extended network profiles to show yet. Connect with people you know to grow your network.");
     await expect(guidance).toBeVisible();
     await expect(results).toHaveCount(0);
     await preview.getByRole("button", { name: "My connections", exact: true }).click();
