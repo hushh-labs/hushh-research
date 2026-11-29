@@ -321,6 +321,7 @@ GET /api/one/files/migration/wiki/{page_id}
 GET /api/one/files/migration/file/{file_id}/chunk/{index}
 POST /api/one/files/migration/complete
 POST /api/one/answer-requests/{request_id}/deliver
+POST /api/one/answer-requests/{request_id}/vault-blob-release
 GET /api/one/answer-requests/{request_id}/answer
 DELETE,PUT /api/one/circles/{circle}/chat/messages/{message}/reactions/{emoji}
 GET /api/one/circles/{circle}/chat

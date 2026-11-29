@@ -25,6 +25,7 @@ import { getAgentChatConsentOutcomes } from "@/lib/services/agent-chat-client";
 import { ConsentCardPhaseContext, RequesterProgressBody } from "@/components/agent/consent/requester-consent-card";
 import { AskProposalCard, type AskProposalDraft } from "@/components/agent/consent/ask-proposal-card";
 import { SharedWithYouCard } from "@/components/agent/consent/shared-with-you-card";
+import { OpenEndedAskA2uiView } from "@/components/agent/open-ended-fulfillment-card";
 import { AgentTranscriptRevealContext } from "@/components/agent/agent-transcript-reveal";
 import { humanSharedLabel, type SharedWithMeCardItem } from "@/lib/agent/agui-structured-experiences";
 import { isAccessEnded, joinLabels, parseRequestProgress, type RequestProgress } from "@/components/agent/consent/request-progress";
@@ -199,6 +200,8 @@ export function AgentStructuredExperienceView({
       return <ScopeDiscoveryView experience={experience} onInformationRequestSubmitted={onInformationRequestSubmitted} />;
     case "one.information_request_review.v1":
       return <InformationRequestReviewView experience={experience} />;
+    case "one.open_ended_ask.v1":
+      return <OpenEndedAskA2uiView experience={experience} />;
     case "one.document_request_review.v1":
       return <DocumentRequestReviewView experience={experience} />;
     case "one.drive_share_review.v1":

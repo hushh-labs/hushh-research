@@ -417,6 +417,7 @@ import {
 import { useKaiSession } from "@/lib/stores/kai-session-store";
 import { ROUTES, buildGmailWorkspaceRoute } from "@/lib/navigation/routes";
 import { MailAttentionStack } from "@/components/agent/mail-attention-stack";
+import { OpenEndedArrivalStack } from "@/components/agent/open-ended-fulfillment-card";
 import { receiptSetupExperience } from "@/lib/agent/mail-chat-experiences";
 import { redactReceiptAnswer, retireReceiptAnswer, withoutSyncingReceiptCard } from "@/lib/agent/receipt-answer-redaction";
 import { cn } from "@/lib/utils";
@@ -11160,6 +11161,13 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                       briefDisabled={recoveryInspectionPending || isVoiceConnecting || isChatLoading || isStreaming}
                       onEmpty={() => composerTextareaRef.current?.focus()}
                       onOpenItem={(item) => router.push(buildGmailWorkspaceRoute(item.source === "receipt" ? "receipts" : "kyc"))} /> : null}
+                    {!isPuppySurface ? (
+                      <OpenEndedArrivalStack
+                        enabled={Boolean(hasChatAccess && isVaultUnlocked)}
+                        onLaunchBrowserPrompt={handleWelcomePromptSelect}
+                        onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+                      />
+                    ) : null}
                     {chatOnboarding.dailyTip ? (
                       <ChatOnboardingDailyTip
                         tip={chatOnboarding.dailyTip}

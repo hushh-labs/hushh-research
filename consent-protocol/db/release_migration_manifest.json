@@ -400,7 +400,8 @@
     "465_one_product_activity_event_result.sql",
     "466_location_auto_approve_window.sql",
     "467_one_location_chat_e2e.sql",
-    "468_browser_credential_fill_authority.sql"
+    "468_browser_credential_fill_authority.sql",
+    "469_open_ended_fulfillment_and_vault_blob.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -610,7 +611,8 @@
       "300_pkm_answer_requests.sql",
       "301_pkm_answer_refunds_payouts.sql",
       "305_pkm_answer_payment_recovery.sql",
-      "326_answer_scope_resolution_lease.sql"
+      "326_answer_scope_resolution_lease.sql",
+      "469_open_ended_fulfillment_and_vault_blob.sql"
     ],
     "developer": [
       "070_developer_registry.sql",
@@ -854,6 +856,7 @@
     "465_one_product_activity_event_result.sql": "rollback/465_one_product_activity_event_result.rollback.sql",
     "466_location_auto_approve_window.sql": "rollback/466_location_auto_approve_window.rollback.sql",
     "467_one_location_chat_e2e.sql": "rollback/467_one_location_chat_e2e.rollback.sql",
-    "468_browser_credential_fill_authority.sql": "rollback/468_browser_credential_fill_authority.rollback.sql"
+    "468_browser_credential_fill_authority.sql": "rollback/468_browser_credential_fill_authority.rollback.sql",
+    "469_open_ended_fulfillment_and_vault_blob.sql": "rollback/469_open_ended_fulfillment_and_vault_blob.rollback.sql"
   }
 }

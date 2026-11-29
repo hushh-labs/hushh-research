@@ -52,6 +52,7 @@ function processingRuntime(value: unknown): AnswerProcessingRuntime {
 }
 
 export type AnswerRequestStatus =
+  | "awaiting_owner_engagement"
   | "pending_resolution"
   | "awaiting_owner"
   | "approved"
@@ -61,6 +62,18 @@ export type AnswerRequestStatus =
   | "expired"
   | "cancelled";
 
+export type AnswerEngagementMode = "immediate" | "owner_deferred";
+export type AnswerFormatPreference = "pdf" | "structured" | "either";
+
+export interface OpenEndedVaultBlobRef {
+  fileId: string;
+  fileName: string;
+  sha256: string;
+  bytes: number;
+  institution?: string | null;
+  scopeLabel?: string;
+}
+
 export type AnswerOrderStatus =
   "awaiting_payment" | "checkout_open" | "paid" | "refunded" | "expired";
 
@@ -69,6 +82,11 @@ export interface AnswerRequestTerms {
   /** Optional ISO dates; a supplied range must be complete. */
   periodStart?: string | null;
   periodEnd?: string | null;
+  /** owner_deferred holds arrival at 0 LLM tokens until the owner taps Check with One. */
+  engagementMode?: AnswerEngagementMode;
+  formatPreference?: AnswerFormatPreference;
+  offeredAmountCents?: number;
+  remindMonthly?: boolean;
 }
 
 /**
@@ -173,13 +191,38 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 export interface PendingAnswerRequest {
   requestId: string;
   requesterUserId: string;
+  requesterDisplayName?: string;
   question: string;
+  status?: AnswerRequestStatus;
+  engagementMode?: AnswerEngagementMode;
+  formatPreference?: AnswerFormatPreference;
+  offeredAmountCents?: number | null;
+  remindMonthly?: boolean;
+  vaultBlobRef?: OpenEndedVaultBlobRef | null;
+  arrivalSurface?: unknown;
   periodStart: string | null;
   periodEnd: string | null;
   /** 'skipped' means the semantic resolver did not run; the owner picks by hand. */
   resolutionMode: "agent" | "skipped" | null;
   resolutionSkippedReason: string | null;
   proposedScopes: { scope: string; label: string | null }[];
+}
+
+export interface EngageAnswerRequestResult {
+  accepted: boolean;
+  requestId: string;
+  status: AnswerRequestStatus;
+  fulfillmentSurface?: unknown;
+}
+
+export interface VaultBlobReleaseResult {
+  requestId: string;
+  status: AnswerRequestStatus;
+  amountCents: number;
+  termsDigest: string;
+  vaultBlobRef: OpenEndedVaultBlobRef;
+  remindMonthly: boolean;
+  monthlyReminderPrompt: string | null;
 }
 
 /** One approved preparation or historical paid recovery for the owner's device. */
@@ -534,6 +577,14 @@ export class AnswerRequestService {
         question: terms.question.trim(),
         periodStart: terms.periodStart,
         periodEnd: terms.periodEnd,
+        ...(terms.engagementMode ? { engagementMode: terms.engagementMode } : {}),
+        ...(terms.formatPreference ? { formatPreference: terms.formatPreference } : {}),
+        ...(typeof terms.offeredAmountCents === "number"
+          ? { offeredAmountCents: Math.max(0, Math.round(terms.offeredAmountCents)) }
+          : {}),
+        ...(typeof terms.remindMonthly === "boolean"
+          ? { remindMonthly: terms.remindMonthly }
+          : {}),
       }),
     });
     if (!response.ok) {
@@ -548,6 +599,79 @@ export class AnswerRequestService {
     if (!REQUEST_UUID.test(requestId)) throw new Error("Invalid response");
     dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
     return { requestId };
+  }
+
+  /** Owner explicitly taps Check with One to unlock intelligence on a 0-token arrival. */
+  static async engage(
+    firebaseIdToken: string,
+    requestId: string,
+    options?: { requesterName?: string; institutionName?: string },
+  ): Promise<EngageAnswerRequestResult> {
+    if (!firebaseIdToken) throw new Error("Sign in to review this request");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/engage`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        ...(options?.requesterName ? { requesterName: options.requesterName } : {}),
+        ...(options?.institutionName ? { institutionName: options.institutionName } : {}),
+      }),
+    });
+    if (!response.ok) {
+      throw new Error("Could not start fulfillment review. Please retry.");
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return {
+      accepted: value.accepted === true,
+      requestId: String(value.requestId || requestId),
+      status: String(value.status || "pending_resolution") as AnswerRequestStatus,
+      fulfillmentSurface: value.fulfillmentSurface,
+    };
+  }
+
+  /** Stage or release an encrypted Owner Vault Blob PDF ($0 free or priced). */
+  static async releaseVaultBlob(
+    firebaseIdToken: string,
+    requestId: string,
+    body: {
+      vaultBlobRef: OpenEndedVaultBlobRef;
+      releasePriceCents: number;
+      remindMonthly?: boolean;
+      envelope?: Record<string, unknown>;
+    },
+  ): Promise<VaultBlobReleaseResult> {
+    if (!firebaseIdToken) throw new Error("Sign in to release this statement");
+    const response = await ApiService.apiFetch(
+      `${requestPath(requestId)}/vault-blob-release`,
+      {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          Authorization: `Bearer ${firebaseIdToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!response.ok) {
+      throw new Error("Could not release this statement. Check the terms and try again.");
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return {
+      requestId: String(value.requestId || requestId),
+      status: String(value.status || "approved") as AnswerRequestStatus,
+      amountCents: Number(value.amountCents ?? body.releasePriceCents),
+      termsDigest: String(value.termsDigest || ""),
+      vaultBlobRef: (value.vaultBlobRef as OpenEndedVaultBlobRef) ?? body.vaultBlobRef,
+      remindMonthly: Boolean(value.remindMonthly),
+      monthlyReminderPrompt:
+        typeof value.monthlyReminderPrompt === "string" ? value.monthlyReminderPrompt : null,
+    };
   }
 
   /** Payment and fulfilment state, including the wait the requester is accepting. */
@@ -571,11 +695,22 @@ export class AnswerRequestService {
     }
     if (
       value.amountCents !== null &&
+      value.amountCents !== 0 &&
       !isValidAnswerPriceCents(value.amountCents)
     ) {
       throw new Error("Invalid payment response");
     }
-    const statuses = new Set(["pending_resolution", "awaiting_owner", "approved", "declined", "answering", "answered", "expired", "cancelled"]);
+    const statuses = new Set([
+      "awaiting_owner_engagement",
+      "pending_resolution",
+      "awaiting_owner",
+      "approved",
+      "declined",
+      "answering",
+      "answered",
+      "expired",
+      "cancelled",
+    ]);
     const orders = new Set(["awaiting_payment", "checkout_open", "paid", "refunded", "expired"]);
     if (!statuses.has(String(value.requestStatus)) ||
         (value.orderStatus !== null && !orders.has(String(value.orderStatus)))) {
