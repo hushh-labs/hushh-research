@@ -242,7 +242,6 @@ POST /api/one/pod/browser-approval/issue
 POST /api/one/pod/browser-approval/consume
 POST /api/one/pod/browser-approval/validate
 POST /api/one/pod/browser-approval/confirm
-POST /api/one/pod/browser-approval/export/current
 GET,PUT /api/one/models/private-text-approval
 GET,PUT /api/one/world-model/preferences
 POST /api/one/world-model/invitations/reject
@@ -376,6 +375,7 @@ GET /api/one/calendar/status/{user_id}
 POST /api/one/google/connect/complete
 POST /api/one/google/connect/transition/prepare
 POST /api/one/google/connect/transition/complete
+POST /api/one/google/pod-access-token
 GET,POST /api/one/kyc/client-connector
 POST /api/one/runtime/gemini/validate
 POST /api/one/runtime/openai/validate
