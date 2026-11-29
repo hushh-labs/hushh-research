@@ -650,6 +650,42 @@ class RuntimeCapacityBudgetTest(unittest.TestCase):
         profile["administrative_reserve"] = 795
         self.assertFalse(budget.evaluate(profile, "production", inventory)["admitted"])
 
+    def test_retired_uat_drive_workers_are_optional_during_capacity_admission(self) -> None:
+        profile = json.loads(budget.DEFAULT_PROFILE.read_text())
+        uat_services = profile["environments"]["uat"]["services"]
+        self.assertTrue(uat_services["consent-protocol-drive-worker"].get("optional_existing"))
+        self.assertTrue(uat_services["consent-protocol-drive-v1-worker"].get("optional_existing"))
+        config = copy.deepcopy(profile["environments"]["uat"])
+        config["jobs"] = {}
+        serving = revision("consent-protocol-current")
+        inventory = {
+            "database_max_connections": 1000,
+            "services": {
+                "consent-protocol": {
+                    "service": {
+                        "status": {
+                            "traffic": [
+                                {"revisionName": "consent-protocol-current", "percent": 100}
+                            ]
+                        }
+                    },
+                    "revisions": [serving],
+                }
+            },
+            "jobs": {},
+        }
+        report = budget.evaluate(
+            {**profile, "environments": {**profile["environments"], "uat": config}},
+            "uat",
+            inventory,
+            candidate_services=frozenset({"consent-protocol"}),
+        )
+        self.assertTrue(report["admitted"])
+        self.assertEqual(
+            [row["name"] for row in report["services"]],
+            ["consent-protocol-current", "consent-protocol:new-candidate"],
+        )
+
 
 class SelectedUatProfileTest(unittest.TestCase):
     def test_profile_materialization_preserves_main_limits_without_cloud_reads(self):
