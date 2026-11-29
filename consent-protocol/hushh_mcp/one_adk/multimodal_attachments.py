@@ -191,7 +191,8 @@ async def _default_load_from_pod_files(file_id: str) -> tuple[dict[str, Any], by
     from hushh_mcp.services.pod_files.runtime import operation
 
     async with operation() as library:
-        return await read_attachment_bytes(library, file_id)
+        entry, data = await read_attachment_bytes(library, file_id)
+        return dict(entry), bytes(data)
 
 
 def _supports_native_pdf_and_audio(model_name: str | None) -> bool:
