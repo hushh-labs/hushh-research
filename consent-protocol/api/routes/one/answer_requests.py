@@ -75,12 +75,16 @@ _STATUS = {
     "invalid_period": 422,
     "invalid_price": 422,
     "invalid_envelope": 422,
+    "invalid_engagement_mode": 422,
+    "invalid_format_preference": 422,
+    "invalid_vault_blob": 422,
     "no_scopes_approved": 422,
     "model_processing_consent_required": 422,
     "scope_not_offered": 422,
     "request_unavailable": 404,
     "answer_unavailable": 404,
     "request_not_approvable": 409,
+    "request_not_engageable": 409,
     "request_not_declinable": 409,
     "request_not_cancellable": 409,
     "request_not_answerable": 409,
@@ -328,6 +332,15 @@ async def create_answer_request(
             raise _http(AnswerRequestError("invalid_request_key")) from None
     # The public reference locates the person; the store separately locks and
     # checks the active connection before admitting the question.
+    open_ended_options: dict[str, Any] = {}
+    if "engagementMode" in body and body["engagementMode"] is not None:
+        open_ended_options["engagement_mode"] = str(body["engagementMode"])
+    if "formatPreference" in body and body["formatPreference"] is not None:
+        open_ended_options["format_preference"] = str(body["formatPreference"])
+    if "offeredAmountCents" in body and body["offeredAmountCents"] is not None:
+        open_ended_options["offered_amount_cents"] = body["offeredAmountCents"]
+    if "remindMonthly" in body and body["remindMonthly"] is not None:
+        open_ended_options["remind_monthly"] = bool(body["remindMonthly"])
     try:
         service = _requests()
         result = await service.create(
@@ -337,9 +350,64 @@ async def create_answer_request(
             period_start=body.get("periodStart"),
             period_end=body.get("periodEnd"),
             **retry_options,
+            **open_ended_options,
         )
-        background_tasks.add_task(service.resolve_pending, request_id=result["requestId"])
+        # Zero-token arrival invariant: owner_deferred asks wait for Manish's tap
+        # on Check with One before burning any resolver LLM tokens.
+        if open_ended_options.get("engagement_mode") != "owner_deferred":
+            background_tasks.add_task(service.resolve_pending, request_id=result["requestId"])
         return dict(result)
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.post("/{request_id}/engage")
+async def engage_answer_request(
+    request_id: UUID,
+    background_tasks: BackgroundTasks,
+    response: Response,
+    body: Annotated[dict[str, Any] | None, Body()] = None,
+    owner_user_id: str = Depends(require_firebase_auth),
+) -> dict[str, Any]:
+    """Owner explicitly taps Check with One to start fulfillment from a 0-token arrival."""
+    _require_requests_enabled()
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = body or {}
+    try:
+        service = _requests()
+        result = await service.engage_by_owner(
+            request_id=str(request_id),
+            owner_user_id=owner_user_id,
+            requester_name=str(payload.get("requesterName") or "Your connection")[:120],
+            institution_name=str(payload.get("institutionName") or "Charles Schwab")[:120],
+        )
+        background_tasks.add_task(service.resolve_pending, request_id=str(request_id))
+        return dict(result)
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.post("/{request_id}/vault-blob-release")
+async def release_vault_blob_for_answer_request(
+    request_id: UUID,
+    response: Response,
+    body: dict[str, Any] = Body(...),
+    owner_user_id: str = Depends(require_firebase_auth),
+) -> dict[str, Any]:
+    """Bind an encrypted Owner Vault Blob artifact for $0 free or priced advisor release."""
+    _require_requests_enabled()
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return dict(
+            await _requests().stage_vault_blob_release(
+                owner_user_id=owner_user_id,
+                request_id=str(request_id),
+                vault_blob_ref=body.get("vaultBlobRef") or {},
+                release_price_cents=body.get("releasePriceCents", 0),
+                remind_monthly=bool(body.get("remindMonthly")),
+                envelope=body.get("envelope"),
+            )
+        )
     except Exception as error:
         raise _http(error) from None
 
