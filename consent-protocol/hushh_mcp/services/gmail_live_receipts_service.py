@@ -1723,7 +1723,6 @@ class GmailLiveReceiptsService:
         if not candidates:
             return
         from hushh_mcp.services.drive_document_processor import (
-            ClamAvScanner,
             IsolatedDocumentParser,
         )
         from hushh_mcp.services.google_drive_adapter import DriveReadError
@@ -1756,9 +1755,9 @@ class GmailLiveReceiptsService:
                     )
                     if not 0 < len(content) <= MAX_PDF_BYTES or not content.startswith(b"%PDF-"):
                         return
-                    # Reuse the private document safety pipeline, without any
-                    # Drive indexing, embeddings, storage or remote hyperlinks.
-                    await ClamAvScanner().scan(content)
+                    # Parse inside the isolated document parser directly; main
+                    # API instances and owner pods do not run a local ClamAV
+                    # sidecar (#9736 Phase 1).
                     parsed = await IsolatedDocumentParser().parse(
                         content=content, mime_type="application/pdf"
                     )

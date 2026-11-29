@@ -136,7 +136,7 @@ def test_dry_run_prints_the_exact_oidc_job_without_calling_gcloud(tmp_path: Path
     ]
     for job in lines[1:3]:
         assert " calendar-email-followups-uat " in job
-        assert "'--schedule=* * * * *'" in job
+        assert "'--schedule=*/15 * * * *'" in job
         assert f"'--uri={URI}'" in job
         assert "--http-method=POST" in job
         assert f"--oidc-service-account-email={SERVICE_ACCOUNT}" in job
