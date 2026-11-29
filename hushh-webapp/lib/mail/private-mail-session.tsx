@@ -12,6 +12,9 @@ import { PRIVATE_MAIL_GRANTS_CHANGED, privateMailAccounts, type PrivateMailAccou
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
+const RECHECK_COOLDOWN_MS = 15_000;
+const MAX_AUTO_RECHECKS = 2;
+
 type Inventory = { scope: string; mode: "private" | "shared"; accounts: PrivateMailAccount[]; failed?: boolean };
 type Session = {
   inventoryFailed: boolean; resolving: boolean; private: boolean; accounts: PrivateMailAccount[]; selected: PrivateMailAccount | null;
@@ -39,10 +42,36 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const [choice, setChoice] = useState<{ scope: string; slot: string }>();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
+  const checkingInventory = useRef(false);
+  const lastRecheckAt = useRef(0);
+  const autoRechecks = useRef(0);
+  const retryNow = useCallback(() => {
+    lastRecheckAt.current = 0;
+    autoRechecks.current = 0;
+    setRevision(value => value + 1);
+  }, []);
   useEffect(() => {
     if (!owner) return;
     const wake = () => { if (document.visibilityState === "visible") refresh(); };
-    const grantsChanged = () => { setInventory(undefined); refresh(); };
+    const grantsChanged = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail === "recheck") {
+        const now = Date.now();
+        if (
+          checkingInventory.current ||
+          autoRechecks.current >= MAX_AUTO_RECHECKS ||
+          now - lastRecheckAt.current < RECHECK_COOLDOWN_MS
+        ) {
+          return;
+        }
+        lastRecheckAt.current = now;
+        autoRechecks.current += 1;
+      } else {
+        lastRecheckAt.current = 0;
+        autoRechecks.current = 0;
+        setInventory(undefined);
+      }
+      refresh();
+    };
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("focus", wake);
     window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, grantsChanged);
@@ -57,6 +86,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     if (!owner) { setInventory(undefined); return; }
     const controller = new AbortController();
     const current = ++sequence.current;
+    checkingInventory.current = true;
     const valid = () => current === sequence.current && !controller.signal.aborted && snapshotVaultSessionEpoch() === epoch;
     async function load() {
       const privatePlacement = await ownerContentIsPrivate();
@@ -66,10 +96,24 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
         return;
       }
       const accounts = await privateMailAccounts(controller.signal);
-      if (valid()) setInventory({ scope, mode: "private", accounts });
+      if (valid()) {
+        setInventory(previous => {
+          if (
+            previous?.scope === scope &&
+            previous.mode === "private" &&
+            !previous.failed &&
+            JSON.stringify(previous.accounts) === JSON.stringify(accounts)
+          ) {
+            return previous;
+          }
+          return { scope, mode: "private", accounts };
+        });
+      }
     }
-    void load().catch(() => { if (valid()) setInventory({ scope, mode: "private", accounts: [], failed: true }); });
-    return () => controller.abort();
+    void load()
+      .catch(() => { if (valid()) setInventory({ scope, mode: "private", accounts: [], failed: true }); })
+      .finally(() => { if (current === sequence.current) checkingInventory.current = false; });
+    return () => { controller.abort(); checkingInventory.current = false; };
   }, [scope, owner, epoch, revision]);
 
   const current = inventory?.scope === scope ? inventory : null;
@@ -110,10 +154,16 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     const current = () => !abort.signal.aborted && snapshotVaultSessionEpoch() === epoch;
     setSummary(old => ({scope: briefScope, brief: old?.scope === briefScope ? old.brief : undefined, updating: true, error: false}));
     void MailFollowupsService.brief({account, connection, address}, abort.signal)
-      .then(brief => { if (current()) setSummary({scope: briefScope, brief, updating: false, error: false}); })
+      .then(brief => {
+        if (current()) {
+          lastRecheckAt.current = 0;
+          autoRechecks.current = 0;
+          setSummary({scope: briefScope, brief, updating: false, error: false});
+        }
+      })
       .catch(() => { if (current()) setSummary(old => ({scope: briefScope, brief: old?.scope === briefScope ? old.brief : undefined, updating: false, error: true})); });
     return () => abort.abort();
   }, [account, address, connection, briefScope, briefRevision, epoch]);
   const visible = summary?.scope === briefScope ? summary : undefined;
-  return <Context.Provider value={{ inventoryFailed: current?.failed === true, resolving: Boolean(isAuthenticated && !current), private: current?.mode === "private", accounts, selected, expired, choose, refresh, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined, brief: visible?.brief, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief: () => setBriefRevision(value => value + 1) }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ inventoryFailed: current?.failed === true, resolving: Boolean(isAuthenticated && !current), private: current?.mode === "private", accounts, selected, expired, choose, refresh: retryNow, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined, brief: visible?.brief, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief: () => setBriefRevision(value => value + 1) }}>{children}</Context.Provider>;
 }
