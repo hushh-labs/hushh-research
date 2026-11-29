@@ -260,6 +260,8 @@ export function beginRouteTransition(
       };
       activeRouteIntentId = intent.id;
       clearRouteTimers();
+      cancelActiveViewTransition();
+      setRouteState("idle");
       // A target on the current pathname (the active bottom-nav tab tapped
       // again, a query-only rewrite) is not a route switch: the pathname
       // effect that owns the enter beat never fires, so a `pending` exit
@@ -276,8 +278,6 @@ export function beginRouteTransition(
         // restored a `pending` exit left latched by an interrupted full
         // navigation. A contextual commit is instantaneous, so nothing may
         // stay faded out — `pending` holds the entire app shell at opacity 0.
-        cancelActiveViewTransition();
-        setRouteState("idle");
         appInteractionCoordinator.markNavigationCommitting(intent.id);
         transitionInFlight = true;
         try {
@@ -300,7 +300,6 @@ export function beginRouteTransition(
       // Capture route content only. Captured controls cannot receive input,
       // so persistent shell controls must stay live outside the snapshot.
       if (supportsNativeViewTransitions() && hasSingleRouteContentForViewTransition()) {
-        cancelActiveViewTransition();
         const doc = document as DocumentWithViewTransition;
         const root = document.documentElement;
         root.dataset.viewTransitionActive = "true";
@@ -315,7 +314,7 @@ export function beginRouteTransition(
               viewTransitionTimeout = window.setTimeout(() => {
                 // An unresolved destination is not an incoming snapshot. Keep
                 // the old canvas live; the route effect owns its eventual enter.
-                if (appInteractionCoordinator.isCurrentNavigation(intent.id)) {
+                if (pendingViewTransitionResolve === resolve) {
                   cancelActiveViewTransition();
                 }
               }, VIEW_TRANSITION_SETTLE_TIMEOUT_MS);
@@ -612,6 +611,8 @@ export function useRouteTransition() {
     }
 
     function onClick(event: MouseEvent) {
+      // A new control interaction owns the screen, including non-link menus.
+      if (activeViewTransition) cancelActiveViewTransition();
       if (event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;

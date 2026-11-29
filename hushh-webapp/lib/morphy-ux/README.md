@@ -124,17 +124,20 @@ easings in a component — reference the tokens so the whole app shares one fram
 ### Route transitions
 
 `useRouteTransition`, mounted once in `app/providers.tsx`, owns route motion.
-It uses the existing browser View Transitions API when supported, with pinned
-shell chrome and directional push/pop or peer-tab motion. The fallback uses
+It uses the existing browser View Transitions API when supported, capturing
+only route content while shell chrome stays live. The fallback uses
 60 ms exit and 160 ms enter tokens. Keep hook timers and CSS tokens aligned.
 Do not add per-route transition engines or an app-wide GSAP entrance.
 
-- Full navigation preserves the outgoing snapshot until React commits the
-  destination. The shared driver settles the snapshot at the route boundary.
+- Full navigation releases the capture when React commits the destination.
+  If it has not committed within 120 ms, skip the snapshot and keep the old
+  canvas live. Deadline cleanup belongs to that capture, even if query state
+  has already settled the logical intent. A new shell interaction cancels
+  the visual transition without consuming the action.
 - Contextual navigation, such as bottom-tab selections and query-owned panes,
   commits immediately. Do not fade the shell for these frequent interactions.
 - History writes remain synchronous. Next may write history after the
-  `router.push` microtask; the current committing contextual intent owns that
+  `router.push` microtask; the current committing intent owns that
   matching destination until settlement. Stale or unrelated intents do not
   suppress another route's motion.
 - Query, hash and same-path writes stay shallow. Reduced motion skips route

@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
@@ -91,7 +91,7 @@ describe("route transition History compatibility observer", () => {
     }
   });
 
-  it("skips an uncommitted snapshot at its deadline without fading the old canvas or the late commit", async () => {
+  it.each(["idle", "pending", "entering"])("skips an uncommitted snapshot from %s without fading the old canvas or the late commit", async (previousPhase) => {
     const skip = vi.fn();
     const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
     Object.defineProperty(document, "startViewTransition", {
@@ -103,6 +103,7 @@ describe("route transition History compatibility observer", () => {
     });
     const view = render(<RouteTransitionHarness />);
     try {
+      document.documentElement.dataset.routeTransition = previousPhase;
       beginRouteTransition("/one/pkm", () => undefined, "tap", "full");
       vi.advanceTimersByTime(120);
       await Promise.resolve();
@@ -116,6 +117,39 @@ describe("route transition History compatibility observer", () => {
       expect(document.documentElement.dataset.routeTransition).toBe("idle");
       view.rerender(<RouteTransitionHarness />);
       expect(document.documentElement.dataset.routeTransition).toBe("entering");
+    } finally {
+      view.unmount();
+      if (original) Object.defineProperty(document, "startViewTransition", original);
+      else Reflect.deleteProperty(document, "startViewTransition");
+    }
+  });
+
+  it("releases a pending capture after an outgoing query update settles its navigation", async () => {
+    const skip = vi.fn();
+    const settled = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: (update: () => Promise<void>) => {
+        const done = update().then(settled);
+        return { ready: done, finished: done, skipTransition: skip };
+      },
+    });
+    const view = render(<RouteTransitionHarness />);
+    try {
+      beginRouteTransition("/one/pkm", () => undefined, "tap", "full");
+      window.history.replaceState({}, "", "/?pane=saved");
+      view.rerender(<RouteTransitionHarness />);
+      expect(settled).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(120);
+      await Promise.resolve();
+
+      expect(skip).toHaveBeenCalledOnce();
+      expect(settled).toHaveBeenCalledOnce();
+      expect(window.location.pathname).toBe("/");
+      expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
+      expect(document.documentElement.dataset.routeTransition).toBe("idle");
     } finally {
       view.unmount();
       if (original) Object.defineProperty(document, "startViewTransition", original);
@@ -141,6 +175,32 @@ describe("route transition History compatibility observer", () => {
       await Promise.resolve();
       expect(navigate).toHaveBeenCalledOnce();
       expect(skip).toHaveBeenCalledOnce();
+      expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
+      expect(document.documentElement.dataset.routeTransition).toBe("idle");
+    } finally {
+      view.unmount();
+      if (original) Object.defineProperty(document, "startViewTransition", original);
+      else Reflect.deleteProperty(document, "startViewTransition");
+    }
+  });
+
+  it("releases the snapshot before a non-link shell control handles its click", () => {
+    const skip = vi.fn();
+    const action = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: (update: () => Promise<void>) => {
+        const done = update();
+        return { ready: done, finished: done, skipTransition: skip };
+      },
+    });
+    const view = render(<><RouteTransitionHarness /><button onClick={action}>Actions</button></>);
+    try {
+      beginRouteTransition("/one/pkm", () => undefined, "tap", "full");
+      fireEvent.click(view.getByText("Actions"));
+      expect(skip).toHaveBeenCalledOnce();
+      expect(action).toHaveBeenCalledOnce();
       expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
       expect(document.documentElement.dataset.routeTransition).toBe("idle");
     } finally {
