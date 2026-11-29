@@ -3,6 +3,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import { Capacitor } from "@capacitor/core";
 import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 
@@ -503,9 +504,12 @@ export function AgentAttachmentDraftTray({
             )}
           >
             {item.previewUrl ? (
-              <img
+              <Image
                 src={item.previewUrl}
                 alt={item.name}
+                width={32}
+                height={32}
+                unoptimized
                 className="size-8 shrink-0 rounded-lg object-cover"
               />
             ) : (

@@ -3,6 +3,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Image from "next/image";
 import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 
 import {
@@ -128,9 +129,12 @@ function AgentMessageMediaChip({
       className="flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-2xl border border-white/25 bg-white/15 px-3 py-2 text-left text-white"
     >
       {attachment.previewUrl ? (
-        <img
+        <Image
           src={attachment.previewUrl}
           alt={attachment.name}
+          width={36}
+          height={36}
+          unoptimized
           className="size-9 shrink-0 rounded-lg object-cover"
         />
       ) : (
