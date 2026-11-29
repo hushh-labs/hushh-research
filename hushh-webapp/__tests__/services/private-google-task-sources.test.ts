@@ -95,3 +95,19 @@ it.each([false, true])("publishes a verified six-message prefix before stream co
     await expect(result).rejects.toThrow("before it finished");
   }
 });
+
+it("retries a refused draft using the same mailbox and source, without a mailbox change", async () => {
+  vi.useFakeTimers();
+  try {
+    const draft = {to: "lab@example.test", subject: "Re: Kit", body: "Thanks for the reference."};
+    pod.mockReset().mockResolvedValueOnce(Response.json({detail: {code: "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE"}}, {status: 503}))
+      .mockResolvedValueOnce(Response.json(draft));
+    const result = MailFollowupsService.draft({account: "c", connection: "slot-c", address: "c@example.test"},
+      "ms1.synthetic-received-message", "Acknowledge the reply", new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1200);
+    await expect(result).resolves.toEqual(draft);
+    expect(pod.mock.calls.map(([path, init]) => [path, init?.body])).toEqual(Array(2).fill([
+      "gmail/followups/draft", JSON.stringify({account: "c", connection: "slot-c", source: "ms1.synthetic-received-message", expectation: "Acknowledge the reply"}),
+    ]));
+  } finally { vi.useRealTimers(); }
+});

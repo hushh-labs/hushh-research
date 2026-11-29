@@ -606,5 +606,64 @@
 .planDetails button { justify-self: start; max-width: 100%; }
 .planDetails blockquote { margin: 0; padding-inline-start: 1rem; border-inline-start: 3px solid var(--app-accent); }
 
-.planOption { display: grid; gap: .5rem; padding-block-start: .875rem; border-block-start: 1px solid var(--app-card-border-standard); }
-.planOption p { color: var(--app-secondary-label); }
+
+.planDetails {
+  font-size: var(--type-row-label-size);
+  line-height: var(--type-row-label-line);
+}
+.planDetails h3 {
+  margin: 0;
+  font-size: var(--type-section-label-size);
+  font-weight: var(--type-section-label-weight);
+  line-height: var(--type-section-label-line);
+}
+.planRows { display: grid; gap: .5rem; }
+.planRows > button {
+  justify-self: stretch;
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 44px;
+  height: auto;
+  text-align: start;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: .875rem;
+}
+.planRows > button > span:first-child { width: 100%; }
+.planRows > button [data-slot="mail-action-pill"] {
+  justify-content: flex-start;
+  width: 100%;
+  border-radius: .875rem;
+  border: 1px solid var(--app-card-border-standard);
+  background: var(--app-card-surface-default-solid);
+  white-space: normal;
+}
+.sourceLetter { display: grid; gap: .75rem; min-width: 0; }
+.sourceLetter h3 + p, .draftTime p {
+  color: var(--app-secondary-label);
+  font-size: var(--type-row-description-size);
+  line-height: var(--type-row-description-line);
+}
+.draftTime summary { cursor: pointer; padding-block: .75rem; color: var(--app-accent); }
+.draftTime form, .draftTime label { display: grid; min-width: 0; gap: .5rem; }
+.draftTime form { gap: .875rem; }
+.draftTime :is(input, textarea) {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: .75rem;
+  padding: .625rem;
+  font-size: var(--type-input-value-size);
+  background: var(--app-card-surface-default-solid);
+}
+
+@media (hover: hover) {
+  .planRows > button:enabled:hover [data-slot="mail-action-pill"] {
+    background: var(--app-accent-tint);
+    border-color: var(--app-accent);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .planRows [data-slot="mail-action-pill"] {
+    transition: background-color 160ms ease, border-color 160ms ease;
+  }
+}

@@ -35,23 +35,25 @@ function mailFollowupsClient() {
       undefined,
       () => !signal.aborted,
     );
-    const response = ["brief", "recent", "search"].includes(path)
+    const response = ["brief", "recent", "search", "open", "check", "draft"].includes(path)
       ? await readOwnerConnectorWithWake(request, signal, true)
       : await request();
     if (!response.ok) {
-      if (response.status === 409) {
-        const error = await response.json().catch(() => null);
-        if (!signal.aborted && ["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(error?.detail?.code)) notifyMailGrantsChanged("recheck");
+      const error = await response.json().catch(() => null);
+      const code = error?.detail?.code;
+      if (response.status === 409 && ["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(code)) {
+        if (!signal.aborted) notifyMailGrantsChanged("recheck");
+        throw new Error("Mailbox access changed. Check your connection.");
       }
-      if (path === "track" && [502, 503, 504].includes(response.status))
-        throw new Error("Mail could not finish checking this email. Try the check again.");
-      if (response.status === 422)
-        throw new Error(
-          "The selected email does not establish that promise. Choose another message or describe the request more precisely.",
-        );
-      throw new Error(
-        "Mail could not verify this mailbox. Reopen Follow-ups and try again.",
-      );
+      if (path === "track" && response.status === 422)
+        throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
+      if (code === "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE")
+        throw new Error("The AI service couldn’t authorize this draft. Try again.");
+      if (path === "draft")
+        throw new Error("Couldn’t prepare this draft. Try again.");
+      if (path === "check" || path === "track")
+        throw new Error("Mail could not finish checking this email. Try again.");
+      throw new Error("Couldn’t load this email. Try again.");
     }
     return response;
   }

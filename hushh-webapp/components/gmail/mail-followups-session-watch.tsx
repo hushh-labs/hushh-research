@@ -149,6 +149,19 @@ async function deliverDueReminder(
   if (pending) notify(pending, sessionSignal);
 }
 
+async function prepareDueDraft(
+  session: TodoWriteParams, task: TodoItem, box: FollowupMailbox, signal: AbortSignal,
+) {
+  const item = task.mailFollowup;
+  if (!item?.draftPlan || item.draft || item.received || Date.parse(item.draftPlan.dueAt) > Date.now()) return;
+  const epoch = snapshotVaultSessionEpoch();
+  const current = () => !signal.aborted && isVaultSessionEpochCurrent(epoch);
+  const verify = () => requireCurrentGrant(box, signal);
+  await verify();
+  const draft = await mail.draft(box, item.source, item.draftPlan.instruction, signal);
+  if (current()) await tasks.updateMail(session, task, { draft }, current, verify);
+}
+
 async function checkWatchedTasks(
   session: TodoWriteParams, signal: AbortSignal, sessionSignal: AbortSignal, notify: ReminderNotice,
 ) {
@@ -156,7 +169,7 @@ async function checkWatchedTasks(
   const { tasks: saved } = await tasks.load(session);
   signal.throwIfAborted();
   const watched = saved.filter((task) =>
-    task.sourceAgent === "gmail" && task.status === "pending" && task.mailFollowup?.watching,
+    task.sourceAgent === "gmail" && task.status === "pending" && (task.mailFollowup?.watching || task.mailFollowup?.draftPlan),
   );
   if (!watched.length) return false;
 
@@ -186,7 +199,11 @@ async function checkWatchedTasks(
       signal.throwIfAborted();
       try {
         const fulfilled = await checkMailFollowup(session, task, box, scheduler, signal);
-        if (!fulfilled) await deliverDueReminder(session, task, box, signal, sessionSignal, notify);
+        if (!fulfilled) {
+          await deliverDueReminder(session, task, box, signal, sessionSignal, notify);
+          signal.throwIfAborted();
+          await prepareDueDraft(session, task, box, signal);
+        }
       } catch {
         signal.throwIfAborted();
         // Leave the task pending: grant, revision or provider errors can be retried.

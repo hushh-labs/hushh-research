@@ -531,19 +531,30 @@ async def assess_mail(
         if operation == "envelope":
             await reader.require_current()
             return envelope, *delivery_context
-        answer = await run_email_gene(
-            gene_id="agent_email_draft",
-            prompt=json.dumps(
-                {"instruction": selection.expectation, "untrusted_source": row["body"]}
-            ),
-            user_id=owner,
-            consent_token=consent_token,
-            output_schema=EMAIL_DRAFT_SCHEMA,
-            model=model_factory(),
-            timeout_seconds=25,
-            retry_on_failure=False,
-        )
+        from hushh_mcp.services.pod_ai_selection import ai_selection_revision
+        from hushh_mcp.services.pod_ai_selection_check import KEY_REFUSED, provider_refusal
+
+        revision = ai_selection_revision()
+        try:
+            answer = await run_email_gene(
+                gene_id="agent_email_draft",
+                prompt=json.dumps(
+                    {"instruction": selection.expectation, "untrusted_source": row["body"]}
+                ),
+                user_id=owner,
+                consent_token=consent_token,
+                output_schema=EMAIL_DRAFT_SCHEMA,
+                model=model_factory(),
+                timeout_seconds=25,
+                retry_on_failure=False,
+            )
+        except Exception as exc:
+            if provider_refusal(exc) == KEY_REFUSED:
+                raise _refuse(503, "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE") from None
+            raise
         await reader.require_current()
+        if ai_selection_revision() != revision:
+            raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
         if not isinstance(answer.get("body"), str) or not answer["body"].strip():
             raise _refuse(422, "MAIL_DRAFT_UNAVAILABLE")
         return {

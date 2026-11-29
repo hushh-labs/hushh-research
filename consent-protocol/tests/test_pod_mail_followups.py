@@ -463,3 +463,42 @@ async def test_brief_retries_only_failed_batch_and_stops_on_revocation():
         ids[6:12],
         ids[12:],
     ]
+
+
+@pytest.mark.asyncio
+async def test_draft_model_authorization_is_distinct_from_mailbox_access(monkeypatch):
+    message = row("mail:1", "Please confirm collection.", "2026-05-01T00:00:00Z")
+    reader = SimpleNamespace(
+        account="c",
+        read_threads=AsyncMock(return_value={"untrusted_external_content": [message]}),
+        offered_message_ids=lambda: ("abcd",),
+        reply_source=AsyncMock(return_value={}),
+        require_current=AsyncMock(),
+    )
+    from hushh_mcp.services import gmail_reply_source_service
+
+    monkeypatch.setattr(
+        gmail_reply_source_service,
+        "reply_source_from_message",
+        lambda **kwargs: SimpleNamespace(recipient_email="lab@example.test", subject="Re: Kit"),
+    )
+    refusal = RuntimeError()
+    refusal.status_code = 401
+    monkeypatch.setattr(mail, "run_email_gene", AsyncMock(side_effect=refusal))
+    with pytest.raises(HTTPException) as error:
+        await mail.assess_mail(
+            "draft",
+            mail.Track(
+                account="c", connection="slot-c", source=SOURCE, expectation="Confirm receipt"
+            ),
+            owner="owner",
+            new_reader=lambda: reader,
+            credential_id="slot-c",
+            key_resolver=lambda: KEY,
+            owner_address=lambda: "me@example.test",
+            consent_token=None,
+            model_factory=object,
+        )
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE"
+    reader.reply_source.assert_awaited_once()

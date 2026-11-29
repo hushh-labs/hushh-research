@@ -14,9 +14,7 @@
 }
 .head,
 .title,
-.tools,
 .documents,
-.people,
 .board footer {
   display: flex;
   align-items: center;
@@ -29,7 +27,7 @@
 }
 .title h2 {
   font-size: var(--type-section-label-size, 14px);
-  font-weight: 650;
+  font-weight: var(--type-section-label-weight);
   letter-spacing: -0.035em;
 }
 .title span,
@@ -49,21 +47,6 @@
   border-radius: 2rem;
   color: var(--app-accent-fg);
   padding: 0.6rem 1rem;
-  font-weight: 600;
-}
-.people {
-  gap: 0;
-  padding-inline-start: 0.4rem;
-}
-.people span {
-  display: grid;
-  place-items: center;
-  height: 2rem;
-  min-width: 2rem;
-  border: 2px solid var(--background);
-  border-radius: 50%;
-  background: var(--secondary);
-  margin-inline-start: -0.4rem;
   font-weight: 600;
 }
 .documents {
@@ -87,7 +70,7 @@
   gap: 0.8rem;
 }
 .columns h3 {
-  font-weight: 650;
+  font-weight: var(--type-section-label-weight);
   margin: 0.65rem 0;
 }
 .columns h3 span {
@@ -108,7 +91,7 @@
   border-top: 1px solid var(--border);
 }
 .stack h4 {
-  font-weight: 650;
+  font-weight: var(--type-section-label-weight);
   font-size: var(--type-row-label-size, 14px);
   margin: 0.25rem 0;
 }
@@ -135,7 +118,7 @@
 }
 .documents small {
   display: block;
-  font-size: 0.75rem;
+  font-size: var(--type-row-description-size);
 }
 .columns > section:first-child h3 span {
   color: var(--app-accent);
@@ -155,15 +138,6 @@
   padding: 0 0.85rem;
 }
 
-.people span {
-  background: color-mix(in srgb, var(--app-accent) 13%, var(--card));
-  border-color: var(--card);
-  color: var(--app-accent);
-}
-.people span:nth-child(2n) {
-  background: color-mix(in srgb, seagreen 14%, var(--card));
-  color: var(--foreground);
-}
 .board .plan {
   padding-inline: 0.4rem;
   font-size: var(--type-row-description-size, 12px);

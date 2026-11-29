@@ -142,3 +142,24 @@ for (const width of [393, 1280]) {
     ).toBeLessThanOrEqual(width);
   });
 }
+
+for (const width of [393, 1280]) {
+  test(`Plans a draft without leaving the board at ${width}px`, async ({ page }, info) => {
+    await open(page, width, "accounts");
+    await page.getByRole("combobox", {name: "Choose mailbox"}).selectOption({label: "c@example.test"});
+    await page.getByRole("button", {name: "Plan follow-up", exact: true}).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText("Prepare a draft later", {exact: true}).click();
+    await dialog.getByLabel(/Draft time/).fill("2026-12-01T08:30");
+    await dialog.getByLabel("What would you like to say?").fill("Ask for the signature.");
+    await expect(dialog.getByRole("button", {name: "Schedule draft"})).toBeEnabled();
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({path: info.outputPath("draft-plan.png")});
+    await dialog.getByRole("button", {name: "Schedule draft"}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText("Draft scheduled.", {exact: true})).toBeVisible();
+    await page.getByRole("button", {name: "Plan follow-up", exact: true}).click();
+    await dialog.getByRole("button", {name: "Cancel draft plan"}).click();
+    await expect(page.getByText("Draft plan cancelled.", {exact: true})).toBeVisible();
+  });
+}
