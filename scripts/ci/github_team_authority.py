@@ -683,6 +683,8 @@ OPERATION_SURFACES = {
     ".github/workflows/deploy-uat.yml": {"uat", "production"},
     ".github/workflows/deploy-dev.yml": {"dev", "production"},
     ".github/workflows/deploy-personal-backend.yml": {"uat"},
+    ".github/workflows/retire-legacy-uat-services.yml": {"uat"},
+    ".github/workflows/retire-drive-workers.yml": {"uat", "production"},
     ".github/workflows/rollback.yml": {"uat", "production"},
     ".github/workflows/ship-ios-testflight.yml": {"uat"},
     ".github/workflows/release-ios-appstore.yml": {"production"},

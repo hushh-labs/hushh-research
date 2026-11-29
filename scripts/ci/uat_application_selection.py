@@ -67,6 +67,7 @@ PRE_MUTATION_STEPS = frozenset({
     'Resolve the exact accepted Dev backend image',
     'Start backend image build in parallel',
     'Resolve retained protected document maintenance',
+    'Detect retired standalone Drive workers in UAT',
     'Enforce UAT database connection budget before deployment',
     'Verify prompt UAT Drive worker wake grant',
     'Capture paused Drive maintenance baseline',
