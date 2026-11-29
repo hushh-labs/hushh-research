@@ -122,15 +122,32 @@ it("opens a completed text reply directly and drafts against the received messag
   expect(mail.draft).toHaveBeenCalledWith(box, received.source, expect.stringContaining("acknowledgement"), expect.anything());
 });
 
-it("drafts a reply, not a request, when the owner owes the answer", async () => {
-  const { mail, rerenderWith } = mount(services(), null);
-  const task = { id: KEY, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
-  rerenderWith(Promise.resolve({ tasks: [task] }));
-  fireEvent.click(await screen.findByRole("button", { name: "Draft reply" }));
-  // The dialog opens at once and fills in; it never shows a second page to go back from.
-  expect(await screen.findByRole("heading", { name: "Review draft" })).toBeVisible();
-  expect(await screen.findByLabelText("Message")).toHaveValue("Thirty days works for us.");
-  expect(mail.draft).toHaveBeenCalledWith(box, finding.source, "Reply to this message: A payment term", expect.anything());
-  expect(screen.queryByRole("button", { name: /Back to Follow-ups/ })).toBeNull();
-  expect(screen.getAllByRole("button", { name: "Save for review" })).toHaveLength(1);
+describe("when the owner owes the answer", () => {
+  const owed = { id: KEY, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+  async function openDraftDialog() {
+    const view = mount(services(), null);
+    view.rerenderWith(Promise.resolve({ tasks: [owed] }));
+    fireEvent.click(await screen.findByRole("button", { name: "Draft reply" }));
+    expect(await screen.findByLabelText("What would you like to say?")).toBeInTheDocument();
+    expect(view.mail.draft).not.toHaveBeenCalled();
+    return view;
+  }
+
+  it("asks for one line first and drafts the reply from it", async () => {
+    const { mail } = await openDraftDialog();
+    fireEvent.change(screen.getByLabelText("What would you like to say?"), { target: { value: "Thirty days works" } });
+    fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
+    expect(await screen.findByLabelText("Message")).toHaveValue("Thirty days works for us.");
+    expect(mail.draft).toHaveBeenCalledWith(box, finding.source, "Reply to this message and say: Thirty days works Write a short, polite, complete reply.", expect.anything());
+    expect(screen.getByRole("heading", { name: "Review draft" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Back to Follow-ups/ })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Save for review" })).toHaveLength(1);
+  });
+
+  it("drafts a reply, not a request, when the owner adds nothing", async () => {
+    const { mail } = await openDraftDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
+    expect(await screen.findByLabelText("Message")).toBeVisible();
+    expect(mail.draft).toHaveBeenCalledWith(box, finding.source, "Reply to this message: A payment term", expect.anything());
+  });
 });
