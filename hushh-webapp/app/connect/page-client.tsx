@@ -3428,7 +3428,7 @@ export default function ConnectPageClient() {
                           <TopShellTabs tabSet={connectViewTabs(connectionView, `${connectionsHeadingLabel}${connectionsLoaded ? ` ${connectionsTotalCount}` : ""}`)}
                             onValueChange={value => setConnectionView(value as typeof connectionView)} />
                         </div>
-                        <TabsContent forceMount value="discover" hidden={connectionView !== "discover"} className="motion-step-enter" id="top-shell-connect-views-panel-discover" aria-labelledby="top-shell-connect-views-tab-discover" aria-label="Find people">
+                        <TabsContent forceMount value="discover" hidden={connectionView !== "discover"} id="top-shell-connect-views-panel-discover" aria-labelledby="top-shell-connect-views-tab-discover" aria-label="Find people">
                           {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div>{exploreNetworkAction}<NearbyDirectories getIdToken={getIdToken} /></div> : (
                             <SettingsGroup
                               testId="connect-directory-group"
@@ -3939,7 +3939,7 @@ export default function ConnectPageClient() {
                             </SettingsGroup>
                           )}
                         </TabsContent>
-                        <TabsContent forceMount value="connections" hidden={connectionView !== "connections"} className="motion-step-enter" id="top-shell-connect-views-panel-connections" aria-labelledby="top-shell-connect-views-tab-connections" aria-label={connectionsHeadingLabel}>
+                        <TabsContent forceMount value="connections" hidden={connectionView !== "connections"} id="top-shell-connect-views-panel-connections" aria-labelledby="top-shell-connect-views-tab-connections" aria-label={connectionsHeadingLabel}>
                           <SettingsGroup
                             className="bg-transparent"
                             titleControl={<span className={styles.listMeta}>{connectionsLoaded ? `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}

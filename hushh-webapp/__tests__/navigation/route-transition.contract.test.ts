@@ -32,7 +32,7 @@ describe("shared route transition contract", () => {
     expect(providers).not.toContain('calc(${routeLayout.pageTopLocalOffset || "0px"} + 12px)');
   });
 
-  it("drives fluid Native View Transitions with pinned shell chrome and Apple HIG motion tokens", () => {
+  it("drives fluid Native View Transitions without capturing shell controls and Apple HIG motion tokens", () => {
     const driver = readFileSync(
       join(process.cwd(), "lib/morphy-ux/hooks/use-route-transition.ts"),
       "utf8",
@@ -49,8 +49,9 @@ describe("shared route transition contract", () => {
     expect(styles).toContain("--motion-route-tab-duration: 150ms");
     expect(styles).toContain("--motion-route-push-duration: 170ms");
     expect(styles).toContain("--motion-route-pop-duration: 160ms");
-    expect(styles).toContain("view-transition-name: app-top-shell");
-    expect(styles).toContain("view-transition-name: app-bottom-shell");
+    expect(styles).toContain("view-transition-name: app-route-content");
+    expect(styles).not.toContain("view-transition-name: app-top-shell");
+    expect(styles).not.toContain("view-transition-name: app-bottom-shell");
     expect(styles).toContain("var(--motion-route-exit-duration)");
     expect(styles).toContain("var(--motion-route-enter-duration)");
     expect(styles).not.toMatch(/--motion-route-(?:exit|enter)-duration:[^;]+;[^\n]*delay/);

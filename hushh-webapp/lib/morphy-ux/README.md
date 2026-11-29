@@ -123,74 +123,41 @@ easings in a component — reference the tokens so the whole app shares one fram
 
 ### Route transitions
 
-The shared route envelope uses opacity-only exit (60ms) and enter (90ms),
-with no additional transition delay. Keep the hook timers and CSS route tokens
-aligned. Public Explore tabs belong only to the top-level workspace, not its
-detail routes; exiting the public workspace returns to `/`.
+`useRouteTransition`, mounted once in `app/providers.tsx`, owns route motion.
+It uses the existing browser View Transitions API when supported, capturing
+only route content while shell chrome stays live. The fallback uses
+60 ms exit and 160 ms enter tokens. Keep hook timers and CSS tokens aligned.
+Do not add per-route transition engines or an app-wide GSAP entrance.
 
-Page navigation is a single, app-wide crossfade — **every** screen-to-screen
-switch shares the exact same frame (the `/one → /one/*` feel), regardless of how
-the navigation was triggered. There is exactly **one** route-transition engine;
-do not add a second (no framer-motion `template.tsx`, no View Transitions API,
-no per-route motion). Both halves are mounted once in `app/providers.tsx` around
-the shared shell content node and wrap `{children}` for every route + chrome
-mode.
+- Full navigation releases the capture when React commits the destination.
+  If it has not committed within 120 ms, skip the snapshot and keep the old
+  canvas live. Deadline cleanup belongs to that capture, even if query state
+  has already settled the logical intent. A new shell interaction cancels
+  the visual transition without consuming the action.
+- Contextual navigation, such as bottom-tab selections and query-owned panes,
+  commits immediately. Do not fade the shell for these frequent interactions.
+- History writes remain synchronous. Next may write history after the
+  `router.push` microtask; the current committing intent owns that
+  matching destination until settlement. Stale or unrelated intents do not
+  suppress another route's motion.
+- Query, hash and same-path writes stay shallow. Reduced motion skips route
+  animation. Authored Back still uses the shared Back hierarchy.
 
-- `usePageEnterAnimation` (GSAP) owns the staggered **enter** reveal per route.
-- `useRouteTransition` owns the **exit** crossfade and drives a single
-  `data-route-transition` attribute on `<html>` (`idle` → `pending` →
-  `entering`). CSS lives in globals.css under "UNIFORM ROUTE TRANSITION" and
-  targets the app shell content node (`[data-app-shell-content="true"]`);
-  timing/easing come from the `--motion-route-exit/enter-*` tokens.
+Persistent controls and generated actions use the interaction coordinator.
+The link interceptor and compatibility History observer feed the same owner.
+Use Next navigation rather than full-document refreshes for internal journeys.
 
-### Standard content enter
+### Content and overlay motion
 
-The standard route, async-layout, and component-mount expression is opacity
-`0 → 1`, vertical settle `8px → 0`,
-`--motion-page-enter-duration`, and `--motion-ease-emphasized`.
+Use `.motion-step-enter` for new information or a deliberate wizard step, with
+shared motion tokens and reduced-motion behavior. Existing transcript rows,
+retained tabs and warm lists should be visible immediately. Do not stack a
+second fade beneath a parent entrance or controlled pager. Chat's entrance
+eligibility is presentation state; history/restoration metadata continues to
+own its existing action and authorization semantics.
 
-- `usePageEnterAnimation` applies it to the initial route and semantic async
-  mounts inside the shared app shell.
-- `.motion-step-enter` applies that exact same enter to intentional in-route
-  swaps, including controlled pager panels. It does not add a route exit.
-- High-churn surfaces must opt out with `data-no-auto-fade` and animate only a
-  stable inner layout root when a deliberate transition is needed. This keeps
-  pagers, live tables, and drag transforms from competing with the standard.
-
-**How uniformity is achieved (the layout-level chokepoint).** Three entry
-points feed the same envelope so no call site needs special handling:
-
-1. **Link clicks** — a capture-phase click interceptor catches same-origin `<a>`
-   navigations and starts the exit beat at the earliest possible moment (before
-   React re-renders), then pushes the route.
-2. **Programmatic navigation** — persistent controls and generated actions use
-   the interaction coordinator and receive the full exit→enter envelope.
-   Compatibility `router.push` / `router.replace` callers are observed through
-   one History API wrapper so their incoming screen still receives the shared
-   visual treatment. The wrapper always calls the native History method
-   synchronously: Next.js owns that mutation, and delaying or replaying it can
-   make the App Router retry until WebKit rejects the page for excessive
-   `replaceState` calls. A `transitionInFlight` flag prevents an explicitly
-   coordinated commit from opening a second visual envelope.
-3. **Browser back/forward** — the resolved-pathname effect plays the **enter**
-   beat once the route settles (the outgoing frame is already gone on a real
-   history pop).
-
-The crossfade is reserved for REAL screen switches — i.e. the **pathname**
-changes. Same-pathname writes (shallow query-string state like `?panel=`,
-`?focus=`, `?tab=`, consent-sheet open/close, scroll sync, and Next.js' own
-internal `replaceState` housekeeping) pass through instantly and never fade.
-Animating those in-place updates is what made other routes feel abnormal/janky,
-so both entry points (link interceptor + History patch) share this one select
-check. The enter beat is owned by the resolved-pathname effect (the
-authoritative "new route mounted" signal), so it fires once, at the right time,
-without double-firing on shallow updates.
-
-- Opt a link out of the crossfade with `data-no-route-transition="true"`.
-- Reduced-motion users skip the exit entirely (CSS no-ops + the patch passes
-  navigations through immediately).
-- **Never reach for a parallel animation system** to "fix" a screen that feels
-  like a hard cut. If a navigation doesn't crossfade, it's because it bypassed
-  `router`/`<a>` (e.g. a raw `location.assign`) — route it through `router`
-  instead. Keep `EXIT_MS`/`ENTER_MS` in `use-route-transition.ts` in sync with
-  the `--motion-route-exit/enter-duration` tokens in globals.css.
+Shared popovers need one DOM-backed child per Radix portal so Presence can
+observe the exit animation. Keep optional scrim and content in separate portals
+with their existing sibling order. Verify dismissal, trigger focus restoration
+and a usable underlying page; do not apply this workaround to portal primitives
+that already handle children independently.

@@ -216,6 +216,7 @@ export function GmailInformationRequestAttachment({
 
 export const AgentBubble = memo(function AgentBubble({
   message,
+  animateEntrance = true,
   onOpenConnections,
   onInformationRequestSubmitted,
   onCompileDriveNotes,
@@ -256,6 +257,7 @@ export const AgentBubble = memo(function AgentBubble({
   onMailQuickAction,
 }: {
   message: AgentMessage;
+  animateEntrance?: boolean;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
   onInformationRequestSubmitted?: (activityId: string, receipt: InformationRequestSubmissionReceipt) => Promise<void>;
   onCompileDriveNotes?: (query: string, window: DriveOwnerCompileWindow) => void;
@@ -558,7 +560,8 @@ export const AgentBubble = memo(function AgentBubble({
       // the centered separator above each group instead of under every bubble.
       data-message-sent-at={message.sentAtMs ? new Date(message.sentAtMs).toISOString() : undefined}
       className={cn(
-        "motion-step-enter flex w-full items-start gap-2",
+        "flex w-full items-start gap-2",
+        animateEntrance && !message.restoredFromHistory && "motion-step-enter",
         isUser ? "justify-end" : "justify-start",
       )}
     >

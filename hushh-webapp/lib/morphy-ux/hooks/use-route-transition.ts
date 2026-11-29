@@ -13,15 +13,9 @@ import {
 /**
  * App-wide route transition driver.
  *
- * The app already plays a rich GSAP *enter* animation per route via
- * `usePageEnterAnimation`. What was missing — and what made navigation feel
- * like a hard cut compared to hussh-wiki / hushh-search-console — is the
- * *exit* half: the outgoing page used to vanish instantly the moment Next
- * swapped the route.
- *
- * This hook restores the crossfade envelope and makes it truly uniform across
- * EVERY navigation surface, not just `<a>` clicks. It does so at the layout
- * level via a single chokepoint:
+ * Owns full-route motion and instant contextual selections. Feature content
+ * must not replay its entrance when restoring an already visible workspace.
+ * All navigation surfaces share this boundary:
  *
  *   1. Same-origin link clicks are intercepted directly (earliest possible
  *      exit start, before React re-renders).
@@ -170,11 +164,10 @@ function supportsNativeViewTransitions(): boolean {
   return typeof doc.startViewTransition === "function";
 }
 
-function canPinShellChromeForViewTransition(): boolean {
+function hasSingleRouteContentForViewTransition(): boolean {
   if (typeof document === "undefined") return false;
   return (
-    document.querySelectorAll('[data-ui-role="top-navigation"]').length <= 1 &&
-    document.querySelectorAll("[data-app-bottom-shell]").length <= 1
+    document.querySelectorAll('[data-app-shell-content="true"]').length === 1
   );
 }
 
@@ -267,6 +260,8 @@ export function beginRouteTransition(
       };
       activeRouteIntentId = intent.id;
       clearRouteTimers();
+      cancelActiveViewTransition();
+      setRouteState("idle");
       // A target on the current pathname (the active bottom-nav tab tapped
       // again, a query-only rewrite) is not a route switch: the pathname
       // effect that owns the enter beat never fires, so a `pending` exit
@@ -283,8 +278,6 @@ export function beginRouteTransition(
         // restored a `pending` exit left latched by an interrupted full
         // navigation. A contextual commit is instantaneous, so nothing may
         // stay faded out — `pending` holds the entire app shell at opacity 0.
-        cancelActiveViewTransition();
-        setRouteState("idle");
         appInteractionCoordinator.markNavigationCommitting(intent.id);
         transitionInFlight = true;
         try {
@@ -304,28 +297,27 @@ export function beginRouteTransition(
       );
       setRouteDirection(direction);
 
-      // Native View Transitions API: captures an opaque GPU snapshot of the
-      // outgoing route and cross-glides simultaneously against the incoming
-      // route while pinning Top App Bar and Bottom Nav rock-steady.
-      if (supportsNativeViewTransitions()) {
-        cancelActiveViewTransition();
+      // Capture route content only. Captured controls cannot receive input,
+      // so persistent shell controls must stay live outside the snapshot.
+      if (supportsNativeViewTransitions() && hasSingleRouteContentForViewTransition()) {
         const doc = document as DocumentWithViewTransition;
         const root = document.documentElement;
-        if (canPinShellChromeForViewTransition()) {
-          root.dataset.viewTransitionActive = "true";
-        }
+        root.dataset.viewTransitionActive = "true";
         try {
           const transition = doc.startViewTransition!(() => {
             return new Promise<void>((resolve) => {
-              pendingViewTransitionResolve = resolve;
-              viewTransitionTimeout = window.setTimeout(() => {
-                completePendingViewTransition();
-              }, VIEW_TRANSITION_SETTLE_TIMEOUT_MS);
-
               if (!appInteractionCoordinator.isCurrentNavigation(intent.id)) {
-                completePendingViewTransition();
+                resolve();
                 return;
               }
+              pendingViewTransitionResolve = resolve;
+              viewTransitionTimeout = window.setTimeout(() => {
+                // An unresolved destination is not an incoming snapshot. Keep
+                // the old canvas live; the route effect owns its eventual enter.
+                if (pendingViewTransitionResolve === resolve) {
+                  cancelActiveViewTransition();
+                }
+              }, VIEW_TRANSITION_SETTLE_TIMEOUT_MS);
               appInteractionCoordinator.markNavigationCommitting(intent.id);
               transitionInFlight = true;
               try {
@@ -338,6 +330,13 @@ export function beginRouteTransition(
             });
           });
           activeViewTransition = transition;
+          // Skipping a visual transition rejects ready even when navigation
+          // succeeds. Retire only this capture; leave the route intent alive.
+          void transition.ready.catch(() => {
+            if (activeViewTransition === transition) {
+              cancelActiveViewTransition();
+            }
+          });
           void transition.finished.catch(() => undefined).finally(() => {
             if (activeViewTransition === transition) {
               activeViewTransition = null;
@@ -501,6 +500,22 @@ function patchHistory(): () => void {
         return original(data, unused, url ?? "");
       }
 
+      // Next writes history during React's commit, which can follow the
+      // router.push microtask. The current intent owns that delayed write
+      // until the route settles; a different destination keeps its own motion.
+      const intent = appInteractionCoordinator.getSnapshot().find(
+        (entry) => entry.id === activeRouteIntentId,
+      );
+      if (
+        intent?.status === "committing" &&
+        intent.target &&
+        appInteractionCoordinator.isCurrentNavigation(intent.id) &&
+        routePathname(resolveTargetPathname(intent.target)) ===
+          routePathname(resolveTargetPathname(target))
+      ) {
+        return original(data, unused, url ?? "");
+      }
+
       // Compatibility callers did not open a coordinator intent before Next
       // reached the History API. Start only the visual exit here and preserve
       // the native synchronous mutation contract. The route-key effect owns
@@ -596,6 +611,8 @@ export function useRouteTransition() {
     }
 
     function onClick(event: MouseEvent) {
+      // A new control interaction owns the screen, including non-link menus.
+      if (activeViewTransition) cancelActiveViewTransition();
       if (event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;

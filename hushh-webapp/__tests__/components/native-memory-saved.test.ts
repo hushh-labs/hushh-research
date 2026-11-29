@@ -24,6 +24,21 @@ const choice = {} as NativeWorkspaceChoice;
 const handle = (key: string) => `opaque-${key}`;
 
 describe("native Memory Saved projection", () => {
+  it("retains known scope actions during refresh and keeps the cold loading state", async () => {
+    const model = { ...fixture(), memoryCardsLoading: true,
+      categories: [{ key: "financial", title: "Financial", count: 2 }] };
+    const handoff = vi.fn(async (_target, action: () => void) => { action(); return true; });
+    const project = () => nativeMemorySaved({ model, commerce, handle, handoff, openPayments: vi.fn(), openSharing: vi.fn() })!;
+    const result = project();
+    const rows = result.sections.flatMap(section => section.rows);
+    const category = rows.find(row => row.label === "Financial")!;
+    await result.actions.get(category.id)?.(choice);
+    expect(model.setSelectedDomainKey).toHaveBeenCalledWith("financial");
+    expect(rows.some(row => row.label === "Opening Memory…")).toBe(false);
+    model.categories = [];
+    expect(project().sections.flatMap(section => section.rows).some(row => row.label === "Opening Memory…")).toBe(true);
+  });
+
   it("organizes Wiki and Core files cleanly and navigates directly into /one/files", async () => {
     const model = fixture("# Preferences\n\n## Travel\n- Window seat");
     const openSharing = vi.fn();

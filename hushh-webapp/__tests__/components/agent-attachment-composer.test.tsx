@@ -54,7 +54,7 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
     expect(overCount.rejected[0]?.reason).toMatch(/10 files/i);
   });
 
-  it("renders leading + trigger, quick mobile Camera when empty, and all 5 attach sources in sheet", () => {
+  it("renders leading + trigger, quick mobile Camera when empty, and all 5 attach sources in sheet", async () => {
     const onDrive = vi.fn();
     const { rerender } = render(
       <AgentAttachmentLeadingControls
@@ -70,6 +70,7 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
     expect(screen.getByTestId("agent-chat-attach-trigger")).toBeInTheDocument();
     expect(screen.getByTestId("agent-chat-quick-camera")).toBeInTheDocument();
 
+    screen.getByTestId("agent-chat-attach-trigger").focus();
     fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
     expect(screen.getByTestId("attach-source-camera")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
@@ -89,6 +90,9 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
       />,
     );
     expect(screen.queryByTestId("agent-chat-quick-camera")).not.toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("agent-chat-attach-sheet")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("agent-chat-attach-trigger")).toHaveFocus());
   });
 
   it("renders draft tray progress chips and promotes sent media attachments via Save-to-Files tick", async () => {

@@ -1063,7 +1063,6 @@ export function WalletWorkspace() {
     <>
   {view.kind === "list" && focusedCard ? (
     <div
-      className="motion-step-enter [animation-delay:var(--motion-duration-sm)]"
       data-testid="one-wallet-card-actions"
     >
       <WalletSavedCardSharing compact key={`${renderedOwnerId}:${numberScopeRevision}:${focusedCard.cardId}`} card={focusedCard} getContext={getCardShareContext} disabled={Boolean(busyCardId)} />
