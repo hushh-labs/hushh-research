@@ -26,6 +26,22 @@ The S24 connected checks also covered Memory website-login input and Cancel, `me
 
 Run a fix, inspect the affected complete journey, record the result and continue to the next open dependency. Route inventory counts establish the denominator. Runtime acceptance follows the observed journey and its required fixture. Developer measurements remain diagnostics under the existing [performance charter](../../docs/development/mobile/render-performance-charter.md), [cache contract](../../docs/development/contracts/cache-coherence.md) and native parity workflow.
 
+## November 28 screen continuity
+
+Current Android diagnostic: Pixel 9 Pro emulator, UAT configuration, APK SHA-256 prefix `844d3cbd89c5`. Application source is `89b922bbd0` on Dev `1f99b26e4a`; all 1,928 export files and 1,930 synced public assets match the APK. The S24 is released for owner use. These shared React changes also affect web and iPhone Standard; the Native Memory projection has focused binding evidence, not a new iPhone runtime pass.
+
+| Boundary | Result |
+| --- | --- |
+| Shared route motion | A delayed Next History write now retains its current contextual navigation owner. Regression failed before the fix; unrelated History writes retain their original handling. Final emulator shell circuit: six destinations, same document, no pending fade or near-invisible shell frames. |
+| Restored Chat | Existing live-session and history rows skip entrance replay; new rows retain their entrance. Business restoration metadata is unchanged. Two retained synthetic transcript rows did not replay entrances on return. The new emulator reply ended in an error, so successful streaming remains earlier physical-device evidence. |
+| Frequent panes and actions | Connect: five alternating inner-pane selections passed without replayed entrances. Calendar stops remounting its ready panel for a fade. Wallet detail actions no longer stack a delayed fade beneath their parent. Eight unchanged roster entry/return journeys retain first-candidate evidence; Files needed a settled-control guard before Back. |
+| Popovers | Shared Radix portals retain DOM-backed children through exit and restore trigger focus. Modal and nonmodal dismissal regressions failed before the correction and pass afterward. Connect's Android directory uses a separate anchored menu; its dismissal is not Radix animation evidence. Populated Advisor date-picker visual qualification still needs its fixture. |
+| Memory warm return | Reproduced known categories being replaced by one loading frame. Standard and Native now retain those category actions while details load; cold loading remains. Final emulator warm return: zero loading frames, categories visible at the first destination frame. |
+
+Two serialized exports were required: the second includes the observed Memory correction and fresh Dev advisor changes. Export times were 124.69 s and 96.99 s; Android packaging was 27.06 s and 10.52 s. Focused behavior checks, typecheck, required UI contracts and native static parity passed. Existing navigation, persistence and renderer-off evidence is reused for unchanged behavior.
+
+Whole-app smoothness is still open. The emulator logs graphics errors and sampled full-route gaps remain unattributed; do not report hardware latency, Muse equivalence or freeze freedom from these runs. A diagnostic with an unstable starting route produced invalid intervals and was rejected. Wallet introduction gating and direct Finance Portfolio warm entry remain source-identified follow-ups, not accepted runtime fixes. Keep all receipts in ignored `tmp/perf/loading-continuity/`; delete private captures and temporary runners after review.
+
 ## November 27 UAT review
 
 | Journey | iPhone 17 Pro, iOS 26.5, UAT Debug 2.0.0 (186) |
