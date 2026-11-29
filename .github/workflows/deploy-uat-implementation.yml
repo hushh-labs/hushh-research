@@ -921,6 +921,22 @@ jobs:
             exit 1
           fi
 
+      - name: Detect retired standalone Drive workers in UAT
+        id: detect-drive-workers
+        if: steps.scope.outputs.deploy_backend == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gcloud run services describe consent-protocol-drive-worker \
+              --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" >/dev/null 2>&1 \
+            || gcloud run services describe consent-protocol-drive-v1-worker \
+              --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" >/dev/null 2>&1; then
+            echo "retired=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "retired=true" >> "$GITHUB_OUTPUT"
+            echo "Standalone UAT Drive workers are retired (absent); skipping Drive worker deploy, scheduler, and retention steps."
+          fi
+
       - name: Enforce UAT database connection budget before deployment
         shell: bash
         env:
@@ -935,12 +951,14 @@ jobs:
           fi
           if [ "$DEPLOY_BACKEND" = true ]; then
             candidate_services=(--candidate-service consent-protocol)
-            if [ "${{ inputs.preserve_paused_drive_worker }}" = true ]; then
-              candidate_services+=(--candidate-service consent-protocol-drive-v1-worker)
-            else
-              candidate_services+=(--candidate-service consent-protocol-drive-worker)
-              if [ "${{ (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') }}" = true ]; then
+            if [ "${{ steps.detect-drive-workers.outputs.retired }}" != true ]; then
+              if [ "${{ inputs.preserve_paused_drive_worker }}" = true ]; then
                 candidate_services+=(--candidate-service consent-protocol-drive-v1-worker)
+              else
+                candidate_services+=(--candidate-service consent-protocol-drive-worker)
+                if [ "${{ (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') }}" = true ]; then
+                  candidate_services+=(--candidate-service consent-protocol-drive-v1-worker)
+                fi
               fi
             fi
             timeout --signal=TERM --kill-after=2s 295s python3 scripts/ci/runtime-capacity-budget.py --environment uat \
@@ -976,7 +994,7 @@ jobs:
       # retargets the jobs, or calls jobs run. The final gate checks exact drift.
       - name: Capture paused Drive maintenance baseline
         id: capture-paused-drive-maintenance
-        if: inputs.preserve_paused_drive_worker == true
+        if: inputs.preserve_paused_drive_worker == true && steps.detect-drive-workers.outputs.retired != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -3952,7 +3970,7 @@ jobs:
 
       - name: Capture Drive scheduler before worker rollout
         id: capture-drive-worker-scheduler
-        if: inputs.preserve_paused_drive_worker != true && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true'
+        if: inputs.preserve_paused_drive_worker != true && steps.detect-drive-workers.outputs.retired != 'true' && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -3970,7 +3988,7 @@ jobs:
 
       - name: Deploy and attest private Drive worker
         id: deploy-drive-worker
-        if: always() && !cancelled() && inputs.preserve_paused_drive_worker != true && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && !cancelled() && inputs.preserve_paused_drive_worker != true && steps.detect-drive-workers.outputs.retired != 'true' && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         env:
           IMAGE_REFERENCE: ${{ steps.build-backend-image.outputs.image_reference }}
@@ -4011,7 +4029,7 @@ jobs:
 
       - name: Verify paused Drive maintenance unchanged
         id: verify-paused-drive-maintenance
-        if: always() && !cancelled() && inputs.preserve_paused_drive_worker == true && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && !cancelled() && inputs.preserve_paused_drive_worker == true && steps.detect-drive-workers.outputs.retired != 'true' && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -4033,7 +4051,7 @@ jobs:
 
       - name: Pause Data packets scheduler when UAT activation is off
         id: pause-drive-groups
-        if: always() && !cancelled() && inputs.preserve_paused_drive_worker != true && vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.deploy-drive-worker.outcome == 'success' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && !cancelled() && inputs.preserve_paused_drive_worker != true && steps.detect-drive-workers.outputs.retired != 'true' && vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && steps.deploy-drive-worker.outcome == 'success' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -4046,7 +4064,7 @@ jobs:
 
       - name: Deploy isolated V1 Drive worker while legacy jobs stay paused
         id: deploy-drive-v1-worker
-        if: always() && !cancelled() && (inputs.preserve_paused_drive_worker == true || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false')) && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && (inputs.preserve_paused_drive_worker != true || steps.verify-paused-drive-maintenance.outcome == 'success') && (inputs.preserve_paused_drive_worker == true || steps.deploy-drive-worker.outcome == 'success') && steps.activate-account-deletion.outcome == 'success' && steps.activate-personal-gmail-monitor.outcome == 'success' && steps.activate-pwm-notifications.outcome == 'success' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && !cancelled() && steps.detect-drive-workers.outputs.retired != 'true' && (inputs.preserve_paused_drive_worker == true || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false')) && steps.classify-uat-release.outputs.release_failed == 'false' && steps.scope.outputs.deploy_backend == 'true' && (inputs.preserve_paused_drive_worker != true || steps.verify-paused-drive-maintenance.outcome == 'success') && (inputs.preserve_paused_drive_worker == true || steps.deploy-drive-worker.outcome == 'success') && steps.activate-account-deletion.outcome == 'success' && steps.activate-personal-gmail-monitor.outcome == 'success' && steps.activate-pwm-notifications.outcome == 'success' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         env:
           DRIVE_WORK_DRAIN_ENABLED: ${{ vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED || 'true' }}
@@ -4125,7 +4143,7 @@ jobs:
 
       - name: Restore backend after Drive worker failure
         id: rollback-backend-after-drive-worker
-        if: always() && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && ((inputs.preserve_paused_drive_worker == true && (steps.verify-paused-drive-maintenance.outcome != 'success' || steps.deploy-drive-v1-worker.outcome != 'success' || steps.verify-paused-drive-after-v1.outcome != 'success')) || (inputs.preserve_paused_drive_worker != true && (steps.deploy-drive-worker.outcome != 'success' || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.pause-drive-groups.outcome != 'success'))) || ((vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') && steps.deploy-drive-v1-worker.outcome != 'success')) && steps.scope.outputs.deploy_backend == 'true' && steps.rollback-targets.outputs.backend_revision != '' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && steps.detect-drive-workers.outputs.retired != 'true' && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && ((inputs.preserve_paused_drive_worker == true && (steps.verify-paused-drive-maintenance.outcome != 'success' || steps.deploy-drive-v1-worker.outcome != 'success' || steps.verify-paused-drive-after-v1.outcome != 'success')) || (inputs.preserve_paused_drive_worker != true && (steps.deploy-drive-worker.outcome != 'success' || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.pause-drive-groups.outcome != 'success'))) || ((vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') && steps.deploy-drive-v1-worker.outcome != 'success')) && steps.scope.outputs.deploy_backend == 'true' && steps.rollback-targets.outputs.backend_revision != '' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         env:
           PREDEPLOY_DB_GATE_OUTCOME: ${{ steps.predeploy-db-gate.outcome }}
@@ -4136,7 +4154,7 @@ jobs:
 
       - name: Verify isolated V1 lane rollback after failed rollout
         id: verify-drive-v1-worker-rollback
-        if: always() && (inputs.preserve_paused_drive_worker == true || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false')) && steps.deploy-drive-v1-worker.outcome == 'failure' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && steps.detect-drive-workers.outputs.retired != 'true' && (inputs.preserve_paused_drive_worker == true || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false')) && steps.deploy-drive-v1-worker.outcome == 'failure' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -4149,7 +4167,7 @@ jobs:
 
       - name: Restore frontend after Drive worker failure
         id: rollback-frontend-after-drive-worker
-        if: always() && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && ((inputs.preserve_paused_drive_worker == true && (steps.verify-paused-drive-maintenance.outcome != 'success' || steps.deploy-drive-v1-worker.outcome != 'success' || steps.verify-paused-drive-after-v1.outcome != 'success')) || (inputs.preserve_paused_drive_worker != true && (steps.deploy-drive-worker.outcome != 'success' || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.pause-drive-groups.outcome != 'success'))) || ((vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') && steps.deploy-drive-v1-worker.outcome != 'success')) && steps.scope.outputs.deploy_backend == 'true' && steps.scope.outputs.deploy_frontend == 'true' && steps.rollback-targets.outputs.frontend_revision != '' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && steps.detect-drive-workers.outputs.retired != 'true' && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && ((inputs.preserve_paused_drive_worker == true && (steps.verify-paused-drive-maintenance.outcome != 'success' || steps.deploy-drive-v1-worker.outcome != 'success' || steps.verify-paused-drive-after-v1.outcome != 'success')) || (inputs.preserve_paused_drive_worker != true && (steps.deploy-drive-worker.outcome != 'success' || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED != 'true' && steps.pause-drive-groups.outcome != 'success'))) || ((vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') && steps.deploy-drive-v1-worker.outcome != 'success')) && steps.scope.outputs.deploy_backend == 'true' && steps.scope.outputs.deploy_frontend == 'true' && steps.rollback-targets.outputs.frontend_revision != '' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         env:
           PREDEPLOY_DB_GATE_OUTCOME: ${{ steps.predeploy-db-gate.outcome }}
@@ -4160,7 +4178,7 @@ jobs:
 
       - name: Verify Drive scheduler after worker failure
         id: verify-drive-worker-scheduler-rollback
-        if: always() && inputs.preserve_paused_drive_worker != true && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && steps.deploy-drive-worker.outcome != 'success' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
+        if: always() && steps.detect-drive-workers.outputs.retired != 'true' && inputs.preserve_paused_drive_worker != true && steps.promote-uat-traffic.outcome != 'skipped' && steps.classify-uat-release.outputs.release_failed != 'true' && steps.deploy-drive-worker.outcome != 'success' && steps.scope.outputs.deploy_backend == 'true' && steps.begin-uat-mutation.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -4284,6 +4302,8 @@ jobs:
             DRIVE_WORKER_GATE_SUCCESS=false
           elif [ "${{ steps.scope.outputs.deploy_backend }}" != "true" ]; then
             DRIVE_WORKER_GATE_SUCCESS=true
+          elif [ "${{ steps.detect-drive-workers.outputs.retired }}" = "true" ]; then
+            DRIVE_WORKER_GATE_SUCCESS=true
           elif [ "${{ inputs.preserve_paused_drive_worker }}" = "true" ]; then
             if [ "${{ steps.capture-paused-drive-maintenance.outcome }}" = "success" ] \
                && [ "${{ steps.capture-paused-drive-maintenance.outputs.paused_drive_baseline_captured }}" = "true" ] \
@@ -4304,6 +4324,7 @@ jobs:
             DRIVE_WORKER_GATE_SUCCESS=true
           fi
           if [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
+             && [ "${{ steps.detect-drive-workers.outputs.retired }}" != "true" ] \
              && [ "${{ inputs.preserve_paused_drive_worker == true || (vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'true' || vars.DRIVE_V1_WORK_DRAIN_UAT_ENABLED == 'false') }}" = "true" ]; then
             if [ "${{ steps.deploy-drive-v1-worker.outcome }}" != "success" ] \
                || [ "${{ steps.deploy-drive-v1-worker.outputs.sha }}" != "${{ steps.resolve-sha.outputs.sha }}" ] \
@@ -4316,6 +4337,7 @@ jobs:
             fi
           fi
           if [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
+             && [ "${{ steps.detect-drive-workers.outputs.retired }}" != "true" ] \
              && [ "${{ inputs.preserve_paused_drive_worker }}" != "true" ] \
              && [ "${{ vars.DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED || 'false' }}" != "true" ] \
              && [ "${{ steps.pause-drive-groups.outcome }}" != "success" ]; then
@@ -4781,7 +4803,7 @@ jobs:
           bash scripts/ci/cloudrun-retention.sh "$FRONTEND_SERVICE" "$GCP_REGION" "$FRONTEND_REVISION_RETENTION" \
             "$FRONTEND_CURRENT" --rollback-revision "$FRONTEND_ROLLBACK" \
             --last-known-good-revision "$FRONTEND_CURRENT" --apply --healthy --tags-only
-          if [ "${{ inputs.preserve_paused_drive_worker }}" != true ]; then
+          if [ "${{ inputs.preserve_paused_drive_worker }}" != true ] && [ "${{ steps.detect-drive-workers.outputs.retired }}" != true ]; then
             bash scripts/ci/cloudrun-retention.sh consent-protocol-drive-worker "$GCP_REGION" 2 \
               --apply --healthy --tags-only
           fi

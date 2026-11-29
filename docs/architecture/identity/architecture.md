@@ -129,7 +129,7 @@ personal decision. Public profile and active source-generation gates still apply
 The summary allowlist includes counts and period metadata only; filenames, Drive
 identifiers, links and contents remain private. An accepted connection, exact
 version owner approval, source permissions and purchase/delivery gates remain
-independent authorities. See [the owning summary contract](../one/drive-public-financial-summary.md).
+independent authorities. See [the sharing module](../modules/sharing.md).
 
 ### Google provider account binding
 

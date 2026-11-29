@@ -1,6 +1,17 @@
 # Drive UI Contract
 
-## Data packets amendment — 22 October 2026
+## Unified Information Exchange amendment (28 November 2026)
+
+Issue #9736 replaces background Drive packet indexing, server-readable hosted
+copies, and live Google Drive ACL sharing with the unified zero-knowledge
+Information Exchange review surface (`information-exchange-card.tsx` and
+`information-exchange-service.ts`). Free (`$0`) approvals seal once and release
+immediately; owner-priced (`> $0`) approvals seal once into escrow and release
+automatically on verified Stripe payment settlement without a second owner tap.
+No live Google Drive permission mutation or server-readable hosted-copy toggle
+is offered on the unified exchange review card.
+
+## Data packets amendment (22 October 2026)
 
 The shared-runtime Google Drive detail places **Data packets** immediately after
 Trusted documents and before Disconnect Drive. The server's fixed catalog owns
