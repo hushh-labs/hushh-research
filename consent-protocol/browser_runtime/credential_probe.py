@@ -27,7 +27,6 @@ from hushh_mcp.services.pod_browser.contracts import (
     BrowserReadiness,
     BrowserRefused,
 )
-from hushh_mcp.services.pod_browser.control import BrowserControl
 from hushh_mcp.services.pod_browser.credential_contracts import (
     CredentialDescriptor,
     CredentialUseRequest,
@@ -38,16 +37,8 @@ from hushh_mcp.services.pod_browser.credential_transient import (
     HumanCredentialSource,
     open_worker_lease,
 )
-from hushh_mcp.services.pod_browser.credential_use import BrowserCredentialUse
-from hushh_mcp.services.pod_browser.dispatch_journal import BrowserDispatchJournal
-from hushh_mcp.services.pod_browser.execution_authority import (
-    BrowserExecutionAuthority,
-    PublicResearchNetworkAuthority,
-    PublicResearchPolicy,
-)
 from hushh_mcp.services.pod_browser.network import BrowserNetworkBroker
 from hushh_mcp.services.pod_browser.playwright_executor import PlaywrightExecutor
-from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 
 ORIGIN = "https://example.com"
 HTML = b"""<!doctype html><head><link rel="icon" href="data:,"></head><form method="post" action="/session">
@@ -108,6 +99,16 @@ async def probe(
 ) -> dict:
     import httpcore
     from playwright.async_api import BrowserType
+
+    from hushh_mcp.services.pod_browser.control import BrowserControl
+    from hushh_mcp.services.pod_browser.credential_use import BrowserCredentialUse
+    from hushh_mcp.services.pod_browser.dispatch_journal import BrowserDispatchJournal
+    from hushh_mcp.services.pod_browser.execution_authority import (
+        BrowserExecutionAuthority,
+        PublicResearchNetworkAuthority,
+        PublicResearchPolicy,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 
     if not executable.is_file():
         raise ValueError("BROWSER_PROBE_EXECUTABLE_MISSING")
