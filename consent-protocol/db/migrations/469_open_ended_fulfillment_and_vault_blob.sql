@@ -2,8 +2,6 @@
 -- Additive, replay-safe expansion on pkm_answer_requests and pkm_answer_deliveries.
 -- Preserves all existing paid-answer rows, constraints, and Drive delivery contracts.
 
-BEGIN;
-
 ALTER TABLE pkm_answer_requests
   ADD COLUMN IF NOT EXISTS engagement_mode TEXT NOT NULL DEFAULT 'immediate',
   ADD COLUMN IF NOT EXISTS format_preference TEXT NOT NULL DEFAULT 'either',
@@ -28,6 +26,9 @@ BEGIN
   END LOOP;
 
   ALTER TABLE public.pkm_answer_requests
+    DROP CONSTRAINT IF EXISTS pkm_answer_requests_status_check;
+
+  ALTER TABLE public.pkm_answer_requests
     ADD CONSTRAINT pkm_answer_requests_status_check CHECK (status IN (
       'awaiting_owner_engagement', 'pending_resolution', 'awaiting_owner',
       'approved', 'declined', 'answering', 'answered', 'expired', 'cancelled'
@@ -44,6 +45,9 @@ BEGIN
   LOOP
     EXECUTE format('ALTER TABLE public.pkm_answer_requests DROP CONSTRAINT %I', con_name);
   END LOOP;
+
+  ALTER TABLE public.pkm_answer_requests
+    DROP CONSTRAINT IF EXISTS pkm_answer_requests_amount_cents_check;
 
   ALTER TABLE public.pkm_answer_requests
     ADD CONSTRAINT pkm_answer_requests_amount_cents_check CHECK (
@@ -122,5 +126,3 @@ BEGIN
       CHECK (vault_blob_ref IS NULL OR jsonb_typeof(vault_blob_ref) = 'object');
   END IF;
 END $$;
-
-COMMIT;

@@ -60,6 +60,11 @@ MIGRATIONS.append(
     / "db/migrations/parked/989_pkm_answer_processing_runtime.sql"
 )
 
+MIGRATIONS.append(
+    Path(__file__).resolve().parents[2]
+    / "db/migrations/469_open_ended_fulfillment_and_vault_blob.sql"
+)
+
 # The owner's registry. attr.financial.holdings is deliberately present so a
 # resolver over-reach can be distinguished from a legitimate narrow answer.
 OWNER_SCOPES = [

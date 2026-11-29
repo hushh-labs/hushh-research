@@ -2,8 +2,6 @@
 -- Refuses schema downgrade while any awaiting_owner_engagement, $0 release,
 -- or vault_blob delivery record remains in the database.
 
-BEGIN;
-
 DO $$
 BEGIN
   IF EXISTS (
@@ -52,5 +50,3 @@ ALTER TABLE public.pkm_answer_requests
     amount_cents IS NULL
     OR (amount_cents BETWEEN 100 AND 50000 AND amount_cents % 100 = 0)
   );
-
-COMMIT;
