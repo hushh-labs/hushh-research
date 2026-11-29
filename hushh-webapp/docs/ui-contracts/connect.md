@@ -895,9 +895,10 @@ Source: [Messages](../../components/direct-messages/direct-messages-page.tsx),
 ## Network discovery and profile journeys
 
 In Find people, **Explore your network** is a separate text action below the
-directory search. It opens a shared list with exact viewer-relative 1st, 2nd and
-3rd degree filters and paginated name search. A missing degree is not
-proof that someone is outside the network. Mutuals always mean active direct
+directory search. It opens a shared list with **All**, **My connections**,
+**Through connections**, and **Extended network** filters and paginated name
+search. Rows and person profile summaries omit ordinal degree tags (`1st`,
+`2nd`, `3rd`) and degree-jargon subtitles. Mutuals always mean active direct
 neighbors shared by the viewer and the target: zero has no control, one opens the
 available profile (resolving a missing preview through one mutual page), and more
 than one opens a list. An unavailable single profile explains that state.
@@ -905,12 +906,12 @@ than one opens a list. An unavailable single profile explains that state.
 **Extended network** shows people whose shortest eligible connection path has
 three active edges between eligible profiles. Discovery is automatic; no separate
 intermediary toggle is required. Search and
-pagination stay within this third-degree set. Each result carries its degree
-and uses the existing profile preview and connection request controls.
+pagination stay within this extended set. Each result uses the existing profile
+preview and connection request controls without rendering degree badges.
 An empty list explains how connecting with people grows the network.
 **Back to Find people** closes the dialog and restores the directory, where
 new users can find their first connections. The UI filters legacy mixed
-responses by degree during staggered releases.
+responses by path distance during staggered releases.
 
 An authenticated Connect entry preloads discovery. The All results start first,
 then the other filters' first pages load. Repeated filters and Back reuse fresh
