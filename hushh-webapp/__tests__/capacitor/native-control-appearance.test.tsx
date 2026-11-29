@@ -4,7 +4,10 @@ import { isCurrentNativeControlAppearance, useNativeControlAppearance } from "@/
 
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }));
 const platform = vi.hoisted(() => ({ current: "ios" }));
-vi.mock("@/lib/capacitor/platform", () => ({ isIOS: () => platform.current === "ios" }));
+vi.mock("@capacitor/core", async (load) => {
+  const actual = await load<typeof import("@capacitor/core")>();
+  return { ...actual, Capacitor: { ...actual.Capacitor, getPlatform: () => platform.current } };
+});
 
 it.each(["android", "web"])("keeps %s free of iOS appearance reads and observers", (name) => {
   platform.current = name;
