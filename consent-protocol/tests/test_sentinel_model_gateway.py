@@ -354,3 +354,97 @@ def test_sentinel_stateless_model_surrogate_survives_proxy_restart_and_ha_replic
     finally:
         sentinel_a.stop()
         sentinel_b.stop()
+
+
+def test_sentinel_model_gateway_aborts_upstream_when_client_disconnects() -> None:
+    """Client disconnect immediately aborts upstream consumption and logs an abort audit."""
+    started = threading.Event()
+    upstream_closed = threading.Event()
+    stop_test = threading.Event()
+
+    def slow_upstream(
+        url: str, method: str, headers: Mapping[str, str], body: bytes
+    ) -> tuple[int, dict[str, str], Iterable[bytes]]:
+        def _gen():
+            started.set()
+            try:
+                yield b'{"candidates":['
+                for _ in range(80):
+                    if stop_test.wait(timeout=0.05):
+                        break
+                    yield b" "
+                yield b"]}"
+            finally:
+                upstream_closed.set()
+
+        return 200, {"Content-Type": "application/json"}, _gen()
+
+    ctrl_token = "ctrl-sentinel-abort-check-01234567"
+    runtime = SentinelProxyRuntime(
+        hmac_key=b"A" * 32,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        vertex_token_provider=lambda: "ya29.abort_test_token",
+        model_upstream_transport=slow_upstream,
+        clock_s=lambda: 1_700_000_000,
+    )
+    runtime.start_background()
+    try:
+        runtime.set_lease_policy("lease_abort", {}, owner_id="ha1_owner", pod_ip="127.0.0.1")
+        surrogate, _ = runtime.mint_model_surrogate(
+            lease_id="lease_abort", owner_id="ha1_owner", ttl_seconds=3600
+        )
+        raw_sock = socket.create_connection(("127.0.0.1", runtime.model_gateway_port), timeout=5)
+        req_bytes = (
+            "POST /v1beta1/projects/hushh-pda-uat/locations/global/publishers/google/"
+            "models/gemini-4-hydrogen:generateContent HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{runtime.model_gateway_port}\r\n"
+            f"Authorization: Bearer {surrogate}\r\n"
+            "Content-Type: application/json\r\n"
+            "Content-Length: 2\r\n"
+            "\r\n"
+            "{}"
+        ).encode("ascii")
+        raw_sock.sendall(req_bytes)
+        assert started.wait(timeout=2.0)
+        raw_sock.close()
+        assert upstream_closed.wait(timeout=3.0)
+
+        wait_ev = threading.Event()
+        for _ in range(30):
+            entries = runtime.audit_sink.entries_for_lease("lease_abort")
+            if any(row["event_type"] == "MODEL_GATEWAY_CLIENT_ABORTED" for row in entries):
+                break
+            wait_ev.wait(0.1)
+        entries = runtime.audit_sink.entries_for_lease("lease_abort")
+        assert any(row["event_type"] == "MODEL_GATEWAY_CLIENT_ABORTED" for row in entries)
+    finally:
+        stop_test.set()
+        runtime.stop()
+
+
+def test_sentinel_disconnect_watcher_invokes_registered_upstream_closer() -> None:
+    """TCP FIN from a peer triggers the registered upstream closer within one poll window."""
+    from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import (
+        _start_client_disconnect_watcher,
+        _UpstreamCancelHandle,
+    )
+
+    server_sock, client_sock = socket.socketpair()
+    done = threading.Event()
+    closed = threading.Event()
+    handle = _UpstreamCancelHandle()
+    handle.register(closed.set)
+    watcher = _start_client_disconnect_watcher(server_sock, handle, done, poll_interval_s=0.05)
+    try:
+        assert not closed.is_set()
+        client_sock.close()
+        assert closed.wait(timeout=1.5)
+        assert handle.aborted.is_set()
+    finally:
+        done.set()
+        server_sock.close()
+        if watcher is not None:
+            watcher.join(timeout=1.0)
