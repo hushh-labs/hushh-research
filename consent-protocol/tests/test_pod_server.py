@@ -94,6 +94,7 @@ def test_pod_surface_stays_within_reviewed_routes():
             "/api/one/agent-prompt",
             "/api/one/pod/files/worker",
             "/api/one/pod/gmail/push",
+            "/api/one/pod/information-exchange/prepare",
             "/api/one/pod/live",
             "/api/one/pod/maintenance/tick",
             "/api/one/pod/upgrade/prepare",

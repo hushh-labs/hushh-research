@@ -1921,7 +1921,7 @@ describe("supported connector catalog", () => {
       expect(screen.getByText("Agent One works while you’re away.")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Retry Drive" })).not.toBeInTheDocument();
       expect(screen.getByText("Sharing and approval")).toBeInTheDocument();
-      expect(screen.getByText(/Sharing a file needs your approval, document trust, or an accepted connection in your Trusted Circle/)).toBeInTheDocument();
+      expect(screen.getByText(/Sharing a file requires your approval\. One inspects matching Drive files on demand/)).toBeInTheDocument();
       expect(state.liveBackground).toHaveBeenCalledWith("synthetic-owner-token");
       fireEvent.click(toggle);
       await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));

@@ -52,6 +52,7 @@ _WAKE_BOUND_SECONDS = 5
 _UAT_WAKE_COALESCE_SECONDS = 2
 _wake_after: dict[str, float] = {}
 _inflight_wakes: dict[str, asyncio.Future[bool]] = {}
+_retired_stages: set[tuple[str, str]] = set()
 # A queued document request needs these stages before its search starts: the
 # same pair the owner's Allow and a preparation retry wake after their commit.
 QUEUED_REQUEST_STAGES = ("v1", "suggestions")
@@ -102,6 +103,9 @@ def _agent_packages_enabled() -> bool:
 
 def _refusal(response: Any) -> str:
     """Fixed outcome class for a Scheduler refusal; never the response body."""
+    if response.status_code == 404:
+        # Standalone Drive schedulers were permanently retired in Phase 3 (#9736).
+        return "retired"
     if response.status_code == 403:
         # A withdrawn jobRunner grant (the operator kill switch).
         return "permission_denied"
@@ -117,8 +121,8 @@ def _refusal(response: Any) -> str:
 
 def _not_woken(stage: str, outcome: str) -> bool:
     """Record why a wake did not run. Only the fixed stage and outcome class."""
-    if outcome in {"disabled", "not_configured"}:
-        # Expected wherever the operator switch is off (production's API).
+    if outcome in {"disabled", "not_configured", "retired"}:
+        # Expected wherever the operator switch is off or standalone Drive workers are retired.
         logger.debug("drive_work_wake.skipped stage=%s outcome=%s", stage, outcome)
     else:
         logger.warning("drive_work_wake.failed stage=%s outcome=%s", stage, outcome)
@@ -142,6 +146,8 @@ async def wake_drive_work(stage: str) -> bool:
         return _not_woken(stage, "not_configured")
     if not _drain_enabled():
         return _not_woken(stage, "disabled")
+    if (project_id, stage) in _retired_stages:
+        return _not_woken(stage, "retired")
     # In one event loop, reserve before the first await. The regular scheduler
     # sweep recovers any work committed after an already accepted wake.
     coalesce = project_id == "hushh-pda-uat" and stage in {"suggestions", "sharing"}
@@ -174,7 +180,10 @@ async def wake_drive_work(stage: str) -> bool:
             if response.status_code == 200:
                 accepted = True
                 return True
-            return _not_woken(stage, _refusal(response))
+            outcome = _refusal(response)
+            if outcome == "retired":
+                _retired_stages.add((project_id, stage))
+            return _not_woken(stage, outcome)
     except (TimeoutError, httpx.TimeoutException):
         return _not_woken(stage, "timeout")
     except Exception:
