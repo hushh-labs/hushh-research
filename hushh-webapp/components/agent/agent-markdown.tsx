@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useId, type ReactNode } from "react";
+import { createContext, memo, useContext, useId, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -375,7 +375,7 @@ const components: Components = {
   ),
 };
 
-export function AgentMarkdown({
+export const AgentMarkdown = memo(function AgentMarkdown({
   text,
   className,
 }: {
@@ -406,4 +406,4 @@ export function AgentMarkdown({
       </ReactMarkdown>
     </div>
   );
-}
+});

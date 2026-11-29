@@ -848,9 +848,17 @@ export default function ConnectPageClient() {
     if (!header || !stack) return;
     const toolbar = stack.querySelector<HTMLElement>(`[data-testid="${connectionView === "connections" ? "connect-my-connections-group" : "connect-directory-group"}"] > div:first-child`);
     const publish = () => {
-      for (const [name, node] of [["--connect-sticky-header-height", header], ["--connect-view-tabs-height", viewTabsNode],
-        ["--connect-list-toolbar-height", toolbar]] as const) {
-        stack.style.setProperty(name, `${Math.ceil(node?.getBoundingClientRect().height ?? 0)}px`);
+      const bands = [
+        ["--connect-sticky-header-height", header],
+        ["--connect-view-tabs-height", viewTabsNode],
+        ["--connect-list-toolbar-height", toolbar],
+      ] as const;
+      const measurements = bands.map(([name, node]) => [
+        name,
+        `${Math.ceil(node?.getBoundingClientRect().height ?? 0)}px`,
+      ] as const);
+      for (const [name, value] of measurements) {
+        if (stack.style.getPropertyValue(name) !== value) stack.style.setProperty(name, value);
       }
     };
     publish();

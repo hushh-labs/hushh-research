@@ -8,6 +8,24 @@ On eligible iPhones, open **Profile → Appearance → Native interface**. Stand
 
 Use Apple’s stock apps as working references. For each gap, perform the task in Apple’s app, then in the existing Standard and Native experiences. Record the observable difference and link the feature that owns the action. Carry the chosen representation through to a working screen and verify the resulting state and return. For example, follow a place card in Maps through drag and dismissal before adjusting Location, or compare a selected stock chart value before changing a Finance chart. The existing route ledger holds the decision and rendered result.
 
+## Active end-to-end closeout
+
+Complete the app from shared layout down through reachable route families and nested actions. The Android route-delivery correction is the first completed dependency on the current local candidate. Each accepted journey needs working controls, the intended visible state, authored return and preserved session. Reuse existing behavior, service verification and accepted native mappings.
+
+| Outcome | Current evidence and remaining work |
+| --- | --- |
+| Route wiring and return | Corrected canonical route-data requests that previously received HTML. On S24 Ultra, all ten visible roster entries and authored returns passed on the local Debug artifact `5773be7a0bee` from Dev `5198e6eb38`, with no document navigation. Location required denial of its first-use OS prompt. Nested task acceptance remains separate. |
+| Agent Chat and input | Physical Android sign-in, vault unlock, History, New Chat and a streaming synthetic reply passed. With 14 Markdown blocks, a 25-key reversible draft sampled input-to-second-frame p95 at 70.5 ms before and 45 ms after memoizing settled Markdown on the latest Dev candidate. This is a Debug diagnostic, not whole-app or Release acceptance. Continue longer transcripts and scroll anchoring. |
+| Native representation and motion | Review existing Standard and Native mappings recursively. Preserve authored graphics and complete rich handoffs. Compare both iPhone renderer modes and the S24 against observed Apple app and Muse interactions. |
+| Responsiveness | S24 Chat and Feed tab frame durations trail Muse. Chrome and Connect measurements now batch layout reads before changed-value writes. Settled assistant Markdown now retains its parse across unchanged draft edits. Twelve Connect pane selections passed; native frame p95 was 13 ms before and 11 ms afterward in one diagnostic sample. Record first feedback, usable content, settlement and frame gaps. |
+| Cache and freshness | Warm reuse and local preference retention passed sampled checks. Server-backed refresh, mutation propagation and populated routes still need version-aware evidence. |
+| Session and privacy | S24 sign-in and background return passed after rebuilding with matched Firebase configuration. The Android cover uses the static launch splash. On current artifact `1921f12e5118` from Dev `da4aac9a5c`, every shell control selected twice on its first tap; background return kept Chat and the same unlocked document. Keep iPhone renderer-mode acceptance separate. |
+| Delivery and resources | Keep root Dev current, verify installed asset and executable identities, use governed PRs, and remove task worktrees and build outputs after preserving commits and bounded receipts. |
+
+The S24 connected checks also covered Memory website-login input and Cancel, `memory.md` handoff to Files, edit and discard confirmation, plus Wallet Cards/Sharing selection and reselection and an uppercase cardholder draft with Cancel. No credential, file or payment-card save was submitted. These Android Standard outcomes retain their own artifact bindings; they do not replace the iPhone Native ledger.
+
+Run a fix, inspect the affected complete journey, record the result and continue to the next open dependency. Route inventory counts establish the denominator. Runtime acceptance follows the observed journey and its required fixture. Developer measurements remain diagnostics under the existing [performance charter](../../docs/development/mobile/render-performance-charter.md), [cache contract](../../docs/development/contracts/cache-coherence.md) and native parity workflow.
+
 ## November 27 UAT review
 
 | Journey | iPhone 17 Pro, iOS 26.5, UAT Debug 2.0.0 (186) |

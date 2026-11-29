@@ -4,6 +4,7 @@ import com.hussh.app.plugins.HushhVoiceInvocation.HushhVoiceInvocationPlugin
 import android.net.Uri
 import android.content.pm.ApplicationInfo
 import android.content.res.AssetManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -20,7 +21,6 @@ import android.webkit.WebResourceResponse
 import android.widget.FrameLayout
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import com.getcapacitor.Bridge
 import com.getcapacitor.BridgeActivity
@@ -49,6 +49,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import org.json.JSONArray
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 
@@ -122,7 +123,7 @@ private object AndroidPersonProfileAssetRouter {
 
     data class AssetRequest(val personRef: String, val assetName: String)
 
-    fun requestFor(uri: Uri): AssetRequest? {
+    fun requestFor(uri: Uri, routeData: Boolean = false): AssetRequest? {
         val path = uri.path ?: return null
         if (!path.startsWith(routePrefix)) return null
 
@@ -137,12 +138,13 @@ private object AndroidPersonProfileAssetRouter {
 
         val parts = remainder.split('/', limit = 2)
         val personRef = parts.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
-        val assetName = parts.getOrNull(1)?.ifEmpty { "index.html" } ?: "index.html"
+        val defaultAsset = if (routeData) "index.txt" else "index.html"
+        val assetName = parts.getOrNull(1)?.ifEmpty { defaultAsset } ?: defaultAsset
         if (personRef.contains('/') || assetName !in staticAssetNames) return null
         return AssetRequest(personRef, assetName)
     }
 
-    fun open(assets: AssetManager, request: AssetRequest): WebResourceResponse? {
+    fun open(assets: AssetManager, request: AssetRequest, routeData: Boolean = false): WebResourceResponse? {
         val assetPath = "public${routePrefix}${nativeStaticPersonProfileRef}/${request.assetName}"
         val source = try {
             assets.open(assetPath).use { it.readBytes() }
@@ -153,48 +155,72 @@ private object AndroidPersonProfileAssetRouter {
         val body = String(source, StandardCharsets.UTF_8)
             .replace(nativeStaticPersonProfileRef, request.personRef)
             .toByteArray(StandardCharsets.UTF_8)
-        val mimeType = if (request.assetName.endsWith(".html")) {
-            "text/html"
-        } else {
-            "text/plain"
+        val mimeType = when {
+            routeData -> AndroidPackagedRouteData.mimeType
+            request.assetName.endsWith(".html") -> "text/html"
+            else -> "text/plain"
         }
         return WebResourceResponse(
             mimeType,
             "UTF-8",
             200,
             "OK",
-            mapOf("Cache-Control" to "no-cache"),
+            if (routeData) AndroidPackagedRouteData.responseHeaders else mapOf("Cache-Control" to "no-cache"),
             ByteArrayInputStream(body),
         )
     }
 }
 
-private class AndroidPersonProfileWebViewClient(
+private class AndroidPackagedWebViewClient(
     bridge: Bridge,
     private val assets: AssetManager,
 ) : BridgeWebViewClient(bridge) {
+    private val localOrigin = Uri.parse(bridge.localUrl)
+
+    private fun isLocal(uri: Uri): Boolean =
+        uri.scheme == localOrigin.scheme && uri.encodedAuthority == localOrigin.encodedAuthority
+
     override fun shouldInterceptRequest(
         view: WebView,
         request: WebResourceRequest,
     ): WebResourceResponse? {
-        val assetRequest = AndroidPersonProfileAssetRouter.requestFor(request.url)
-        return if (assetRequest != null) {
-            AndroidPersonProfileAssetRouter.open(assets, assetRequest)
-                ?: super.shouldInterceptRequest(view, request)
-        } else {
-            super.shouldInterceptRequest(view, request)
+        val uri = request.url
+        if (!isLocal(uri)) return super.shouldInterceptRequest(view, request)
+
+        val routeAsset = AndroidPackagedRouteData.assetPath(
+            uri.encodedPath, request.method, request.isForMainFrame, request.requestHeaders
+        )
+        val personAsset = AndroidPersonProfileAssetRouter.requestFor(uri, routeData = routeAsset != null)
+        if (personAsset != null) {
+            AndroidPersonProfileAssetRouter.open(assets, personAsset, routeData = routeAsset != null)
+                ?.let { return it }
         }
+        if (routeAsset != null) openRouteData(routeAsset)?.let { return it }
+        return super.shouldInterceptRequest(view, request)
+    }
+
+    private fun openRouteData(path: String): WebResourceResponse? {
+        // A validated path may still lack a static export, for example a dynamic route.
+        val data = try {
+            assets.open(path)
+        } catch (_: FileNotFoundException) {
+            return null
+        }
+        return WebResourceResponse(
+            AndroidPackagedRouteData.mimeType, "UTF-8", 200, "OK",
+            AndroidPackagedRouteData.responseHeaders, data,
+        )
     }
 
     @Deprecated("Use shouldInterceptRequest(WebResourceRequest)")
     @Suppress("DEPRECATION")
     override fun shouldInterceptRequest(view: WebView, url: String): WebResourceResponse? {
-        val assetRequest = AndroidPersonProfileAssetRouter.requestFor(Uri.parse(url))
-        return if (assetRequest != null) {
-            AndroidPersonProfileAssetRouter.open(assets, assetRequest)
-        } else {
-            super.shouldInterceptRequest(view, url)
+        val uri = Uri.parse(url)
+        if (isLocal(uri)) {
+            val personAsset = AndroidPersonProfileAssetRouter.requestFor(uri)
+            if (personAsset != null) return AndroidPersonProfileAssetRouter.open(assets, personAsset)
         }
+        return super.shouldInterceptRequest(view, url)
     }
 }
 
@@ -209,10 +235,7 @@ class MainActivity : BridgeActivity() {
     private var sessionPrivacyCause = "inactive"
     private val sessionPrivacyObservedDocuments = mutableSetOf<String>()
     private val sessionPrivacyRetiredDocuments = mutableSetOf<String>()
-    private var sessionPrivacyRecoveryActions: LinearLayout? = null
-    private var sessionPrivacyProgress: ProgressBar? = null
-    private var sessionPrivacyTitle: TextView? = null
-    private var sessionPrivacyDetail: TextView? = null
+    private var sessionPrivacyRecoveryPanel: LinearLayout? = null
     private var sessionPrivacyRecoveryRunnable: Runnable? = null
     internal var sessionPrivacyStateListener: ((SessionPrivacyState, String) -> Unit)? = null
     private var sessionPrivacyActivityResumed = false
@@ -280,7 +303,7 @@ class MainActivity : BridgeActivity() {
             WebView.setWebContentsDebuggingEnabled(true)
         }
 
-        installAndroidPersonProfileRouting()
+        installAndroidPackagedRouting()
 
         installSessionPrivacyOverlay()
         if (sessionPrivacyShielded) {
@@ -446,18 +469,13 @@ class MainActivity : BridgeActivity() {
 
     private fun scheduleSessionPrivacyRecovery() {
         sessionPrivacyRecoveryRunnable?.let { nativeTestHandler.removeCallbacks(it) }
-        sessionPrivacyProgress?.visibility = View.VISIBLE
-        sessionPrivacyTitle?.text = "Protecting private information\u2026"
-        sessionPrivacyDetail?.text = "Your private information stays hidden while the app resumes."
-        sessionPrivacyOverlay?.contentDescription = "Protecting private information. Your private information stays hidden while the app resumes."
+        sessionPrivacyRecoveryPanel?.visibility = View.GONE
+        sessionPrivacyOverlay?.contentDescription = "Private view hidden"
         val generation = sessionPrivacyGeneration
         val work = Runnable {
             if (sessionPrivacyShielded && generation == sessionPrivacyGeneration) {
-                sessionPrivacyProgress?.visibility = View.GONE
-                sessionPrivacyTitle?.text = "Unable to restore the private view"
-                sessionPrivacyDetail?.text = "Your private information is still hidden. Try again, or restart this session."
-                sessionPrivacyOverlay?.contentDescription = "Unable to restore the private view. Your private information is still hidden."
-                sessionPrivacyRecoveryActions?.visibility = View.VISIBLE
+                sessionPrivacyOverlay?.contentDescription = null
+                sessionPrivacyRecoveryPanel?.visibility = View.VISIBLE
             }
         }
         sessionPrivacyRecoveryRunnable = work
@@ -488,75 +506,27 @@ class MainActivity : BridgeActivity() {
         }
 
         val density = resources.displayMetrics.density
-        val content = LinearLayout(this).apply {
+        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val recoveryPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-
-            addView(
-                ProgressBar(context).also { sessionPrivacyProgress = it },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
-
-            addView(
-                TextView(context).apply {
-                    sessionPrivacyTitle = this
-                    text = "Protecting private information\u2026"
-                    setTextColor(Color.rgb(56, 53, 64))
-                    textSize = 17f
-                    gravity = Gravity.CENTER
-                    setPadding(0, (20 * density).toInt(), 0, 0)
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
-
-            addView(
-                TextView(context).apply {
-                    sessionPrivacyDetail = this
-                    text = "Your private information stays hidden while the app resumes."
-                    setTextColor(Color.rgb(105, 101, 113))
-                    textSize = 14f
-                    gravity = Gravity.CENTER
-                    setPadding(
-                        (32 * density).toInt(),
-                        (10 * density).toInt(),
-                        (32 * density).toInt(),
-                        0
-                    )
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
-        }
-
-        val overlay = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(248, 247, 252))
-            isClickable = true
-            isFocusable = true
-            contentDescription =
-                "Protecting private information. Your private information stays hidden while the app resumes."
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             visibility = View.GONE
-            elevation = 10_000f * density
-            addView(
-                content,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
-        }
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+            setBackgroundColor(if (dark) Color.rgb(17, 17, 17) else Color.rgb(250, 249, 252))
+
+            addView(TextView(context).apply {
+                text = "Unable to restore the private view"
+                setTextColor(if (dark) Color.WHITE else Color.rgb(56, 53, 64))
+                textSize = 17f
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(context).apply {
+                text = "Your private information is still hidden. Try again, or restart this session."
+                setTextColor(if (dark) Color.LTGRAY else Color.rgb(105, 101, 113))
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding((32 * density).toInt(), (10 * density).toInt(), (32 * density).toInt(), 0)
+            })
             addView(Button(context).apply {
                 text = "Try again"
                 minHeight = (48 * density).toInt()
@@ -568,8 +538,24 @@ class MainActivity : BridgeActivity() {
                 setOnClickListener { restartSessionDocument() }
             })
         }
-        content.addView(actions)
-        sessionPrivacyRecoveryActions = actions
+        val overlay = FrameLayout(this).apply {
+            // The same opaque splash drawn at launch protects the background snapshot.
+            setBackgroundResource(R.drawable.splash)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Private view hidden"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            visibility = View.GONE
+            elevation = 10_000f * density
+            addView(
+                recoveryPanel,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        sessionPrivacyRecoveryPanel = recoveryPanel
         sessionPrivacyOverlay = overlay
 
         addContentView(
@@ -583,6 +569,10 @@ class MainActivity : BridgeActivity() {
 
     private fun showSessionPrivacyOverlay() {
         installSessionPrivacyOverlay()
+        if (!sessionPrivacyActivityResumed) {
+            sessionPrivacyRecoveryPanel?.visibility = View.GONE
+            sessionPrivacyOverlay?.contentDescription = "Private view hidden"
+        }
         hideSessionContentFromAccessibility()
 
         if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) == 0) {
@@ -598,7 +588,7 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun hideSessionPrivacyOverlay() {
-        sessionPrivacyRecoveryActions?.visibility = View.GONE
+        sessionPrivacyRecoveryPanel?.visibility = View.GONE
         sessionPrivacyOverlay?.apply {
             visibility = View.GONE
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -642,10 +632,11 @@ class MainActivity : BridgeActivity() {
         }
     }
 
-    private fun installAndroidPersonProfileRouting() {
+    private fun installAndroidPackagedRouting() {
         val activeBridge = bridge ?: return
+        if (activeBridge.serverUrl != null) return
         activeBridge.setWebViewClient(
-            AndroidPersonProfileWebViewClient(activeBridge, assets)
+            AndroidPackagedWebViewClient(activeBridge, assets)
         )
     }
 
