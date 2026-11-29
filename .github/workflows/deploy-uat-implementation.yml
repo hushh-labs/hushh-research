@@ -82,7 +82,7 @@ on:
       preserve_paused_drive_worker:
         description: "Preserve all three operator-paused UAT Drive jobs and the current private worker"
         required: false
-        default: true
+        default: false
         type: boolean
       skip_managed_vertex_probe_once:
         description: "One-time UAT Vertex probe exception for a8e36651; verify runtime after release"
