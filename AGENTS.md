@@ -58,4 +58,19 @@ Route CI work through the existing `ci-watch-and-heal` or `release-readiness`
 workflow and the `repo-operations` skill; keep required checks and release
 authority intact.
 
+Before claiming a PR, review, merge, or deployment is blocked on missing access
+or another person, dynamically verify the authenticated operator's live identity
+and capabilities (`gh api user`, live `hushh-labs` team memberships including
+`pipeline-editors`, `deploy-production`, `deploy-uat`, `deploy-dev`, and
+`allowed-maintainers-to-approve`, plus active local GCP ADC when inspecting
+cloud state) and apply the canonical
+[Admin Merge and Release SOP](.agents/skills/repo-operations/references/admin-release-sop.md).
+Route PR reviews via `./bin/hushh agents review-route --pr <number> --apply`.
+Do not ask an authorized `pipeline-editors` PR author for another reviewer
+merely because GitHub's native queue cannot count a self-review; prepare the
+read-only `./bin/hushh agents admin-merge` preflight receipt and run `--apply`
+only when the owner explicitly authorizes landing that exact verified head.
+Never waive required CI, never substitute raw `--admin` merge bypasses, and
+keep merge, deployment, and native release transitions separately authorized.
+
 Before changing a readiness check, probe, grader or instruction text that a live check grades, follow the [readiness guardrails](.agents/skills/repo-operations/references/managed-provider-readiness.md#readiness-and-live-check-guardrails).

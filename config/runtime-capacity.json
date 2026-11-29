@@ -46,6 +46,7 @@
         },
         "consent-protocol-drive-worker": {
           "container": "drive-worker",
+          "optional_existing": true,
           "workers_per_instance": 1,
           "count_retained_revisions": true,
           "candidate": {"max_instances": 4, "workers_per_instance": 1, "asyncpg_pool_max": 2, "sqlalchemy_pool_size": 1, "sqlalchemy_max_overflow": 0}

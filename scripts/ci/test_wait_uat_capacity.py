@@ -175,6 +175,14 @@ class CapacityAdmissionTests(unittest.TestCase):
                 self.assertEqual("consent-protocol-drive-v1-worker" in args, v1)
                 self.assertEqual("consent-protocol-drive-worker" in args, private)
                 self.assertEqual(wait.capacity_args("full", frontend)[-1], "--frontend-only")
+        with patch.dict(wait.os.environ, {"DRIVE_WORKERS_RETIRED": "true",
+                                          "DRIVE_V1_WORK_DRAIN_UAT_ENABLED": "true",
+                                          "DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED": "true",
+                                          "PRESERVE_PAUSED_DRIVE_WORKER": "false"}):
+            retired_args = wait.capacity_args("full", backend)
+            self.assertIn("consent-protocol", retired_args)
+            self.assertNotIn("consent-protocol-drive-worker", retired_args)
+            self.assertNotIn("consent-protocol-drive-v1-worker", retired_args)
         with patch.dict(wait.os.environ, {"DRIVE_V1_WORK_DRAIN_UAT_ENABLED": "invalid"}):
             with self.assertRaisesRegex(wait.AdmissionError, "V1 processing mode"):
                 wait.capacity_args("full", backend)
@@ -444,6 +452,7 @@ class WorkflowWiringTests(unittest.TestCase):
                 self.assertIn("RELEASE_AUTHORIZATION: ${{ needs.deployment-security.outputs.authorization }}", wait_job)
                 self.assertIn("RELEASE_APPLICATION_SHA: ${{ needs.deployment-security.outputs.application_sha }}", wait_job)
                 self.assertIn("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}", wait_job)
+                self.assertIn("DRIVE_WORKERS_RETIRED: ${{ steps.detect-drive-workers.outputs.retired }}", wait_job)
                 self.assertIn("timeout-minutes: 7", wait_job)
                 self.assertIn("--environment uat", deploy_job)
         full = (ROOT / ".github/workflows/deploy-uat-implementation.yml").read_text()
