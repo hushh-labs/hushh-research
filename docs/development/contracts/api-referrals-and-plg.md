@@ -502,7 +502,7 @@ flow remains available before the final set is known; already-paid requests do
 not retroactively become free.
 
 The delivery-confirmed owner settlement and proportional-refund rules are in
-[Drive request payment gate](../../operations/integrations/drive-request-stripe-paywall.md).
+[Consumer scope commerce](../../../consent-protocol/docs/reference/consumer-scope-commerce.md).
 
 
 ### Calendar Invitations review and chat continuation
