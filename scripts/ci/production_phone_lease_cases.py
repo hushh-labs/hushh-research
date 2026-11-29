@@ -1,6 +1,9 @@
 """Cold-route mutation admission cases composed into the owning receipt suite."""
 
 import copy
+from dataclasses import replace
+import hashlib
+import subprocess
 from pathlib import Path
 import threading
 import tempfile
@@ -8,6 +11,7 @@ import time
 from unittest import mock
 
 import production_phone_lease as lease
+import production_phone_lease_receipts as lease_documents
 from production_phone_receipt_fixtures import (
     LeaseFixture,
     historical_restoration_source,
@@ -638,3 +642,264 @@ class ProductionPhoneIntentGateCases:
                 else:
                     with self.assertRaises(lease.retention.UnsafeState):
                         self.lease_check(case)
+
+    def test_expired_recorded_cold_lease_requires_exact_attempt_sibling_and_transcript(
+        self,
+    ):
+        self.setUp()
+        recorded = lease_documents.EXPIRED_RETIRED_LEASES[
+            ("hushh-labs/hushh-research", 40884680280, 1)
+        ]
+        self.assertEqual(
+            recorded.head_sha, "efe2989790647d163f5f68267400a00a474f387b"
+        )
+        self.assertEqual(recorded.job_id, 123486786024)
+
+        def expired_case(*, retain_expired_rows=False):
+            case = LeaseFixture(self)
+            case.intent_protocol()
+            case.pack()
+            run = case.runs[0]
+            run.update(
+                id=recorded.run_id,
+                run_attempt=1,
+                head_sha=recorded.head_sha,
+                created_at=recorded.created_at,
+                updated_at="2026-10-29T14:37:32Z",
+            )
+            case.sources[recorded.head_sha] = case.sources.pop("a" * 40)
+            attempt = case.attempts.pop((300, 1))
+            case.attempts.pop((300, 2))
+            attempt.update(
+                id=recorded.run_id,
+                run_attempt=1,
+                head_sha=recorded.head_sha,
+                created_at=recorded.created_at,
+            )
+            case.attempts[(recorded.run_id, 1)] = attempt
+            jobs = case.jobs.pop((300, 1))
+            case.jobs.pop((300, 2))
+            for index, row in enumerate(jobs["jobs"]):
+                row.update(
+                    id=recorded.job_id if index == 0 else recorded.job_id + index,
+                    run_id=recorded.run_id,
+                    run_attempt=1,
+                    head_sha=recorded.head_sha,
+                )
+            jobs["jobs"][0]["steps"] = [
+                {
+                    "name": name,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "started_at": started_at,
+                    "completed_at": completed_at,
+                }
+                for name, started_at, completed_at in recorded.step_windows
+            ]
+            case.jobs[(recorded.run_id, 1)] = jobs
+            sibling = {
+                **copy.deepcopy(case.artifacts[0]),
+                "id": recorded.sibling_artifact_id,
+                "name": recorded.sibling_artifact_name,
+                "expired": False,
+                "digest": recorded.sibling_artifact_digest,
+                "created_at": "2026-10-29T14:11:20Z",
+                "workflow_run": {
+                    "id": recorded.run_id,
+                    "repository_id": 7,
+                    "head_repository_id": 7,
+                    "head_branch": "main",
+                    "head_sha": recorded.head_sha,
+                },
+            }
+            expired_rows = []
+            if retain_expired_rows:
+                for name, identity in (
+                    (f"prod-phone-health-intent-{recorded.run_id}-1", recorded.intent_artifact_id),
+                    (f"prod-phone-health-lease-{recorded.run_id}-1", recorded.lease_artifact_id),
+                ):
+                    expired_rows.append(
+                        {
+                            **copy.deepcopy(sibling),
+                            "id": identity,
+                            "name": name,
+                            "expired": True,
+                        }
+                    )
+            case.artifacts = [sibling, *expired_rows]
+            transcript = (
+                f"2026-10-29T14:15:17.7094166Z SHA256 digest of uploaded artifact zip is {recorded.intent_artifact_digest}\n"
+                f"2026-10-29T14:15:18.2568208Z Artifact prod-phone-health-intent-{recorded.run_id}-1.zip successfully finalized. Artifact ID {recorded.intent_artifact_id}\n"
+                f"2026-10-29T14:33:35.1811950Z SHA256 digest of uploaded artifact zip is {recorded.lease_artifact_digest}\n"
+                f"2026-10-29T14:33:35.7123510Z Artifact prod-phone-health-lease-{recorded.run_id}-1.zip successfully finalized. Artifact ID {recorded.lease_artifact_id}\n"
+                "2026-10-29T14:37:27.6447873Z Cleaning up orphan processes\n"
+            ).encode()
+            canonical = lease_documents._canonical_transcript(transcript).encode("utf-8")
+            patched = replace(
+                recorded,
+                log_size=len(canonical),
+                log_sha256=hashlib.sha256(canonical).hexdigest(),
+            )
+            return case, transcript, patched
+
+        for retain_expired_rows in (False, True):
+            for supports_escape_flag, bom, esc_open, esc_close in (
+                (False, b"\xef\xbb\xbf", b"\x1b[36;1m", b"\x1b[0m"),
+                (True, b"\xef\xbb\xbf", b"\x1b[36;1m", b"\x1b[0m"),
+                (False, b"", b"^[[36;1m", b"^[[0m"),
+            ):
+                case, transcript, patched = expired_case(
+                    retain_expired_rows=retain_expired_rows
+                )
+                styled = bom + transcript.replace(
+                    b"Cleaning up orphan processes",
+                    esc_open + b"Cleaning up orphan processes" + esc_close,
+                )
+                calls = []
+
+                def fetch_ok(
+                    args,
+                    _payload=styled,
+                    _flag=supports_escape_flag,
+                    _calls=calls,
+                    **_kwargs,
+                ):
+                    _calls.append(args)
+                    if args == ["gh", "api", "--help"]:
+                        return subprocess.CompletedProcess(
+                            [], 0, b"--allow-escape-sequences" if _flag else b"usage", b""
+                        )
+                    expected = ["gh", "api"]
+                    if _flag:
+                        expected.append("--allow-escape-sequences")
+                    expected.append(
+                        f"repos/{self.repo}/actions/jobs/{recorded.job_id}/logs"
+                    )
+                    self.assertEqual(args, expected)
+                    return subprocess.CompletedProcess([], 0, _payload, b"")
+
+                with (
+                    self.subTest(
+                        retain_expired_rows=retain_expired_rows,
+                        supports_escape_flag=supports_escape_flag,
+                        esc_open=esc_open,
+                    ),
+                    mock.patch.dict(
+                        lease_documents.EXPIRED_RETIRED_LEASES,
+                        {(self.repo, recorded.run_id, 1): patched},
+                        clear=True,
+                    ),
+                ):
+                    self.assertIsNone(
+                        lease.assert_reconciled(
+                            self.repo,
+                            api=case.api,
+                            governed=self.maintenance.governed_dispatch,
+                            timestamp=self.maintenance._github_timestamp,
+                            source_command=case.source,
+                            run_command=fetch_ok,
+                        )
+                    )
+                self.assertEqual(calls[0], ["gh", "api", "--help"])
+
+        for defect in (
+            "unrecorded",
+            "partial_active",
+            "duplicate_expired",
+            "head_sha",
+            "created_at",
+            "job_id",
+            "step_window",
+            "missing_sibling",
+            "expired_sibling",
+            "sibling_digest",
+            "sibling_origin",
+            "log_sha256",
+            "log_error",
+            "missing_intent_marker",
+            "missing_lease_marker",
+        ):
+            case, transcript, patched = expired_case(
+                retain_expired_rows=defect in {"partial_active", "duplicate_expired"}
+            )
+            table = {(self.repo, recorded.run_id, 1): patched}
+            if defect == "unrecorded":
+                table = {}
+            elif defect == "partial_active":
+                case.artifacts[1]["expired"] = False
+            elif defect == "duplicate_expired":
+                case.artifacts.append(copy.deepcopy(case.artifacts[1]))
+            elif defect == "head_sha":
+                table[(self.repo, recorded.run_id, 1)] = replace(
+                    patched, head_sha="f" * 40
+                )
+            elif defect == "created_at":
+                case.runs[0]["created_at"] = "2026-10-29T13:44:17Z"
+                case.attempts[(recorded.run_id, 1)]["created_at"] = (
+                    "2026-10-29T13:44:17Z"
+                )
+            elif defect == "job_id":
+                case.jobs[(recorded.run_id, 1)]["jobs"][0]["id"] += 1
+            elif defect == "step_window":
+                case.jobs[(recorded.run_id, 1)]["jobs"][0]["steps"][-1][
+                    "completed_at"
+                ] = "2026-10-29T14:33:36Z"
+            elif defect == "missing_sibling":
+                case.artifacts = []
+            elif defect == "expired_sibling":
+                case.artifacts[0]["expired"] = True
+            elif defect == "sibling_digest":
+                case.artifacts[0]["digest"] = "sha256:" + "0" * 64
+            elif defect == "sibling_origin":
+                case.artifacts[0]["workflow_run"]["head_sha"] = "f" * 40
+            elif defect == "log_sha256":
+                transcript += b" "
+            elif defect == "log_error":
+                transcript += b"2026-10-29T14:37:28.0000000Z ##[error]failed\n"
+                canonical_defect = lease_documents._canonical_transcript(transcript).encode("utf-8")
+                table[(self.repo, recorded.run_id, 1)] = replace(
+                    patched,
+                    log_size=len(canonical_defect),
+                    log_sha256=hashlib.sha256(canonical_defect).hexdigest(),
+                )
+            elif defect == "missing_intent_marker":
+                transcript = transcript.replace(
+                    recorded.intent_artifact_digest.encode(), b"0" * 64
+                )
+                canonical_defect = lease_documents._canonical_transcript(transcript).encode("utf-8")
+                table[(self.repo, recorded.run_id, 1)] = replace(
+                    patched,
+                    log_size=len(canonical_defect),
+                    log_sha256=hashlib.sha256(canonical_defect).hexdigest(),
+                )
+            elif defect == "missing_lease_marker":
+                transcript = transcript.replace(
+                    recorded.lease_artifact_digest.encode(), b"0" * 64
+                )
+                canonical_defect = lease_documents._canonical_transcript(transcript).encode("utf-8")
+                table[(self.repo, recorded.run_id, 1)] = replace(
+                    patched,
+                    log_size=len(canonical_defect),
+                    log_sha256=hashlib.sha256(canonical_defect).hexdigest(),
+                )
+
+            def fetch_defect(args, _payload=transcript, **_kwargs):
+                if args == ["gh", "api", "--help"]:
+                    return subprocess.CompletedProcess([], 0, b"usage", b"")
+                return subprocess.CompletedProcess([], 0, _payload, b"")
+
+            with (
+                self.subTest(defect=defect),
+                mock.patch.dict(
+                    lease_documents.EXPIRED_RETIRED_LEASES, table, clear=True
+                ),
+                self.assertRaises(lease.retention.UnsafeState),
+            ):
+                lease.assert_reconciled(
+                    self.repo,
+                    api=case.api,
+                    governed=self.maintenance.governed_dispatch,
+                    timestamp=self.maintenance._github_timestamp,
+                    source_command=case.source,
+                    run_command=fetch_defect,
+                )

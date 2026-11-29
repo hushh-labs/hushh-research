@@ -358,6 +358,18 @@ _traffic = lease_documents.traffic
 def _verify_retired(
     repository, attempt, result, job, protocol, *, api, timestamp, deadline, run_command
 ):
+    if lease_documents.verify_expired_retired(
+        repository,
+        attempt,
+        result,
+        job,
+        protocol,
+        api=api,
+        timestamp=timestamp,
+        run_command=run_command or retention.run_command,
+        timeout=_budget(deadline),
+    ):
+        return
     original = None
     if protocol == "intent":
         original = lease_documents.intent(
