@@ -20,6 +20,7 @@ const unrelated: Array<[string, string[]]> = [
   ["@/lib/cache/cache-context", ["CacheProvider"]],
   ["@/components/consent/notification-provider", ["ConsentNotificationProvider"]],
   ["@/components/feed/authenticated-feed-stream", ["AuthenticatedFeedStream"]],
+  ["@/components/feed/feed-push-prompt", ["OneAppNotificationBanner"]],
   ["@/components/agent/global-voice-action-handlers", ["GlobalVoiceActionHandlers"]],
   ["@/components/profile/profile-identity-voice-refresh", ["ProfileIdentityVoiceRefresh"]],
   ["@/components/agent/global-consent-action-handlers", ["GlobalConsentActionHandlers"]],

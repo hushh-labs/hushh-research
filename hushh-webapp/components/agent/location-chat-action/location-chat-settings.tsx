@@ -78,7 +78,7 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
   const { busy, error, notice, run } = useLocationChatMutation();
   const { paused } = useOneLocationControlState(ownerId);
   const nearbyAvailable = isOneLocationNearbyCheckInAvailable();
-  const pushPrompt = useFeedPushPrompt("location");
+  const pushPrompt = useFeedPushPrompt("app");
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
 
   useEffect(() => {
@@ -301,10 +301,10 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
   const visibleReview = review ?? (directDisableReview ? autoApprovalReview(null) : null);
 
   return <div className="space-y-4" aria-busy={busy || undefined}>
-    {!autoApprovalIntent && <section aria-label="Location notifications" className="space-y-2">
-      <h4 className="text-sm font-medium">Location notifications</h4>
+    {!autoApprovalIntent && <section aria-label="Device notifications" className="space-y-2">
+      <h4 className="text-sm font-medium">Device notifications</h4>
       {pushPrompt ? <FeedPushPromptView model={pushPrompt} /> :
-        <p className="text-sm text-muted-foreground">Location shares, requests and Save My Soul alerts follow your device notification settings.</p>}
+        <p className="text-sm text-muted-foreground">Notifications follow your One device notification settings.</p>}
     </section>}
     {notice ? <p role="status" className="text-sm">{notice}</p> : null}
     {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}

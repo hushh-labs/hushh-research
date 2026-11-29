@@ -52,6 +52,7 @@ import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/o
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import { OneModelConnection } from "@/components/agent/one-model-connection";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
+import { OneAppNotificationBanner } from "@/components/feed/feed-push-prompt";
 import { ComputerUseActiveTasks } from "@/components/computer-use/computer-use-active-tasks";
 import {
   useWorkspaceSplitPaneOpen,
@@ -10806,6 +10807,13 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
               </ShellActionSurface>
             </div>
           </div>
+
+          <OneAppNotificationBanner
+            enabled={isCanonicalChatRoute && hasChatAccess && isVaultUnlocked && !isHistoryDrawerOpen}
+            pathname="/"
+            maxWidthClassName="max-w-3xl"
+            className="shrink-0 pt-1 pb-1.5"
+          />
 
           <OneAgentProfileSheet presenceState={onePresenceState} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={setIsOneProfileOpen} triggerRef={oneProfileTriggerRef}
             nativeReady={isCanonicalChatRoute && hasChatAccess && isVaultUnlocked}

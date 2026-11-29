@@ -6,7 +6,6 @@ import { ConnectionsService, type NetworkSummary } from "@/lib/services/connecti
 import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-graph-events";
 import { openPersonProfilePreview } from "@/lib/connections/person-profile-preview";
-import { networkDegreeLabel } from "@/components/connect/network-people-list";
 import { MutualAvatarStack } from "@/components/connect/connect-person-row";
 import { DIRECTORY_PASSIVE_REFRESH_AFTER_MS } from "@/lib/connect/directory-first-page-cache";
 
@@ -79,7 +78,6 @@ function SummarySession({ personRef, onReady }: { personRef: string; onReady?: (
     } catch { if (mounted.current && generation === getAuthSessionGeneration()) setError("Could not open this mutual connection. Please try again."); }
     finally { if (mounted.current && generation === getAuthSessionGeneration()) setOpening(false); }
   };
-  const degree = networkDegreeLabel(summary?.networkDegree);
   const mutualCount = summary?.mutualConnectionCount ?? 0;
   const canBrowse = summary?.canBrowseConnections === true;
   const count = summary?.visibleConnectionCount;
@@ -89,7 +87,7 @@ function SummarySession({ personRef, onReady }: { personRef: string; onReady?: (
   const previews = summary?.mutualConnectionPreviews?.length
     ? summary.mutualConnectionPreviews
     : summary?.mutualConnectionPreview ? [summary.mutualConnectionPreview] : [];
-  if (!canBrowse && !degree && mutualCount === 0 && !error) return null;
+  if (!canBrowse && mutualCount === 0 && !error) return null;
 
   return (
     <section aria-label="Network" className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -105,7 +103,6 @@ function SummarySession({ personRef, onReady }: { personRef: string; onReady?: (
           <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 rtl:rotate-180" />
         </button>
       ) : null}
-      {degree ? <span className="rounded-full bg-muted px-3 py-1">{degree} connection</span> : null}
       {mutualCount > 0 ? <button type="button" data-voice-control-id="person-network-mutuals" data-connect-role="description" className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-start text-muted-foreground hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring" disabled={opening} onClick={event => void openMutual(event.currentTarget)}><MutualAvatarStack previews={previews} />{mutualCount} mutual {mutualCount === 1 ? "connection" : "connections"}</button> : null}
       {error ? <span role="status" className="text-muted-foreground">{error} <button type="button" className="min-h-11 px-2 underline" onClick={() => setRevision(value => value + 1)}>Retry</button></span> : null}
     </section>

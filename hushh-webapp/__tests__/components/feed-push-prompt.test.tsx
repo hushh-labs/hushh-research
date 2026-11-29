@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -8,6 +8,11 @@ const state = vi.hoisted(() => ({
   retry: vi.fn(),
   openSettings: vi.fn(),
   requestAlarm: vi.fn(),
+  isAuthenticated: true,
+  authLoading: false,
+  sessionVerificationRequired: false,
+  userId: "user-1",
+  isVaultUnlocked: true,
 }));
 
 vi.mock("@capacitor/core", () => ({
@@ -23,6 +28,21 @@ vi.mock("@/components/consent/notification-provider", () => ({
   }),
 }));
 
+vi.mock("@/hooks/use-auth", () => ({
+  useAuth: () => ({
+    isAuthenticated: state.isAuthenticated,
+    loading: state.authLoading,
+    sessionVerificationRequired: state.sessionVerificationRequired,
+    userId: state.userId,
+  }),
+}));
+
+vi.mock("@/lib/vault/vault-context", () => ({
+  useVault: () => ({
+    isVaultUnlocked: state.isVaultUnlocked,
+  }),
+}));
+
 vi.mock("@/lib/morphy-ux/button", () => ({
   Button: ({ children, ...props }: Record<string, unknown>) => (
     <button {...(props as object)}>{children as never}</button>
@@ -32,7 +52,11 @@ vi.mock("@/lib/morphy-ux/button", () => ({
 vi.mock("@/lib/services/notification-settings-service", () => ({ NotificationSettingsService: { open: state.openSettings } }));
 vi.mock("@/lib/capacitor", () => ({ HushhNotifications: { requestEmergencySmsAlarmPermission: state.requestAlarm } }));
 
-import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
+import {
+  FeedPushPrompt,
+  OneAppNotificationBanner,
+  resetOneAppNotificationBannerDismissal,
+} from "@/components/feed/feed-push-prompt";
 
 function setPermission(permission: NotificationPermission) {
   const requestPermission = vi.fn(async () => "granted" as const);
@@ -48,17 +72,29 @@ describe("FeedPushPrompt", () => {
     state.native = false;
     state.deliveryMode = "inbox_only";
     state.deliveryDetail = null;
+    state.isAuthenticated = true;
+    state.authLoading = false;
+    state.sessionVerificationRequired = false;
+    state.userId = "user-1";
+    state.isVaultUnlocked = true;
     state.retry.mockReset();
     state.openSettings.mockReset();
     state.requestAlarm.mockReset().mockResolvedValue({ supported: true, authorized: true });
+    resetOneAppNotificationBannerDismissal();
   });
   afterEach(() => {
+    cleanup();
     Reflect.deleteProperty(window, "Notification");
+    resetOneAppNotificationBannerDismissal();
   });
 
-  it("asks the browser inside the tap, then registers this device", async () => {
+  it("asks the browser inside the tap, then registers this device with generalized One copy", async () => {
     const requestPermission = setPermission("default");
     render(<FeedPushPrompt />);
+
+    expect(await screen.findByText("Turn on One notifications")).toBeTruthy();
+    expect(screen.getByText(/alerts for messages, requests, and updates across One/i)).toBeTruthy();
+    expect(screen.queryByText(/Save My Soul|location shares/i)).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
 
@@ -110,7 +146,7 @@ describe("FeedPushPrompt", () => {
     expect(state.retry).not.toHaveBeenCalled();
   });
 
-  it("offers SMS alarm permission separately when ordinary push already works", async () => {
+  it("offers urgent alarm permission separately when ordinary push already works", async () => {
     state.native = true;
     state.deliveryMode = "push_active";
     state.deliveryDetail = "native_emergency_alarm_not_authorized";
@@ -138,4 +174,56 @@ describe("FeedPushPrompt", () => {
       expect(state.retry).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("OneAppNotificationBanner", () => {
+  beforeEach(() => {
+    state.native = false;
+    state.deliveryMode = "inbox_only";
+    state.deliveryDetail = null;
+    state.isAuthenticated = true;
+    state.authLoading = false;
+    state.sessionVerificationRequired = false;
+    state.userId = "user-1";
+    state.isVaultUnlocked = true;
+    state.retry.mockReset();
+    state.openSettings.mockReset();
+    resetOneAppNotificationBannerDismissal();
+  });
+  afterEach(() => {
+    cleanup();
+    Reflect.deleteProperty(window, "Notification");
+    resetOneAppNotificationBannerDismissal();
+  });
+
+  it("renders globally across One routes, exposes Location voice recovery on /one/location, and syncs session dismissal", async () => {
+    setPermission("default");
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one" />);
+    expect(await screen.findByTestId("one-app-notification-banner")).toBeTruthy();
+    expect(screen.getByText("Turn on One notifications")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Turn on" }).getAttribute("data-voice-control-id")).toBeNull();
+
+    rerender(<OneAppNotificationBanner pathname="/one/location" />);
+    expect(screen.getByRole("button", { name: "Turn on" }).getAttribute("data-voice-control-id")).toBe(
+      "one-location-notification-recovery",
+    );
+
+    const dismissButtons = screen.getAllByRole("button", { name: "Dismiss notification prompt" });
+    fireEvent.click(dismissButtons[0]!);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+
+    rerender(<OneAppNotificationBanner pathname="/one/connect" />);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+  });
+
+  it("stays hidden while the vault is locked or when explicitly disabled", () => {
+    setPermission("default");
+    state.isVaultUnlocked = false;
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one" />);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+
+    state.isVaultUnlocked = true;
+    rerender(<OneAppNotificationBanner enabled={false} pathname="/one" />);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+  });
 });
