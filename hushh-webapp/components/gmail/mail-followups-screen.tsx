@@ -377,9 +377,12 @@ export function MailFollowupsScreen({
             onCancel={() => changeReminder(activeTask)}
           />
           {activeTask.status === "pending" && (
+            <div className={styles.planOption}>
+              <p>One checks this conversation for the promised reply while your vault is unlocked.</p>
             <MailActionButton disabled={busy} onClick={() => watch(activeTask)}>
               Watch for a reply
             </MailActionButton>
+            </div>
           )}
           {activeTask.mailFollowup.received && (
             <MailActionButton
@@ -449,6 +452,8 @@ export function MailFollowupsScreen({
                 </MailActionButton>
               </>
             )}
+          <div className={styles.planOption}>
+            <p>Check for a reply first. If the promise is still open, One prepares a draft for you to edit.</p>
           <MailActionButton
             disabled={
               busy ||
@@ -461,6 +466,7 @@ export function MailFollowupsScreen({
           >
             Prepare for my review
           </MailActionButton>
+          </div>
           {activeTask.status === "pending" &&
             !activeTask.mailFollowup.scheduleId && (
               <>

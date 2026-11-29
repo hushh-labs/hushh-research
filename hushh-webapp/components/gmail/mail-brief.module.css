@@ -605,3 +605,6 @@
 .planDetails { display: grid; min-width: 0; gap: 1rem; overflow-wrap: anywhere; }
 .planDetails button { justify-self: start; max-width: 100%; }
 .planDetails blockquote { margin: 0; padding-inline-start: 1rem; border-inline-start: 3px solid var(--app-accent); }
+
+.planOption { display: grid; gap: .5rem; padding-block-start: .875rem; border-block-start: 1px solid var(--app-card-border-standard); }
+.planOption p { color: var(--app-secondary-label); }
