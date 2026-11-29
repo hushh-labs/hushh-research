@@ -521,7 +521,9 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     ) {
       root.setAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR, tone);
     }
-    root.dataset.ambientChromePrimed = "true";
+    if (root.dataset.ambientChromePrimed !== "true") {
+      root.dataset.ambientChromePrimed = "true";
+    }
   };
 
   const sample = () => {
@@ -529,13 +531,18 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     const masks = Array.from(
       document.querySelectorAll(`[${AMBIENT_CHROME_MASK_ATTR}]`),
     );
+    const samples: { edge: AmbientChromeEdge; color: Rgb }[] = [];
     for (const mask of masks) {
       const edge = mask.getAttribute(
         AMBIENT_CHROME_MASK_ATTR,
       ) as AmbientChromeEdge | null;
       if (edge !== "top" && edge !== "bottom") continue;
       const sampled = sampleMask(mask, edge);
-      if (!sampled) continue;
+      if (sampled) samples.push({ edge, color: sampled });
+    }
+    // Sample both edges before publishing. Writing the top mask first would
+    // invalidate style immediately before the bottom mask's geometry reads.
+    for (const { edge, color: sampled } of samples) {
       const spring = springs.get(edge) ?? new AmbientColorSpring();
       springs.set(edge, spring);
       // Snap. The animated colour was never visible (nothing consumes it),
