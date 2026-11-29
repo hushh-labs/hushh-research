@@ -1942,8 +1942,21 @@ jobs:
         id: reconcile-prod-sandbox-cluster
         if: steps.scope.outputs.deploy_backend == 'true' && (env.PHONE_DEPLOY_PHASE != 'cold' || (steps.cold-lease.outcome == 'success' && steps.cold-lease-intent.outcome == 'success'))
         shell: bash
+        env:
+          PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
+          TARGET_SHA: ${{ github.event.inputs.sha }}
         run: |
           set -euo pipefail
+          if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$PROMOTE_DARK_TRAIN" != "true" ] && [ -f deploy/production-dark-stage-hold.json ]; then
+            if python3 -c "import json,sys; from pathlib import Path; sys.exit(0 if json.loads(Path('deploy/production-dark-stage-hold.json').read_text()).get('active') is True else 1)"; then
+              echo "Active dark-stage hold with promote_dark_train=false; preserving dark-staged Production Confidential Sandbox cluster and Edge Gateway."
+              exit 0
+            fi
+          fi
+          if [ ! -f consent-protocol/hushh_mcp/services/agent_sandbox/sentinel_proxy_server.py ]; then
+            echo "Confidential Sandbox sentinel runtime is absent on target SHA ${TARGET_SHA}; skipping sandbox cluster reconciliation."
+            exit 0
+          fi
           pod_tag="prod-${{ github.event.inputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
           gcloud builds submit \
             --project="${{ env.GCP_PROJECT_ID }}" \
