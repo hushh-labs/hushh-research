@@ -7,6 +7,7 @@ import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-brief.module.css";
 import { MailActionButton } from "./mail-action-button";
+import { MailDraftTime } from "./mail-draft-time";
 import { MailTaskReminder } from "./mail-task-reminder";
 import { MailTrackDialog } from "./mail-track-dialog";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -37,6 +38,8 @@ import {
   type ScheduledTasksStatus,
 } from "@/lib/services/pod-scheduled-tasks";
 
+export type FollowupAction = "evidence" | "explain" | "plan" | "draft";
+
 type Evidence = z.infer<typeof evidenceSchema>;
 
 /** A draft the Overview asked for on one email. It becomes a Task only when the owner saves it. */
@@ -58,7 +61,7 @@ export function MailFollowupsScreen({
   mail = MailFollowupsService,
 }: {
   mail?: typeof MailFollowupsService;
-  handoff?: { key: string; action: "evidence" | "plan" };
+  handoff?: { key: string; action: FollowupAction };
   /** One draft the Overview asked for; it is consumed once. */
   draftRequest?: MailDraftRequest;
   onDraftSaved?: () => void;
@@ -176,7 +179,9 @@ export function MailFollowupsScreen({
     }
   }
   const [explanation, setExplanation] = useState<MailFollowup>();
-  function openEvidence(item: MailFollowup, explain = false) {
+  const [replyTask, setReplyTask] = useState<TodoItem>();
+  const [sourceItem, setSourceItem] = useState<MailFollowup>();
+  function openEvidence(item: MailFollowup, explain = false, reply?: TodoItem) {
     if (
       !box ||
       item.account !== box.account ||
@@ -184,15 +189,21 @@ export function MailFollowupsScreen({
     )
       return;
     cancel();
+    setReplyTask(reply);
+    setSourceItem(item);
     setExplanation(explain ? item : undefined);
     setView("evidence");
     setEvidence(undefined);
     if (!explain) void run((signal) => mail.open(box, item.source, signal), setEvidence);
   }
   const openHandoff = useEffectEvent(
-    (task: TodoItem, action: "plan" | "evidence") => {
-      if (action === "evidence") openEvidence(task.mailFollowup!);
-      else plan(task);
+    (task: TodoItem, action: FollowupAction) => {
+      if (action === "evidence" || action === "explain") {
+        openEvidence(task.mailFollowup!, action === "explain");
+        return;
+      }
+      plan(task);
+      if (action === "draft") prepare(task);
     },
   );
   const consumed = useRef(false);
@@ -218,6 +229,11 @@ export function MailFollowupsScreen({
     setActiveTask(task);
     setNotice("");
     setDraft(task.mailFollowup?.draft);
+    const item = task.mailFollowup;
+    if (task.status === "done" && item?.received && !item.received.filename) {
+      openEvidence({ ...item, source: item.received.source }, false, task);
+      return;
+    }
     setView("plan");
   }
   async function check(task: TodoItem, signal: AbortSignal) {
@@ -295,8 +311,9 @@ export function MailFollowupsScreen({
             (await mail.draft(
               box,
               next?.source ?? item.source,
-              next
+              next?.filename
                 ? "Prepare a reply after my review of the received document."
+                : next ? "Draft an acknowledgement of the received reply."
                 : "Ask for this outstanding item: " + item.fulfilment,
               signal,
             )),
@@ -354,6 +371,9 @@ export function MailFollowupsScreen({
       {error && (
         <p role="alert">
           {error}{" "}
+          {view === "evidence" && !evidence && sourceItem && !explanation && (
+            <MailActionButton onClick={() => openEvidence(sourceItem, false, replyTask)}>Try again</MailActionButton>
+          )}
           {onDraftSaved && box && !draft && (
             <MailActionButton onClick={() => setDraftAttempt(n => n + 1)}>Try again</MailActionButton>
           )}
@@ -367,8 +387,130 @@ export function MailFollowupsScreen({
       {(busy || (!error && !(box && tasksReady))) && <p role="status">{onDraftSaved && !draft ? "Preparing your reply…" : "Checking…"}</p>}
       {box && activeTask?.mailFollowup && view === "plan" && (
         <section className={styles.planDetails}>
-          <h2>{activeTask.title}</h2>
-          <p>{activeTask.mailFollowup.fulfilment}</p>
+          <h3>{activeTask.title}</h3>
+          <div className={styles.planRows}>
+            {activeTask.status === "pending" && (
+              <MailActionButton disabled={busy} onClick={() => watch(activeTask)}>
+                Watch for a reply
+              </MailActionButton>
+            )}
+            {activeTask.mailFollowup.received && (
+              <MailActionButton
+                onClick={() => {
+                  const item = activeTask.mailFollowup!;
+                  openEvidence({ ...item, source: item.received!.source });
+                }}
+              >
+                View received email
+              </MailActionButton>
+            )}
+            {activeTask.mailFollowup.received?.filename &&
+              !activeTask.mailFollowup.reviewed && (
+                <>
+                  <MailActionButton
+                    disabled={busy}
+                    onClick={() => {
+                      const { source, filename } =
+                        activeTask.mailFollowup!.received!;
+                      void run(
+                        (signal) => mail.document(box, source, filename!, signal),
+                        ({ content }) => {
+                          const bytes = Uint8Array.from(atob(content), (c) =>
+                            c.charCodeAt(0),
+                          );
+                          const url = URL.createObjectURL(
+                            new Blob([bytes], {
+                              type: "application/octet-stream",
+                            }),
+                          );
+                          const link = document.createElement("a");
+                          link.href = url;
+                          link.download = filename!;
+                          link.click();
+                          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                          setDownloaded(true);
+                        },
+                      );
+                    }}
+                  >
+                    Open {activeTask.mailFollowup.received.filename}
+                  </MailActionButton>
+                  <MailActionButton
+                    disabled={busy || !downloaded}
+                    onClick={() =>
+                      void run(
+                        async () => {
+                          const result = await tasks.updateMail(
+                            session,
+                            activeTask,
+                            { reviewed: true },
+                          );
+                          if (!result.success)
+                            throw new Error("Review could not be saved.");
+                          return tasks.load(session);
+                        },
+                        (saved) => {
+                          setItems(saved.tasks);
+                          setActiveTask(
+                            saved.tasks.find((t) => t.id === activeTask.id),
+                          );
+                        },
+                      )
+                    }
+                  >
+                    I reviewed the document
+                  </MailActionButton>
+                </>
+              )}
+            <MailActionButton
+              disabled={
+                busy ||
+                Boolean(
+                  activeTask.mailFollowup.received?.filename &&
+                  !activeTask.mailFollowup.reviewed,
+                )
+              }
+              onClick={() => { setScheduleMode(false); prepare(activeTask); }}
+            >
+              Prepare for my review
+            </MailActionButton>
+            {activeTask.status === "pending" &&
+              !activeTask.mailFollowup.scheduleId && (
+                <>
+                  <MailActionButton
+                    disabled={
+                      busy ||
+                      !schedules?.available ||
+                      !schedules.templates.includes(MAIL_FOLLOWUP_TEMPLATE)
+                    }
+                    onClick={() => {
+                      setScheduleMode(true);
+                      prepare(activeTask);
+                    }}
+                  >
+                    Send one approved follow-up
+                  </MailActionButton>
+                  {schedules && (!schedules.available ||
+                    !schedules.templates.includes(MAIL_FOLLOWUP_TEMPLATE)) && (
+                    <p>Scheduled sending is unavailable for this connection.</p>
+                  )}
+                </>
+              )}
+          </div>
+          {activeTask.status === "pending" && !activeTask.mailFollowup.draft && (
+            <MailDraftTime item={activeTask.mailFollowup} busy={busy} onChange={draftPlan => {
+              void run(async signal => {
+                const result = await tasks.updateMail(session, activeTask, { draftPlan },
+                  () => !signal.aborted && isVaultSessionEpochCurrent(epoch));
+                if (!result.success) throw new Error("Could not save the draft plan. Try again.");
+                return tasks.load(session);
+              }, saved => {
+                setItems(saved.tasks);
+                setView("board");
+                setNotice(draftPlan ? "Draft scheduled." : "Draft plan cancelled.");
+              });
+            }} />
+          )}
           <MailTaskReminder
             key={[activeTask.id, activeTask.personalReminder?.id, activeTask.personalReminder?.dueAt, activeTask.personalReminder?.state].join("/")}
             task={activeTask}
@@ -376,119 +518,6 @@ export function MailFollowupsScreen({
             onSave={(dueAt) => changeReminder(activeTask, dueAt)}
             onCancel={() => changeReminder(activeTask)}
           />
-          {activeTask.status === "pending" && (
-            <div className={styles.planOption}>
-              <p>One checks this conversation for the promised reply while your vault is unlocked.</p>
-            <MailActionButton disabled={busy} onClick={() => watch(activeTask)}>
-              Watch for a reply
-            </MailActionButton>
-            </div>
-          )}
-          {activeTask.mailFollowup.received && (
-            <MailActionButton
-              onClick={() => {
-                const item = activeTask.mailFollowup!;
-                openEvidence({ ...item, source: item.received!.source });
-              }}
-            >
-              View received email
-            </MailActionButton>
-          )}
-          {activeTask.mailFollowup.received?.filename &&
-            !activeTask.mailFollowup.reviewed && (
-              <>
-                <MailActionButton
-                  disabled={busy}
-                  onClick={() => {
-                    const { source, filename } =
-                      activeTask.mailFollowup!.received!;
-                    void run(
-                      (signal) => mail.document(box, source, filename!, signal),
-                      ({ content }) => {
-                        const bytes = Uint8Array.from(atob(content), (c) =>
-                          c.charCodeAt(0),
-                        );
-                        const url = URL.createObjectURL(
-                          new Blob([bytes], {
-                            type: "application/octet-stream",
-                          }),
-                        );
-                        const link = document.createElement("a");
-                        link.href = url;
-                        link.download = filename!;
-                        link.click();
-                        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                        setDownloaded(true);
-                      },
-                    );
-                  }}
-                >
-                  Open {activeTask.mailFollowup.received.filename}
-                </MailActionButton>
-                <MailActionButton
-                  disabled={busy || !downloaded}
-                  onClick={() =>
-                    void run(
-                      async () => {
-                        const result = await tasks.updateMail(
-                          session,
-                          activeTask,
-                          { reviewed: true },
-                        );
-                        if (!result.success)
-                          throw new Error("Review could not be saved.");
-                        return tasks.load(session);
-                      },
-                      (saved) => {
-                        setItems(saved.tasks);
-                        setActiveTask(
-                          saved.tasks.find((t) => t.id === activeTask.id),
-                        );
-                      },
-                    )
-                  }
-                >
-                  I reviewed the document
-                </MailActionButton>
-              </>
-            )}
-          <div className={styles.planOption}>
-            <p>Check for a reply first. If the promise is still open, One prepares a draft for you to edit.</p>
-          <MailActionButton
-            disabled={
-              busy ||
-              Boolean(
-                activeTask.mailFollowup.received?.filename &&
-                !activeTask.mailFollowup.reviewed,
-              )
-            }
-            onClick={() => prepare(activeTask)}
-          >
-            Prepare for my review
-          </MailActionButton>
-          </div>
-          {activeTask.status === "pending" &&
-            !activeTask.mailFollowup.scheduleId && (
-              <>
-                <MailActionButton
-                  disabled={
-                    busy ||
-                    !schedules?.available ||
-                    !schedules.templates.includes(MAIL_FOLLOWUP_TEMPLATE)
-                  }
-                  onClick={() => {
-                    setScheduleMode(true);
-                    prepare(activeTask);
-                  }}
-                >
-                  Send one approved follow-up
-                </MailActionButton>
-                {(!schedules?.available ||
-                  !schedules.templates.includes(MAIL_FOLLOWUP_TEMPLATE)) && (
-                  <p>Scheduled sending is unavailable for this connection.</p>
-                )}
-              </>
-            )}
           {activeTask.mailFollowup.scheduleId && (
             <p>
               Scheduled follow-up ·{" "}
@@ -655,12 +684,13 @@ export function MailFollowupsScreen({
         </article>
       )}
       {view === "evidence" && evidence && (
-        <article>
-          <h2>{evidence.subject}</h2>
+        <article className={styles.sourceLetter}>
+          <h3>{evidence.subject}</h3>
           <p>{evidence.sender}</p>
           <p className="mt-3 whitespace-pre-wrap break-words">
             {evidence.body}
           </p>
+          {replyTask && <MailActionButton disabled={busy} onClick={() => { setScheduleMode(false); prepare(replyTask); }}>Draft reply</MailActionButton>}
           {evidence.body_truncated && <p>Showing part of this email.</p>}
         </article>
       )}
@@ -699,7 +729,7 @@ export function MailFollowupsScreen({
       {view === "board" || onDraftSaved ? details : (
         <AdaptiveDetailSurface open onOpenChange={(open) => {
           if (!open) { cancel(); setPendingDraft(undefined); setView("board"); }
-        }} title={view === "plan" ? "Plan follow-up" : view === "draft" ? "Review draft" : explanation ? "Why this?" : "Source email"}
+        }} title={view === "plan" ? (activeTask?.status === "done" ? "Review outcome" : "Next step") : view === "draft" ? "Review draft" : explanation ? "Why this?" : "Source email"}
           mobilePresentation="sheet" desktopMaxWidthClassName="sm:!max-w-[560px]"
           surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`} bodyClassName={styles.planDetails}>
           {details}

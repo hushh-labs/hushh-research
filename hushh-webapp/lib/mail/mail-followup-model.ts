@@ -32,6 +32,7 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
     .string()
     .regex(/^schedule_[a-f0-9]{32}$/)
     .optional(),
+  draftPlan: z.object({ dueAt: z.string().datetime(), instruction: z.string().trim().min(1).max(240) }).optional(),
   watching: z.boolean().optional(),
   reviewed: z.boolean().optional(),
   draft: z
@@ -81,7 +82,7 @@ export function mailboxTasks(
     const column =
       task.status === "done"
         ? "Done"
-        : item.waiting_on === "owner"
+        : item.draft || item.waiting_on === "owner"
           ? "To Do"
           : "In Progress";
     return [{ task, item, column } as const];

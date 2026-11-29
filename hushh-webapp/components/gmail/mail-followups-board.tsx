@@ -29,7 +29,6 @@ export function MailFollowupsBoard({
   const conversations = new Set(
     cards.map(({ item }) => JSON.stringify([item.connection, item.thread])),
   ).size;
-  const people = [...new Set(cards.map(({ item }) => item.participant))];
   const documents = cards.filter(({ item }) => item.document);
   const count = (column: string) =>
     cards.filter((card) => card.column === column).length;
@@ -48,19 +47,9 @@ export function MailFollowupsBoard({
             {count("To Do")} need you · {count("In Progress")} waiting
           </p>
         </div>
-        <div className={styles.tools}>
-          <div className={styles.people}>
-            {people.slice(0, 3).map((person) => (
-              <span key={person} title={person} aria-label={person}>
-                {person.slice(0, 1).toLocaleUpperCase()}
-              </span>
-            ))}
-            {people.length > 3 && <span>+{people.length - 3}</span>}
-          </div>
-          <button className={styles.primary} onClick={onTrack}>
-            Track a conversation
-          </button>
-        </div>
+        <button className={styles.primary} onClick={onTrack}>
+          Track a conversation
+        </button>
       </header>
       {documents.length > 0 && (
         <div className={styles.documents}>
@@ -91,7 +80,8 @@ export function MailFollowupsBoard({
                     <small>
                       {column === "Done"
                         ? item.participant
-                        : item.waiting_on === "owner"
+                        : item.draft ? `Draft ready · ${item.participant}`
+                          : item.waiting_on === "owner"
                           ? `Waiting on you · ${item.participant}`
                           : `Waiting on ${item.participant}`}
                     </small>
@@ -106,6 +96,7 @@ export function MailFollowupsBoard({
                     {item.promised_wording && (
                       <small>Promised {item.promised_wording}</small>
                     )}
+                    {item.draftPlan && <small>Draft scheduled</small>}
                     {task.status === "pending" && (
                       <button
                         className={styles.plan}
@@ -117,11 +108,11 @@ export function MailFollowupsBoard({
                     <footer>
                       {task.status === "done" ? (
                         <button onClick={() => onAction(task)}>
-                          Review outcome
+                          {item.received && !item.received.filename ? "View reply" : "Review outcome"}
                         </button>
-                      ) : item.waiting_on === "owner" && onDraft ? (
+                      ) : (item.waiting_on === "owner" || item.draft) && onDraft ? (
                         <button onClick={() => onDraft(task)}>
-                          Draft follow-up
+                          {item.draft ? "Review draft" : "Draft follow-up"}
                         </button>
                       ) : (
                         <button onClick={() => onEvidence(item)}>

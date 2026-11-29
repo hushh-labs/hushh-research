@@ -25,6 +25,7 @@ import {
   snapshotVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 
+import type { FollowupAction } from "./mail-followups-screen";
 import { MailFollowupsBoard } from "./mail-followups-board";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -42,7 +43,7 @@ function AllMailBoard({
   session: TodoWriteParams;
   onTrack: () => void;
   onBack: () => void;
-  onTask: (id: string, action: "evidence" | "plan", account: string) => void;
+  onTask: (id: string, action: FollowupAction, account: string) => void;
 }) {
   const [data, setData] = useState<{
     boxes: FollowupMailbox[];
@@ -85,7 +86,8 @@ function AllMailBoard({
           mailboxes={data.boxes}
           tasks={data.tasks}
           onTrack={onTrack}
-          onEvidence={(item) => onTask(item.key, "evidence", item.account)}
+          onEvidence={(item, explain) => onTask(item.key, explain ? "explain" : "evidence", item.account)}
+          onDraft={(task) => onTask(task.mailFollowup!.key, "draft", task.mailFollowup!.account)}
           onAction={(task) =>
             onTask(task.mailFollowup!.key, "plan", task.mailFollowup!.account)
           }
@@ -116,7 +118,7 @@ export function MailFollowupsWorkspace({
   const [accounts, setAccounts] = useState<PrivateMailAccount[]>();
   const [handoff, setHandoff] = useState<{
     key: string;
-    action: "evidence" | "plan";
+    action: FollowupAction;
   }>();
   const [pickTrack, setPickTrack] = useState(false);
   const [choice, setChoice] = useState<string>();

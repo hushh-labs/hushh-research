@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   grants: vi.fn(),
   account: vi.fn(),
   check: vi.fn(),
+  draft: vi.fn(),
   claim: vi.fn(),
   alert: vi.fn(),
   dismiss: vi.fn(),
@@ -48,7 +49,7 @@ vi.mock("@/lib/services/private-google-connections", () => ({
   PRIVATE_MAIL_GRANTS_CHANGED: "one:private-mail-grants-changed",
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({
-  MailFollowupsService: { account: mocks.account, check: mocks.check },
+  MailFollowupsService: { account: mocks.account, check: mocks.check, draft: mocks.draft },
 }));
 vi.mock("@/lib/services/pod-scheduled-tasks", () => ({
   MAIL_FOLLOWUP_TEMPLATE: "agent_email.send_followup.v1",
@@ -293,3 +294,23 @@ it("keeps a due reminder pending on a mail read failure and retries on resume", 
   await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
   expect(mocks.alert).not.toHaveBeenCalled();
 });
+
+it.each(["open", "fulfilled", "future", "revoked"] as const)(
+  "prepares only a due, outstanding draft on its authorized mailbox (%s)", async state => {
+    const draftPlan = { dueAt: state === "future" ? "2099-06-01T08:00:00Z" : "2020-06-01T08:00:00Z", instruction: "Ask for the signed copy" };
+    const watched = { ...task, mailFollowup: { ...promise, watching: false, draftPlan } };
+    const draft = { to: promise.debtor, subject: "Re: Report", body: "Could you send the signed copy?" };
+    mocks.load.mockResolvedValue({ tasks: [watched] });
+    mocks.check.mockResolvedValue(state === "fulfilled" ? received : { source: null });
+    mocks.draft.mockResolvedValue(draft);
+    if (state === "revoked") mocks.grants.mockResolvedValueOnce([grant]).mockResolvedValue([]);
+    render(<MailFollowupsVaultBridge />);
+    await waitFor(() => expect(mocks.check).toHaveBeenCalledOnce());
+    if (state === "open") {
+      await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(session, watched, { draft }, expect.any(Function), expect.any(Function)));
+      expect(mocks.draft).toHaveBeenCalledWith(box, promise.source, draftPlan.instruction, expect.anything());
+    } else {
+      expect(mocks.draft).not.toHaveBeenCalled();
+    }
+  },
+);

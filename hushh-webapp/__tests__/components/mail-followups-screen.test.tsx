@@ -33,6 +33,7 @@ const request: MailDraftRequest = { id: "r1", sourceId: sid("morgan"), title: "C
 function services() {
   return {
     draft: vi.fn(async () => ({ to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." })),
+    open: vi.fn(async () => ({subject: "Kit received", sender: "Morgan", body: "Reference 123", files: [], body_truncated: false})),
     track: vi.fn(async () => finding),
     recent: vi.fn(async () => ({ items: [] })),
   };
@@ -105,4 +106,18 @@ describe("a draft the Overview asked for", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("The mailbox changed");
     expect(todos.trackMail).not.toHaveBeenCalled();
   });
+});
+
+it("opens a completed text reply directly and drafts against the received message", async () => {
+  const { mail, rerenderWith } = mount(services(), null);
+  const received = { source: sid("received-kit"), filename: null };
+  const task = { id: KEY, title: finding.title, status: "done", sourceAgent: "gmail", revision: 2, mailFollowup: { ...finding, received } };
+  rerenderWith(Promise.resolve({ tasks: [task] }));
+  fireEvent.click(await screen.findByRole("button", { name: "View reply" }));
+  expect(await screen.findByText("Reference 123")).toBeVisible();
+  expect(mail.open).toHaveBeenCalledWith(box, received.source, expect.anything());
+  expect(screen.queryByRole("button", {name: "Back to Follow-ups"})).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name: "Draft reply"}));
+  await screen.findByLabelText("Message");
+  expect(mail.draft).toHaveBeenCalledWith(box, received.source, expect.stringContaining("acknowledgement"), expect.anything());
 });

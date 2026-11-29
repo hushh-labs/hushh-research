@@ -138,7 +138,8 @@ export const TodoListPkmService = {
             mailFollowup: {
               ...t.mailFollowup!,
               ...change,
-              ...(change.received ? { watching: false } : {}),
+              ...(change.draft ? { draftPlan: undefined } : {}),
+              ...(change.received ? { watching: false, draftPlan: undefined, draft: undefined } : {}),
             },
           }
         : t,
