@@ -79,11 +79,17 @@ function mailFollowupsClient() {
         return accept(await response.json(), false);
       if (!response.body) throw new Error("Mail scan could not start.");
       const reader = response.body.getReader();
+      // Web fetch releases its header timeout after admission. Close the body promptly
+      // if the owner switches mailboxes while the model is still assessing a batch.
+      const cancelRead = () => { void reader.cancel().catch(() => undefined); };
+      signal.addEventListener("abort", cancelRead, {once: true});
       const decoder = new TextDecoder();
       let tail = "";
       try {
+        signal.throwIfAborted();
         for (;;) {
           const part = await reader.read();
+          signal.throwIfAborted();
           if (part.done) throw new Error("Mail scan stopped before it finished.");
           const parsed = parseSSEBlocks(decoder.decode(part.value, {stream: true}), tail);
           tail = parsed.remainder;
@@ -100,6 +106,7 @@ function mailFollowupsClient() {
           }
         }
       } finally {
+        signal.removeEventListener("abort", cancelRead);
         await reader.cancel().catch(() => undefined);
         reader.releaseLock();
       }

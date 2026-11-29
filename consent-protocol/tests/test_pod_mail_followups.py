@@ -397,8 +397,21 @@ async def test_progressive_brief_freezes_window_and_assesses_split_threads_toget
         ]
 
     async def gene(prompt, *args, **kwargs):
-        packets.append(json.loads(prompt)["messages"])
-        return {"attention": [], "updates": []}
+        messages = json.loads(prompt)["messages"]
+        packets.append(messages)
+        first = messages[0]
+        return {
+            "attention": [
+                {
+                    "thread": first["thread"],
+                    "kind": "reply",
+                    "evidence": [{"ref": first["ref"], "quote": "Synthetic question"}],
+                    "title": "Reply to the question",
+                    "reason": "A question is pending.",
+                }
+            ],
+            "updates": [],
+        }
 
     reader = SimpleNamespace(
         brief_listing=AsyncMock(return_value=threads), brief_has_more=True, brief_batch=fetch
@@ -409,13 +422,44 @@ async def test_progressive_brief_freezes_window_and_assesses_split_threads_toget
     )
     first = await anext(stream)
     assert first["scan"] == {"checked": 6, "total": 24, "complete": False}
+    assert len(first["attention"]) == 1
     assert len(reads) == 1
     assert all(m["ref"] != "m1" for m in packets[0])
     remaining = [frame async for frame in stream]
     assert [frame["scan"]["checked"] for frame in remaining] == [12, 18, 24]
     assert remaining[-1]["scan"]["complete"]
     assert remaining[-1]["coverage"]["may_be_partial"]
+    assert len(remaining[-1]["attention"]) == 4
+    assert first["attention"][0]["id"] in {item["id"] for item in remaining[-1]["attention"]}
     assert [i for batch in reads for i in batch] == list(threads)
     assert {m["ref"] for m in packets[1] if m["thread"] == "t1"} == {"m1", "m7"}
     assert sum(map(len, packets)) == 24
     reader.brief_listing.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_brief_retries_only_failed_batch_and_stops_on_revocation():
+    from hushh_mcp.services import private_mail_brief_batches as batches
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+
+    ids = [str(i) for i in range(18)]
+    reader = SimpleNamespace(
+        brief_listing=AsyncMock(return_value={i: i for i in ids}),
+        brief_batch=AsyncMock(side_effect=[[], GmailMetadataError("retryable"), [], []]),
+        brief_has_more=False,
+    )
+    check = AsyncMock()
+    stream = batches.brief_batches(
+        lambda: reader, check, "owner", "slot", "grant", KEY, "consent", object
+    )
+    assert (await anext(stream))["scan"]["checked"] == 6
+    assert (await anext(stream))["scan"]["checked"] == 12
+    check.side_effect = HTTPException(409)
+    with pytest.raises(HTTPException):
+        await anext(stream)
+    assert [c.args[0] for c in reader.brief_batch.await_args_list] == [
+        ids[:6],
+        ids[6:12],
+        ids[6:12],
+        ids[12:],
+    ]

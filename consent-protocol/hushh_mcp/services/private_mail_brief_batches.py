@@ -27,7 +27,13 @@ async def brief_batches(new_reader, check, owner, account, credential, key, cons
     for start in range(0, max(1, len(ids)), 6):
         batch = ids[start : start + 6]
         if batch:
-            incoming = await new_reader().brief_batch(batch)
+            try:
+                incoming = await new_reader().brief_batch(batch)
+            except GmailMetadataError as exc:
+                if exc.code != "retryable":
+                    raise
+                await check()
+                incoming = await new_reader().brief_batch(batch)
             if any(threads.get(row["message_id"]) != row["thread_id"] for row in incoming):
                 raise GmailMetadataError("source_changed")
             rows.extend(incoming)
