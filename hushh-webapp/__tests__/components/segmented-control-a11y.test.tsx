@@ -39,6 +39,39 @@ function Harness({ initial = "one" }: { initial?: string }) {
 }
 
 describe("SegmentedControl accessibility", () => {
+  it("commits the touched route once after slight drift, and accepts the next press immediately", () => {
+    const onChange = vi.fn();
+    const labels = ["Chat", "One", "Connect", "Feed"];
+    render(<SegmentedPill liquidGlide value="Chat" ariaLabel="Routes"
+      options={labels.map(label => ({ label, value: label }))} onValueChange={onChange} />);
+    const group = screen.getByRole("radiogroup", { name: "Routes" });
+    vi.spyOn(group, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 368, 52));
+    const feed = screen.getByRole("radio", { name: "Feed" });
+    const connect = screen.getByRole("radio", { name: "Connect" });
+    const pointer = (target: HTMLElement, type: string, x: number, id: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 25 });
+      Object.assign(event, { pointerId: id, pointerType: "touch", isPrimary: true });
+      fireEvent(target, event);
+    };
+
+    pointer(feed, "pointerdown", 319, 1);
+    pointer(feed, "pointermove", 331, 1);
+    pointer(feed, "pointerup", 331, 1);
+    fireEvent.click(feed, { detail: 1 });
+    expect(onChange.mock.calls).toEqual([["Feed"]]);
+
+    pointer(connect, "pointerdown", 229, 2);
+    pointer(connect, "pointerup", 229, 2);
+    fireEvent.click(connect, { detail: 1 });
+    expect(onChange.mock.calls).toEqual([["Feed"], ["Connect"]]);
+
+    pointer(feed, "pointerdown", 319, 3);
+    pointer(feed, "pointermove", 139, 3);
+    pointer(feed, "pointerup", 139, 3);
+    fireEvent.click(feed, { detail: 1 });
+    expect(onChange.mock.calls).toEqual([["Feed"], ["Connect"], ["One"]]);
+  });
+
   it.each([SegmentedControl, SegmentedTabs, SegmentedPill])("emits only changed authored selections, with an explicit caller-owned opt-out", Component => {
     feedback.mockClear();
     const onValueChange = vi.fn();

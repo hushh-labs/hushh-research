@@ -128,15 +128,18 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         }
         data-ambient-chrome-ignore
         data-bottom-chrome-progress-consumer=""
-        onPointerDownCapture={
-          model.navigationHidden ? undefined : snapKaiBottomChromeVisible
-        }
+        onPointerDownCapture={(event) => {
+          const shell = event.currentTarget;
+          const progress = getComputedStyle(shell).getPropertyValue("--bottom-chrome-progress");
+          shell.style.setProperty("--bottom-shell-pressed-progress", progress.trim() || "0");
+        }}
+        onClickCapture={model.navigationHidden ? undefined : snapKaiBottomChromeVisible}
         className={`pointer-events-none fixed inset-x-0 bottom-0 z-[118] ${BOTTOM_CHROME_INSET_CLASSNAME} pb-[max(0.75rem,var(--app-safe-area-bottom-effective))]`}
       >
         {/* The one column both bars fill. Neither bar sets its own width. */}
         <div
           data-bottom-shell-motion-stack
-          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1.5 transform-gpu`}
+          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1.5 transform-gpu active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
           style={{
             transform: model.navigationHidden
               ? undefined
