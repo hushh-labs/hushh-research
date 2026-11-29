@@ -80,7 +80,8 @@ export function MailFollowupsBoard({
                     <small>
                       {column === "Done"
                         ? item.participant
-                        : item.waiting_on === "owner"
+                        : item.draft ? `Draft ready · ${item.participant}`
+                          : item.waiting_on === "owner"
                           ? `Waiting on you · ${item.participant}`
                           : `Waiting on ${item.participant}`}
                     </small>

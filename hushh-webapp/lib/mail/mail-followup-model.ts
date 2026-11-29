@@ -82,7 +82,7 @@ export function mailboxTasks(
     const column =
       task.status === "done"
         ? "Done"
-        : item.waiting_on === "owner"
+        : item.draft || item.waiting_on === "owner"
           ? "To Do"
           : "In Progress";
     return [{ task, item, column } as const];

@@ -38,7 +38,7 @@ import {
   type ScheduledTasksStatus,
 } from "@/lib/services/pod-scheduled-tasks";
 
-export type FollowupAction = "evidence" | "explain" | "plan";
+export type FollowupAction = "evidence" | "explain" | "plan" | "draft";
 
 type Evidence = z.infer<typeof evidenceSchema>;
 
@@ -198,8 +198,12 @@ export function MailFollowupsScreen({
   }
   const openHandoff = useEffectEvent(
     (task: TodoItem, action: FollowupAction) => {
-      if (action !== "plan") openEvidence(task.mailFollowup!, action === "explain");
-      else plan(task);
+      if (action === "evidence" || action === "explain") {
+        openEvidence(task.mailFollowup!, action === "explain");
+        return;
+      }
+      plan(task);
+      if (action === "draft") prepare(task);
     },
   );
   const consumed = useRef(false);

@@ -159,7 +159,15 @@ for (const width of [393, 1280]) {
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText("Draft scheduled.", {exact: true})).toBeVisible();
     await page.getByRole("button", {name: "Plan follow-up", exact: true}).click();
-    await dialog.getByRole("button", {name: "Cancel draft plan"}).click();
-    await expect(page.getByText("Draft plan cancelled.", {exact: true})).toBeVisible();
+    if (width === 393) {
+      await dialog.getByRole("button", {name: "Cancel draft plan"}).click();
+      await expect(page.getByText("Draft plan cancelled.", {exact: true})).toBeVisible();
+    } else {
+      await dialog.getByRole("button", {name: /^Close( detail panel)?$/i}).click();
+      await page.clock.fastForward(10 * 24 * 60 * 60 * 1000);
+      const ready = page.getByRole("region", {name: "To Do"}).getByRole("button", {name: "Review draft"});
+      await ready.click();
+      await expect(dialog.getByLabel("Message")).toHaveValue("Draft for c@example.test");
+    }
   });
 }

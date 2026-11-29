@@ -87,6 +87,7 @@ function AllMailBoard({
           tasks={data.tasks}
           onTrack={onTrack}
           onEvidence={(item, explain) => onTask(item.key, explain ? "explain" : "evidence", item.account)}
+          onDraft={(task) => onTask(task.mailFollowup!.key, "draft", task.mailFollowup!.account)}
           onAction={(task) =>
             onTask(task.mailFollowup!.key, "plan", task.mailFollowup!.account)
           }
