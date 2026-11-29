@@ -98,6 +98,18 @@ export class ComputerUseTaskController {
 
   refresh = (): Promise<void> => this.perform((signal) => this.transport.read(this.binding, signal), false, true);
 
+  applyEvent = (snapshot: ComputerUseSnapshot): void => {
+    if (this.disposed) return;
+    if (
+      sameComputerUseBinding(this.binding, snapshot.binding)
+      && this.state.snapshot
+      && snapshot.revision < this.state.snapshot.revision
+    ) {
+      return;
+    }
+    this.accept(snapshot);
+  };
+
   useTransientCredential = (handle: string, payload: import("./contracts").TransientCredentialUse): Promise<void> => {
     const { snapshot, verified } = this.state;
     if (!verified || !snapshot?.credentialRequest || !snapshot.savedLoginsAvailable
@@ -112,15 +124,14 @@ export class ComputerUseTaskController {
       selection.operationId, snapshot.controlEpoch, payload, signal), true);
   };
 
-  useCredential = (handle: string): Promise<void> => {
+  prepareCredential = (handle: string, selection: import("./contracts").BrowserLoginSelection): Promise<void> => {
     const { snapshot, verified } = this.state;
-    if (!verified || !snapshot?.credentialRequest || !snapshot.savedLoginsAvailable
-      || snapshot.credentialEntryActive || snapshot.review || snapshot.inputPending || !this.transport.useCredential) {
+    if (!verified || !snapshot?.credentialRequest || !snapshot.savedLoginsAvailable || snapshot.controlOwner === "owner"
+      || snapshot.credentialEntryActive || (snapshot.review && snapshot.review.purpose !== "credential_fill") || snapshot.inputPending || !this.transport.prepareCredential) {
       return Promise.reject(new Error("BROWSER_CREDENTIAL_USE_REFUSED"));
     }
-    const selection = snapshot.credentialRequest;
-    return this.perform(signal => this.transport.useCredential!(this.binding, handle,
-      selection.operationId, snapshot.controlEpoch, signal), true);
+    return this.perform(signal => this.transport.prepareCredential!(this.binding, handle,
+      snapshot.credentialRequest!.operationId, snapshot.controlEpoch, selection, signal), true);
   };
 
   saveDownload = async (
@@ -146,19 +157,19 @@ export class ComputerUseTaskController {
     return savedReceipt;
   };
 
-  control = (action: "takeover" | "resume" | "cancel"): Promise<void> => {
+  control = (action: "takeover" | "halt" | "resume" | "cancel"): Promise<void> => {
     const { snapshot, verified } = this.state;
     if (!snapshot || !verified || isComputerUseTerminal(snapshot.phase)
       || snapshot.capability !== "ready"
-      || (action === "takeover" && snapshot.controlOwner !== "agent")
+      || ((action === "takeover" || action === "halt") && snapshot.controlOwner !== "agent")
       || (action === "resume" && snapshot.controlOwner !== "owner")) {
       return Promise.reject(new Error("BROWSER_CONTROL_REFUSED"));
     }
-    if (action === "cancel") {
-      // Cancellation fences immediately instead of waiting behind a slow input.
+    if (action === "cancel" || (action === "halt" && !this.state.controlling)) {
+      // Cancellation and halt preempt in-flight observation reads immediately.
       this.request?.abort();
       this.request = null;
-      this.clearInputs();
+      if (action === "cancel") this.clearInputs();
     }
     return this.perform(async (signal) => {
       let receipt: ComputerUseSnapshot;
@@ -174,6 +185,13 @@ export class ComputerUseTaskController {
         else if (!isComputerUseTerminal(current.phase) && current.controlEpoch > snapshot.controlEpoch) {
           receipt = await this.transport.control(this.binding, action, current.controlEpoch, signal);
         } else throw error;
+      }
+      if (action === "halt") {
+        const haltedOwner = receipt.controlOwner === "owner" || receipt.controlOwner === "uncertain";
+        if (!haltedOwner || receipt.controlEpoch <= snapshot.controlEpoch) {
+          throw new Error("BROWSER_CONTROL_UNCONFIRMED");
+        }
+        return receipt;
       }
       const mode = action === "takeover" ? "owner" : action === "resume" ? "agent" : "stopped";
       if (receipt.controlOwner !== mode

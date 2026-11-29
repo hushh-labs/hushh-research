@@ -52,16 +52,25 @@ class BrowserTaskState:
     revision: int = 1
     code: str | None = None
     summary: str | None = field(default=None, repr=False)
+    activity_receipt: dict | None = None
     review: BrowserReviewOffer | None = field(default=None, repr=False)
     closed: bool = False
     processing_approved: bool = False
     stop_refusal: str | None = None
     model_completed: bool = False
+    # Monotonic for this live context: clearing a login prompt or completing a
+    # fill must not turn its authenticated cookies back into public browsing.
+    private_context: bool = False
     saved_downloads: dict[str, dict] = field(default_factory=dict, repr=False)
     operation: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     review_operation: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     review_ready: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     review_waiting: str | None = None
+    observers: set[asyncio.Event] = field(default_factory=set, repr=False)
+
+    def notify_observers(self) -> None:
+        for observer in tuple(self.observers):
+            observer.set()
 
     def detach_terminal(self, snapshot: BrowserTaskSnapshot) -> None:
         """Joined browser is gone; retain no bearer closure, goal or private port."""
@@ -71,3 +80,4 @@ class BrowserTaskState:
         self.worker = self.monitor = self.input_worker = self.starting = self.save_worker = None
         self.credential_worker = None
         self.input_commitment = None
+        self.notify_observers()

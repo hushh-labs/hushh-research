@@ -19,6 +19,7 @@ import type { NativeSessionPrivacyState } from "@/lib/capacitor/session-privacy"
 import { snapshotValidatedAuthSessionOwner, publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { areScheduledTasksAvailable, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { morphyToast } from "@/lib/morphy-ux/morphy";
 
 const api = vi.hoisted(() => ({ getComputerUseAdmission: vi.fn(), ownerCredentialSealContext: vi.fn(), ownerPodRequest: vi.fn(), apiFetch: vi.fn(), owner: "owner" }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: api }));
@@ -29,9 +30,11 @@ vi.mock("@/lib/morphy-ux/morphy", () => ({
   morphyToast: { promise: (promise: Promise<unknown>) => promise, error: vi.fn(), info: vi.fn() },
 }));
 
-const credentials = vi.hoisted(() => ({ list: vi.fn(), seal: vi.fn(), recipient: vi.fn() }));
-vi.mock("@/lib/pkm/credentials-vault-service", () => ({ CredentialsVaultService: { list: credentials.list }, sealTransientCredentialUse: credentials.seal }));
-vi.mock("@/lib/one/ai-selection-recipient", () => ({ agentRecipientFromBinding: credentials.recipient }));
+const credentials = vi.hoisted(() => ({ list: vi.fn(), snapshot: vi.fn(), seal: vi.fn() }));
+vi.mock("@/lib/pkm/secrets-vault-service", () => ({ SecretsVaultService: { listWebsiteLogins: credentials.list, websiteLoginSnapshot: credentials.snapshot } }));
+vi.mock("@/lib/pkm/website-credential-lease", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/pkm/website-credential-lease")>(), sealTransientCredentialUse: credentials.seal,
+}));
 const credentialSession = vi.hoisted(() => ({ key: "synthetic-key" as string | null, token: "synthetic-vault-owner" as string | null,
   privacy: undefined as NativeSessionPrivacyState | undefined, listeners: new Set<() => void>() }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: credentialSession.key, vaultOwnerToken: credentialSession.token,
@@ -99,20 +102,40 @@ it("reconciles Stop once when a pending resize advanced the control epoch", asyn
   controller.dispose();
 });
 
-it("keeps Stop reachable on a collapsed active Browser card", async () => {
+it("halts in-place on Stop while running and renders a compact receipt on Close", async () => {
   const api = transport();
-  vi.mocked(api.control).mockResolvedValue(snapshot({ phase: "cancelled", controlOwner: "stopped", controlEpoch: 2, revision: 2 }));
+  vi.mocked(api.control)
+    .mockResolvedValueOnce(snapshot({ phase: "needs_owner", controlOwner: "owner", code: "BROWSER_AGENT_HALTED", controlEpoch: 2, revision: 2 }))
+    .mockResolvedValueOnce(snapshot({
+      phase: "cancelled",
+      controlOwner: "stopped",
+      controlEpoch: 3,
+      revision: 3,
+      activityReceipt: {
+        v: 1,
+        kind: "browser_task",
+        state: "cancelled",
+        task_id: "browser_" + "a".repeat(32),
+        operation_id: "task_" + "a".repeat(24),
+      },
+    }));
   const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Close browser preview" }));
   const stop = await screen.findByRole("button", { name: "Stop" });
-  expect(screen.getByRole("button", { name: "View browser" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Open browser" })).toBeEnabled();
+  expect(screen.getByTestId("browser-inline-thumbnail")).toBeVisible();
   fireEvent.click(stop);
-  await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "cancel", 1, expect.any(AbortSignal)));
+  await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "halt", 1, expect.any(AbortSignal)));
+  const close = await screen.findByRole("button", { name: "Close" });
+  expect(screen.getByRole("button", { name: "Resume agent" })).toBeEnabled();
+  fireEvent.click(close);
+  await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "cancel", 2, expect.any(AbortSignal)));
+  expect(await screen.findByTestId("browser-compact-receipt")).toHaveTextContent("Browser task closed.");
   view.unmount();
 });
-it("opens actual Browser work once after approval and preserves the owner's dismissal", async () => {
+it("keeps running Browser work inline and auto-opens split-pane when needs_owner requires action", async () => {
   const api = transport();
   const review = { id: "model-review", purpose: "model_process" as const, model: "Synthetic model", origins: [] };
+  const discloseReview = { id: "disclose-review", purpose: "disclose" as const, origins: ["https://example.com"], details: [] };
   vi.mocked(api.read).mockResolvedValue(snapshot({ code: "BROWSER_WAITING_FOR_WORKER", approvedOrigins: [] }));
   vi.mocked(api.review).mockResolvedValue(snapshot({ revision: 3 }));
   const view = render(
@@ -122,7 +145,7 @@ it("opens actual Browser work once after approval and preserves the owner's dism
     </WorkspaceSplitPaneProvider>,
   );
   expect(await screen.findByText("Waiting for current background work to finish…")).toBeVisible();
-  expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(api.watchFrames).not.toHaveBeenCalled();
   vi.mocked(api.read).mockResolvedValue(snapshot({
@@ -133,14 +156,24 @@ it("opens actual Browser work once after approval and preserves the owner's dism
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(api.watchFrames).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Allow for this task" }));
+  await waitFor(() => expect(api.review).toHaveBeenCalledOnce());
+  // Running work stays calm inline in Chat until clicked or needs_owner requires action.
+  expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
+  expect(await screen.findByTestId("browser-inline-thumbnail")).toBeVisible();
+
+  vi.mocked(api.read).mockResolvedValue(snapshot({
+    phase: "needs_owner", revision: 4, review: discloseReview,
+  }));
+  fireEvent(document, new Event("visibilitychange"));
   expect(await screen.findByTestId("workspace-split-pane-dock")).toBeVisible();
-  expect(api.review).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "Close browser preview" }));
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
 
-  vi.mocked(api.read).mockResolvedValue(snapshot({ revision: 4 }));
+  vi.mocked(api.read).mockResolvedValue(snapshot({
+    phase: "needs_owner", revision: 5, review: discloseReview,
+  }));
   fireEvent(document, new Event("visibilitychange"));
-  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(4));
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(api.control).not.toHaveBeenCalled();
   view.unmount();
@@ -155,7 +188,8 @@ beforeEach(() => {
   api.apiFetch.mockReset();
   api.ownerCredentialSealContext.mockReset().mockResolvedValue({});
   credentials.list.mockReset(); credentials.seal.mockReset();
-  credentials.recipient.mockReset().mockResolvedValue({ hushhId: "pod", podKeyId: "key", publicKey: "synthetic-public-key" });
+  credentials.snapshot.mockReset();
+  vi.mocked(morphyToast.error).mockClear();
   credentialSession.key = "synthetic-key"; credentialSession.token = "synthetic-vault-owner"; credentialSession.privacy = undefined;
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -254,7 +288,7 @@ describe("private browser control", () => {
     vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
     const count = vi.fn();
     const view = render(<ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/one" onReviewCountChange={count} />);
-    await screen.findByRole("button", { name: "Close browser preview" });
+    await screen.findByRole("button", { name: "Open browser" });
     const review = { id: "safety", purpose: "provider_safety" as const, origins: [], details: [] };
     vi.mocked(direct.read).mockResolvedValue(snapshot({ phase: "needs_owner", revision: 2, review }));
     fireEvent(document, new Event("visibilitychange"));
@@ -267,7 +301,7 @@ describe("private browser control", () => {
     fireEvent(document, new Event("visibilitychange"));
     await waitFor(() => expect(count).toHaveBeenLastCalledWith(1));
     vi.mocked(direct.control).mockResolvedValue(snapshot({ phase: "cancelled", controlOwner: "stopped", controlEpoch: 2, revision: 5 }));
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Stop" })[0]!);
     await waitFor(() => expect(count).toHaveBeenLastCalledWith(0));
     expect(discover).toHaveBeenCalledOnce();
     expect(direct.review).toHaveBeenCalledOnce();
@@ -282,7 +316,7 @@ describe("private browser control", () => {
     const count = vi.fn();
     const props = { ownerId: "owner", refreshKey: 1, route: "/one", onReviewCountChange: count };
     const view = render(<ComputerUseActiveTasks {...props} />);
-    await screen.findByRole("button", { name: "Close browser preview" });
+    await screen.findByRole("button", { name: "Open browser" });
     let finish!: (value: ComputerUseSnapshot) => void;
     vi.mocked(direct.read).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     fireEvent(document, new Event("visibilitychange"));
@@ -307,14 +341,14 @@ describe("private browser control", () => {
     const view = render(<ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/one" />);
     expect(await screen.findByText(phase === "completed" ? "Found the requested public result. <script>example</script>" : "Your AI is busy. Try this task again later.")).toBeVisible();
     expect(view.container.querySelector("script")).toBeNull();
-    expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
     expect(start).not.toHaveBeenCalled();
     expect(api.apiFetch).not.toHaveBeenCalled();
   });
   it("Back closes preview before leaving chat without stopping the owner's task", async () => {
     const api = transport();
     const view = render(<ComputerUseTaskCard binding={binding} transport={api} route="/" />);
-    fireEvent.click(await screen.findByRole("button", { name: "View browser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
     expect(screen.getByLabelText("Browser preview")).toBeTruthy();
     act(() => { expect(unwindBackLayer("/")).toBe(true); });
     expect(screen.queryByLabelText("Browser preview")).toBeNull();
@@ -644,7 +678,7 @@ describe("private browser control", () => {
     const api = transport();
     vi.mocked(api.read).mockResolvedValue(snapshot({ phase: "unavailable", capability: "unavailable", controlOwner: "stopped" }));
     render(<ComputerUseTaskCard binding={binding} transport={api} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled());
     expect(screen.getByText("Browser unavailable on Agent One.")).toBeInTheDocument();
     expect(api.watchFrames).not.toHaveBeenCalled();
   });
@@ -654,7 +688,7 @@ describe("private browser control", () => {
     const context = { clearRect: vi.fn(), drawImage: vi.fn() };
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
     render(<ComputerUseTaskCard binding={binding} transport={api} />);
-    fireEvent.click(await screen.findByRole("button", { name: "View browser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
     await waitFor(() => expect(api.watchFrames).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Take control" }));
     await screen.findByRole("button", { name: "Resume agent" });
@@ -679,6 +713,10 @@ describe("private browser control", () => {
     expect(() => parseComputerUseSnapshot({ ...wire, binding: { ...wire.binding, pod_id: "other" } }, binding)).toThrow();
     expect(parseComputerUseSnapshot({ ...wire, capability: { available: true, public_research_only: true } }, binding).publicResearchOnly).toBe(true);
     expect(() => parseComputerUseSnapshot({ ...wire, capability: { available: true, public_research_only: "true" } }, binding)).toThrow();
+    const request = { operation_id: "operation_123", handle: "owner_selection", origin: "https://example.com",
+      lease_key: { id: "lease_" + "a".repeat(32), public_key: "A".repeat(43), expires_at: 2_000_000_000 } };
+    expect(parseComputerUseSnapshot({ ...wire, credential_request: request }, binding).credentialRequest?.leaseKey).toEqual({ id: request.lease_key.id, publicKey: request.lease_key.public_key, expiresAt: request.lease_key.expires_at });
+    expect(() => parseComputerUseSnapshot({ ...wire, credential_request: { ...request, lease_key: { ...request.lease_key, id: "standing_pod_key" } } }, binding)).toThrow();
   });
 
   it("renders only exact selected scalar details and never exposes stored sign-in values", () => {
@@ -789,7 +827,7 @@ it("stops background polling and frame streaming while paused in needs_owner", a
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(apiTransport.read).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "View browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
     await act(async () => {
       await Promise.resolve();
     });
@@ -798,6 +836,39 @@ it("stops background polling and frame streaming while paused in needs_owner", a
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("streams task snapshots via watchEvents SSE without background setInterval polling", async () => {
+  const encoder = new TextEncoder();
+  const firstWire = {
+    binding: { owner_id: "owner", pod_id: "pod", incarnation: "incarnation", task_id: "task", environment: "development" },
+    phase: "running", capability: { available: true }, control_owner: "agent",
+    control_epoch: 1, next_sequence: 1, revision: 1, approved_origins: ["https://example.com"],
+  };
+  const secondWire = {
+    ...firstWire,
+    phase: "needs_owner",
+    revision: 2,
+    approved_origins: ["https://docs.example.com", "https://example.com"],
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      ctrl.enqueue(encoder.encode(`: keepalive\n\nevent: snapshot\ndata: ${JSON.stringify(firstWire)}\n\n`));
+      ctrl.enqueue(encoder.encode(`event: snapshot\ndata: ${JSON.stringify(secondWire)}\n\n`));
+      ctrl.close();
+    },
+  });
+  const request = vi.fn().mockResolvedValue(new Response(stream, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+  }));
+  const direct = createDirectComputerUseTransport(request);
+  const snapshots: ComputerUseSnapshot[] = [];
+  await direct.watchEvents!(binding, new AbortController().signal, (item) => snapshots.push(item));
+  expect(snapshots).toHaveLength(2);
+  expect(snapshots[0]?.phase).toBe("running");
+  expect(snapshots[1]?.phase).toBe("needs_owner");
+  expect(snapshots[1]?.approvedOrigins?.[0]).toBe("https://docs.example.com");
 });
 
 it("docks WorkspaceSplitPane and switches across Browser, Activity, and Terminal without idle polling", async () => {
@@ -818,7 +889,7 @@ it("docks WorkspaceSplitPane and switches across Browser, Activity, and Terminal
       <WorkspaceSplitPaneDock />
     </WorkspaceSplitPaneProvider>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "View browser" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
   expect(await screen.findByTestId("workspace-split-pane-dock")).toBeVisible();
   expect(api.ownerPodRequest).not.toHaveBeenCalled();
 
@@ -905,99 +976,122 @@ it("accepts matching uat admission while refusing production and cross-environme
 });
 
 
-it.each(["owner", "selection"])("fences a saved-login choice when its %s changes", async (fault) => {
-  const wire = transport();
-  const selection = { operationId: "credential_operation", handle: "owner_selection", origin: "https://example.com" };
-  const pending = snapshot({ phase: "needs_owner", savedLoginsAvailable: true, credentialRequest: selection });
-  vi.mocked(wire.read).mockResolvedValue(pending);
-  wire.credentials = vi.fn().mockResolvedValue([{ handle: "cred_" + "a".repeat(32), origin: selection.origin }]);
-  wire.useCredential = vi.fn().mockResolvedValue(snapshot());
-  credentials.list.mockResolvedValue([{ id: "cred_" + "a".repeat(32), label: "Synthetic account", usernameHint: "s…", boundOrigins: [selection.origin], autonomyPolicy: "autonomous" }]);
-  const controller = new ComputerUseTaskController(binding, wire);
-  await controller.refresh();
-  const view = render(<ComputerUseCredentials controller={controller} snapshot={pending} route="/one" pending={false} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Use saved login" }));
-  const choose = await screen.findByRole("button", { name: "Synthetic account · s…" });
-  if (fault === "owner") {
-    act(() => { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("owner"); });
-  } else {
-    const replacement = { ...pending, revision: 2, controlEpoch: 2,
-      credentialRequest: { ...selection, operationId: "credential_replacement" } };
-    vi.mocked(wire.read).mockResolvedValue(replacement);
-    await act(() => controller.refresh());
-    view.rerender(<ComputerUseCredentials controller={controller} snapshot={replacement} route="/one" pending={false} />);
-  }
-  fireEvent.click(choose);
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(wire.useCredential).not.toHaveBeenCalled();
-  expect(credentials.seal).not.toHaveBeenCalled();
-  controller.dispose();
-});
-
 it("keeps protected-entry status live while stopping all preview frames", async () => {
   const wire = transport();
   vi.mocked(wire.read).mockResolvedValue(snapshot({ credentialEntryActive: true, inputPending: true }));
   const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
   await screen.findByText("Signing in privately. AI screen viewing is paused.");
   expect(wire.watchFrames).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "View browser" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
   vi.mocked(wire.read).mockResolvedValue(snapshot({ revision: 2, credentialEntryActive: false, code: "BROWSER_CREDENTIAL_SUBMITTED" }));
   fireEvent(document, new Event("visibilitychange"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "View browser" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Open browser" })).toBeEnabled());
   view.unmount();
 });
 
 
-it.each(["lock", "epoch", "privacy"])("retires delayed saved-login reads and sealing on same-owner %s", async (retirement) => {
-  const identity = snapshotValidatedAuthSessionOwner();
+const loginSelection = { operationId: "credential_operation", handle: "owner_selection" as const, origin: "https://example.com",
+  leaseKey: { id: "lease_" + "a".repeat(32), publicKey: "A".repeat(43), expiresAt: 2_000_000_000 } };
+const loginSummary = { id: "sec_" + "a".repeat(16), label: "Private account", boundOrigins: [loginSelection.origin],
+  revision: 1, updatedAt: "2026-11-26", staySignedInEnabled: false };
+function loginWire() {
   const wire = transport();
-  const selection = { operationId: "credential_operation", handle: "owner_selection", origin: "https://example.com" };
-  const pending = snapshot({ phase: "needs_owner", savedLoginsAvailable: true, credentialRequest: selection,
-    authorizationExpiresAt: Math.floor(Date.now() / 1000) + 600 });
-  const summaries = [{ id: "cred_" + "a".repeat(32), label: "Private account", usernameHint: "private hint",
-    boundOrigins: [selection.origin], autonomyPolicy: "vault_only" as const }];
-  wire.credentials = vi.fn().mockResolvedValue([]);
-  wire.useTransientCredential = vi.fn().mockResolvedValue(snapshot({ credentialEntryActive: true }));
-  const controller = new ComputerUseTaskController(binding, wire);
+  const pending = snapshot({ phase: "needs_owner", savedLoginsAvailable: true, credentialRequest: loginSelection,
+    authorizationExpiresAt: 2_000_000_000 });
   vi.mocked(wire.read).mockResolvedValue(pending);
-  await controller.refresh();
+  wire.prepareCredential = vi.fn().mockResolvedValue({ ...pending, revision: 2,
+    review: { id: "fill_review", purpose: "credential_fill", origins: [loginSelection.origin], details: [] } });
+  vi.mocked(wire.review).mockResolvedValue({ ...pending, revision: 3 });
+  wire.useTransientCredential = vi.fn().mockResolvedValue(snapshot({ credentialEntryActive: true, revision: 4 }));
+  credentials.list.mockResolvedValue([loginSummary]);
+  credentials.snapshot.mockResolvedValue({ item: { revision: 1, updated_at: loginSummary.updatedAt,
+    credential: { username: "synthetic-owner" }, value: "synthetic-password" }, contentRevision: 2, manifestRevision: 3 });
+  credentials.seal.mockResolvedValue({ envelope: { aad: { operationId: loginSelection.operationId, controlEpoch: 1 } } });
+  return { wire, pending };
+}
+it("requires the fixed host Allow after metadata-only account selection and keeps Type myself available", async () => {
+  const { wire, pending } = loginWire();
+  const controller = new ComputerUseTaskController(binding, wire); await controller.refresh();
+  const manual = vi.fn();
+  const view = render(<ComputerUseCredentials controller={controller} snapshot={pending} route="/one" pending={false} onTypeMyself={manual} />);
+  expect(screen.getByText("Sign in to https://example.com?")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Private account" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled());
+  expect(wire.prepareCredential).toHaveBeenCalledWith(binding, loginSummary.id, loginSelection.operationId, 1,
+    { recordRevision: 1, sourceContentRevision: 2, sourceManifestRevision: 3, rememberSession: false }, expect.any(AbortSignal));
+  expect(credentials.seal).not.toHaveBeenCalled(); expect(wire.review).not.toHaveBeenCalled(); expect(wire.useTransientCredential).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+  await waitFor(() => expect(wire.useTransientCredential).toHaveBeenCalledOnce());
+  expect(wire.review).toHaveBeenCalledWith(binding, "fill_review", expect.any(AbortSignal));
+  expect(credentials.seal.mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(wire.review).mock.invocationCallOrder[0]!);
+  expect(credentials.seal.mock.calls[0]![2]).toMatchObject({ leaseKey: loginSelection.leaseKey, podId: binding.podId });
+  expect(api.ownerCredentialSealContext).not.toHaveBeenCalled();
+  view.unmount(); controller.dispose();
+  const next = loginWire(); const nextController = new ComputerUseTaskController(binding, next.wire); await nextController.refresh();
+  render(<ComputerUseCredentials controller={nextController} snapshot={next.pending} route="/one" pending={false} onTypeMyself={manual} />);
+  fireEvent.click(screen.getByRole("button", { name: "Type myself" })); expect(manual).toHaveBeenCalledOnce();
+  expect(next.wire.useTransientCredential).not.toHaveBeenCalled(); nextController.dispose();
+});
+it.each([
+  ["empty username", "", "synthetic-password"],
+  ["oversized password", "synthetic-owner", "p".repeat(5000)],
+  ["UTF-8 byte overflow", "synthetic-owner", "😀".repeat(1025)],
+  ["encoded payload overflow", "synthetic-owner", "\u0001".repeat(3000)],
+])("keeps a saved login available for manual entry without preparing or approving %s", async (_reason, username, password) => {
+  const { wire, pending } = loginWire();
+  credentials.snapshot.mockResolvedValue({ item: { revision: 1, updated_at: loginSummary.updatedAt,
+    credential: { username }, value: password }, contentRevision: 2, manifestRevision: 3 });
+  const controller = new ComputerUseTaskController(binding, wire); await controller.refresh();
+  const manual = vi.fn();
+  const view = render(<ComputerUseCredentials controller={controller} snapshot={pending} route="/one" pending={false} onTypeMyself={manual} />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Private account" }));
+  await waitFor(() => expect(morphyToast.error).toHaveBeenCalledWith("Use Type myself for this saved login."));
+  expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
+  expect(wire.prepareCredential).not.toHaveBeenCalled(); expect(wire.review).not.toHaveBeenCalled();
+  expect(credentials.seal).not.toHaveBeenCalled(); expect(wire.useTransientCredential).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Private account" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(wire.prepareCredential).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Type myself" })); expect(manual).toHaveBeenCalledOnce();
+  view.unmount(); controller.dispose();
+});
+it.each(["owner", "selection"])("fences a selected account before prepare when its %s changes", async fault => {
+  const { wire, pending } = loginWire(); const controller = new ComputerUseTaskController(binding, wire); await controller.refresh();
+  const view = render(<ComputerUseCredentials controller={controller} snapshot={pending} route="/one" pending={false} onTypeMyself={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" }));
+  const choose = await screen.findByRole("button", { name: "Private account" });
+  if (fault === "owner") act(() => { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("owner"); });
+  else { vi.mocked(wire.read).mockResolvedValue({ ...pending, revision: 2, credentialRequest: { ...loginSelection, operationId: "replacement_operation" } }); await act(() => controller.refresh()); }
+  fireEvent.click(choose); await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(wire.prepareCredential).not.toHaveBeenCalled(); expect(credentials.seal).not.toHaveBeenCalled(); controller.dispose(); view.unmount();
+});
+it.each(["lock", "epoch", "privacy"])("retires delayed account reads and post-Allow sealing on same-owner %s", async retirement => {
+  const identity = snapshotValidatedAuthSessionOwner(); const { wire, pending } = loginWire();
+  const controller = new ComputerUseTaskController(binding, wire); await controller.refresh();
   const retire = () => {
     if (retirement === "lock") { credentialSession.key = null; credentialSession.token = null; advanceVaultSessionEpoch(); }
     else if (retirement === "epoch") advanceVaultSessionEpoch();
-    else { credentialSession.privacy = { shielded: true, generation: 1, appIsActive: false, cause: "inactive" };
-      credentialSession.listeners.forEach(listener => listener()); }
+    else { credentialSession.privacy = { shielded: true, generation: 1, appIsActive: false, cause: "inactive" }; credentialSession.listeners.forEach(listener => listener()); }
   };
-  const restore = () => {
-    credentialSession.key = "synthetic-key"; credentialSession.token = "synthetic-vault-owner";
-    credentialSession.privacy = undefined; credentialSession.listeners.forEach(listener => listener());
-    advanceVaultSessionEpoch();
-  };
-  // A list response born before retirement cannot repopulate its private labels.
-  let finishRead!: (value: typeof summaries) => void;
+  let finishRead!: (value: unknown) => void;
   credentials.list.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
-  const view = render(<ComputerUseCredentials controller={controller} snapshot={pending} route="/one" pending={false} />);
-  fireEvent.click(screen.getByRole("button", { name: "Use saved login" }));
-  await waitFor(() => expect(credentials.list).toHaveBeenCalledOnce());
-  act(retire);
-  await act(async () => finishRead(summaries));
-  expect(screen.queryByText("Private account · private hint")).toBeNull();
-  expect(screen.queryByRole("dialog")).toBeNull();
+  const view = render(<ComputerUseCredentials controller={controller} snapshot={pending} route="/one" pending={false} onTypeMyself={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" })); await waitFor(() => expect(credentials.list).toHaveBeenCalledOnce());
+  act(retire); await act(async () => finishRead([loginSummary]));
+  expect(screen.queryByRole("button", { name: "Private account" })).toBeNull(); expect(screen.queryByRole("dialog")).toBeNull();
   expect(snapshotValidatedAuthSessionOwner()).toEqual(identity);
-  // Restore the same owner's new vault presentation, then retire an in-flight
-  // vault-only seal. Both its inner beforeEffect and final dispatch stay fenced.
-  act(restore);
-  credentials.list.mockResolvedValue(summaries);
-  let finishSeal!: (value: unknown) => void;
-  let beforeEffect!: () => Promise<void>;
-  credentials.seal.mockImplementationOnce(context => { beforeEffect = context.beforeEffect;
-    return new Promise(resolve => { finishSeal = resolve; }); });
-  fireEvent.click(screen.getByRole("button", { name: "Use saved login" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Private account · private hint" }));
-  await waitFor(() => expect(credentials.seal).toHaveBeenCalledOnce());
-  act(retire);
-  await act(async () => finishSeal({ envelope: { aad: { operationId: selection.operationId, controlEpoch: 1 } }, selection: {} }));
-  expect(wire.useTransientCredential).not.toHaveBeenCalled();
-  await expect(beforeEffect()).rejects.toThrow();
-  expect(snapshotValidatedAuthSessionOwner()).toEqual(identity);
-  view.unmount(); controller.dispose();
+  act(() => { credentialSession.key = "synthetic-key"; credentialSession.token = "synthetic-vault-owner"; credentialSession.privacy = undefined;
+    credentialSession.listeners.forEach(listener => listener()); advanceVaultSessionEpoch(); });
+  credentials.list.mockResolvedValue([loginSummary]); let finishSeal!: (value: unknown) => void; let beforeEffect!: () => Promise<void>;
+  credentials.seal.mockImplementationOnce(context => { beforeEffect = context.beforeEffect; return new Promise(resolve => { finishSeal = resolve; }); });
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved login" })); fireEvent.click(await screen.findByRole("button", { name: "Private account" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled()); fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+  await waitFor(() => expect(credentials.seal).toHaveBeenCalledOnce()); act(retire);
+  await act(async () => finishSeal({ envelope: { aad: { operationId: loginSelection.operationId, controlEpoch: 1 } } }));
+  expect(wire.useTransientCredential).not.toHaveBeenCalled(); await expect(beforeEffect()).rejects.toThrow();
+  expect(snapshotValidatedAuthSessionOwner()).toEqual(identity); view.unmount(); controller.dispose();
 });

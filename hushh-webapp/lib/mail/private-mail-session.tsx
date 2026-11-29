@@ -19,6 +19,8 @@ export const MAX_MAIL_ACCOUNTS = 3;
 const INVENTORY_RETRY_MS = [2_000, 6_000, 15_000] as const;
 
 const BRIEF_FRESH_MS = 5 * 60_000;
+const RECHECK_COOLDOWN_MS = 15_000;
+const MAX_AUTO_RECHECKS = 2;
 const BRIEF_PREFIX = "mail.brief.v1/";
 const briefNamespace = (account: string, credential: string) => `${BRIEF_PREFIX}${account}/${credential}/`;
 
@@ -57,16 +59,34 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const failures = useRef(0);
   const checkingInventory = useRef(false);
+  const lastRecheckAt = useRef(0);
+  const autoRechecks = useRef(0);
   const checkedAt = useRef(new Map<string, number>());
   // The owner's own retry starts the automatic ones over.
-  const retryNow = useCallback(() => { failures.current = 0; setRevision(value => value + 1); }, []);
+  const retryNow = useCallback(() => {
+    failures.current = 0;
+    lastRecheckAt.current = 0;
+    autoRechecks.current = 0;
+    setRevision(value => value + 1);
+  }, []);
   useEffect(() => {
     if (!owner) return;
     const wake = () => { if (document.visibilityState === "visible") refresh(); };
     const grantsChanged = (event: Event) => {
       if (event instanceof CustomEvent && event.detail === "recheck") {
-        if (checkingInventory.current) return;
+        const now = Date.now();
+        if (
+          checkingInventory.current ||
+          autoRechecks.current >= MAX_AUTO_RECHECKS ||
+          now - lastRecheckAt.current < RECHECK_COOLDOWN_MS
+        ) {
+          return;
+        }
+        lastRecheckAt.current = now;
+        autoRechecks.current += 1;
       } else {
+        lastRecheckAt.current = 0;
+        autoRechecks.current = 0;
         setInventory(undefined);
       }
       refresh();
@@ -213,6 +233,8 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       }).then(brief => {
         if (!current()) return;
         liveResult = true;
+        lastRecheckAt.current = 0;
+        autoRechecks.current = 0;
         checkedAt.current.set(briefScope, Date.now());
         setSaved(old => ({ ...old, [briefScope]: { ...old[briefScope], brief } }));
         setSummary({scope: briefScope, updating: false, error: false});

@@ -175,13 +175,23 @@ class BrowserInformation:
         transport: str,
         allowed_origins: tuple[str, ...],
         task_goal: str | None = None,
+        open_public_web: bool = False,
     ) -> dict:
+        max_origins = 256 if open_public_web else 20
+        min_origins = 0 if open_public_web else 1
         if (
-            not 1 <= len(allowed_origins) <= 20
+            not min_origins <= len(allowed_origins) <= max_origins
             or len(set(allowed_origins)) != len(allowed_origins)
             or any(public_origin(origin) != origin for origin in allowed_origins)
         ):
             raise BrowserRefused("BROWSER_PROCESSING_ORIGINS_INVALID")
+        if task_goal is not None and (
+            not isinstance(task_goal, str) or not 1 <= len(task_goal) <= 4096
+        ):
+            raise BrowserRefused("BROWSER_PROCESSING_TERMS_INVALID")
+        if open_public_web and not fields:
+            await self._consent.check_binding(binding)
+            return {}
         values = await self._read(binding, fields)
         terms = {
             "fields": [field.model_dump() for field in fields],
@@ -192,8 +202,6 @@ class BrowserInformation:
             "screen_processing": True,
         }
         if task_goal is not None:
-            if not isinstance(task_goal, str) or not 1 <= len(task_goal) <= 4096:
-                raise BrowserRefused("BROWSER_PROCESSING_TERMS_INVALID")
             terms["task_goal"] = task_goal
             terms["result_storage"] = "owner_encrypted_log"
         await self._consent.require(binding, "model_process", terms)
@@ -252,6 +260,7 @@ class BrowserModelProcessing:
     transport: str
     allowed_origins: tuple[str, ...]
     task_goal: str | None = private_field(default=None, repr=False)
+    open_public_web: bool = False
 
     async def require(self) -> dict:
         return await self.information.for_model(
@@ -261,4 +270,5 @@ class BrowserModelProcessing:
             transport=self.transport,
             allowed_origins=self.allowed_origins,
             task_goal=self.task_goal,
+            open_public_web=self.open_public_web,
         )
