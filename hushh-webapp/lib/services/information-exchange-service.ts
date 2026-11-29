@@ -415,17 +415,27 @@ export async function openFragmentSecretSharePayload(input: {
 async function parseJson<T>(response: Response): Promise<T> {
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
-    const detail = typeof body.detail === "string" ? body.detail : `http_${response.status}`;
-    throw new InformationExchangeError(detail, response.status);
+    const detailObj =
+      body.detail && typeof body.detail === "object"
+        ? (body.detail as Record<string, unknown>)
+        : null;
+    const code =
+      typeof detailObj?.code === "string"
+        ? detailObj.code
+        : typeof body.detail === "string"
+          ? body.detail
+          : `http_${response.status}`;
+    throw new InformationExchangeError(code, response.status);
   }
   return body as T;
 }
 
-function authHeaders(vaultOwnerToken: string): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${vaultOwnerToken}`,
-  };
+function authHeaders(vaultOwnerToken?: string | null): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (vaultOwnerToken) {
+    headers.Authorization = `Bearer ${vaultOwnerToken}`;
+  }
+  return headers;
 }
 
 export const InformationExchangeService = {
@@ -566,14 +576,16 @@ export const InformationExchangeService = {
   async accessSecretShare(
     shareId: string,
     action: "revealed" | "copied",
-    authToken: string,
+    authToken?: string | null,
+    reason?: string,
   ): Promise<SecretShareRecord> {
+    const body = reason ? { action, reason } : { action };
     const res = await ApiService.apiFetch(
       `/api/one/information-exchange/secrets/shares/${encodeURIComponent(shareId)}/access`,
       {
         method: "POST",
         headers: authHeaders(authToken),
-        body: JSON.stringify({ action }),
+        body: JSON.stringify(body),
       },
     );
     return parseJson<SecretShareRecord>(res);

@@ -48,7 +48,7 @@ async def _require_actor_user_id(
     authorization: str | None = Header(default=None),
     hushh_consent: str | None = Header(default=None, alias="X-Hushh-Consent"),
 ) -> str:
-    """Accept either a Vault Owner HCT token or a Firebase ID token for recipient reads."""
+    """Accept either a Vault Owner HCT token or a Firebase ID token."""
     if (hushh_consent and hushh_consent.strip()) or (authorization and "HCT:" in authorization):
         token = await require_vault_owner_token(
             request=request,
@@ -57,6 +57,23 @@ async def _require_actor_user_id(
         )
         return str(token["user_id"])
     return await require_firebase_auth_read_only(authorization)
+
+
+async def _optional_actor_user_id(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    hushh_consent: str | None = Header(default=None, alias="X-Hushh-Consent"),
+) -> str | None:
+    """Resolve authenticated actor when credentials are provided; allow None for #k= fragment links."""
+    if not (hushh_consent and hushh_consent.strip()) and not (
+        authorization and authorization.strip()
+    ):
+        return None
+    return await _require_actor_user_id(
+        request=request,
+        authorization=authorization,
+        hushh_consent=hushh_consent,
+    )
 
 
 def _http(exc: Exception) -> HTTPException:
@@ -74,6 +91,7 @@ def _http(exc: Exception) -> HTTPException:
 class SecretShareAccessBody(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     action: Literal["revealed", "copied"] = "revealed"
+    reason: str = Field(default="", max_length=256)
 
 
 class SecretShareCascadeWipeBody(BaseModel):
@@ -175,11 +193,11 @@ async def cancel_or_revoke_envelope(
 async def list_secret_shares(
     secret_id: str | None = Query(default=None, pattern=r"^sec_[a-f0-9]{16}$"),
     limit: int = Query(default=50, ge=1, le=100),
-    token: dict = Depends(require_vault_owner_token),
+    actor_user_id: str = Depends(_require_actor_user_id),
 ):
     try:
         return await _reads().list_owner_secret_shares(
-            owner_user_id=str(token["user_id"]),
+            owner_user_id=actor_user_id,
             secret_id=secret_id,
             limit=limit,
         )
@@ -190,11 +208,11 @@ async def list_secret_shares(
 @router.post("/secrets/shares")
 async def create_secret_share(
     payload: SecretShareCreateRequest,
-    token: dict = Depends(require_vault_owner_token),
+    actor_user_id: str = Depends(_require_actor_user_id),
 ):
     try:
         return await _secrets().create_share(
-            owner_user_id=str(token["user_id"]),
+            owner_user_id=actor_user_id,
             payload=payload,
         )
     except Exception as exc:  # noqa: BLE001
@@ -205,13 +223,14 @@ async def create_secret_share(
 async def access_secret_share(
     share_id: str,
     payload: SecretShareAccessBody,
-    actor_user_id: str = Depends(_require_actor_user_id),
+    actor_user_id: str | None = Depends(_optional_actor_user_id),
 ):
     try:
         return await _secrets().access_share(
             share_id=share_id,
             actor_user_id=actor_user_id,
             action=payload.action,
+            reason=payload.reason,
         )
     except Exception as exc:  # noqa: BLE001
         raise _http(exc) from exc
@@ -220,12 +239,12 @@ async def access_secret_share(
 @router.post("/secrets/shares/{share_id}/revoke")
 async def revoke_secret_share(
     share_id: str,
-    token: dict = Depends(require_vault_owner_token),
+    actor_user_id: str = Depends(_require_actor_user_id),
 ):
     try:
         return await _secrets().revoke_share(
             share_id=share_id,
-            owner_user_id=str(token["user_id"]),
+            owner_user_id=actor_user_id,
         )
     except Exception as exc:  # noqa: BLE001
         raise _http(exc) from exc
@@ -234,11 +253,11 @@ async def revoke_secret_share(
 @router.post("/secrets/shares/cascade-wipe")
 async def cascade_wipe_secret_shares(
     payload: SecretShareCascadeWipeBody,
-    token: dict = Depends(require_vault_owner_token),
+    actor_user_id: str = Depends(_require_actor_user_id),
 ):
     try:
         return await _secrets().cascade_wipe(
-            owner_user_id=str(token["user_id"]),
+            owner_user_id=actor_user_id,
             secret_id=payload.secret_id,
             reason=payload.reason,
         )
@@ -249,12 +268,12 @@ async def cascade_wipe_secret_shares(
 @router.get("/secrets/shares/{share_id}/audit")
 async def get_secret_share_audit_history(
     share_id: str,
-    token: dict = Depends(require_vault_owner_token),
+    actor_user_id: str = Depends(_require_actor_user_id),
 ):
     try:
         return await _reads().get_secret_share_audit(
             share_id=share_id,
-            owner_user_id=str(token["user_id"]),
+            owner_user_id=actor_user_id,
         )
     except Exception as exc:  # noqa: BLE001
         raise _http(exc) from exc
@@ -263,12 +282,12 @@ async def get_secret_share_audit_history(
 @router.get("/secrets/shares/{share_id}/audit-verify")
 async def verify_secret_share_audit_chain(
     share_id: str,
-    token: dict = Depends(require_vault_owner_token),
+    actor_user_id: str = Depends(_require_actor_user_id),
 ):
     try:
         return await _secrets().verify_audit_chain(
             share_id=share_id,
-            owner_user_id=str(token["user_id"]),
+            owner_user_id=actor_user_id,
         )
     except Exception as exc:  # noqa: BLE001
         raise _http(exc) from exc

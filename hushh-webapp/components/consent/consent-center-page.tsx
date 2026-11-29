@@ -2141,7 +2141,7 @@ export function ConsentCenterPage() {
   const previousPage = tab === "history" ? page : previousLocalPage;
   const connectionsPage = tab === "connections" ? page : connectionsLocalPage;
   const commerceRequestId = /^[A-Za-z0-9_-]{1,128}$/.test(searchParams.get("commerceRequestId") || "") ? searchParams.get("commerceRequestId") : null;
-  const exchangeEnvelopeId = /^env_[a-f0-9]{16,48}$/.test(searchParams.get("exchange") || "") ? searchParams.get("exchange") : null;
+  const exchangeEnvelopeId = /^(?:ie_[a-f0-9]{16,48}|env_[a-f0-9]{16,48})$/.test(searchParams.get("exchange") || "") ? searchParams.get("exchange") : null;
   const selectedId =
     searchParams.get("requestId") || searchParams.get("selected") || commerceRequestId || exchangeEnvelopeId;
   // Bundle deep links (KYC/RIA emails and backend consent URLs carry bundleId
@@ -3408,7 +3408,7 @@ export function ConsentCenterPage() {
       : selectedId,
   );
   const isExchangeSelection = Boolean(
-    selectedId && /^env_[a-f0-9]{16,48}$/.test(selectedId),
+    selectedId && /^(?:ie_[a-f0-9]{16,48}|env_[a-f0-9]{16,48})$/.test(selectedId),
   );
   const selectedExchangeId = isExchangeSelection ? selectedId : null;
   const isDocumentSelection =

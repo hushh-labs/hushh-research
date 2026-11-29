@@ -135,11 +135,17 @@ class SecretShareAuthority:
         if payload.recipient_user_id and payload.recipient_user_id == owner_user_id:
             raise ExchangeError("self_secret_share_refused", status=400)
 
-        share_id = f"secsh_{uuid.uuid4().hex[:24]}"
+        share_id = payload.share_id or f"secsh_{uuid.uuid4().hex[:24]}"
         now = _now()
         expires_at = now + timedelta(hours=payload.expires_in_hours)
 
         async def _op(c: Any) -> dict[str, Any]:
+            existing = await c.fetchrow(
+                "SELECT share_id FROM information_exchange_secret_shares WHERE share_id=$1",
+                share_id,
+            )
+            if existing is not None:
+                raise ExchangeError("secret_share_already_exists", status=409)
             row = await c.fetchrow(
                 """INSERT INTO information_exchange_secret_shares (
                     share_id, owner_user_id, secret_id, scope, share_mode, status,
@@ -189,8 +195,9 @@ class SecretShareAuthority:
         self,
         *,
         share_id: str,
-        actor_user_id: str,
+        actor_user_id: str | None,
         action: Literal["revealed", "copied"] = "revealed",
+        reason: str = "",
         conn: Any = None,
     ) -> dict[str, Any]:
         """Read active ciphertext envelope and append tamper-evident reveal/copy audit entry."""
@@ -207,11 +214,12 @@ class SecretShareAuthority:
                 raise ExchangeError(f"secret_share_{data['status']}", status=410)
             if data["expires_at"] <= _now():
                 raise ExchangeError("secret_share_expired", status=410)
-            if (
-                data["share_mode"] == "named_connection"
-                and actor_user_id != data["recipient_user_id"]
-            ):
-                raise ExchangeError("secret_share_recipient_refused", status=403)
+            if data["share_mode"] == "named_connection":
+                if not actor_user_id:
+                    raise ExchangeError("secret_share_auth_required", status=401)
+                if actor_user_id != data["recipient_user_id"]:
+                    raise ExchangeError("secret_share_recipient_refused", status=403)
+            audit_actor = actor_user_id or "fragment_link_recipient"
             if action == "revealed":
                 if int(data["view_count"]) >= int(data["max_views"]):
                     raise ExchangeError("secret_share_view_limit_reached", status=410)
@@ -229,7 +237,8 @@ class SecretShareAuthority:
                 owner_user_id=str(data["owner_user_id"]),
                 secret_id=str(data["secret_id"]),
                 action=action,
-                actor_user_id=actor_user_id,
+                actor_user_id=audit_actor,
+                reason=reason,
             )
             result = _serialize_share(data, include_ciphertext=(action == "revealed"))
             result["audit_entry"] = audit
