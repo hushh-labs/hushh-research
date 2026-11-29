@@ -142,9 +142,10 @@ export class MailReceiptResourceService {
               }
               const retryable = (error as { retryable?: boolean }).retryable === true || code === "GMAIL_RECEIPT_SCAN_IN_PROGRESS";
               if (!retryable || ++retries > 2 || !current()) throw error;
+              const retryDelayMs = code === "GMAIL_RECEIPT_SCAN_IN_PROGRESS" ? 2_000 * retries : 750;
               await new Promise<void>((resolve, reject) => {
                 const aborted = () => { clearTimeout(timer); reject(new DOMException("Mail update paused.", "AbortError")); };
-                const timer = setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(); }, 750);
+                const timer = setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(); }, retryDelayMs);
                 signal.addEventListener("abort", aborted, { once: true });
               });
             }

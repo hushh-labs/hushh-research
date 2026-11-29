@@ -263,8 +263,84 @@ class _CachedVertexTokenProvider:
             return refreshed
 
 
+class _UpstreamCancelHandle:
+    """Thread-safe abort latch tying client socket disconnect to upstream HTTP teardown."""
+
+    def __init__(self) -> None:
+        self.aborted = threading.Event()
+        self._lock = threading.Lock()
+        self._closers: list[Callable[[], None]] = []
+
+    def register(self, closer: Callable[[], None]) -> None:
+        with self._lock:
+            if self.aborted.is_set():
+                try:
+                    closer()
+                except Exception:
+                    pass
+                return
+            self._closers.append(closer)
+
+    def abort(self) -> None:
+        with self._lock:
+            if self.aborted.is_set():
+                return
+            self.aborted.set()
+            closers = list(self._closers)
+            self._closers.clear()
+        for closer in closers:
+            try:
+                closer()
+            except Exception:
+                pass
+
+
+def _start_client_disconnect_watcher(
+    client_sock: socket.socket | None,
+    cancel_handle: _UpstreamCancelHandle,
+    done_event: threading.Event,
+    *,
+    poll_interval_s: float = 0.2,
+) -> threading.Thread | None:
+    if client_sock is None:
+        return None
+
+    def _watch() -> None:
+        while not done_event.is_set() and not cancel_handle.aborted.is_set():
+            try:
+                readable, _, exceptional = select.select(
+                    [client_sock], [], [client_sock], poll_interval_s
+                )
+            except (OSError, ValueError):
+                cancel_handle.abort()
+                return
+            if exceptional:
+                cancel_handle.abort()
+                return
+            if readable:
+                try:
+                    peek = client_sock.recv(1, socket.MSG_PEEK)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    cancel_handle.abort()
+                    return
+                if not peek:
+                    cancel_handle.abort()
+                    return
+
+    watcher = threading.Thread(target=_watch, name="sentinel-client-disconnect-watch", daemon=True)
+    watcher.start()
+    return watcher
+
+
 def _default_model_stream_transport(
-    url: str, method: str, headers: Mapping[str, str], body: bytes
+    url: str,
+    method: str,
+    headers: Mapping[str, str],
+    body: bytes,
+    *,
+    cancel_handle: _UpstreamCancelHandle | None = None,
 ) -> tuple[int, dict[str, str], Iterable[bytes]]:
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname:
@@ -276,14 +352,37 @@ def _default_model_stream_transport(
         timeout=120.0,
         context=ctx,
     )
+
+    def _abort_conn() -> None:
+        raw_sock = getattr(conn, "sock", None)
+        if raw_sock is not None:
+            try:
+                raw_sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+    if cancel_handle is not None:
+        cancel_handle.register(_abort_conn)
+        if cancel_handle.aborted.is_set():
+            raise BrokenPipeError("Client disconnected before upstream model request")
+
     target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
     conn.request(method, target, body=body if body else None, headers=dict(headers))
+    if cancel_handle is not None and cancel_handle.aborted.is_set():
+        _abort_conn()
+        raise BrokenPipeError("Client disconnected while sending upstream model request")
     resp = conn.getresponse()
     resp_headers = {str(k): str(v) for k, v in resp.getheaders()}
 
     def _chunks() -> Iterator[bytes]:
         try:
             while True:
+                if cancel_handle is not None and cancel_handle.aborted.is_set():
+                    break
                 chunk = resp.read1(16384)
                 if not chunk:
                     break
@@ -1354,76 +1453,148 @@ class SentinelProxyRuntime:
                 if accept_header:
                     upstream_headers["Accept"] = accept_header
 
-                try:
-                    upstream_status, resp_headers, chunks = runtime._model_upstream(
-                        upstream_url, "POST", upstream_headers, raw_body
-                    )
-                except Exception:
-                    self._send_json(
-                        502,
-                        {
-                            "code": MODEL_GATEWAY_UNAVAILABLE,
-                            "detail": "Upstream Vertex endpoint unreachable",
-                        },
-                    )
-                    return
+                cancel_handle = _UpstreamCancelHandle()
+                done_event = threading.Event()
+                client_sock = (
+                    self.connection if isinstance(self.connection, socket.socket) else None
+                )
+                watcher = _start_client_disconnect_watcher(client_sock, cancel_handle, done_event)
+                chunks: Iterable[bytes] | None = None
 
-                try:
-                    runtime.audit_sink.append(
-                        lease_id=grant.lease_id,
-                        owner_id=grant.owner_id,
-                        event_type="MODEL_GATEWAY_INVOKE",
-                        payload={
-                            "model": model_name,
-                            "location": location,
-                            "action": action,
-                            "status": upstream_status,
-                            "request_bytes": len(raw_body),
-                        },
-                    )
-                except SentinelEgressError as exc:
-                    self._send_json(exc.status, {"code": exc.code, "detail": str(exc)})
-                    return
-
-                forward_headers = {
-                    k: v
-                    for k, v in resp_headers.items()
-                    if str(k).lower() not in _HOP_BY_HOP_HEADERS
-                }
-                if action == "streamGenerateContent" and upstream_status < 400:
+                def _record_client_aborted() -> None:
                     self.close_connection = True
-                    self.send_response(upstream_status)
-                    for hk, hv in forward_headers.items():
-                        self.send_header(hk, hv)
-                    self.send_header("Transfer-Encoding", "chunked")
-                    self.send_header("Connection", "close")
-                    self.end_headers()
-                    for chunk in chunks:
-                        if not chunk:
-                            continue
-                        self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii") + chunk + b"\r\n")
-                        self.wfile.flush()
-                    self.wfile.write(b"0\r\n\r\n")
-                    self.wfile.flush()
-                    return
+                    try:
+                        runtime.audit_sink.append(
+                            lease_id=grant.lease_id,
+                            owner_id=grant.owner_id,
+                            event_type="MODEL_GATEWAY_CLIENT_ABORTED",
+                            payload={
+                                "model": model_name,
+                                "location": location,
+                                "action": action,
+                                "request_bytes": len(raw_body),
+                            },
+                        )
+                    except SentinelEgressError:
+                        pass
 
-                collected = bytearray()
-                for chunk in chunks:
-                    if not chunk:
-                        continue
-                    if len(collected) + len(chunk) > _MAX_MODEL_RESPONSE_BYTES:
-                        self._send_json(502, {"code": "MODEL_RESPONSE_TOO_LARGE"})
+                try:
+                    try:
+                        if runtime._model_upstream is _default_model_stream_transport:
+                            upstream_status, resp_headers, chunks = _default_model_stream_transport(
+                                upstream_url,
+                                "POST",
+                                upstream_headers,
+                                raw_body,
+                                cancel_handle=cancel_handle,
+                            )
+                        else:
+                            upstream_status, resp_headers, chunks = runtime._model_upstream(
+                                upstream_url, "POST", upstream_headers, raw_body
+                            )
+                            chunk_closer = getattr(chunks, "close", None)
+                            if callable(chunk_closer):
+                                cancel_handle.register(chunk_closer)
+                    except Exception:
+                        if cancel_handle.aborted.is_set():
+                            _record_client_aborted()
+                            return
+                        self._send_json(
+                            502,
+                            {
+                                "code": MODEL_GATEWAY_UNAVAILABLE,
+                                "detail": "Upstream Vertex endpoint unreachable",
+                            },
+                        )
                         return
-                    collected.extend(chunk)
-                self.close_connection = True
-                self.send_response(upstream_status)
-                for hk, hv in forward_headers.items():
-                    self.send_header(hk, hv)
-                self.send_header("Content-Length", str(len(collected)))
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.wfile.write(bytes(collected))
-                self.wfile.flush()
+
+                    if cancel_handle.aborted.is_set():
+                        _record_client_aborted()
+                        return
+
+                    try:
+                        runtime.audit_sink.append(
+                            lease_id=grant.lease_id,
+                            owner_id=grant.owner_id,
+                            event_type="MODEL_GATEWAY_INVOKE",
+                            payload={
+                                "model": model_name,
+                                "location": location,
+                                "action": action,
+                                "status": upstream_status,
+                                "request_bytes": len(raw_body),
+                            },
+                        )
+                    except SentinelEgressError as exc:
+                        self._send_json(exc.status, {"code": exc.code, "detail": str(exc)})
+                        return
+
+                    forward_headers = {
+                        k: v
+                        for k, v in resp_headers.items()
+                        if str(k).lower() not in _HOP_BY_HOP_HEADERS
+                    }
+                    try:
+                        if action == "streamGenerateContent" and upstream_status < 400:
+                            self.close_connection = True
+                            self.send_response(upstream_status)
+                            for hk, hv in forward_headers.items():
+                                self.send_header(hk, hv)
+                            self.send_header("Transfer-Encoding", "chunked")
+                            self.send_header("Connection", "close")
+                            self.end_headers()
+                            for chunk in chunks:
+                                if cancel_handle.aborted.is_set():
+                                    _record_client_aborted()
+                                    return
+                                if not chunk:
+                                    continue
+                                self.wfile.write(
+                                    f"{len(chunk):X}\r\n".encode("ascii") + chunk + b"\r\n"
+                                )
+                                self.wfile.flush()
+                            self.wfile.write(b"0\r\n\r\n")
+                            self.wfile.flush()
+                            return
+
+                        collected = bytearray()
+                        for chunk in chunks:
+                            if cancel_handle.aborted.is_set():
+                                _record_client_aborted()
+                                return
+                            if not chunk:
+                                continue
+                            if len(collected) + len(chunk) > _MAX_MODEL_RESPONSE_BYTES:
+                                self._send_json(502, {"code": "MODEL_RESPONSE_TOO_LARGE"})
+                                return
+                            collected.extend(chunk)
+                        if cancel_handle.aborted.is_set():
+                            _record_client_aborted()
+                            return
+                        self.close_connection = True
+                        self.send_response(upstream_status)
+                        for hk, hv in forward_headers.items():
+                            self.send_header(hk, hv)
+                        self.send_header("Content-Length", str(len(collected)))
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        self.wfile.write(bytes(collected))
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        cancel_handle.abort()
+                        _record_client_aborted()
+                        return
+                finally:
+                    done_event.set()
+                    if chunks is not None:
+                        chunk_closer = getattr(chunks, "close", None)
+                        if callable(chunk_closer):
+                            try:
+                                chunk_closer()
+                            except Exception:
+                                pass
+                    if watcher is not None and watcher.is_alive():
+                        watcher.join(timeout=0.5)
 
         return ThreadingHTTPServer((host, port), _ModelGatewayHandler)
 
