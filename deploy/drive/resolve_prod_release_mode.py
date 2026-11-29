@@ -183,6 +183,29 @@ def _read_runtime(project: str, secret: str) -> dict[str, Any]:
     return config
 
 
+def _worker_service_retired(project: str) -> bool:
+    """Return True only when the standalone Drive worker service is explicitly absent (retired)."""
+    result = subprocess.run(
+        [
+            "gcloud",
+            "run",
+            "services",
+            "describe",
+            "consent-protocol-drive-worker",
+            f"--project={project}",
+            "--region=us-central1",
+            "--format=value(metadata.name)",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return False
+    stderr = (result.stderr or "").lower()
+    return "not_found" in stderr or "could not be found" in stderr or "cannot find service" in stderr
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
@@ -214,6 +237,9 @@ def main() -> int:
             revision=revision,
             runtime=runtime,
         )
+        if args.mode == "preserve" and previous and active and _worker_service_retired(args.project):
+            previous = False
+            active = False
         verify_target_support(
             active=active,
             backend_deploy=args.backend_deploy == "true",

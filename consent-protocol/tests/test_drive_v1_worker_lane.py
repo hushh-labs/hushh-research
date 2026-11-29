@@ -539,6 +539,7 @@ def test_release_gate_requires_mode_specific_evidence(
     gate = gate[: gate.index("# A skipped/cancelled worker")].rsplit("\nif [", 1)[0]
     values = {
         "inputs.preserve_paused_drive_worker": preserve,
+        "steps.detect-drive-workers.outputs.retired": "false",
         "steps.scope.outputs.deploy_backend": "true",
         "steps.resolve-sha.outputs.sha": SHA,
         "steps.deploy-drive-v1-worker.outcome": outcome,

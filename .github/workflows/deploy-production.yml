@@ -2685,6 +2685,10 @@ jobs:
           worker_origin="$(gcloud run services describe consent-protocol-drive-worker \
             --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" \
             --format='value(status.url)' 2>/dev/null || true)"
+          if [ -z "${worker_origin}" ]; then
+            echo "consent-protocol-drive-worker is retired (absent); nothing to disable."
+            exit 0
+          fi
           python3 deploy/drive/work_drain_scheduler_snapshot_prod.py capture \
             --snapshot "${snapshot}" --worker-origin "${worker_origin}"
           echo "snapshot=${snapshot}" >> "${GITHUB_OUTPUT}"

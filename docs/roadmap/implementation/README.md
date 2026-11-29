@@ -16,7 +16,7 @@ This directory holds only **actively unshipped** implementation plans and design
 | Wallet Profile Apple Wallet pass & `/c/[token]` | [Wallet Profile Card Contract](../../architecture/one/wallet-profile-card.md) |
 | Personal Gmail read, send reconciliation & reliability | [One Email Knowledge Graph](../../architecture/one/one-email-knowledge-graph.md) |
 | Google Calendar read, FreeBusy, Voice & invitations | [One Calendar Knowledge Graph](../../architecture/one/one-calendar-knowledge-graph.md) |
-| Google Drive sharing, request pricing & owner payout | [Drive Connection and Sharing Memory](../../architecture/one/drive-connection-and-sharing-memory.md) |
+| Unified Information Exchange, Single-Allow escrow & Secrets | [Sharing Module](../../architecture/modules/sharing.md) |
 | Trusted Connections, circles & location sharing | [Sharing Module](../../architecture/modules/sharing.md) · [Connections Module](../../architecture/modules/connections.md) |
 | One Agent hierarchy, voice & tool-loop parity | [One Module](../../architecture/modules/one.md) · [One Agent Hierarchy](../../architecture/one/one-agent-hierarchy.md) |
 
