@@ -114,3 +114,62 @@ test("full-screen Profile owns nested sheet clearance instead of the covered wor
   });
   await expect(sheet).toHaveCSS("bottom", "179px");
 });
+
+test("full-window mobile chat sidebar header avoids a lighter band below the status bar and centered chat banner clears floating header", async ({ page }) => {
+  const workspaceSource = fs.readFileSync(
+    path.join(process.cwd(), "components/agent/agent-chat-workspace.tsx"),
+    "utf8",
+  );
+  const viewportIndex = workspaceSource.indexOf('data-one-transcript-viewport="true"');
+  const regionIndex = workspaceSource.indexOf('aria-label="Agent conversation history"', viewportIndex);
+  const bannerIndex = workspaceSource.indexOf("<OneAppNotificationBanner", viewportIndex);
+  const bannerBeforeViewport = workspaceSource.slice(0, viewportIndex).indexOf("<OneAppNotificationBanner");
+  expect(viewportIndex).toBeGreaterThan(-1);
+  expect(regionIndex).toBeGreaterThan(viewportIndex);
+  expect(bannerIndex).toBeGreaterThan(regionIndex);
+  expect(bannerBeforeViewport).toBe(-1);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setContent(`<html class="dark native-ios" style="--app-native-safe-area-top:59px;--agent-chat-header-safe-top:59px">
+    <head><style>${css}</style></head>
+    <body style="margin:0;height:844px">
+      <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:relative;display:flex;flex-direction:column;height:844px">
+        <div class="agent-chat-header" data-one-centered-header="true">
+          <div data-agent-chat-header-region="identity"><div data-agent-chat-brand-tile style="height:44px"></div><div style="height:40px">One</div></div>
+        </div>
+        <div data-one-transcript-viewport="true" style="position:relative;flex:1;min-height:0;overflow:hidden">
+          <div role="region" style="height:100%;overflow-y:auto;box-sizing:border-box">
+            <div data-testid="one-app-notification-banner" style="height:110px">Allow urgent alarms</div>
+          </div>
+        </div>
+      </section>
+      <section class="profile-pane-sheet" data-slot="sheet-content" data-sheet-side="right" style="position:fixed;inset:0">
+        <header class="profile-pane-header"><h2>Profile</h2></header>
+      </section>
+      <section data-agent-history-drawer data-slot="sheet-content" data-sheet-side="left" style="position:fixed;inset:0">
+        <aside data-agent-history-sidebar="drawer" style="box-sizing:border-box;height:100%">
+          <div data-agent-history-header data-agent-history-header-layout="aligned"><h2>Chats</h2></div>
+        </aside>
+      </section>
+    </body>
+  </html>`);
+  const headerBox = (await page.locator(".agent-chat-header").boundingBox())!;
+  const bannerBox = (await page.locator('[data-testid="one-app-notification-banner"]').boundingBox())!;
+  // Banner inside the transcript clearance region must clear the floating header
+  // and safe-area status bar (136px + 59px = 195px on mobile).
+  expect(bannerBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
+  expect(bannerBox.y).toBeGreaterThanOrEqual(195);
+
+  const drawerHeaderBgs = await page.evaluate(() => {
+    const history = getComputedStyle(document.querySelector("[data-agent-history-header]")!);
+    const profile = getComputedStyle(document.querySelector(".profile-pane-header")!);
+    return {
+      history: { bg: history.backgroundColor, image: history.backgroundImage },
+      profile: { bg: profile.backgroundColor, image: profile.backgroundImage },
+    };
+  });
+  expect(drawerHeaderBgs).toEqual({
+    history: { bg: "rgba(0, 0, 0, 0)", image: "none" },
+    profile: { bg: "rgba(0, 0, 0, 0)", image: "none" },
+  });
+});

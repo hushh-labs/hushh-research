@@ -844,11 +844,9 @@ export function AgentHistorySidebar({
             <div data-agent-history-controls className="px-4 pb-1">
               {showPinnedOneStream ? (
                 <div
-                  data-agent-history-chats-label
-                  className="border-t border-[color:var(--one-chat-divider)] px-2 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--one-chat-meta)]"
-                >
-                  Chats
-                </div>
+                  aria-hidden="true"
+                  className="mb-1.5 border-t border-[color:var(--one-chat-divider)]"
+                />
               ) : null}
               {puppyFootnote}
               <Button

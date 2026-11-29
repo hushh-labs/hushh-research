@@ -47,7 +47,13 @@ and [table row links](https://github.com/toss/frontend-fundamentals/blob/161d3d6
 2. Use components by meaning and evidence density, not convenience.
 3. Keep one primary summary card per read and make secondary surfaces additive.
 4. Avoid duplicate headers, stacked framing chrome, repeated title treatment,
-   and card-inside-card composition unless it adds semantic separation.
+   and card-inside-card composition unless it adds semantic separation. Never
+   repeat a mobile drawer or sheet heading (such as `Chats`) as a secondary
+   section label beneath a pinned top item; use a quiet hairline divider
+   instead. Never mount an in-flow banner directly after an `absolute`/`fixed`
+   floating header outside its top-clearance scroll region, and never start a
+   lighter inner header wash below outer safe-area padding so the status bar
+   reads as a darker strip.
 5. Apply the Restraint Charter (`docs/development/quality/design.md` Visual
    Language rule 1) as a hard checklist, in precedence order:
    - **One title per screen** — a single card under a `PageHeader` must not pass
