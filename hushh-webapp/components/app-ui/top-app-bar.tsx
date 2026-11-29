@@ -559,8 +559,12 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
     };
     const writeCollapse = (target: HTMLElement | CSSStyleDeclaration, progress: string, collapsePx: string) => {
       const style = target instanceof HTMLElement ? target.style : target;
-      style.setProperty("--top-chrome-progress", progress);
-      style.setProperty("--top-chrome-collapse-px", collapsePx);
+      if (style.getPropertyValue("--top-chrome-progress") !== progress) {
+        style.setProperty("--top-chrome-progress", progress);
+      }
+      if (style.getPropertyValue("--top-chrome-collapse-px") !== collapsePx) {
+        style.setProperty("--top-chrome-collapse-px", collapsePx);
+      }
     };
     const scheduleRootWrite = () => {
       window.clearTimeout(rootWriteTimer);
@@ -619,19 +623,20 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
       }
       // Every layout read happens before any write, so a scroll event never
       // forces a synchronous layout of its own.
-      const rowHeight = barRow?.getBoundingClientRect().height ?? 0;
+      const rowHeight = topChromeProgress === 0 ? 0 : barRow?.getBoundingClientRect().height ?? 0;
       const outOfView = isPrimaryHeaderOutOfView(header);
       const nextProgress = String(topChromeProgress);
       const nextCollapsePx = `${Math.max(0, rowHeight * topChromeProgress)}px`;
+      if (consumers.length === 0 || consumers.some((element) => !element.isConnected)) {
+        collectConsumers();
+      }
+      // Newly mounted consumers receive the measured value after all layout reads.
+      for (const element of consumers) {
+        writeCollapse(element, nextProgress, nextCollapsePx);
+      }
       if (nextProgress !== lastWrittenProgress || nextCollapsePx !== lastWrittenCollapsePx) {
         lastWrittenProgress = nextProgress;
         lastWrittenCollapsePx = nextCollapsePx;
-        if (consumers.length === 0 || consumers.some((element) => !element.isConnected)) {
-          collectConsumers();
-        }
-        for (const element of consumers) {
-          writeCollapse(element, nextProgress, nextCollapsePx);
-        }
         scheduleRootWrite();
       }
       const fullyCollapsed = topChromeProgress >= 0.999;
@@ -655,12 +660,6 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
         '[data-slot="page-header"][data-page-primary="true"]',
       );
       collectConsumers();
-      // A newly registered consumer must receive the current value at once.
-      if (lastWrittenProgress !== null && lastWrittenCollapsePx !== null) {
-        for (const element of consumers) {
-          writeCollapse(element, lastWrittenProgress, lastWrittenCollapsePx);
-        }
-      }
       updateHeaderVisibility();
     };
 
@@ -720,11 +719,6 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
         }
         lastMutationCheckAt = now;
         collectConsumers();
-        if (lastWrittenProgress !== null && lastWrittenCollapsePx !== null) {
-          for (const element of consumers) {
-            writeCollapse(element, lastWrittenProgress, lastWrittenCollapsePx);
-          }
-        }
         updateHeaderVisibility();
       });
     };
