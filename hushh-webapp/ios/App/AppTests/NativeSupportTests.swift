@@ -5317,6 +5317,24 @@ final class NativeSupportTests: XCTestCase {
         )
     }
 
+    func testNativeRouterResolvesTrailingSlashFlightIndexWhenDotTxtIsAbsent() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hushh-native-router-\(UUID().uuidString)", isDirectory: true)
+        let routeDir = root.appendingPathComponent("one/email", isDirectory: true)
+        try FileManager.default.createDirectory(at: routeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let indexTxt = routeDir.appendingPathComponent("index.txt")
+        try Data("0:[]\n".utf8).write(to: indexTxt)
+
+        var router = HushhNativeRouter()
+        router.basePath = root.path
+
+        XCTAssertEqual(router.route(for: "/one/email.txt"), indexTxt.path)
+        XCTAssertEqual(router.route(for: "/one/email/index.txt"), indexTxt.path)
+        XCTAssertEqual(router.route(for: "/one/email"), root.path + "/index.html")
+    }
+
     func testNormalizeBackendUrlRewritesLocalhost() {
         XCTAssertEqual(
             HushhProxyClient.normalizeBackendUrl("http://localhost:8000/"),
