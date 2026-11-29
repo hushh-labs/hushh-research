@@ -601,3 +601,7 @@
 @media (prefers-reduced-motion: reduce) {
   .composerSurface[data-task-surface] { animation-duration: 1ms; transition-duration: 0s; }
 }
+
+.planDetails { display: grid; min-width: 0; gap: 1rem; overflow-wrap: anywhere; }
+.planDetails button { justify-self: start; max-width: 100%; }
+.planDetails blockquote { margin: 0; padding-inline-start: 1rem; border-inline-start: 3px solid var(--app-accent); }

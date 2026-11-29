@@ -92,10 +92,11 @@ for (const width of [393, 1280]) {
       page.getByRole("heading", { name: "Get the signed document for c" }),
     ).toBeVisible();
     await button("Why this?").click();
+    await button("View source email").click();
     await expect(
       page.getByRole("heading", { name: "Evidence for c@example.test" }),
     ).toBeVisible();
-    await button("Back to Follow-ups").click();
+    await button("Close detail panel").click();
     await button("Plan follow-up").click();
     await button("Prepare for my review").click();
     await expect(page.getByLabel("Message")).toHaveValue(
@@ -103,6 +104,7 @@ for (const width of [393, 1280]) {
     );
     await expect(page.getByText("To lab-c@example.test")).toBeVisible();
     await page.getByLabel("Message").fill("My unsent text for C");
+    await button("Close detail panel").click();
     await choose("b");
     await button("Disconnect mailbox").click();
     await button("Confirm disconnect").click();
