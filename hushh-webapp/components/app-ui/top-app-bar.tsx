@@ -516,6 +516,12 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
   );
   const isOneDashboardRef = useRef(false);
   isOneDashboardRef.current = normalizedPathname === ROUTES.ONE_HOME;
+  const measuresPrimaryHeaderRef = useRef(false);
+  // A breadcrumb or an explicitly suppressed fallback owns the title at every
+  // scroll position. Measuring its page heading cannot change that output.
+  measuresPrimaryHeaderRef.current =
+    !topShellBreadcrumb?.suppressFallbackTitle &&
+    resolveTopShellTitleSlot(topShellBreadcrumb, null).kind === "none";
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -624,7 +630,7 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
       // Every layout read happens before any write, so a scroll event never
       // forces a synchronous layout of its own.
       const rowHeight = topChromeProgress === 0 ? 0 : barRow?.getBoundingClientRect().height ?? 0;
-      const outOfView = isPrimaryHeaderOutOfView(header);
+      const outOfView = measuresPrimaryHeaderRef.current && isPrimaryHeaderOutOfView(header);
       const nextProgress = String(topChromeProgress);
       const nextCollapsePx = `${Math.max(0, rowHeight * topChromeProgress)}px`;
       if (consumers.length === 0 || consumers.some((element) => !element.isConnected)) {
