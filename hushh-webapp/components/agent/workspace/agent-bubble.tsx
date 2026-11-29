@@ -54,6 +54,11 @@ import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
 import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
+import {
+  downloadChatAttachment,
+  parseDeliverableA2uiIntent,
+  promoteChatAttachmentToFiles,
+} from "@/lib/agent/chat-attachments";
 import { AgentThoughtProcessSheet } from "@/components/agent/agent-thought-process-sheet";
 import { SecretPlaceholderText } from "@/components/secrets/secret-placeholder-text";
 import type { GmailInformationRequestSourcePreview } from "@/lib/services/gmail-information-requests-service";
@@ -584,10 +589,13 @@ export const AgentBubble = memo(function AgentBubble({
               {message.text ? (
                 <span className="whitespace-pre-wrap break-words"><SecretPlaceholderText text={message.text} /></span>
               ) : null}
-              {message.attachments?.length ? (
+              {(message.attachments?.length || message.mediaAttachments?.length) ? (
                 <div className={cn(message.text && "mt-2")}>
                   <AgentMessageAttachments
                     attachments={message.attachments}
+                    mediaAttachments={message.mediaAttachments}
+                    conversationId={conversationId}
+                    messageId={message.id}
                     onResend={onResendAttachment}
                   />
                 </div>
@@ -603,6 +611,35 @@ export const AgentBubble = memo(function AgentBubble({
               nativeFinanceActionMessageId={allowNativeFinanceActions ? message.id : undefined}
               allowFinancePreviewStart={allowFinancePreviewStart}
               onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
+              onA2uiSurfaceAction={async (surfaceId, intent) => {
+                const parsed = parseDeliverableA2uiIntent(intent);
+                if (!parsed) return;
+                const surface = nativeSurfaces?.get(surfaceId);
+                const rawName = surface?.dataModel?.fileName;
+                const fileName = typeof rawName === "string" && rawName ? rawName : "deliverable";
+                if (parsed.action === "save_to_files") {
+                  try {
+                    await promoteChatAttachmentToFiles({
+                      fileId: parsed.fileId,
+                      threadId: conversationId ?? "",
+                      messageId: message.id,
+                    });
+                    toast.success(`Saved "${fileName}" to One Files.`);
+                  } catch {
+                    toast.error("Could not save deliverable to One Files.");
+                  }
+                  return;
+                }
+                try {
+                  await downloadChatAttachment({
+                    fileId: parsed.fileId,
+                    fileName,
+                    download: parsed.action === "download",
+                  });
+                } catch {
+                  toast.error("Could not open this encrypted deliverable.");
+                }
+              }}
               onMailQuickAction={onMailQuickAction}
               streamEvents={streamEvents}
               sources={message.sources}

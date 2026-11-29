@@ -93,14 +93,18 @@ class FilesLibrary:
                 "updatedAt",
                 "organization",
                 "receivedHash",
+                "chatStaging",
+                "chatProvenance",
             )
             if k in entry
         }
 
     async def _parent(self, parent: str, child: str = "") -> None:
+        from .chat_staging import CHAT_STAGING_PARENT_ID
+
         seen = {child}
         for _ in range(256):
-            if parent == "root":
+            if parent in {"root", CHAT_STAGING_PARENT_ID}:
                 return
             if parent in seen:
                 raise FilesRefused("FILES_FOLDER_CYCLE", 400)
