@@ -78,7 +78,7 @@ webhook signing secrets do not cross modes. Migration 298 adds
 `stripe_owner_payout_accounts`, keyed by owner and mode, while preserving the
 legacy mapping for rolling compatibility. Test onboarding never satisfies live
 payout readiness. UAT and production retain separate Cloud SQL instances; do not
-copy payout mappings between them. See the [live UAT rollout](./drive-request-stripe-paywall.md).
+copy payout mappings between them. See [Consumer scope commerce](../../../consent-protocol/docs/reference/consumer-scope-commerce.md).
 
 A live API key does not prove Connect is activated. Before offering live bank
 setup, finish Stripe Dashboard → Connect → Set up, including any required

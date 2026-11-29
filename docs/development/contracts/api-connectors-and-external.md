@@ -587,8 +587,7 @@ The live Drive policy and generation remain authoritative. Background OFF pauses
 preparation; opt-in, background revision, lease expiry and connection changes fence
 late commits. Only a complete, uncapped listing permits deletion of absent files.
 The fiscal rule is title date, created time, then modified time in the owner's
-zone. Kept files have no fiscal folder. See [implementation and local release
-registration](../one/drive-four-group-index.md#slice-3-storage-worker-and-owner-api).
+zone. Kept files have no fiscal folder. See [Sharing and Unified Information Exchange](../../architecture/modules/sharing.md).
 
 ### Financial packet scalar summary visibility
 
@@ -611,7 +610,7 @@ filenames, Drive identifiers/links and contents. Source permission, accepted
 connection, exact-version owner approval and purchase/delivery checks still
 govern private access. The old per-period publication endpoint is a compatibility
 facade and cannot widen a saved owner OFF through its legacy disclosure. See the
-[owning visibility contract](../../architecture/one/drive-public-financial-summary.md).
+[Sharing and Unified Information Exchange](../../architecture/modules/sharing.md).
 
 ### Owner Drive searches
 
@@ -925,7 +924,7 @@ activity and retained financial/cleanup obligations. Runtime bucket admission pi
 a dedicated private GCS bucket's creation identity, public-access prevention,
 uniform access and no retained-version/hold policy. Exact-generation erasure and
 uncertain upload reconciliation must complete before cleanup claims removal.
-See the [implementation contract](../../architecture/one/protected-document-delivery.md) for digest
+See [Sharing and Unified Information Exchange](../../architecture/modules/sharing.md) for zero-knowledge digest
 binding, recovery, rollout and verification ownership.
 
 ### Exact-file Drive sharing (default-off)
