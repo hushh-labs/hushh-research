@@ -52,7 +52,10 @@ import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
-import { OneModelConnection } from "@/components/agent/one-model-connection";
+import {
+  OneModelConnection,
+  OneModelProviderIcon,
+} from "@/components/agent/one-model-connection";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
 import { ComputerUseActiveTasks } from "@/components/computer-use/computer-use-active-tasks";
 import { applyCompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
@@ -130,7 +133,6 @@ import {
   Laptop,
   LogIn,
   Send,
-  Sparkle,
   StopSquare,
   User,
   X,
@@ -11062,7 +11064,11 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   >
                     {/* The verified catalog owns labels; a short Gemini label
                         saves space without assuming the provider of other rows. */}
-                    <Sparkle aria-hidden="true" className="agent-chat-model-icon size-3.5 shrink-0 text-foreground/60 dark:text-foreground/70" />
+                    <OneModelProviderIcon
+                      providerKey={modelPreference.effective_provider}
+                      modelId={modelPreference.effective_model}
+                      className="agent-chat-model-icon"
+                    />
                     <span className="truncate">
                       {(
                         modelPreference.choices.find(
