@@ -49,9 +49,6 @@ function markRequests(page: NetworkPage, requested: ReadonlySet<string>): Networ
   }
   return { ...page, items: [...items.values()], suggestions: page.suggestions?.map(mark) };
 }
-export function networkDegreeLabel(degree: NetworkDegree | null | undefined): string | null {
-  return degree === 1 ? "1st" : degree === 2 ? "2nd" : degree === 3 ? "3rd" : null;
-}
 
 /** Shared list owner. Navigation history and snapshots contain no rows. */
 export function NetworkPeopleList(props: ListProps) {
@@ -296,7 +293,7 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
   return <section ref={root} tabIndex={-1} className={cn("mx-auto w-full min-w-0 max-w-[880px] space-y-3 sm:space-y-4", !embedded && "px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5")} data-testid={mode === "mutuals" ? "mutual-connections-list" : "network-people-list"}>
     <header className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
       {!embedded || mode !== "discovery" ? <Heading data-connect-role="section">{title}</Heading> : null}
-      <p data-connect-role="description" className="max-w-prose text-sm leading-snug text-muted-foreground">{mode === "mutuals" ? `People connected to both you${result?.person ? ` and ${connectPersonName(result.person)}` : " and this person"}.` : mode === "connections" ? "Eligible people connected to your direct connection." : extended ? "3rd-degree connections are people connected to your 2nd-degree connections. Eligible profiles appear automatically." : "Discover people through your accepted connections. Degrees are relative to you."}</p>
+      <p data-connect-role="description" className="max-w-prose text-sm leading-snug text-muted-foreground">{mode === "mutuals" ? `People connected to both you${result?.person ? ` and ${connectPersonName(result.person)}` : " and this person"}.` : mode === "connections" ? "Eligible people connected to your direct connection." : extended ? "Discover more people across your extended network. Eligible profiles appear automatically." : "Discover people through your accepted connections."}</p>
       {mode === "mutuals" && result?.hasMore && result.totalCount !== undefined ? <p data-connect-role="description" className="text-sm text-muted-foreground">Showing {result.items.length} of {result.totalCount}</p> : null}
     </header>
     {mode !== "mutuals" ? (
@@ -317,7 +314,7 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
       </div>
     ) : null}
     {mode === "discovery" ? (
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Connection degree filters">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Network filters">
         {NETWORK_FILTERS.map(value => (
           <button
             data-connect-role="action"
@@ -358,7 +355,7 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
     </ul> : null}
     {result && (!busy || result.page === page) && !people.length ? <div className="py-3 text-sm text-muted-foreground">
       <p data-connect-role="description" role="status">{extended && !query.trim()
-        ? "No 3rd-degree connections to show yet. Connect with people you know to grow your network."
+        ? "No extended network profiles to show yet. Connect with people you know to grow your network."
         : `No profiles to show${query.trim() ? " for this name" : " right now"}.`}</p>
       {extended && !query.trim() && onDismiss ? <button data-connect-role="action" type="button"
         data-voice-control-id="network-find-people"

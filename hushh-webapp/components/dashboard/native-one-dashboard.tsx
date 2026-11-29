@@ -3,9 +3,11 @@
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { createNativeWorkspaceHandles, useNativeWorkspaceHandoff } from "@/lib/capacitor/use-native-workspace-handoff";
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { prefetchInternalRoute } from "@/lib/utils/browser-navigation";
 import { OneAgentRosterBody, useOneAgentRosterModel, type OneAgentMode, type OneAgentRosterProps } from "./one-agent-roster";
+import { useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { PublicProfileDiscoveryEntryBody, usePublicProfileDiscoveryEntry } from "@/components/profile/public-profile-discovery-card";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ScheduledTasksPanelBody, scheduledTaskLabels, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
@@ -34,6 +36,7 @@ function LauncherOwner(props: OneAgentRosterProps) {
   const roster = useOneAgentRosterModel(props);
   const discovery = usePublicProfileDiscoveryEntry(props.userId);
   const tasks = useScheduledTasksModel(props.userId ?? "");
+  const pushPrompt = useFeedPushPrompt("app");
   const frame = useRef<HTMLDivElement>(null);
   const fallback = <>
     <PublicProfileDiscoveryEntryBody model={discovery} />
@@ -44,7 +47,7 @@ function LauncherOwner(props: OneAgentRosterProps) {
     nativeTest={{ routeId: ROUTES.ONE_HOME, marker: "native-route-one-home", authState: "authenticated", dataState: "loaded" }}>
     <WalletEntryWarmup />
     {customNativePresentationEnabled()
-      ? <LauncherPresentation roster={roster} discovery={discovery} tasks={tasks} frame={frame} fallback={fallback} />
+      ? <LauncherPresentation roster={roster} discovery={discovery} tasks={tasks} pushPrompt={pushPrompt} frame={frame} fallback={fallback} />
       : fallback}
   </AppPageShell>;
 }
@@ -52,6 +55,7 @@ type LauncherModel = {
   roster: ReturnType<typeof useOneAgentRosterModel>;
   discovery: ReturnType<typeof usePublicProfileDiscoveryEntry>;
   tasks: ReturnType<typeof useScheduledTasksModel>;
+  pushPrompt: ReturnType<typeof useFeedPushPrompt>;
   frame: RefObject<HTMLDivElement | null>;
 };
 function LauncherPresentation({ fallback, ...model }: LauncherModel & { fallback: ReactNode }) {
@@ -89,7 +93,7 @@ export function nativeLauncherAgent(mode: OneAgentMode, id: string, accentHex: s
     // Fixed artwork colors and the authored Goals palette retain their Web treatment.
     iconHex };
 }
-function LauncherBody({ roster, discovery, tasks, frame, presentation, openDiscovery, activationRevision }: LauncherModel & {
+function LauncherBody({ roster, discovery, tasks, pushPrompt, frame, presentation, openDiscovery, activationRevision }: LauncherModel & {
   presentation: ReturnType<typeof useNativeWorkspacePresentation>; openDiscovery: () => Promise<void>; activationRevision: number;
 }) {
   const router = useRouter();
@@ -100,6 +104,13 @@ function LauncherBody({ roster, discovery, tasks, frame, presentation, openDisco
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useLayoutEffect(() => { live.current = { roster, discovery, tasks, pathname }; });
   useLayoutEffect(() => { setPage(0); }, [tasks.open]);
+  const visibleModeHrefsKey = roster.visibleModes.map((mode) => mode.href).join("\0");
+  useEffect(() => {
+    if (pathname !== ROUTES.ONE_HOME || tasks.open || typeof router.prefetch !== "function") return;
+    for (const href of visibleModeHrefsKey ? visibleModeHrefsKey.split("\0") : []) {
+      if (href) prefetchInternalRoute(router, href);
+    }
+  }, [pathname, router, tasks.open, visibleModeHrefsKey]);
   const owner = roster.userId!;
   const current = () => mounted.current && live.current.pathname === ROUTES.ONE_HOME && live.current.roster.userId === owner;
   const handles = useMemo(() => createNativeWorkspaceHandles(String(owner)), [owner]);
@@ -147,6 +158,17 @@ function LauncherBody({ roster, discovery, tasks, frame, presentation, openDisco
       row("task-close", "Close", () => tasks.close()),
     ]);
   } else {
+    if (pushPrompt) {
+      section("notifications", [
+        row("notification-recovery", pushPrompt.title, () => pushPrompt.enable(), {
+          detail: pushPrompt.message,
+          symbol: "bell",
+          enabled: !pushPrompt.isRetryingPushRegistration,
+          pending: pushPrompt.isRetryingPushRegistration,
+          chevron: true,
+        }),
+      ]);
+    }
     section("utilities", [
       ...(areScheduledTasksAvailable() ? [row("scheduled", "Scheduled tasks", () => tasks.changeOpen(true), { symbol: "calendar.badge.clock", chevron: true })] : []),
       ...(discovery.visible ? [row("discovery", discovery.ready ? "Review your profile" : "Claim your profile",
