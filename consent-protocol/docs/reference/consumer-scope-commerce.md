@@ -15,9 +15,15 @@ shares the encrypted information, including any required acknowledgment of fees.
 Denial, requester cancellation and unfulfilled expiry return the original funding
 allocations exactly once. Free and previously approved legacy requests retain their
 existing path. Forward migration 460 adds the pending-owner state; rollback
-refuses while pending-owner holds exist. Profile and both Chat review cards use the
-same price, funding and submission contract. The agent proposes; only the person's
-Send action can reserve coins.
+refuses while pending-owner holds exist. Unified Information Exchange
+(migration 470, Issue #9736) extends this commerce spine with Single-Allow
+zero-knowledge envelope escrow (`$0` immediate release, `> $0` automatic release
+on Stripe settlement with zero second owner click) and core Postgres single-item
+Secrets sharing (`attr.secrets.items.<sec_id>`), retiring standalone Drive
+worker services and new server-readable background hosted-copy intake while
+preserving all historical payment, obligation, and refund ledgers intact.
+Profile and both Chat review cards use the same price, funding and submission
+contract. The agent proposes; only the person's Send action can reserve coins.
 
 
 ## Visual Map

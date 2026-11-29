@@ -239,10 +239,11 @@ def capacity_args(mode: str, decision: Any | None, target_sha: str | None = None
         if drain not in {"", "true", "false"}:
             raise AdmissionError("UAT V1 processing mode is invalid")
         services = ["consent-protocol"]
-        if not preserve:
-            services.append("consent-protocol-drive-worker")
-        if preserve or os.environ.get("DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED") == "true" or drain:
-            services.append("consent-protocol-drive-v1-worker")
+        if os.environ.get("DRIVE_WORKERS_RETIRED") != "true":
+            if not preserve:
+                services.append("consent-protocol-drive-worker")
+            if preserve or os.environ.get("DRIVE_FOUR_GROUP_INDEX_UAT_ENABLED") == "true" or drain:
+                services.append("consent-protocol-drive-v1-worker")
         for service in services:
             args += ["--candidate-service", service]
         return args

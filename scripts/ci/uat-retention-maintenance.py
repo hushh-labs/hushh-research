@@ -1995,6 +1995,36 @@ def maintenance_pass() -> int:
             return 0
     for service, keep in service_settings.items():
         pass_diagnostics.CURRENT_STAGE.set("revision_cleanup")
+        if service == retention_admission.UAT_DRIVE_WORKER:
+            try:
+                probe = subprocess.run(
+                    [
+                        "gcloud",
+                        "run",
+                        "services",
+                        "describe",
+                        service,
+                        f"--project={lane_config['project']}",
+                        f"--region={REGION}",
+                        "--format=value(metadata.name)",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            except FileNotFoundError:
+                probe = None
+            if probe is not None and probe.returncode != 0:
+                probe_err = (probe.stderr or "").lower()
+                if (
+                    "not_found" in probe_err
+                    or "could not be found" in probe_err
+                    or "cannot find service" in probe_err
+                ):
+                    print(
+                        f"Skipping retired standalone Drive worker service {service} in {lane_config['project']}."
+                    )
+                    continue
         try:
             # The workflow holds the environment's deployment lock for this short pass.
             # Recheck the release before each service as defense against external changes.

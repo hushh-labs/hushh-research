@@ -56,7 +56,7 @@ flowchart LR
 ## Implementation and operation
 
 - [Files operations](../../operations/hosting/private-files-library.md)
-- [Protected document delivery](../one/protected-document-delivery.md)
+- [Sharing and Information Exchange](sharing.md)
 - Tracking issues: [#9744](https://github.com/hushh-labs/hushh-research/issues/9744) · [#9370](https://github.com/hushh-labs/hushh-research/issues/9370)
 
 <details>

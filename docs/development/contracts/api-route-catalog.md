@@ -63,7 +63,7 @@ Owner-only `VAULT_OWNER` endpoints under `/api/one/payouts`:
 
 Hussh Coins balances derive from immutable delivery-settled credits and compensating
 entries. A sandbox redemption never updates a live balance or an old payout.
-See [the document payment contract](../../operations/integrations/drive-request-stripe-paywall.md).
+See [the scope commerce contract](../../../consent-protocol/docs/reference/consumer-scope-commerce.md).
 
 ### Living source connector change journal
 
