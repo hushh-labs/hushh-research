@@ -41,6 +41,7 @@ function sourceOf(relativePath: string): string {
  * width contract below re-checked at the same time.
  */
 const SHEET_CONSUMERS = [
+  "components/a2ui/a2ui-surface-view.tsx",
   "components/agent/agent-connections-drawer.tsx",
   "components/agent/agent-get-app-prompt.tsx",
   "components/agent/agent-text-attachment-editor.tsx",

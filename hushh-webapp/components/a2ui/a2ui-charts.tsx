@@ -11,6 +11,8 @@ import {
 } from "recharts";
 
 import {
+  CHART_ANIMATION_ACTIVE,
+  CHART_TOOLTIP_TRIGGER,
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
@@ -78,7 +80,10 @@ export function A2uiTimeSeriesChart({
             width={44}
             domain={["dataMin", "dataMax"]}
           />
-          <ChartTooltip content={<ChartTooltipContent indicator="line" />} />
+          <ChartTooltip
+            trigger={CHART_TOOLTIP_TRIGGER}
+            content={<ChartTooltipContent indicator="line" />}
+          />
           <Line
             type="monotone"
             dataKey="value"
@@ -86,7 +91,7 @@ export function A2uiTimeSeriesChart({
             strokeWidth={2}
             strokeDasharray={delayed ? "4 4" : undefined}
             dot={false}
-            isAnimationActive={false}
+            isAnimationActive={CHART_ANIMATION_ACTIVE}
           />
         </LineChart>
       </ChartContainer>
@@ -120,12 +125,15 @@ export function A2uiBarChart({
           <CartesianGrid vertical={false} strokeDasharray="3 3" />
           <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={6} />
           <YAxis tickLine={false} axisLine={false} width={44} />
-          <ChartTooltip content={<ChartTooltipContent indicator="dot" />} />
+          <ChartTooltip
+            trigger={CHART_TOOLTIP_TRIGGER}
+            content={<ChartTooltipContent indicator="dot" />}
+          />
           <Bar
             dataKey="value"
             fill="var(--color-value)"
             radius={[6, 6, 0, 0]}
-            isAnimationActive={false}
+            isAnimationActive={CHART_ANIMATION_ACTIVE}
           />
         </RechartsBarChart>
       </ChartContainer>
