@@ -205,7 +205,6 @@ import {
   type LiveShareStatus,
 } from "@/components/one-location/redesign/live-share-status-card";
 import { SosPanel, type SosDispatchStatus } from "@/components/one-location/redesign/sos-panel";
-import { FeedPushPromptView, useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { SmsContactsFlow } from "@/components/one-location/redesign/sms-contacts-flow";
 import { CheckInFlow } from "@/components/one-location/redesign/check-in-flow";
 import { SavedLocationsSection } from "@/components/one-location/saved-locations-section";
@@ -1093,7 +1092,6 @@ function shareAudienceSelectionCopy(circleCount: number, contactCount: number) {
 }
 
 export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewModel; nativeFrame?: RefObject<HTMLDivElement | null> }) {
-  const pushPrompt = useFeedPushPrompt("location");
   const localFrame = useRef<HTMLDivElement | null>(null);
   const router = useRouter();
   const pathname = usePathname();
@@ -1167,9 +1165,6 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
   };
   const recoveryGuide = resolveLocationRecoveryGuide({ userAgent: typeof navigator === "undefined" ? "" : navigator.userAgent, isNativeApp: isNative(), nativePlatform: getPlatform() });
   const nativeRoot: NativeWorkspaceSurfaceSection[] = [{ key: "location-status", rows: [
-    ...(pushPrompt ? [{ key: "notifications", label: pushPrompt.message,
-      inlineActions: [{ key: "notification-recovery", label: pushPrompt.permission === "denied" ? "Open settings" : pushPrompt.permission === "granted" ? "Retry" : "Turn on",
-        tone: "ghost" as const, enabled: !pushPrompt.isRetryingPushRegistration, pending: pushPrompt.isRetryingPushRegistration, run: pushPrompt.enable, web: true }] }] : []),
     ...(vm.loadError ? [{ key: "load-error", label: "Location unavailable", detail: vm.loadError, run: vm.onRetryLoad }] : []),
     ...(vm.locationBlocked ? [
       { key: "permission-guide", label: recoveryGuide.title, detail: recoveryGuide.steps.join(" ") },
@@ -1184,7 +1179,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
   const renderLocationSurface = (children: ReactNode) => (
     <NativeLocationRoute model={{ close: () => closeFlow(), owner: vm.userId, tab, flow, select: next => setTab(next), root: nativeRoot }} frame={nativeFrame ?? localFrame}>
       <div ref={nativeFrame ? undefined : localFrame}>
-        <LocationFeatureRoot vm={vm} pushPrompt={pushPrompt} liveShareDurationTriggerRef={liveShareDurationTriggerRef}>{children}</LocationFeatureRoot>
+        <LocationFeatureRoot vm={vm} liveShareDurationTriggerRef={liveShareDurationTriggerRef}>{children}</LocationFeatureRoot>
       </div>
     </NativeLocationRoute>
   );
@@ -1952,12 +1947,10 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
 
 function LocationFeatureRoot({
   vm,
-  pushPrompt,
   liveShareDurationTriggerRef,
   children,
 }: {
   vm: LocationHubViewModel;
-  pushPrompt: ReturnType<typeof useFeedPushPrompt>;
   liveShareDurationTriggerRef: { current: HTMLElement | null };
   children: ReactNode;
 }) {
@@ -1965,7 +1958,6 @@ function LocationFeatureRoot({
     <>
       <LocationTypographyProvider>
       <SettingsPresentationProvider density="compact">
-        <FeedPushPromptView model={pushPrompt} />
         {children}
         <LiveShareDurationDialog
           vm={vm}
