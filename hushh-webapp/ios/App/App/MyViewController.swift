@@ -75,6 +75,23 @@ struct HushhNativeRouter: Router {
             return basePath + "/index.html"
         }
 
+        // Next.js static export with trailingSlash writes Flight payloads at
+        // `<route>/index.txt`, while client router.push('/one/<app>') without a
+        // trailing slash requests `<route>.txt`. Fall back to `<route>/index.txt`
+        // when the direct `.txt` file is absent so packaged navigation stays SPA.
+        if path.hasSuffix(".txt"), !path.hasSuffix("/index.txt") {
+            let directPath = basePath + path
+            if !FileManager.default.fileExists(atPath: directPath) {
+                let stem = String(path.dropLast(4))
+                if !stem.isEmpty {
+                    let trailingIndexPath = basePath + stem + "/index.txt"
+                    if FileManager.default.fileExists(atPath: trailingIndexPath) {
+                        return trailingIndexPath
+                    }
+                }
+            }
+        }
+
         return basePath + path
     }
 
@@ -338,8 +355,17 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
         dispatchPrecondition(condition: .onQueue(.main))
         committedDocumentReadGeneration &+= 1
         let generation = committedDocumentReadGeneration
+        if let document = committedNativeDocumentId {
+            HushhSessionPrivacyShield.shared.retireDocument(document)
+        }
         committedNativeDocumentId = nil
         documentAuthorityState = .pending
+        // A new Web document has no JavaScript owner to dismiss the outgoing
+        // native replicas. Retire them before its identity read can complete.
+        (bridge?.plugin(withName: "HushhNativeDrawers") as? HushhNativeDrawersPlugin)?.mainFrameDocumentCommitPendingIdentity()
+        (bridge?.plugin(withName: "HushhNativeDock") as? HushhNativeDockPlugin)?.mainFrameDocumentCommitPendingIdentity()
+        (bridge?.plugin(withName: "HushhNativeNavigation") as? HushhNativeNavigationPlugin)?.mainFrameDocumentCommitPendingIdentity()
+        (bridge?.plugin(withName: "HushhNativeVaultGate") as? NativeVaultGatePlugin)?.mainFrameDocumentCommitPendingIdentity()
         (bridge?.plugin(withName: "HushhNativeChrome") as? HushhNativeChromePlugin)?.mainFrameDocumentCommitPendingIdentity()
         webView.evaluateJavaScript("window.__HUSHH_NATIVE_DOCUMENT_ID__") { [weak self, weak webView] value, error in
             DispatchQueue.main.async {
