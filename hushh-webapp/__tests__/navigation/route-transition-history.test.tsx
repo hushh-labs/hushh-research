@@ -90,4 +90,36 @@ describe("route transition History compatibility observer", () => {
       else Reflect.deleteProperty(document, "startViewTransition");
     }
   });
+
+  it("skips an uncommitted snapshot at its deadline without fading the old canvas or the late commit", async () => {
+    const skip = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: (update: () => Promise<void>) => {
+        const done = update();
+        return { ready: done, finished: done, skipTransition: skip };
+      },
+    });
+    const view = render(<RouteTransitionHarness />);
+    try {
+      beginRouteTransition("/one/pkm", () => undefined, "tap", "full");
+      vi.advanceTimersByTime(120);
+      await Promise.resolve();
+
+      expect(skip).toHaveBeenCalledOnce();
+      expect(window.location.pathname).toBe("/");
+      expect(document.documentElement.dataset.routeTransition).toBe("idle");
+      expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
+
+      window.history.pushState({}, "", "/one/pkm");
+      expect(document.documentElement.dataset.routeTransition).toBe("idle");
+      view.rerender(<RouteTransitionHarness />);
+      expect(document.documentElement.dataset.routeTransition).toBe("entering");
+    } finally {
+      view.unmount();
+      if (original) Object.defineProperty(document, "startViewTransition", original);
+      else Reflect.deleteProperty(document, "startViewTransition");
+    }
+  });
 });

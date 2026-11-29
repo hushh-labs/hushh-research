@@ -8752,6 +8752,10 @@ html.native-android [data-app-pane-material="profile"] {
   view-transition-name: app-route-content;
 }
 
+::view-transition-group(app-route-content) {
+  overflow: clip;
+}
+
 /* Snapshots present motion; live shell controls continue to own input. */
 ::view-transition,
 ::view-transition-group(*),

@@ -307,15 +307,18 @@ export function beginRouteTransition(
         try {
           const transition = doc.startViewTransition!(() => {
             return new Promise<void>((resolve) => {
-              pendingViewTransitionResolve = resolve;
-              viewTransitionTimeout = window.setTimeout(() => {
-                completePendingViewTransition();
-              }, VIEW_TRANSITION_SETTLE_TIMEOUT_MS);
-
               if (!appInteractionCoordinator.isCurrentNavigation(intent.id)) {
-                completePendingViewTransition();
+                resolve();
                 return;
               }
+              pendingViewTransitionResolve = resolve;
+              viewTransitionTimeout = window.setTimeout(() => {
+                // An unresolved destination is not an incoming snapshot. Keep
+                // the old canvas live; the route effect owns its eventual enter.
+                if (appInteractionCoordinator.isCurrentNavigation(intent.id)) {
+                  cancelActiveViewTransition();
+                }
+              }, VIEW_TRANSITION_SETTLE_TIMEOUT_MS);
               appInteractionCoordinator.markNavigationCommitting(intent.id);
               transitionInFlight = true;
               try {
@@ -499,7 +502,6 @@ function patchHistory(): () => void {
       );
       if (
         intent?.status === "committing" &&
-        intent.transitionMode === "contextual" &&
         intent.target &&
         appInteractionCoordinator.isCurrentNavigation(intent.id) &&
         routePathname(resolveTargetPathname(intent.target)) ===
