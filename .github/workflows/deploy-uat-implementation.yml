@@ -3798,7 +3798,7 @@ jobs:
           )
           checks = {
               'enabled': job.get('state') == 'ENABLED',
-              'schedule': job.get('schedule') == '* * * * *',
+              'schedule': job.get('schedule') == '*/15 * * * *',
               'method': target.get('httpMethod') == 'POST',
               'uri': target.get('uri') == expected_uri,
               'service_account': oidc.get('serviceAccountEmail')
