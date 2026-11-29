@@ -82,40 +82,38 @@ describe("searching", () => {
 });
 
 describe("confirming", () => {
+  /** Choosing an email reads it at once; the owner only confirms. */
   async function toReview(mail = services()) {
     const view = mount(mail);
     fireEvent.click(await screen.findByRole("button", { name: /Proposal approved/ }));
-    fireEvent.change(screen.getByLabelText("What are you waiting for?"), { target: { value: "The signed proposal" } });
-    fireEvent.click(screen.getByRole("button", { name: "Check with Mail AI" }));
-    await screen.findByRole("button", { name: "Track in Tasks" });
+    await screen.findByRole("button", { name: "Track" });
     return view;
   }
 
-  it("checks the chosen email and creates one Task linked to it only when the owner confirms", async () => {
+  it("reads the chosen email at once and creates one Task linked to it only when the owner confirms", async () => {
     const { mail, onClose, onTracked } = await toReview();
-    expect(mail.track).toHaveBeenCalledWith(box, sid("priya"), "The signed proposal", expect.anything(), []);
+    expect(mail.track).toHaveBeenCalledWith(box, sid("priya"), expect.stringContaining("asks for or promises"), expect.anything(), []);
     expect(todos.trackMail).not.toHaveBeenCalled();
     todos.load.mockResolvedValue({ tasks: [{ id: "task-1" }] });
-    fireEvent.click(screen.getByRole("button", { name: "Track in Tasks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Track" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(todos.trackMail).toHaveBeenCalledTimes(1);
     expect(todos.trackMail).toHaveBeenCalledWith(session, expect.objectContaining({ source: sid("priya"), connection: box.connection }));
     expect(onTracked).toHaveBeenCalledWith({ tasks: [{ id: "task-1" }] });
   });
 
-  it("keeps the source and expectation available to retry a timed-out check", async () => {
+  it("asks what the owner is waiting for only when the email alone is not enough, and keeps it for a retry", async () => {
     const mail = services();
     mail.track.mockRejectedValueOnce(new DOMException("Request timed out after 60000ms", "TimeoutError"));
     mount(mail);
     fireEvent.click(await screen.findByRole("button", { name: /Proposal approved/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try the check again.");
     const input = screen.getByLabelText("What are you waiting for?");
     fireEvent.change(input, { target: { value: "The signed proposal" } });
-    const check = screen.getByRole("button", { name: "Check with Mail AI" });
+    const check = screen.getByRole("button", { name: "Check email" });
     fireEvent.click(check);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Try the check again.");
-    expect(input).toHaveValue("The signed proposal");
-    fireEvent.click(check);
-    await screen.findByRole("button", { name: "Track in Tasks" });
+    await screen.findByRole("button", { name: "Track" });
+    expect(mail.track).toHaveBeenLastCalledWith(box, sid("priya"), "The signed proposal", expect.anything(), []);
     expect(todos.trackMail).not.toHaveBeenCalled();
   });
 
@@ -124,13 +122,9 @@ describe("confirming", () => {
     mail.track.mockResolvedValue(finding({ account: "acct-b" }));
     const view = mount(mail);
     fireEvent.click(await screen.findByRole("button", { name: /Proposal approved/ }));
-    fireEvent.change(screen.getByLabelText("What are you waiting for?"), { target: { value: "The signed proposal" } });
-    fireEvent.click(screen.getByRole("button", { name: "Check with Mail AI" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The mailbox changed");
-    expect(screen.queryByRole("button", { name: "Track in Tasks" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Track" })).toBeNull();
     expect(todos.trackMail).not.toHaveBeenCalled();
     view.unmount();
   });
-
-
 });

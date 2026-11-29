@@ -35,11 +35,7 @@ for (const width of [393, 1280]) {
     const picker = page.getByRole("dialog");
     await picker.getByPlaceholder("Person or topic").fill("agreement");
     await picker.getByRole("button", { name: /Signed agreement/ }).click();
-    await picker.getByLabel("What are you waiting for?").fill("Signed agreement");
-    await button("Check with Mail AI").click();
-    await button("Track in Tasks").click();
-    await button("Plan follow-up").click();
-    await button("Watch for a reply").click();
+    await button("Track").click();
     await expect(
       page.getByText("1 conversation", { exact: true }),
     ).toBeVisible();
@@ -64,11 +60,10 @@ for (const width of [393, 1280]) {
     const checks = await page.locator("html").getAttribute("data-checks");
     await page.clock.fastForward(121000);
     await expect(page.locator("html")).toHaveAttribute("data-checks", checks!);
-    await button("Review outcome").click();
-    await expect(button("Prepare for my review")).toBeDisabled();
+    await button("Review document").click();
     await button("Open signed.pdf").click();
-    await button("I reviewed the document").click();
-    await button("Prepare for my review").click();
+    await button("I’ve reviewed it").click();
+    await button("Draft reply").click();
     await expect(page.getByLabel("Message")).toHaveValue(
       "Draft for a@example.test",
     );
@@ -92,13 +87,13 @@ for (const width of [393, 1280]) {
       page.getByRole("heading", { name: "Get the signed document for c" }),
     ).toBeVisible();
     await button("Why this?").click();
-    await button("View source email").click();
+    await button("View email").click();
     await expect(
       page.getByRole("heading", { name: "Evidence for c@example.test" }),
     ).toBeVisible();
     await page.getByRole("dialog").getByRole("button", {name: /^Close( detail panel)?$/i}).click();
-    await button("Plan follow-up").click();
-    await button("Prepare for my review").click();
+    await button("Follow up").click();
+    await button("Prepare draft").click();
     await expect(page.getByLabel("Message")).toHaveValue(
       "Draft for c@example.test",
     );
@@ -118,8 +113,8 @@ for (const width of [393, 1280]) {
     await expect(
       page.getByRole("heading", { name: "Get the signed document for c" }),
     ).toBeVisible();
-    await button("Plan follow-up").click();
-    await button("Prepare for my review").click();
+    await button("Follow up").click();
+    await button("Prepare draft").click();
     await expect(page.getByLabel("Message")).toHaveValue("My unsent text for C");
     await expect(page.getByRole("dialog").getByText("c@example.test", {exact: true})).toBeVisible();
   });
@@ -147,10 +142,11 @@ for (const width of [393, 1280]) {
   test(`Plans a draft without leaving the board at ${width}px`, async ({ page }, info) => {
     await open(page, width, "accounts");
     await page.getByRole("combobox", {name: "Choose mailbox"}).selectOption({label: "c@example.test"});
-    await page.getByRole("button", {name: "Plan follow-up", exact: true}).click();
+    await page.getByRole("button", {name: "Follow up", exact: true}).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByText("Prepare a draft later", {exact: true}).click();
-    await dialog.getByLabel(/Draft time/).fill("2026-12-01T08:30");
+    await dialog.getByRole("button", {name: "Later", exact: true}).click();
+    await dialog.getByLabel("Date").fill("2026-12-01");
+    await dialog.getByLabel("Time").fill("08:30");
     await dialog.getByLabel("What would you like to say?").fill("Ask for the signature.");
     await expect(dialog.getByRole("button", {name: "Schedule draft"})).toBeEnabled();
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -158,9 +154,9 @@ for (const width of [393, 1280]) {
     await dialog.getByRole("button", {name: "Schedule draft"}).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText("Draft scheduled.", {exact: true})).toBeVisible();
-    await page.getByRole("button", {name: "Plan follow-up", exact: true}).click();
+    await page.getByRole("button", {name: "Follow up", exact: true}).click();
     if (width === 393) {
-      await dialog.getByRole("button", {name: "Cancel draft plan"}).click();
+      await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
       await expect(page.getByText("Draft plan cancelled.", {exact: true})).toBeVisible();
     } else {
       await dialog.getByRole("button", {name: /^Close( detail panel)?$/i}).click();

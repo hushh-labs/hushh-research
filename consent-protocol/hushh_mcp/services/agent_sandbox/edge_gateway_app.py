@@ -618,29 +618,19 @@ class SandboxEdgeGatewayManager:
                     and now_s >= (existing.claim_expires_at_s - 15.0)
                 )
 
+                # The pod holds one signed model token for the life of its lease. Sentinel runs
+                # as several stateless replicas and each verifies that token from its signed
+                # expiry; a renewal minted through the control balancer only extends the replica
+                # that happened to receive it. A "renewed" lease therefore kept 401-ing on the
+                # other replicas once the original hour passed. The signed expiry is the real
+                # deadline: move the owner to a fresh lease and token before it, never extend it.
                 expiring_soon = (
                     existing.surrogate_expires_at_s > 0
                     and (existing.surrogate_expires_at_s - now_s) <= 300.0
                 )
-                renewed_in_place = False
-                if (
-                    expiring_soon
-                    and not claim_hard_expired
-                    and self.sentinel_control is not None
-                    and hasattr(self.sentinel_control, "mint_model_surrogate")
-                ):
-                    renew_ttl = max(3600, min(7200, int(self.idle_timeout_s * 2)))
-                    with contextlib.suppress(Exception):
-                        await asyncio.to_thread(
-                            self.sentinel_control.mint_model_surrogate,
-                            lease_id=existing.lease_id,
-                            owner_id=clean_id,
-                            ttl_seconds=renew_ttl,
-                        )
-                        existing.surrogate_expires_at_s = self._clock_s() + float(renew_ttl)
-                        renewed_in_place = True
                 hard_expired = (
-                    existing.surrogate_expires_at_s > 0 and now_s >= existing.surrogate_expires_at_s
+                    existing.surrogate_expires_at_s > 0
+                    and now_s >= existing.surrogate_expires_at_s - 30.0
                 )
                 should_rotate_claim = claim_hard_expired or (
                     claim_expiring_soon
@@ -648,13 +638,10 @@ class SandboxEdgeGatewayManager:
                     and existing.active_http_count <= 0
                     and existing.active_ws_count <= 0
                 )
-                should_rotate_surrogate = not renewed_in_place and (
-                    hard_expired
-                    or (
-                        expiring_soon
-                        and existing.active_http_count <= 0
-                        and existing.active_ws_count <= 0
-                    )
+                should_rotate_surrogate = hard_expired or (
+                    expiring_soon
+                    and existing.active_http_count <= 0
+                    and existing.active_ws_count <= 0
                 )
                 if should_rotate_claim or should_rotate_surrogate:
                     self._leases.pop(clean_id, None)

@@ -1,0 +1,356 @@
+/* Follow-up dialogs. One heading, one choice at a time, one primary action pinned at the bottom. */
+.body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+.mailbox {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: var(--app-accent);
+  font-size: 14px;
+  line-height: 20px;
+}
+.mailbox span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.heading {
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.sub {
+  margin: -8px 0 0;
+  color: var(--app-secondary-label);
+  font-size: 15px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+.status {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 14px;
+  background: var(--app-card-surface-default-solid);
+}
+.status li {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 14px;
+  font-size: 15px;
+  line-height: 20px;
+}
+.status li + li {
+  border-top: 1px solid var(--app-card-border-standard);
+}
+.status small {
+  display: block;
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 18px;
+}
+.link {
+  min-height: 44px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--app-accent);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.link:active {
+  opacity: 0.6;
+}
+.choices {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.choices legend {
+  padding: 0 0 8px;
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+.choice {
+  position: relative;
+  display: flex;
+  min-height: 64px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 14px;
+  background: var(--app-card-surface-default-solid);
+  cursor: pointer;
+}
+.choice[data-selected="true"] {
+  border-color: var(--app-accent);
+  background: color-mix(in srgb, var(--app-accent) 7%, var(--app-card-surface-default-solid));
+  box-shadow: 0 0 0 1px var(--app-accent);
+}
+.choice[data-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+.choice input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--app-accent);
+}
+.choice:focus-within {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+.choice span {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+.choice strong {
+  font-size: 16px;
+  line-height: 21px;
+  font-weight: 600;
+}
+.choice small {
+  color: var(--app-secondary-label);
+  font-size: 14px;
+  line-height: 19px;
+}
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 12px;
+  background: var(--app-neutral-fill);
+}
+.segmented button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--app-secondary-label);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--app-card-surface-default-solid);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
+.when {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 10px;
+}
+@media (max-width: 380px) {
+  .when {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.fieldLabel {
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 18px;
+}
+.input,
+.textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 14px;
+  background: var(--app-card-surface-default-solid);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+.textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+.input:focus-visible,
+.textarea:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+.hint {
+  margin: 0;
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 18px;
+}
+.footer {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 8px;
+  margin-inline: -4px;
+  padding: 12px 4px 4px;
+  background: linear-gradient(to bottom, transparent, var(--app-card-surface-default-solid) 24%);
+}
+.cta {
+  min-height: 52px;
+  padding-inline: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--app-accent);
+  color: var(--app-accent-fg, #fff);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+.cta:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cta:active:not(:disabled) {
+  opacity: 0.8;
+}
+.cta:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 3px;
+}
+.error {
+  margin: 0;
+  color: var(--app-danger, #b3261e);
+  font-size: 14px;
+  line-height: 20px;
+}
+.progress {
+  margin: 0;
+  color: var(--app-secondary-label);
+  font-size: 14px;
+  line-height: 20px;
+}
+.why {
+  display: grid;
+  gap: 14px;
+}
+.why p {
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
+}
+.quote {
+  margin: 0;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--app-accent);
+  color: var(--app-secondary-label);
+  font-size: 15px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+.letterHeading {
+  margin: 0;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.from {
+  margin: -8px 0 0;
+  color: var(--app-secondary-label);
+  font-size: 15px;
+  line-height: 21px;
+}
+.mailText {
+  margin: 0;
+  font-size: 16px;
+  line-height: 23px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.file {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 14px;
+  background: var(--app-card-surface-default-solid);
+}
+.file > span {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.file strong {
+  overflow: hidden;
+  font-size: 16px;
+  line-height: 21px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file small {
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 18px;
+}
+.skeleton {
+  display: grid;
+  gap: 10px;
+}
+.skeleton i {
+  display: block;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--app-neutral-fill);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.skeleton i:nth-child(1) {
+  width: 55%;
+}
+.skeleton i:nth-child(3) {
+  width: 80%;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton i {
+    animation: none;
+  }
+}

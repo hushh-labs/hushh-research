@@ -121,3 +121,16 @@ it("opens a completed text reply directly and drafts against the received messag
   await screen.findByLabelText("Message");
   expect(mail.draft).toHaveBeenCalledWith(box, received.source, expect.stringContaining("acknowledgement"), expect.anything());
 });
+
+it("drafts a reply, not a request, when the owner owes the answer", async () => {
+  const { mail, rerenderWith } = mount(services(), null);
+  const task = { id: KEY, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+  rerenderWith(Promise.resolve({ tasks: [task] }));
+  fireEvent.click(await screen.findByRole("button", { name: "Draft reply" }));
+  // The dialog opens at once and fills in; it never shows a second page to go back from.
+  expect(await screen.findByRole("heading", { name: "Review draft" })).toBeVisible();
+  expect(await screen.findByLabelText("Message")).toHaveValue("Thirty days works for us.");
+  expect(mail.draft).toHaveBeenCalledWith(box, finding.source, "Reply to this message: A payment term", expect.anything());
+  expect(screen.queryByRole("button", { name: /Back to Follow-ups/ })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Save for review" })).toHaveLength(1);
+});
