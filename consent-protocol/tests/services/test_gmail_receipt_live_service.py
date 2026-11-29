@@ -1020,6 +1020,28 @@ async def test_malformed_provider_message_is_an_error_not_empty():
     assert caught.value.code == "GMAIL_RECEIPT_INVALID_RESPONSE"
 
 
+@pytest.mark.parametrize("failure", ["transport", "upstream"])
+async def test_interrupted_list_recovers_on_same_request(failure):
+    attempts = []
+
+    def provider(request):
+        attempts.append(request.url)
+        if len(attempts) == 1:
+            if failure == "transport":
+                raise httpx.ConnectError("synthetic drop")
+            return _response({}, status=503)
+        return _response({"messages": []})
+
+    service = GmailLiveReceiptsService(
+        gmail=_Gmail(),
+        transport=httpx.MockTransport(provider),
+        source_secret=b"s" * 32,
+        extractor=_extractor,
+    )
+    assert (await _scan(service))["items"] == []
+    assert len(attempts) >= 2 and attempts[0] == attempts[1]
+
+
 async def test_provider_timeout_is_typed_and_never_partial_empty():
     def timeout(_request: httpx.Request):
         raise httpx.ReadTimeout("poison provider detail")

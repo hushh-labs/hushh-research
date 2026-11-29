@@ -70,3 +70,28 @@ describe("bounded private Google task reads", () => {
     await expect(result).rejects.toThrow("Session changed");
   });
 });
+
+it.each([false, true])("publishes a verified six-message prefix before stream completion (%s)", async complete => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({start(value) { controller = value; }});
+  pod.mockResolvedValueOnce(new Response(body, {headers: {"content-type": "text/event-stream"}}));
+  const partial = vi.fn();
+  const result = MailFollowupsService.brief({account: "slot", connection: "grant", address: "owner@example.test"},
+    new AbortController().signal, partial);
+  const frame = { account: "slot", generated_at: new Date().toISOString(), attention: [], updates: [],
+    coverage: {messages: 6, window_days: 21, may_be_partial: true}, scan: {checked: 6, total: 24, complete: false} };
+  const encoder = new TextEncoder();
+  controller.enqueue(encoder.encode("event: bri"));
+  controller.enqueue(encoder.encode("ef\ndata: " + JSON.stringify(frame) + "\n\n"));
+  await vi.waitFor(() => expect(partial).toHaveBeenCalledWith(frame, true));
+  if (complete) {
+    const final = {...frame, scan: {checked: 24, total: 24, complete: true},
+      coverage: {...frame.coverage, messages: 24}};
+    controller.enqueue(encoder.encode("event: brief\ndata: " + JSON.stringify(final) + "\n\n"));
+    await expect(result).resolves.toMatchObject({coverage: {messages: 24}});
+    expect(partial).toHaveBeenLastCalledWith(final, false);
+  } else {
+    controller.close();
+    await expect(result).rejects.toThrow("before it finished");
+  }
+});

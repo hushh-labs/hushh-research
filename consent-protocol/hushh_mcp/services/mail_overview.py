@@ -324,44 +324,67 @@ class OverviewMailReader(GmailMetadataReader):
         if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 60:
             raise GmailMetadataError("invalid_argument")
 
-        async def body(client: Any, token: str) -> list[dict[str, Any]]:
-            params: dict[str, Any] = {
-                "maxResults": limit,
-                "includeSpamTrash": "false",
-                "q": _BRIEF_QUERY.format(days=days),
-                "fields": "messages(id,threadId),nextPageToken",
-            }
-            listing = await self._get(client, token, "/messages", params)
-            entries = listing.get("messages", [])
-            if not isinstance(entries, list) or len(entries) > limit:
+        async def body(client, token):
+            threads = await self._brief_listing(client, token, days, limit)
+            return await self._brief_rows(client, token, list(threads))
+
+        return await self._session(body, reads_bodies=True)
+
+    async def brief_listing(self, days: int, limit: int) -> dict[str, str]:
+        """Freeze the ordered, bounded list before any batch is assessed."""
+        return await self._session(
+            lambda client, token: self._brief_listing(client, token, days, limit),
+            reads_bodies=False,
+        )
+
+    async def _brief_listing(self, client, token, days, limit):
+        params: dict[str, Any] = {
+            "maxResults": limit,
+            "includeSpamTrash": "false",
+            "q": _BRIEF_QUERY.format(days=days),
+            "fields": "messages(id,threadId),nextPageToken",
+        }
+        listing = await self._get(client, token, "/messages", params)
+        entries = listing.get("messages", [])
+        if not isinstance(entries, list) or len(entries) > limit:
+            raise GmailMetadataError("invalid_response")
+        threads: dict[str, str] = {}
+        for entry in entries:
+            identity = entry.get("id") if isinstance(entry, dict) else None
+            if not isinstance(identity, str) or not _ID.fullmatch(identity):
                 raise GmailMetadataError("invalid_response")
-            ids: list[str] = []
-            for entry in entries:
-                identity = entry.get("id") if isinstance(entry, dict) else None
-                if not isinstance(identity, str) or not _ID.fullmatch(identity):
-                    raise GmailMetadataError("invalid_response")
-                if identity not in ids:
-                    ids.append(identity)
-            request = {"format": "full", "fields": _FULL_FIELDS}
+            thread = entry.get("threadId") or identity
+            if not isinstance(thread, str) or not _ID.fullmatch(thread):
+                raise GmailMetadataError("invalid_response")
+            threads[identity] = thread
+        self.brief_has_more = bool(listing.get("nextPageToken"))
+        return threads
 
-            async def fetch(identity: str) -> dict[str, Any]:
-                payload: dict[str, Any] = await self._get(
-                    client, token, f"/messages/{identity}", request, recheck=False
-                )
-                if payload.get("id") != identity:
-                    raise GmailMetadataError("invalid_response")
-                _validate_message(payload, max_headers=400)
-                return payload
+    async def brief_batch(self, ids: list[str]) -> list[dict[str, Any]]:
+        if not 1 <= len(ids) <= 6 or any(
+            not isinstance(i, str) or not _ID.fullmatch(i) for i in ids
+        ):
+            raise GmailMetadataError("invalid_argument")
+        return await self._session(
+            lambda client, token: self._brief_rows(client, token, ids), reads_bodies=True
+        )
 
-            await self.require_current()
-            payloads = await in_listing_order(ids, fetch)
-            await self.require_current()
-            rows = [self._brief_row(payload) for payload in payloads]
-            self.brief_has_more = bool(listing.get("nextPageToken"))
-            return [row for row in rows if row is not None]
+    async def _brief_rows(self, client, token, ids):
+        request = {"format": "full", "fields": _FULL_FIELDS}
 
-        result: list[dict[str, Any]] = await self._session(body, reads_bodies=True)
-        return result
+        async def fetch(identity: str) -> dict[str, Any]:
+            payload: dict[str, Any] = await self._get(
+                client, token, f"/messages/{identity}", request, recheck=False
+            )
+            if payload.get("id") != identity:
+                raise GmailMetadataError("invalid_response")
+            _validate_message(payload, max_headers=400)
+            return payload
+
+        await self.require_current()
+        payloads = await in_listing_order(ids, fetch)
+        await self.require_current()
+        return [row for payload in payloads if (row := self._brief_row(payload)) is not None]
 
     def _brief_row(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         labels = payload.get("labelIds") or []

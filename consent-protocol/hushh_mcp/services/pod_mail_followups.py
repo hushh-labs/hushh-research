@@ -215,7 +215,9 @@ def obligation_key(connection, source, quote):
     return hashlib.sha256(json.dumps([connection, source, quote]).encode()).hexdigest()
 
 
-async def run_mail(operation, selection, *, owner, check, consent_token, model_factory):
+async def run_mail(
+    operation, selection, *, owner, check, consent_token, model_factory, progressive=False
+):
     await check()
 
     held = credentials.active_mail_account(selection.account)
@@ -250,6 +252,20 @@ async def run_mail(operation, selection, *, owner, check, consent_token, model_f
             require_access=current,
             expect_account=held.account_subject,
             expose_message_links=True,
+        )
+
+    if progressive and operation == "brief":
+        from hushh_mcp.services.private_mail_brief_batches import brief_batches
+
+        return brief_batches(
+            new_reader,
+            current,
+            owner,
+            selection.account,
+            held.credential_id,
+            await asyncio.to_thread(resolve_pod_log_key),
+            consent_token,
+            model_factory,
         )
 
     return await assess_mail(

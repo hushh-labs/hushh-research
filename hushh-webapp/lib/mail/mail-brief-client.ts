@@ -77,6 +77,7 @@ export type UpdateItem = {
 export type MailBrief = {
   account: string;
   generatedAt: string;
+  scanInProgress?: boolean;
   coverage: { messages: number; windowDays: number; mayBePartial: boolean };
   attention: AttentionItem[];
   updates: UpdateItem[];
@@ -252,6 +253,7 @@ export function parseMailBrief(body: unknown): MailBrief {
   return {
     account,
     generatedAt,
+    ...(record(root.scan)?.complete === false && {scanInProgress: true}),
     coverage: {
       messages: coverage.messages,
       windowDays: coverage.window_days,

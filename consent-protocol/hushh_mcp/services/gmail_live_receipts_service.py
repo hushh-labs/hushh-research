@@ -1520,15 +1520,39 @@ class GmailLiveReceiptsService:
         params: dict[str, Any],
         budget: list[int],
     ) -> dict[str, Any]:
-        token = authority.access_token
-        try:
-            return await self._get_once(
-                client=client, authority=authority, path=path, params=params, budget=budget
-            )
-        except _GmailTokenRejected:
-            await self._refresh_rejected_token(authority=authority, rejected_token=token)
-            return await self._get_once(
-                client=client, authority=authority, path=path, params=params, budget=budget
+        refreshed = False
+        retried = False
+        while True:
+            token = authority.access_token
+            try:
+                return await self._get_once(
+                    client=client, authority=authority, path=path, params=params, budget=budget
+                )
+            except _GmailTokenRejected:
+                if refreshed:
+                    raise
+                await self._refresh_rejected_token(authority=authority, rejected_token=token)
+                refreshed = True
+                continue
+            except httpx.TransportError as exc:
+                failure = GmailApiError(
+                    "Gmail is temporarily unavailable.",
+                    status_code=503,
+                    code="GMAIL_PROVIDER_UNAVAILABLE",
+                )
+                reason = type(exc).__name__
+            except GmailApiError as exc:
+                if exc.provider_status_code not in {502, 503, 504}:
+                    raise
+                failure = exc
+                reason = str(exc.provider_status_code)
+            _logger.warning("gmail_receipt_read reason=%s retried=%s", reason, retried)
+            if retried or authority.require_access is None:
+                raise failure from None
+            retried = True
+            await asyncio.sleep(0.25)
+            await self._require_current(
+                authority=authority, require_access=authority.require_access
             )
 
     async def _get_once(

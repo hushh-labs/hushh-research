@@ -371,3 +371,51 @@ async def test_open_selected_email_read_only_summary_and_original(monkeypatch, s
     else:
         gene.assert_not_awaited()
         assert "summary" not in result
+
+
+@pytest.mark.asyncio
+async def test_progressive_brief_freezes_window_and_assesses_split_threads_together(monkeypatch):
+    import json
+
+    from hushh_mcp.services import private_mail_brief_batches as batches
+
+    threads = {str(i): str(i) for i in range(24)}
+    threads["6"] = "0"
+    reads, packets = [], []
+
+    async def fetch(ids):
+        reads.append(ids)
+        return [
+            dict(
+                message_id=i,
+                thread_id=threads[i],
+                subject="Fixture",
+                received_at="2026-11-29T11:00:00Z",
+                text="Synthetic question",
+            )
+            for i in ids
+        ]
+
+    async def gene(prompt, *args, **kwargs):
+        packets.append(json.loads(prompt)["messages"])
+        return {"attention": [], "updates": []}
+
+    reader = SimpleNamespace(
+        brief_listing=AsyncMock(return_value=threads), brief_has_more=True, brief_batch=fetch
+    )
+    monkeypatch.setattr(batches.brief, "_run_gene", gene)
+    stream = batches.brief_batches(
+        lambda: reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object
+    )
+    first = await anext(stream)
+    assert first["scan"] == {"checked": 6, "total": 24, "complete": False}
+    assert len(reads) == 1
+    assert all(m["ref"] != "m1" for m in packets[0])
+    remaining = [frame async for frame in stream]
+    assert [frame["scan"]["checked"] for frame in remaining] == [12, 18, 24]
+    assert remaining[-1]["scan"]["complete"]
+    assert remaining[-1]["coverage"]["may_be_partial"]
+    assert [i for batch in reads for i in batch] == list(threads)
+    assert {m["ref"] for m in packets[1] if m["thread"] == "t1"} == {"m1", "m7"}
+    assert sum(map(len, packets)) == 24
+    reader.brief_listing.assert_awaited_once()
