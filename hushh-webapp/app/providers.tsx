@@ -46,6 +46,7 @@ import { useDeepLinkReturn } from "@/lib/navigation/use-deep-link-return";
 import { useAndroidBack } from "@/lib/navigation/android-back";
 import { ConsentNotificationProvider } from "@/components/consent/notification-provider";
 import { AuthenticatedFeedStream } from "@/components/feed/authenticated-feed-stream";
+import { OneAppNotificationBanner } from "@/components/feed/feed-push-prompt";
 import { GlobalVoiceActionHandlers } from "@/components/agent/global-voice-action-handlers";
 import { ProfileIdentityVoiceRefresh } from "@/components/profile/profile-identity-voice-refresh";
 import { GlobalConsentActionHandlers } from "@/components/agent/global-consent-action-handlers";
@@ -112,7 +113,9 @@ import {
   isFoundationPublicRoute,
   isOneSetupSurfaceRoute,
   isPublicEditorialOrLegalRoute,
+  isPublicRoute,
   isRiaRoute,
+  normalizeStaticExportPathname,
 } from "@/lib/navigation/routes";
 import { useAuth } from "@/hooks/use-auth";
 import { LocationBusAccountBridge } from "@/components/one-location/location-bus-account-bridge";
@@ -312,6 +315,30 @@ function AppShellFrame({ children }: ProvidersProps) {
   const isFoundationRoute = isFoundationPublicRoute(pathname);
   const isPublicStandaloneRoute = isFoundationRoute && pathname !== ROUTES.HOME;
   const isCanonicalChatRoute = shellPathname === "/" && isAuthenticated;
+  const normalizedShellPathname = normalizeStaticExportPathname(shellPathname || "/");
+  const isProfileSurfaceRoute =
+    normalizedShellPathname === ROUTES.PROFILE ||
+    normalizedShellPathname.startsWith(`${ROUTES.PROFILE}/`) ||
+    normalizedShellPathname === "/profile" ||
+    normalizedShellPathname.startsWith("/profile/");
+  const isImmersiveMapRoute =
+    normalizedShellPathname === ROUTES.ONE_LOCATION_MAP ||
+    normalizedShellPathname.startsWith(`${ROUTES.ONE_LOCATION_MAP}/`);
+  const showShellNotificationBanner =
+    isAuthenticated &&
+    !authLoading &&
+    !sessionVerificationRequired &&
+    !hideGlobalChrome &&
+    !shouldLockFullscreenRoot &&
+    !isCanonicalChatRoute &&
+    !chromeState.useOnboardingChrome &&
+    !isPublicRoute(normalizedShellPathname) &&
+    !isOneSetupSurfaceRoute(normalizedShellPathname) &&
+    !isProfileSurfaceRoute &&
+    !isImmersiveMapRoute &&
+    !focusedLocationChromeFlow &&
+    !focusedConnectCircleChromeFlow &&
+    !profilePaneOpen;
   const signedInShellContentOffset = useMemo(
     () =>
       resolveSignedInShellContentOffset({
@@ -846,6 +873,10 @@ function AppShellFrame({ children }: ProvidersProps) {
                                         tabSet={routeSwipeTabSet}
                                       >
                                         <OnboardingJourneyGuard>
+                                          <OneAppNotificationBanner
+                                            enabled={showShellNotificationBanner}
+                                            pathname={normalizedShellPathname}
+                                          />
                                           {children}
                                         </OnboardingJourneyGuard>
                                       </RiaAwareTopShellRouteSwipe>
