@@ -185,14 +185,10 @@ async def _default_gemini_assessor(
     """Single structured Gemini call for inside-document period & coverage verification."""
     import os
 
-    from google import genai
-
+    from hushh_mcp.runtime_providers.factory import build_managed_runtime_client
     from hushh_mcp.runtime_providers.gemini_config import resolve_fleet_model_name
 
-    api_key = os.environ.get("GEMINI_API_KEY") or ""
-    if not api_key.strip():
-        raise ExchangeError("gemini_api_key_unavailable", status=503)
-    client = genai.Client(api_key=api_key.strip())
+    client = build_managed_runtime_client("gemini", os.environ.get("GEMINI_API_KEY") or "")
     model = resolve_fleet_model_name(None)
     prompt = json.dumps(
         {
