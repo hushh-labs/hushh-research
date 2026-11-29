@@ -24,7 +24,10 @@ FormatPreference = Literal["pdf", "structured", "either"]
 @lru_cache(maxsize=1)
 def load_morphy_one_a2ui_catalog() -> dict[str, Any]:
     path = generated_contract_path("a2ui", "morphy-one.v1.catalog.json")
-    return json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("Morphy-One A2UI catalog must be a JSON object")
+    return raw
 
 
 def catalog_component_names() -> frozenset[str]:
