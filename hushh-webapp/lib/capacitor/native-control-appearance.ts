@@ -4,6 +4,7 @@ import { useLayoutEffect, useState } from "react";
 import { useTheme } from "next-themes";
 import { resolvedAccentHex, useAccent } from "@/lib/theme/accent";
 import { parseCssColor } from "@/lib/morphy-ux/ambient-chrome";
+import { isIOS } from "@/lib/capacitor/platform";
 
 export const NATIVE_CONTROL_CONTRACT_VERSION = 2;
 
@@ -68,7 +69,9 @@ export function useNativeControlAppearance(foreground: NativeControlForeground =
   const [projection, setProjection] = useState<NativeControlAppearance | null>(null);
 
   useLayoutEffect(() => {
-    if (resolvedTheme !== "light" && resolvedTheme !== "dark") return;
+    // Only iOS presents these controls. A projection on Android/web also
+    // admits their geometry observers even though native admission will fail.
+    if (!isIOS() || (resolvedTheme !== "light" && resolvedTheme !== "dark")) return;
     const root = document.documentElement;
     const publish = () => {
       // next-themes applies its class in an effect. Observe committed CSS,
