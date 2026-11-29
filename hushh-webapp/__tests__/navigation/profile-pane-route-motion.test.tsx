@@ -134,6 +134,9 @@ it("resolves View Transition updateCallback synchronously on pathname commit eve
     };
   };
   const originalStartVt = doc.startViewTransition;
+  const content = document.createElement("main");
+  content.dataset.appShellContent = "true";
+  document.body.append(content);
   let updateSettled = false;
   doc.startViewTransition = vi.fn((update) => {
     const maybePromise = update();
@@ -172,6 +175,7 @@ it("resolves View Transition updateCallback synchronously on pathname commit eve
     view.unmount();
   } finally {
     window.requestAnimationFrame = originalRaf;
+    content.remove();
     doc.startViewTransition = originalStartVt;
     vi.useRealTimers();
   }

@@ -12,7 +12,7 @@ import { beginRouteTransition, useRouteTransition } from "@/lib/morphy-ux/hooks/
 
 function RouteTransitionHarness() {
   useRouteTransition();
-  return null;
+  return <main data-app-shell-content="true" />;
 }
 
 describe("route transition History compatibility observer", () => {

@@ -152,6 +152,9 @@ describe("route transition intent ownership", () => {
     };
     const originalStart = doc.startViewTransition;
     doc.startViewTransition = startViewTransition;
+    const content = document.createElement("main");
+    content.dataset.appShellContent = "true";
+    document.body.append(content);
 
     try {
       const navigate = vi.fn();
@@ -183,6 +186,7 @@ describe("route transition intent ownership", () => {
       resolveFinished();
       await Promise.resolve();
     } finally {
+      content.remove();
       doc.startViewTransition = originalStart;
       delete document.documentElement.dataset.routeDirection;
       delete document.documentElement.dataset.viewTransitionActive;

@@ -164,11 +164,10 @@ function supportsNativeViewTransitions(): boolean {
   return typeof doc.startViewTransition === "function";
 }
 
-function canPinShellChromeForViewTransition(): boolean {
+function hasSingleRouteContentForViewTransition(): boolean {
   if (typeof document === "undefined") return false;
   return (
-    document.querySelectorAll('[data-ui-role="top-navigation"]').length <= 1 &&
-    document.querySelectorAll("[data-app-bottom-shell]").length <= 1
+    document.querySelectorAll('[data-app-shell-content="true"]').length === 1
   );
 }
 
@@ -298,16 +297,13 @@ export function beginRouteTransition(
       );
       setRouteDirection(direction);
 
-      // Native View Transitions API: captures an opaque GPU snapshot of the
-      // outgoing route and cross-glides simultaneously against the incoming
-      // route while pinning Top App Bar and Bottom Nav rock-steady.
-      if (supportsNativeViewTransitions()) {
+      // Capture route content only. Captured controls cannot receive input,
+      // so persistent shell controls must stay live outside the snapshot.
+      if (supportsNativeViewTransitions() && hasSingleRouteContentForViewTransition()) {
         cancelActiveViewTransition();
         const doc = document as DocumentWithViewTransition;
         const root = document.documentElement;
-        if (canPinShellChromeForViewTransition()) {
-          root.dataset.viewTransitionActive = "true";
-        }
+        root.dataset.viewTransitionActive = "true";
         try {
           const transition = doc.startViewTransition!(() => {
             return new Promise<void>((resolve) => {
