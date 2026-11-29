@@ -71,6 +71,10 @@ CREATE TABLE IF NOT EXISTS public.information_exchange_secret_shares (
 CREATE INDEX IF NOT EXISTS idx_ie_secret_shares_owner_secret
     ON public.information_exchange_secret_shares (owner_user_id, secret_id, status);
 
+CREATE INDEX IF NOT EXISTS idx_ie_secret_shares_recipient
+    ON public.information_exchange_secret_shares (recipient_user_id)
+    WHERE recipient_user_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS public.information_exchange_secret_share_audit (
     share_id TEXT NOT NULL REFERENCES public.information_exchange_secret_shares(share_id) ON DELETE CASCADE,
     seq INTEGER NOT NULL CHECK (seq >= 1),
@@ -88,3 +92,13 @@ CREATE TABLE IF NOT EXISTS public.information_exchange_secret_share_audit (
 
 CREATE INDEX IF NOT EXISTS idx_ie_secret_share_audit_owner
     ON public.information_exchange_secret_share_audit (owner_user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ie_secret_share_audit_actor
+    ON public.information_exchange_secret_share_audit (actor_user_id, created_at DESC);
+
+DO $$
+BEGIN
+    IF to_regprocedure('public.install_account_deletion_write_guards()') IS NOT NULL THEN
+        PERFORM public.install_account_deletion_write_guards();
+    END IF;
+END $$;

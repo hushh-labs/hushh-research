@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from api.routes.one.pod_commands import _admitted
-from api.routes.one.pod_session import verified_session
 from api.routes.one.pod_turn import _require_enabled
 from hushh_mcp.services.information_exchange.contracts import ExchangeError, PreparationRequest
 from hushh_mcp.services.information_exchange.preparation_dispatcher import PreparationDispatcher
@@ -30,11 +29,11 @@ def _dispatcher() -> PreparationDispatcher:
 @router.post("/prepare")
 async def pod_prepare_information_exchange(
     payload: PreparationRequest,
+    request: Request,
     authorization: str | None = Header(default=None),
 ):
     """Run bounded on-demand Drive search & period coverage inside the owner's private pod."""
     _require_enabled()
-    session = verified_session(authorization, role="app")
     if _PREPARE_LOCK.locked():
         return JSONResponse(
             status_code=409,
@@ -42,9 +41,9 @@ async def pod_prepare_information_exchange(
         )
     async with _PREPARE_LOCK:
         try:
-            async with _admitted(session.owner_id, timeout=90.0):
+            async with _admitted(authorization, request) as claims:
                 result = await _dispatcher().prepare(
-                    owner_user_id=session.owner_id,
+                    owner_user_id=str(claims["user_id"]),
                     request=payload,
                 )
             return result.to_dict()

@@ -68,10 +68,9 @@ def test_hub_prepare_route_dispatches_cleanly_for_private_pod_owner(monkeypatch)
 
 def test_pod_prepare_route_runs_in_pod_with_verified_session(monkeypatch):
     @asynccontextmanager
-    async def _fake_admitted(_owner_id: str, timeout: float = 90.0):
-        yield
+    async def _fake_admitted(_authorization: str | None, _request):
+        yield {"user_id": "owner-pod-1"}
 
-    fake_session = MagicMock(owner_id="owner-pod-1")
     fake_dispatcher = MagicMock()
     fake_dispatcher.prepare = AsyncMock(
         return_value=PreparationResult(
@@ -92,7 +91,6 @@ def test_pod_prepare_route_runs_in_pod_with_verified_session(monkeypatch):
         )
     )
     monkeypatch.setattr(pod_route, "_require_enabled", lambda: None)
-    monkeypatch.setattr(pod_route, "verified_session", lambda _auth, role="app": fake_session)
     monkeypatch.setattr(pod_route, "_admitted", _fake_admitted)
     monkeypatch.setattr(pod_route, "_dispatcher", lambda: fake_dispatcher)
 

@@ -13,7 +13,7 @@ import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 
 from .contracts import (
     MAX_EXCERPT_BYTES,
@@ -158,7 +158,7 @@ def _deterministic_assess(
     missing = [
         rp for rp in req_periods if not any(c.startswith(rp) or rp.startswith(c) for c in covered)
     ]
-    status = "matched" if not missing else "partial"
+    status: Literal["matched", "partial", "no_match"] = "matched" if not missing else "partial"
     summary = (
         f"Verified {len(matched_files)} matching document(s) covering all requested periods."
         if status == "matched"
@@ -183,10 +183,17 @@ async def _default_gemini_assessor(
     candidate_payloads: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Single structured Gemini call for inside-document period & coverage verification."""
-    from hushh_mcp.runtime_providers.gemini_config import get_gemini_client, get_gemini_text_model
+    import os
 
-    client = get_gemini_client()
-    model = get_gemini_text_model()
+    from google import genai
+
+    from hushh_mcp.runtime_providers.gemini_config import resolve_fleet_model_name
+
+    api_key = os.environ.get("GEMINI_API_KEY") or ""
+    if not api_key.strip():
+        raise ExchangeError("gemini_api_key_unavailable", status=503)
+    client = genai.Client(api_key=api_key.strip())
+    model = resolve_fleet_model_name(None)
     prompt = json.dumps(
         {
             "task": "Verify which candidate documents actually cover the requested statement periods.",

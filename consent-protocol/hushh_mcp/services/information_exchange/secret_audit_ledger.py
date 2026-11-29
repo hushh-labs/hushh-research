@@ -20,9 +20,17 @@ AuditAction = Literal["created", "revealed", "copied", "revoked", "wiped"]
 def resolve_audit_hmac_key(override: bytes | None = None) -> bytes:
     if override is not None:
         return override
-    raw = os.environ.get("SECRETS_SHARE_AUDIT_HMAC_KEY") or os.environ.get("SECRET_KEY") or ""
+    raw = os.environ.get("SECRETS_SHARE_AUDIT_HMAC_KEY") or ""
     if raw.strip():
         return raw.strip().encode("utf-8")
+    try:
+        from hushh_mcp.runtime_settings import get_core_security_settings
+
+        signing_key: str = get_core_security_settings().app_signing_key
+        if signing_key and signing_key.strip():
+            return signing_key.strip().encode("utf-8")
+    except Exception:  # noqa: BLE001 - fall back to dev default outside prod/uat
+        pass
     env = (os.environ.get("RUNTIME_ENVIRONMENT") or os.environ.get("ENVIRONMENT") or "dev").lower()
     if env in {"prod", "production", "uat"}:
         raise ExchangeError("secret_share_audit_key_missing", status=503)
