@@ -22,6 +22,7 @@ BACKGROUND_READER_ANCESTOR = _READERS["BACKGROUND_READER_ANCESTOR"]
 reader_supported = _READERS["reader_supported"]
 inventory_empty = _READERS["inventory_empty"]
 SERVICES = ("consent-protocol", "hushh-webapp", "consent-protocol-drive-worker")
+OPTIONAL_SERVICES = frozenset({"consent-protocol-drive-worker"})
 LANES = {
     "hushh-pda": ("production", "hushh-pda:us-central1:hushh-vault-db", "hushh_vault"),
     "hushh-pda-uat": ("uat", "hushh-pda-uat:us-central1:hushh-uat-pg", "postgres"),
@@ -29,11 +30,14 @@ LANES = {
 
 
 def background_reader_supported(sha: str) -> bool:
-    return reader_supported(
-        sha,
-        BACKGROUND_READER_ANCESTOR,
-        required_files=READER_FILES + BACKGROUND_READER_FILES,
-    ) is True
+    return (
+        reader_supported(
+            sha,
+            BACKGROUND_READER_ANCESTOR,
+            required_files=READER_FILES + BACKGROUND_READER_FILES,
+        )
+        is True
+    )
 
 
 def _cloud(*args: str) -> str:
@@ -180,7 +184,9 @@ def _database_empty(project: str, *, background_only: bool = False) -> bool:
                     if probe.connect_ex(("127.0.0.1", port)) == 0:
                         break
                 if proxy.poll() is not None or time.monotonic() >= deadline:
-                    raise ValueError("Hosted document bootstrap database proof is unavailable")
+                    raise ValueError(
+                        "Hosted document bootstrap database proof is unavailable"
+                    )
                 time.sleep(0.1)
             with closing(
                 psycopg2.connect(
@@ -193,7 +199,9 @@ def _database_empty(project: str, *, background_only: bool = False) -> bool:
                 )
             ) as connection:
                 connection.set_session(readonly=True, autocommit=True)
-                return inventory_empty(connection, background_only=background_only) is True
+                return (
+                    inventory_empty(connection, background_only=background_only) is True
+                )
         finally:
             stop()
             try:
@@ -232,11 +240,21 @@ def verify_readers(mode: dict, *, project: str, target: str, ancestor: str) -> d
             "bootstrapEmpty": False,
         }
     if not reader_supported(target, ancestor):
-        raise ValueError("Configured hosted storage requires a reader-capable target source")
+        raise ValueError(
+            "Configured hosted storage requires a reader-capable target source"
+        )
     previous, backend = _previous_sources(project)
     if not background_reader_supported(target):
         _assert_background_downgrade_safe(project, backend)
-    for value in previous.values():
+    for name, value in previous.items():
+        if (
+            name in OPTIONAL_SERVICES
+            and not value.get("revision")
+            and not value.get("sha")
+        ):
+            value["retired"] = True
+            value["readerCompatible"] = True
+            continue
         value["readerCompatible"] = reader_supported(value["sha"], ancestor)
     compatible = all(value["readerCompatible"] for value in previous.values())
     bootstrap = False
@@ -247,7 +265,9 @@ def verify_readers(mode: dict, *, project: str, target: str, ancestor: str) -> d
             and _database_empty(project)
         )
         if not bootstrap:
-            raise ValueError("A reader-capable rollback baseline is required before hosted intake")
+            raise ValueError(
+                "A reader-capable rollback baseline is required before hosted intake"
+            )
     return {
         **mode,
         "project": project,
@@ -270,12 +290,17 @@ def assert_rollback(report: dict, *, project: str, service: str, revision: str) 
         or previous.get("revision") != revision
     ):
         raise ValueError("Hosted document rollback is outside the verified baseline")
-    supported = reader_supported(previous.get("sha", ""), report.get("readerAncestor", ""))
+    supported = reader_supported(
+        previous.get("sha", ""), report.get("readerAncestor", "")
+    )
     if not background_reader_supported(previous.get("sha", "")):
         _, current_backend = _previous_sources(project)
         _assert_background_downgrade_safe(project, current_backend)
     if not supported:
-        if report.get("enabled") is not False or report.get("bootstrapEmpty") is not True:
+        if (
+            report.get("enabled") is not False
+            or report.get("bootstrapEmpty") is not True
+        ):
             raise ValueError("Hosted document rollback would remove issued readers")
         # Recheck immediately before the existing traffic mutator. A stale
         # empty-bootstrap receipt cannot authorize erasing newly issued access.
@@ -286,7 +311,9 @@ def assert_rollback(report: dict, *, project: str, service: str, revision: str) 
             raise ValueError("Hosted document bootstrap rollback is no longer empty")
 
 
-def assert_manual_rollback(*, project: str, service: str, revision: str, ancestor: str) -> None:
+def assert_manual_rollback(
+    *, project: str, service: str, revision: str, ancestor: str
+) -> None:
     if (
         project not in LANES
         or service not in SERVICES
@@ -319,10 +346,14 @@ def assert_manual_rollback(*, project: str, service: str, revision: str, ancesto
         return
     if not _known_source(source["sha"]):
         raise ValueError("Manual rollback target source is unavailable")
-    if service == "consent-protocol" and not _serving_intake_off(project, target, ancestor):
+    if service == "consent-protocol" and not _serving_intake_off(
+        project, target, ancestor
+    ):
         raise ValueError("Non-reader rollback target can issue document copies")
     _, backend = _previous_sources(project)
-    if not _serving_intake_off(project, backend, ancestor) or not _database_empty(project):
+    if not _serving_intake_off(project, backend, ancestor) or not _database_empty(
+        project
+    ):
         raise ValueError("Manual rollback would remove issued document readers")
     _assert_background_downgrade_safe(project, backend)
 
@@ -423,11 +454,18 @@ def main() -> int:
     args = parser.parse_args()
     if LANES[args.project][0] != args.environment:
         parser.error("Hosted document release project/environment does not match")
-    if (args.staged_worker_run_id or args.activation_run_id or args.cold_release_mode) and (
-        args.project != "hushh-pda" or args.production_restoration
-        or args.rollback_report or args.manual_rollback or args.rebind_backend_report
+    if (
+        args.staged_worker_run_id or args.activation_run_id or args.cold_release_mode
+    ) and (
+        args.project != "hushh-pda"
+        or args.production_restoration
+        or args.rollback_report
+        or args.manual_rollback
+        or args.rebind_backend_report
     ):
-        parser.error("Retained worker mode requires an ordinary production verification")
+        parser.error(
+            "Retained worker mode requires an ordinary production verification"
+        )
     if _rollback_command(args, parser):
         return 0
     try:
@@ -446,11 +484,20 @@ def main() -> int:
             project=args.project,
             environment=args.environment,
         )
-        if args.staged_worker_run_id or args.activation_run_id or args.cold_release_mode:
-            mode = run_path(str(ROOT / "deploy/drive/rebind_protected_document_backend.py"))[
-                "retained_worker_mode"
-            ](mode, target=args.target_sha, stage_run=args.staged_worker_run_id,
-              activation_run=args.activation_run_id, cold_release=args.cold_release_mode)
+        if (
+            args.staged_worker_run_id
+            or args.activation_run_id
+            or args.cold_release_mode
+        ):
+            mode = run_path(
+                str(ROOT / "deploy/drive/rebind_protected_document_backend.py")
+            )["retained_worker_mode"](
+                mode,
+                target=args.target_sha,
+                stage_run=args.staged_worker_run_id,
+                activation_run=args.activation_run_id,
+                cold_release=args.cold_release_mode,
+            )
         if args.production_restoration:
             mode = run_path(
                 str(ROOT / "deploy/drive/rebind_protected_document_backend.py")
@@ -462,9 +509,12 @@ def main() -> int:
             )
         unchanged_frontend = args.frontend_auth_domain_receipt is not None
         if unchanged_frontend:
-            mode = run_path(str(ROOT / "scripts/ci/production_auth_domain_refresh.py"))["qualify_document_mode"](args, mode)
+            mode = run_path(str(ROOT / "scripts/ci/production_auth_domain_refresh.py"))[
+                "qualify_document_mode"
+            ](args, mode)
         if (
-            not args.production_restoration and not unchanged_frontend
+            not args.production_restoration
+            and not unchanged_frontend
             and mode["configured"]
             and args.target_sha
             and not reader_supported(args.target_sha, args.required_ancestor)
