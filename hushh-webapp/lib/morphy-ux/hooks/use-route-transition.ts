@@ -13,15 +13,9 @@ import {
 /**
  * App-wide route transition driver.
  *
- * The app already plays a rich GSAP *enter* animation per route via
- * `usePageEnterAnimation`. What was missing — and what made navigation feel
- * like a hard cut compared to hussh-wiki / hushh-search-console — is the
- * *exit* half: the outgoing page used to vanish instantly the moment Next
- * swapped the route.
- *
- * This hook restores the crossfade envelope and makes it truly uniform across
- * EVERY navigation surface, not just `<a>` clicks. It does so at the layout
- * level via a single chokepoint:
+ * Owns full-route motion and instant contextual selections. Feature content
+ * must not replay its entrance when restoring an already visible workspace.
+ * All navigation surfaces share this boundary:
  *
  *   1. Same-origin link clicks are intercepted directly (earliest possible
  *      exit start, before React re-renders).
@@ -498,6 +492,23 @@ function patchHistory(): () => void {
             : transitionTargetForHistory(url);
 
       if (!target) {
+        return original(data, unused, url ?? "");
+      }
+
+      // Next writes history during React's commit, which can follow the
+      // router.push microtask. The current intent owns that delayed write
+      // until the route settles; a different destination keeps its own motion.
+      const intent = appInteractionCoordinator.getSnapshot().find(
+        (entry) => entry.id === activeRouteIntentId,
+      );
+      if (
+        intent?.status === "committing" &&
+        intent.transitionMode === "contextual" &&
+        intent.target &&
+        appInteractionCoordinator.isCurrentNavigation(intent.id) &&
+        routePathname(resolveTargetPathname(intent.target)) ===
+          routePathname(resolveTargetPathname(target))
+      ) {
         return original(data, unused, url ?? "");
       }
 

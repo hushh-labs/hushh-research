@@ -8979,12 +8979,10 @@ html.native-android [data-app-pane-material="profile"] {
   }
 }
 
-/* Standard Morphy expressive content enter. Layouts and components that swap
- * within a settled route (wizard steps, tab panels, controlled pager panels)
- * use the same opening vector, duration, and emphasized easing as the shared
- * GSAP route reveal: 0 -> 1 opacity, 8px -> 0 vertical settle, 450ms. This is
- * deliberately an enter-only utility; route exit remains owned exclusively by
- * useRouteTransition. Do NOT use ad-hoc tailwind animate-in/duration-* here. */
+/* Entrance for new content and explicit wizard steps. Retained tab panels and
+ * restored transcripts stay visible immediately; do not stack this utility
+ * under another entrance or pager. Route motion belongs to useRouteTransition.
+ * Do NOT use ad-hoc tailwind animate-in/duration-* here. */
 .motion-step-enter {
   animation: app-step-enter var(--motion-page-enter-duration)
     var(--motion-ease-emphasized) both;

@@ -1219,6 +1219,10 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     }
     return [createGreetingMessage()];
   });
+  // Retained live turns and cached history are already on screen conceptually.
+  // Only rows arriving after mount enter; restoration flags retain their
+  // existing action/authorization meaning.
+  const [initialMessageIds] = useState(() => new Set(messages.map((message) => message.id)));
   const messagesRef = useRef<AgentMessage[]>(messages);
   messagesRef.current = messages;
   const pkmCaptureMessageIdsRef = useRef<ReadonlySet<string>>(new Set());
@@ -9756,7 +9760,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
           {timeSeparators.has(message.id) ? (
             <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
           ) : null}
-          <AgentBubble message={message} />
+          <AgentBubble message={message} animateEntrance={!initialMessageIds.has(message.id)} />
         </>
       )}
       onConnect={(action, trigger) =>
@@ -11236,6 +11240,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   ) : (
                     <AgentBubble
                       message={message}
+                      animateEntrance={!initialMessageIds.has(message.id)}
                       pendingPhase={
                         message.status === "streaming"
                           ? isTurnWaking || chatWake.isWaking || slowNoticeState === "waking"
@@ -12721,6 +12726,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   ) : null}
                   <AgentBubble
                     message={message}
+                    animateEntrance={!initialMessageIds.has(message.id)}
                     onOpenConnections={openConnectorSurface}
                     retryDisabled={isChatLoading || isStreaming}
                   />

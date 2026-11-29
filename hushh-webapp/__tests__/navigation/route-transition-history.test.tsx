@@ -38,6 +38,32 @@ describe("route transition History compatibility observer", () => {
     view.unmount();
   });
 
+  it("keeps a contextual navigation instant when Next writes history after the commit microtask", async () => {
+    const view = render(<RouteTransitionHarness />);
+    beginRouteTransition("/one/connect", () => undefined, "tap", "contextual");
+    await Promise.resolve();
+
+    window.history.pushState({ source: "next-router" }, "", "/one/connect/");
+
+    expect(window.location.pathname).toBe("/one/connect/");
+    expect(document.documentElement.dataset.routeTransition).toBe("idle");
+    view.rerender(<RouteTransitionHarness />);
+    view.unmount();
+  });
+
+  it("does not lend a contextual intent to an unrelated history destination", async () => {
+    const view = render(<RouteTransitionHarness />);
+    beginRouteTransition("/one/connect", () => undefined, "tap", "contextual");
+    await Promise.resolve();
+
+    window.history.replaceState({}, "", "/one/memory");
+
+    expect(window.location.pathname).toBe("/one/memory");
+    expect(document.documentElement.dataset.routeTransition).toBe("pending");
+    view.rerender(<RouteTransitionHarness />);
+    view.unmount();
+  });
+
   it("releases the captured page on route commit while WebKit withholds animation frames", async () => {
     const settled = vi.fn();
     const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
