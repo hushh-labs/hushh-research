@@ -401,7 +401,7 @@ time, total response time, and time to first text. These diagnostics contain
 stage, outcome, duration and count only, never Drive query text or file names.
 `drive_rest.timing` records each Drive list/read operation, `drive_rest.call`
 adds one line per fenced read with the channel, fixed tool name, row count and
-stage milliseconds (see the [latency measurement](../../architecture/one/drive-connection-and-sharing-memory.md#redacted-latency-measurement-of-the-drive-listing)),
+stage milliseconds (see [Sharing and Unified Information Exchange](../../architecture/modules/sharing.md)),
 and `drive_permission_rest.timing` records each permission operation with fixed
 operation, outcome and provider-reason class labels (`reason=other` counts an
 unrecognized Google reason by class only). Neither log includes provider URLs,
