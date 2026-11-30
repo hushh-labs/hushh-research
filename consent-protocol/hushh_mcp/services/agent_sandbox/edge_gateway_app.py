@@ -444,13 +444,19 @@ class SandboxEdgeGatewayManager:
                 )
             if has_surrogate:
                 ttl = max(3600, min(7200, int(self.idle_timeout_s * 2)))
+                mint_kwargs: dict[str, Any] = {
+                    "lease_id": lease_id,
+                    "owner_id": hushh_id,
+                    "ttl_seconds": ttl,
+                }
+                # Sentinel replicas do not share lease records, so the token must name its pod.
+                if (
+                    "pod_ip"
+                    in inspect.signature(self.sentinel_control.mint_model_surrogate).parameters
+                ):
+                    mint_kwargs["pod_ip"] = endpoint.pod_ip
                 sentinel_tasks.append(
-                    asyncio.to_thread(
-                        self.sentinel_control.mint_model_surrogate,
-                        lease_id=lease_id,
-                        owner_id=hushh_id,
-                        ttl_seconds=ttl,
-                    )
+                    asyncio.to_thread(self.sentinel_control.mint_model_surrogate, **mint_kwargs)
                 )
             if sentinel_tasks:
                 sentinel_results = await asyncio.gather(*sentinel_tasks)
