@@ -2,18 +2,21 @@
 
 ### Declared: Calendar request review ceiling
 
-The existing Calendar manifest owns `request_scope` meaning through a tool-free
-single turn over authenticated current/queued owner messages only. It uses the
-same admitted model as One. The host validates the closed action set, exact quote
-provenance and owner/conversation/invocation/message binding; it never classifies
-read-only language with keywords or infers an action from provider content.
-Before any read it freezes an expiring private receipt, initially denying reviews
-while assessment is pending. Missing, failed or expired authority cannot stage a
-booking, RSVP review or manage-permission card. Existing OAuth consent and the
-exact browser-confirmed executor remain independent. Scope refusal is recorded
-as `calendar.proposal_refused`, never as a successful provider action. Provider-free
-Chat runner tests cover enforcement; actual model interpretation and deployed
-provider behavior require separate read-only qualification.
+Calendar proposal tools (`propose_calendar_event`, `propose_calendar_reschedule`,
+`propose_calendar_cancellation`) stage non-destructive review cards for explicit
+owner confirmation. On clean owner turns where no untrusted external provider
+content (`READ_TOOLS`) has entered the turn, One and Calendar stage the review
+card directly from multi-turn conversation context with zero secondary LLM gate
+calls, zero verbatim quote-substring checks, and full multi-turn guest/slot
+clarification. When untrusted external content was read earlier in the turn,
+`calendar/request_scope.py` verifies against recent authenticated owner turns
+that the owner asked for the Calendar action so external email/document text
+cannot inject unrequested bookings, reschedules, or cancellations. Existing
+OAuth consent and the exact browser-confirmed executor remain independent. Scope
+refusal is recorded as `calendar.proposal_refused`, never as a successful
+provider action. Provider-free Chat runner tests cover enforcement; actual model
+interpretation and deployed provider behavior require separate read-only
+qualification.
 
 ### Declared: recipient-requested Finance object review
 
