@@ -326,6 +326,8 @@ class LocationChatPlanService:
         ends_at: str | None = None,
         task_label: str | None = None,
         calendar_event_id: str | None = None,
+        include_eta: bool | None = None,
+        destination: str | None = None,
     ) -> dict[str, Any]:
         if action not in _ACTIONS:
             raise _invalid("Choose a supported location action.")
@@ -371,8 +373,19 @@ class LocationChatPlanService:
             if calendar_event_id and str(calendar_event_id).strip()
             else None
         )
-        if (cleaned_task_label or cleaned_calendar_event_id) and action != "share_live":
-            raise _invalid("Task and calendar context apply only to outgoing shares.")
+        cleaned_destination = (
+            " ".join(str(destination).split())[:160]
+            if destination and str(destination).strip()
+            else None
+        )
+        cleaned_include_eta = True if include_eta is True else None
+        if (
+            cleaned_task_label
+            or cleaned_calendar_event_id
+            or cleaned_destination
+            or cleaned_include_eta
+        ) and action != "share_live":
+            raise _invalid("Task, ETA, and calendar context apply only to outgoing shares.")
         if (
             (request_id and action not in _REQUEST_ACTIONS)
             or (grant_id and action not in _GRANT_ACTIONS | _SHARE_ACTIONS | {"approve"})
@@ -417,6 +430,8 @@ class LocationChatPlanService:
                 ends_at,
                 cleaned_task_label,
                 cleaned_calendar_event_id,
+                cleaned_include_eta,
+                cleaned_destination,
             )
         ):
             intent_values.append(
@@ -427,6 +442,8 @@ class LocationChatPlanService:
                     "endsAt": _iso(parsed_ends_at),
                     "taskLabel": cleaned_task_label,
                     "calendarEventId": cleaned_calendar_event_id,
+                    "includeEta": cleaned_include_eta,
+                    "destination": cleaned_destination,
                 }
             )
         intent = hashlib.sha256(
@@ -586,6 +603,10 @@ class LocationChatPlanService:
                 terms["taskLabel"] = cleaned_task_label
             if cleaned_calendar_event_id is not None:
                 terms["calendarEventId"] = cleaned_calendar_event_id
+            if cleaned_include_eta is not None:
+                terms["includeEta"] = True
+            if cleaned_destination is not None:
+                terms["destination"] = cleaned_destination
             row = self.location._execute_one(
                 """
                 INSERT INTO one_location_chat_plans (
@@ -650,7 +671,15 @@ class LocationChatPlanService:
             "expiresAt": _iso(row["expires_at"]),
             "status": "executed" if receipt is not None else "pending",
         }
-        for optional_key in ("shareMode", "precision", "startsAt", "taskLabel", "calendarEventId"):
+        for optional_key in (
+            "shareMode",
+            "precision",
+            "startsAt",
+            "taskLabel",
+            "calendarEventId",
+            "includeEta",
+            "destination",
+        ):
             if terms.get(optional_key) is not None:
                 response[optional_key] = terms[optional_key]
         if receipt is not None:

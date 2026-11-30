@@ -2284,12 +2284,29 @@
               "nearby_check_in",
               "view_self",
               "sharing_history",
+              "forget_location_history",
               "set_geofence",
               "manage_geofences",
               "block_location_peer"
             ],
             "title": "Action",
             "type": "string"
+          },
+          "circleMemberOp": {
+            "anyOf": [
+              {
+                "enum": [
+                  "add",
+                  "remove"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Circlememberop"
           },
           "circles": {
             "description": "Named existing Circles",
@@ -2299,6 +2316,19 @@
             "maxItems": 5,
             "title": "Circles",
             "type": "array"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Destination"
           },
           "direction": {
             "anyOf": [
@@ -2320,7 +2350,7 @@
           "durationHours": {
             "anyOf": [
               {
-                "maximum": 24.0,
+                "maximum": 720.0,
                 "minimum": 0.25,
                 "type": "number"
               },
@@ -2430,6 +2460,18 @@
             ],
             "default": null,
             "title": "Includeeta"
+          },
+          "neverShareHistory": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Neversharehistory"
           },
           "people": {
             "description": "Named people",

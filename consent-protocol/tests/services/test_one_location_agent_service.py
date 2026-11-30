@@ -9945,3 +9945,87 @@ def test_active_grant_between_excludes_future_scheduled_grants(monkeypatch):
     assert row is not None and row["id"] == "live-grant-1"
     assert "starts_at" in captured["sql"]
     assert "<= NOW()" in captured["sql"]
+
+
+def test_forget_owner_sharing_history_preserves_active_shares_and_reports_counts(monkeypatch):
+    service = OneLocationAgentService()
+    sqls: list[str] = []
+
+    def _fake_all(sql, params=None):
+        text = str(sql)
+        sqls.append(text)
+        if "DELETE FROM one_location_share_grants" in text:
+            return [{"id": "g1"}, {"id": "g2"}]
+        if "DELETE FROM one_location_events" in text:
+            return [{"id": "e1"}]
+        return []
+
+    monkeypatch.setattr(service, "_execute_many", _fake_all)
+    result = service.forget_owner_sharing_history(owner_user_id="owner_1", days=7)
+    assert result == {"days": 7, "forgottenGrantCount": 2, "forgottenEventCount": 1}
+    assert any("status IN ('revoked', 'expired')" in q and "expires_at <= NOW()" in q for q in sqls)
+
+
+def test_list_eligible_location_recipients_filters_blocked_peers(monkeypatch):
+    from hushh_mcp.services import one_location_circle_service as circle_mod
+
+    service = OneLocationAgentService()
+    monkeypatch.setattr(
+        service,
+        "list_verified_recipients",
+        lambda *, owner_user_id: [
+            {
+                "userId": "u_ankit",
+                "displayName": "Ankit",
+                "keyId": "k1",
+                "canReceiveLocation": True,
+            },
+            {
+                "userId": "u_blocked",
+                "displayName": "Blocked",
+                "keyId": "k2",
+                "canReceiveLocation": True,
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        service,
+        "list_blocked_location_peers",
+        lambda *, owner_user_id: [{"blockedUserId": "u_blocked"}],
+    )
+    monkeypatch.setattr(
+        circle_mod.OneLocationCircleService,
+        "list_circles",
+        lambda self, *, user_id: [{"name": "Family", "memberCount": 3, "kind": "family"}],
+    )
+    result = service.list_eligible_location_recipients(owner_user_id="owner_1")
+    assert result["peopleCount"] == 1
+    assert result["people"] == [{"name": "Ankit", "readyToReceive": True}]
+    assert result["circles"] == [{"name": "Family", "memberCount": 3, "kind": "family"}]
+
+
+def test_set_never_share_location_history_persists_flag(monkeypatch):
+    from hushh_mcp.services.one_location_account_settings_service import (
+        OneLocationAccountSettingsService,
+    )
+
+    svc = OneLocationAccountSettingsService()
+    captured: dict[str, object] = {}
+
+    def _fake_one(sql, params=None):
+        text = str(sql)
+        if "UPDATE one_location_account_settings" in text:
+            captured["params"] = dict(params or {})
+            return {
+                "user_id": "owner_1",
+                "sharing_state": "on",
+                "precision": "approximate",
+                "never_share_location_history": True,
+            }
+        return {"user_id": "owner_1"}
+
+    monkeypatch.setattr(svc, "_execute_one", _fake_one)
+    updated = svc.set_never_share_location_history(user_id="owner_1", enabled=True)
+    assert updated.never_share_location_history is True
+    assert updated.as_payload()["never_share_location_history"] is True
+    assert captured["params"]["never_share_location_history"] is True

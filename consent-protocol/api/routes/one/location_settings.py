@@ -31,6 +31,9 @@ class UpdateAccountSettingsRequest(_CamelModel):
     os_permission_reported: Literal["unknown", "prompt", "granted", "denied"] | None = Field(
         default=None, alias="osPermissionReported"
     )
+    never_share_location_history: bool | None = Field(
+        default=None, alias="neverShareLocationHistory"
+    )
 
 
 class AdvanceSetupProgressRequest(_CamelModel):
@@ -102,6 +105,10 @@ def update_location_account_settings(
             service.record_os_permission(user_id=user_id, state=payload.os_permission_reported)
         if payload.precision is not None:
             service.set_precision(user_id=user_id, precision=payload.precision)
+        if payload.never_share_location_history is not None:
+            service.set_never_share_location_history(
+                user_id=user_id, enabled=payload.never_share_location_history
+            )
         if payload.sharing_state is not None:
             transition = service.set_sharing_state(
                 user_id=user_id,

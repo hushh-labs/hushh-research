@@ -108,7 +108,7 @@ export function legacyCalendarProposalPayload(result: Record<string, unknown>, a
       const event = item && typeof item === "object" ? item as Record<string, unknown> : {};
       return { title: event.title, startAt: flat(event.start) };
     }) : undefined,
-    expiresAt: result.expires_at, googleMeet: action === "create" && (plan.meeting_type ?? "google_meet") === "google_meet",
+    expiresAt: result.expires_at, googleMeet: (action === "create" && (plan.meeting_type ?? "google_meet") === "google_meet") || plan.add_meet_link === true,
     ...(plan.review_contract === 1 ? { reviewContract: 1, metadataOnly: plan.preserve_time === true } : {}),
     ...(plan.all_day === true ? { allDay: true } : {}),
     ...(plan.weekly_recurrence && typeof plan.weekly_recurrence === "object" ? {

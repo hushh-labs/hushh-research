@@ -720,3 +720,120 @@ def test_location_proposal_supports_e2e_modes_and_keeps_legacy_share_pin_refused
     )
     assert home_fence["status"] == "proposal_ready"
     assert home_fence["geofencePlaceKind"] == "saved_home"
+
+
+def test_conversational_location_allows_enforced_terms_and_blocks_unenforced_downgrades():
+    context = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
+
+    def propose(action="share_live", **kwargs):
+        return propose_location_action(action, tool_context=context, **kwargs)
+
+    # All 7 previously refused stories now succeed when the dedicated enforcing field/action is supplied.
+    fixed_end = propose(
+        people=["Jhumma"],
+        ends_at="2026-11-30T21:00:00+05:30",
+        terms_check="fixed_end",
+    )
+    assert (
+        fixed_end["status"] == "proposal_ready"
+        and fixed_end["endsAt"] == "2026-11-30T21:00:00+05:30"
+    )
+
+    static_pin = propose(people=["Ankit"], share_mode="static_pin", terms_check="one_time")
+    assert static_pin["status"] == "proposal_ready" and static_pin["shareMode"] == "static_pin"
+
+    city_only = propose(
+        people=["Manish"], duration_hours=1, precision="city", terms_check="place_only"
+    )
+    assert city_only["status"] == "proposal_ready" and city_only["precision"] == "city"
+
+    with_eta = propose(
+        people=["Ankit"],
+        ends_at="2026-11-30T21:30:00+05:30",
+        include_eta=True,
+        destination="KPR Hall",
+        task_label="KPR session",
+        terms_check="combined_eta",
+    )
+    assert with_eta["status"] == "proposal_ready"
+    assert with_eta["includeEta"] is True and with_eta["destination"] == "KPR Hall"
+
+    # Settings precision (LOC-040), never-share-history (LOC-044), circle ops (LOC-037/038),
+    # forget history (LOC-042), and multi-day circle trip (LOC-028).
+    approx_default = propose("manage_settings", precision="approximate", terms_check="as_requested")
+    assert (
+        approx_default["status"] == "proposal_ready"
+        and approx_default["precision"] == "approximate"
+    )
+
+    never_hist = propose("manage_settings", never_share_history=True, terms_check="as_requested")
+    assert never_hist["status"] == "proposal_ready" and never_hist["neverShareHistory"] is True
+
+    circle_add = propose(
+        "manage_circles",
+        circles=["Family"],
+        people=["Alka"],
+        circle_member_op="add",
+        terms_check="as_requested",
+    )
+    assert circle_add["status"] == "proposal_ready" and circle_add["circleMemberOp"] == "add"
+
+    forget_hist = propose("forget_location_history", history_days=7, terms_check="history_window")
+    assert forget_hist["status"] == "proposal_ready" and forget_hist["historyDays"] == 7
+
+    trip = propose(circles=["Family"], duration_hours=72, terms_check="as_requested")
+    assert trip["status"] == "proposal_ready" and trip["durationHours"] == 72
+
+    # Negative controls: non-circle 72h share is invalid, and dropping fixed_end without ends_at stays blocked.
+    assert (
+        propose(people=["Ankit"], duration_hours=72, terms_check="as_requested")["status"]
+        == "invalid_proposal"
+    )
+    assert (
+        propose(people=["Jhumma"], duration_hours=1, terms_check="fixed_end")["status"]
+        == "unsupported_terms"
+    )
+
+
+@pytest.mark.asyncio
+async def test_ask_location_agent_fails_closed_for_chat_review_and_governed_journeys(monkeypatch):
+    from hushh_mcp.one_adk import agent_tree
+
+    called = {"count": 0}
+
+    async def _boom(*args, **kwargs):
+        called["count"] += 1
+        return {"status": "ok"}
+
+    monkeypatch.setattr(agent_tree, "_specialist_turn", _boom)
+
+    # 1. Main Chat with STATE_LOCATION_CHAT_REVIEW=True never transfers to ask_location_agent.
+    chat_ctx = SimpleNamespace(state={STATE_LOCATION_CHAT_REVIEW: True})
+    res_chat = await agent_tree.ask_location_agent(
+        "please share my location to Ankit for 3 hours", chat_ctx
+    )
+    assert res_chat["status"] == "use_propose_location_action"
+    assert called["count"] == 0
+
+    # 2. Legacy/voice surface with a matching governed journey redirects instead of delegating.
+    monkeypatch.setattr(
+        agent_tree,
+        "journey_for_specialist_request",
+        lambda agent_id, req: (
+            {
+                "action_id": "location.share_selected",
+                "goal_id": "goal.location_share",
+                "label": "Share location",
+                "score": 0.99,
+            }
+            if agent_id == "agent_location"
+            else None
+        ),
+    )
+    legacy_ctx = SimpleNamespace(state={STATE_LOCATION_CHAT_REVIEW: False})
+    res_legacy = await agent_tree.ask_location_agent(
+        "please share my location to Ankit for 3 hours", legacy_ctx
+    )
+    assert res_legacy["status"] == "use_journey"
+    assert res_legacy["action_id"] == "location.share_selected"
+    assert called["count"] == 0

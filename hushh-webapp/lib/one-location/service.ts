@@ -2610,4 +2610,22 @@ export class OneLocationService {
       },
     );
   }
+
+  static async forgetSharingHistory(params: {
+    vaultOwnerToken: string;
+    days?: number;
+  }): Promise<{ days: number; forgottenGrantCount: number; forgottenEventCount: number }> {
+    const response = await apiJson<{
+      days: number;
+      forgottenGrantCount: number;
+      forgottenEventCount: number;
+    }>("/api/one/location/history/forget", {
+      method: "POST",
+      cache: "no-store",
+      headers: jsonAuthHeaders(params.vaultOwnerToken),
+      body: JSON.stringify({ days: params.days ?? 7 }),
+    });
+    announceFeedActivity();
+    return response;
+  }
 }
