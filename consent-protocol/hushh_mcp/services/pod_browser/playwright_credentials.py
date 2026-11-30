@@ -81,7 +81,7 @@ class PrivateEntryTargets:
         self.submitting = False
         self.original_cleared = False
         self.navigation_cleanup = navigation_cleanup
-        self._otp_code = None
+        self._otp_code: bytearray | None = None
 
     async def verify(self) -> None:
         if self.navigation_cleanup is not None:
@@ -183,7 +183,7 @@ class PrivateEntryTargets:
                 raise BrowserRefused("BROWSER_SECRET_CLEANUP_UNCONFIRMED")
             await self.navigation_cleanup.arm(self.request)
             self.submitting = True
-            await self.elements["submit"].click()
+            await self.elements["submit"].click(no_wait_after=True)
         finally:
             # Retain only the owned code buffer for exact echo checks across a
             # TOTP period boundary, then erase it during transaction cleanup.

@@ -525,3 +525,188 @@ async def test_private_entry_observation_refuses_unverifiable_shadow_roots(shado
             await require_clear_inputs(None, cdp=CDP(), frame_id="top", private_entry=True)
     # The same clear-field page remains eligible for explicit owner handback.
     await require_clear_inputs(None, cdp=CDP(), frame_id="top")
+
+
+async def test_credential_fill_skips_hub_recheck_on_static_subresources_and_passes_no_wait_after():
+    import hashlib
+    import time
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.pod_browser.contracts import (
+        BrowserBinding,
+        BrowserExecutionScope,
+        BrowserNetworkPermit,
+        BrowserRequest,
+    )
+    from hushh_mcp.services.pod_browser.credential_contracts import (
+        CredentialDescriptor,
+        CredentialLease,
+        CredentialUseRequest,
+    )
+    from hushh_mcp.services.pod_browser.credential_network import CredentialSubmission
+    from hushh_mcp.services.pod_browser.network import BrowserNetworkBroker
+    from hushh_mcp.services.pod_browser.playwright_credentials import PrivateEntryTargets
+
+    binding = BrowserBinding(
+        owner_id="owner",
+        pod_id="pod",
+        incarnation="inc",
+        task_id="browser_" + "d" * 32,
+        environment="development",
+        expires_at=int(time.time()) + 600,
+    )
+    scope = BrowserExecutionScope(
+        sequence=2, control_epoch=2, actor="agent", deadline_at=int(time.time()) + 60
+    )
+
+    class Authority:
+        async def check_binding(self, _binding):
+            return None
+
+        async def check_no_pending_dispatch(self, _binding):
+            return None
+
+        async def authorize_request(self, _binding, _request, _commitment):
+            return BrowserNetworkPermit(effect_receipt_required=False)
+
+        async def authorize_credential_request(self, _binding, _request, _commitment, _cred):
+            return BrowserNetworkPermit(effect_receipt_required=True)
+
+        async def journal_dispatch(self, _binding, _request, _commitment):
+            return None
+
+        async def settle_dispatch(self, _binding, _request, _commitment, *, uncertain):
+            return None
+
+    class FakeResponse:
+        status = 200
+        headers = [(b"content-type", b"text/css")]
+
+        async def aiter_stream(self):
+            yield b"body {}"
+
+        async def aclose(self):
+            return None
+
+    class FakePool:
+        async def handle_async_request(self, _req):
+            return FakeResponse()
+
+        async def aclose(self):
+            return None
+
+    broker = BrowserNetworkBroker(
+        binding=binding,
+        allowed_origins=frozenset({"https://example.com"}),
+        authority=Authority(),
+    )
+    broker._pool = FakePool()
+    broker.bind_scope_validator(lambda _s: None)
+
+    rechecks = 0
+
+    async def count_recheck():
+        nonlocal rechecks
+        rechecks += 1
+
+    request = CredentialUseRequest(
+        operation_id="credential_" + "e" * 32,
+        handle="sec_" + "1" * 16,
+        origin="https://example.com",
+        control_epoch=1,
+        targets={
+            "username": {"x": 10, "y": 10},
+            "password": {"x": 10, "y": 40},
+            "submit": {"x": 10, "y": 70},
+        },
+    )
+    submission = CredentialSubmission(
+        binding,
+        CredentialDescriptor(handle=request.handle, origin=request.origin, record_revision=1),
+        request,
+        scope,
+        {
+            "action_url": "https://example.com/authenticate",
+            "encoding": "application/x-www-form-urlencoded",
+        },
+        count_recheck,
+    )
+    broker.bind_credential_authority(submission)
+    broker.bind_credential_check(count_recheck)
+    try:
+        # Pre-completion GETs still recheck live credential authority before IO.
+        await broker.fetch(
+            BrowserRequest(
+                url="https://example.com/css/login.css",
+                method="GET",
+                body=b"",
+                headers=(),
+                scope=scope,
+            )
+        )
+        assert rechecks == 1
+
+        body = b"username=tomsmith&password=pw"
+        await broker.fetch(
+            BrowserRequest(
+                url="https://example.com/authenticate",
+                method="POST",
+                body=body,
+                headers=(("Content-Type", "application/x-www-form-urlencoded"),),
+                scope=scope,
+            ),
+            credential_proof={
+                "kind": "submit",
+                "operation_id": request.operation_id,
+                "request_id": "req-1",
+                "action_url": "https://example.com/authenticate",
+                "body_sha256": hashlib.sha256(body).hexdigest(),
+            },
+        )
+        assert submission.completed is True
+        assert rechecks == 3
+
+        # Once the credential POST + redirects have completed, static GET subresources
+        # on the landing page do not repeat remote hub rechecks per asset.
+        await broker.fetch(
+            BrowserRequest(
+                url="https://example.com/css/app.css",
+                method="GET",
+                body=b"",
+                headers=(),
+                scope=scope,
+            )
+        )
+        assert rechecks == 3
+    finally:
+        await broker.close()
+
+    click_kwargs: list[dict] = []
+
+    class FakeElement:
+        def __init__(self):
+            self.filled: list[str] = []
+
+        async def fill(self, value: str):
+            self.filled.append(value)
+
+        async def click(self, **kwargs):
+            click_kwargs.append(kwargs)
+
+    targets = PrivateEntryTargets(
+        SimpleNamespace(url="https://example.com/login"),
+        request,
+        navigation_cleanup=SimpleNamespace(arm=lambda _req: asyncio.sleep(0)),
+    )
+    targets.elements = {
+        "username": FakeElement(),
+        "password": FakeElement(),
+        "submit": FakeElement(),
+    }
+    targets.recheck = lambda: asyncio.sleep(0)  # type: ignore[method-assign]
+    lease = CredentialLease(bytearray(b"tomsmith"), bytearray(b"secret"), lambda: asyncio.sleep(0))
+    try:
+        await targets.fill_submit(lease, check=lambda: asyncio.sleep(0))
+    finally:
+        lease.clear()
+    assert click_kwargs == [{"no_wait_after": True}]

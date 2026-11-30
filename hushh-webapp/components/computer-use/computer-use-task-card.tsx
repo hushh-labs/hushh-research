@@ -154,13 +154,35 @@ export function ComputerUseTaskCard({
   useEffect(() => {
     controller.connect();
     let activeStream: AbortController | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
     const stopStream = () => {
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       activeStream?.abort();
       activeStream = null;
     };
+    const scheduleReconnectIfActive = (session: AbortController) => {
+      if (disposed || session.signal.aborted || document.hidden) return;
+      void controller
+        .refresh()
+        .catch(() => undefined)
+        .finally(() => {
+          if (disposed || session.signal.aborted || document.hidden) return;
+          const latest = controller.getSnapshot().snapshot;
+          if (!latest || !isComputerUseTerminal(latest.phase)) {
+            reconnectTimer = setTimeout(() => {
+              reconnectTimer = null;
+              if (!disposed && !document.hidden) startStream();
+            }, 1000);
+          }
+        });
+    };
     const startStream = () => {
       stopStream();
-      if (document.hidden) return;
+      if (disposed || document.hidden) return;
       const watchEvents = controller.transport.watchEvents;
       if (watchEvents) {
         const session = new AbortController();
@@ -171,11 +193,10 @@ export function ComputerUseTaskCard({
           } catch {
             session.abort();
           }
-        }).catch(() => {
-          if (!session.signal.aborted && !document.hidden) {
-            void controller.refresh().catch(() => undefined);
-          }
-        });
+        }).then(
+          () => scheduleReconnectIfActive(session),
+          () => scheduleReconnectIfActive(session),
+        );
         return;
       }
       void controller.refresh().catch(() => undefined);
@@ -199,6 +220,7 @@ export function ComputerUseTaskCard({
     };
     document.addEventListener("visibilitychange", visibility);
     return () => {
+      disposed = true;
       stopStream();
       document.removeEventListener("visibilitychange", visibility);
       controller.dispose();
