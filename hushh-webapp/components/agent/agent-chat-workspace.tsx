@@ -607,6 +607,7 @@ import {
   IDLE_AGENT_SUBTITLE,
   chatHeaderSubtitle,
 } from "./workspace/agent-bubble";
+import { ChatTranscriptRowErrorBoundary } from "@/components/agent/chat-render-error-boundary";
 
 export {
   type AgentMessage,
@@ -4611,12 +4612,24 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         : null;
     if (existingSnap) {
       const initial = historyListOwner.current?.initialSnapshot;
+      const initialConversations = Array.isArray(initial?.conversations)
+        ? initial.conversations
+        : [];
+      const existingConversations = Array.isArray(existingSnap.conversations)
+        ? existingSnap.conversations
+        : [];
+      const initialLatestMessages = Array.isArray(initial?.latestMessages)
+        ? initial.latestMessages
+        : [];
+      const existingLatestMessages = Array.isArray(existingSnap.latestMessages)
+        ? existingSnap.latestMessages
+        : [];
       const initialChanged = initial && (
         !isAgentChatHistorySnapshotCurrent(applicationOwnerId, initial) ||
-        initial.conversations.length !== existingSnap.conversations.length ||
-        initial.conversations.some((item, index) => item !== existingSnap.conversations[index]) ||
-        initial.latestMessages.length !== existingSnap.latestMessages.length ||
-        initial.latestMessages.some((item, index) => item !== existingSnap.latestMessages[index])
+        initialConversations.length !== existingConversations.length ||
+        initialConversations.some((item, index) => item !== existingConversations[index]) ||
+        initialLatestMessages.length !== existingLatestMessages.length ||
+        initialLatestMessages.some((item, index) => item !== existingLatestMessages[index])
       );
       if (
         !historyListOwner.current ||
@@ -11502,7 +11515,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   return null;
                 }
                 return (
-                <Fragment key={message.id}>
+                <ChatTranscriptRowErrorBoundary key={message.id} resetKey={message.id}>
                   {renderChatOnboarding({ kind: "before", messageId: message.id, visibleMessageIds })}
                   {timeSeparators.has(message.id) ? (
                     <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
@@ -11995,7 +12008,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   {message.id === emailDraftAnchorMessageId
                     ? renderEmailDraftCard()
                     : null}
-                </Fragment>
+                </ChatTranscriptRowErrorBoundary>
                 );
               })}
               {renderChatOnboarding({ kind: "end", visibleMessageIds })}

@@ -28,8 +28,11 @@ export function storedMessageToAgentMessage(
   message: StoredAgentChatMessage,
   seenExperienceIds: Set<string> = new Set(),
 ): AgentMessage | null {
-  if (message.role !== "user" && message.role !== "assistant") return null;
+  if (!message || (message.role !== "user" && message.role !== "assistant")) return null;
   const createdAt = restoredMessageTime(message.created_at);
+  const rawContent = typeof message.content === "string" ? message.content : "";
+  const rawDisplay =
+    typeof message.metadata?.display === "string" ? message.metadata.display : "";
   // A selection message must never re-render its raw `I selected:` seed on
   // reload: prefer the persisted display label and render it as a chip. The
   // backend (Task 3) guarantees metadata.display for new selection messages;
@@ -39,28 +42,31 @@ export function storedMessageToAgentMessage(
   // when the server did not mark it (it refused the continuation, or a retry
   // sent the label as a plain turn): the chip then names the request above it.
   const isConsentOutcomeLabel =
-    message.role === "user" && wireOutcomeForSentLabel(message.content.trim()) !== null;
+    message.role === "user" && wireOutcomeForSentLabel(rawContent.trim()) !== null;
   const isSelection = message.metadata?.kind === "selection" || isConsentOutcomeLabel;
   // Detect legacy rows: user message with raw seed content and no usable metadata.
   const isLegacySelectionSeed =
     !isSelection &&
     message.role === "user" &&
-    LEGACY_SELECTION_SEED.test(message.content);
+    LEGACY_SELECTION_SEED.test(rawContent);
 
   const displayText =
     isConsentOutcomeLabel
-      ? message.content.trim()
-      : isSelection && message.metadata?.display
-      ? message.metadata.display
+      ? rawContent.trim()
+      : isSelection && rawDisplay
+      ? rawDisplay
       : isLegacySelectionSeed
         ? "Your selection"
-        : message.content;
+        : rawContent;
   const descriptor = message.metadata?.structuredExperience;
   const restoredExperience =
     descriptor && typeof descriptor.activityType === "string"
       ? parseAgentActivityExperience(descriptor.activityType, descriptor.content)
       : null;
-  const orderedExperiences = message.metadata?.structuredExperiences?.flatMap((entry, index) => {
+  const rawStructuredExperiences = Array.isArray(message.metadata?.structuredExperiences)
+    ? message.metadata.structuredExperiences
+    : undefined;
+  const orderedExperiences = rawStructuredExperiences?.flatMap((entry, index) => {
     if (!entry || typeof entry.activityType !== "string") return [];
     const experience = parseAgentActivityExperience(entry.activityType, entry.content);
     return experience ? [{
@@ -189,6 +195,7 @@ export function labelRestoredConnectorSteps<T extends { streamEvents?: AgentVisi
 }
 
 export function storedMessagesToAgentMessages(messages: StoredAgentChatMessage[]): AgentMessage[] {
+  if (!Array.isArray(messages)) return [];
   const seenExperienceIds = new Set<string>();
   // A sent request comes back as a draft plus its Send receipt; fold them so
   // the card restores in place as sent, never as "Not sent yet".

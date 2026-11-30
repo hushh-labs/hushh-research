@@ -89,7 +89,12 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
   id: string;
   surface: A2uiSurface;
 } | null {
-  const requester = request.requesterDisplayName || "Your connection";
+  const requester =
+    typeof request?.requesterDisplayName === "string" &&
+    request.requesterDisplayName.trim()
+      ? request.requesterDisplayName.trim()
+      : "Your connection";
+  const safeRequestId = String(request?.requestId ?? "");
   const offeredCents = request.offeredAmountCents ?? 0;
   const fmt = request.formatPreference ?? "either";
   const formatLabel =
@@ -101,7 +106,7 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
   return parseA2uiCreateMessage({
     version: "1.0",
     createSurface: {
-      surfaceId: `incoming_${request.requestId.slice(0, 16)}`,
+      surfaceId: `incoming_${safeRequestId.slice(0, 16)}`,
       catalogId: ONE_A2UI_CATALOG,
       components: [
         {
@@ -120,7 +125,7 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
           name: requester,
           subtitle: "Active connection",
           initials:
-            requester
+            String(requester || "Your connection")
               .split(/\s+/)
               .slice(0, 2)
               .map((part) => part[0]?.toUpperCase() || "")
@@ -189,12 +194,17 @@ function buildClientReleaseSurface(
   request: PendingAnswerRequest,
   blob: OpenEndedVaultBlobRef,
 ): { id: string; surface: A2uiSurface } | null {
-  const requester = request.requesterDisplayName || "Your connection";
+  const requester =
+    typeof request?.requesterDisplayName === "string" &&
+    request.requesterDisplayName.trim()
+      ? request.requesterDisplayName.trim()
+      : "Your connection";
+  const safeRequestId = String(request?.requestId ?? "");
   const offeredCents = request.offeredAmountCents ?? 0;
   return parseA2uiCreateMessage({
     version: "1.0",
     createSurface: {
-      surfaceId: `release_${request.requestId.slice(0, 16)}`,
+      surfaceId: `release_${safeRequestId.slice(0, 16)}`,
       catalogId: ONE_A2UI_CATALOG,
       components: [
         {
@@ -216,8 +226,8 @@ function buildClientReleaseSurface(
           ...(blob.institution
             ? {
                 institutionBadge: {
-                  name: blob.institution,
-                  monogram: blob.institution.slice(0, 2).toUpperCase(),
+                  name: String(blob.institution),
+                  monogram: String(blob.institution).slice(0, 2).toUpperCase(),
                 },
               }
             : {}),

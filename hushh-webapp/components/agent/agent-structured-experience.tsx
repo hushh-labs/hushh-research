@@ -42,6 +42,7 @@ import { FinancePortfolioCard } from "@/components/agent/finance-portfolio-card"
 import { FinancePortfolioUploadCard } from "@/components/agent/finance-portfolio-upload-card";
 import { FinanceTopGainersCard } from "@/components/agent/finance-top-gainers-card";
 import { CustomConnectorProbeCard } from "@/components/agent/custom-connector-probe-card";
+import { StructuredExperienceErrorBoundary } from "@/components/agent/chat-render-error-boundary";
 import type { DriveCompilationUiState } from "@/lib/agent/drive-batch-progress";
 import type { DriveOwnerCompileWindow } from "@/lib/agent/connector-read-receipt";
 import { DocumentRequestButton } from "@/components/consent/document-request-button";
@@ -118,7 +119,33 @@ export type InformationRequestSubmissionReceipt = {
 
 export { AgentTranscriptRevealContext };
 
-export function AgentStructuredExperienceView({
+export function AgentStructuredExperienceView(props: {
+  experience: AgentStructuredExperience;
+  conversationId?: string | null;
+  allowPortfolioUpload?: boolean;
+  allowFinancePreviewStart?: boolean;
+  onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
+  onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
+  onInformationRequestSubmitted?: (receipt: InformationRequestSubmissionReceipt) => Promise<void>;
+  onCompileDriveNotes?: (query: string, window: DriveOwnerCompileWindow) => void;
+  onDownloadDriveNotes?: () => void;
+  driveCompilation?: DriveCompilationUiState;
+  onMailQuickAction?: (prompt: string) => void;
+}) {
+  if (!props.experience || typeof props.experience.type !== "string") {
+    return null;
+  }
+  return (
+    <StructuredExperienceErrorBoundary
+      experienceType={props.experience.type}
+      resetKey={props.experience.type}
+    >
+      <AgentStructuredExperienceBody {...props} />
+    </StructuredExperienceErrorBoundary>
+  );
+}
+
+function AgentStructuredExperienceBody({
   experience,
   conversationId,
   allowPortfolioUpload,

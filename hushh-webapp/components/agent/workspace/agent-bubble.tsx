@@ -43,6 +43,7 @@ import {
   OneChatBubble,
   OneChatTimeSeparator,
 } from "@/components/agent/chat-message-styles";
+import { safeIsoTimestamp } from "@/lib/agent/chat-time-separators";
 import {
   AgentTurnStreamPanel,
   AgentActivityMark,
@@ -558,7 +559,7 @@ export const AgentBubble = memo(function AgentBubble({
       data-agent-settled-row={!isStreaming ? "true" : undefined}
       // The time is kept on the row for tooling; the transcript shows it in
       // the centered separator above each group instead of under every bubble.
-      data-message-sent-at={message.sentAtMs ? new Date(message.sentAtMs).toISOString() : undefined}
+      data-message-sent-at={safeIsoTimestamp(message.sentAtMs)}
       className={cn(
         "flex w-full items-start gap-2",
         animateEntrance && !message.restoredFromHistory && "motion-step-enter",
