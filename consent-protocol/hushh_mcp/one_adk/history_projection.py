@@ -256,6 +256,8 @@ _ACTIVITY_TOOLS = frozenset(
         "list_location_shared_with_me",
         "list_pending_location_requests",
         "list_my_outgoing_location_requests",
+        "list_eligible_location_recipients",
+        "get_location_sharing_history",
         "list_information_shared_with_me",
         "list_active_grants",
         "list_my_outgoing_information_requests",
