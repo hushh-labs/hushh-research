@@ -86,19 +86,21 @@ class BrowserDispatchJournal:
         # An incomplete/tampered replay never publishes a partial projection.
         self._records, self._cursor = projection, cursor
 
-    def _require_settled(self, lane: Lane | None) -> None:
+    def _require_settled(self, task_id: str, lane: Lane | None) -> None:
         if any(
-            item.state != "settled" and (lane is None or item.lane == lane)
+            item.binding.task_id == task_id
+            and item.state != "settled"
+            and (lane is None or item.lane == lane)
             for item in self._records.values()
         ):
             raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN")
 
     async def require_settled(self, binding: BrowserBinding, *, lane: Lane | None = None) -> None:
-        """Old incarnations' abandoned intents also block new work."""
+        """Old incarnations' abandoned intents for this task also block continuation."""
         self._binding(binding)
         async with self._lock:
             await self._refresh()
-            self._require_settled(lane)
+            self._require_settled(binding.task_id, lane)
 
     async def begin(self, binding: BrowserBinding, lane: Lane, commitment: str) -> None:
         self._binding(binding)
@@ -108,7 +110,7 @@ class BrowserDispatchJournal:
                 await self._refresh()
                 if item.identity in self._records:
                     raise BrowserRefused("BROWSER_ACTION_REPLAY")
-                self._require_settled(lane)
+                self._require_settled(binding.task_id, lane)
                 try:
                     await self._log.append(
                         KIND,

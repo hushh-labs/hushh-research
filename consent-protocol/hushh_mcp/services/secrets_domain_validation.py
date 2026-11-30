@@ -64,6 +64,7 @@ _FIELDS = frozenset(
         "storage_mode",
         "item_count",
         "schema_version",
+        "upgraded_at",
     }
 )
 _BRANCHES = ("items",)
@@ -174,6 +175,10 @@ def _validate_bookkeeping_projection(summary: Any) -> None:
         raise ValueError("secrets_summary_version_invalid")
     if "schema_version" in summary and (
         type(summary["schema_version"]) is not int or summary["schema_version"] != 1
+    ):
+        raise ValueError("secrets_summary_version_invalid")
+    if "upgraded_at" in summary and (
+        not isinstance(summary["upgraded_at"], str) or not summary["upgraded_at"]
     ):
         raise ValueError("secrets_summary_version_invalid")
     if ("consumer_visible" in summary and summary["consumer_visible"] is not False) or (
