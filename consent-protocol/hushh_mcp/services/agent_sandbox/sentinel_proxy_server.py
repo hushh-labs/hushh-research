@@ -130,6 +130,8 @@ class ModelSurrogateGrant:
     expires_at_s: int
     bound_ip: str = ""
     revoked: bool = False
+    #: When the token was minted, signed into it. 0 for tokens minted before it was recorded.
+    issued_at_s: int = 0
 
 
 class DurableAuditSink(TamperEvidentAuditLedger):
@@ -463,6 +465,9 @@ class SentinelProxyRuntime:
         self._lock = threading.Lock()
         self._lease_policies: dict[str, dict[str, DomainRuleMode]] = {}
         self._ip_leases: dict[str, tuple[str, str]] = {}
+        # When each IP binding was recorded. Control calls reach one replica only, so a replica
+        # can hold an older lease's record for an address a newer lease now uses.
+        self._ip_bound_at_s: dict[str, int] = {}
         self._model_surrogates: dict[str, ModelSurrogateGrant] = {}
         self._revoked_surrogates: set[str] = set()
         self._revoked_leases: set[str] = set()
@@ -517,6 +522,7 @@ class SentinelProxyRuntime:
             if clean_ip:
                 resolved_owner = str(owner_id or "sandbox").strip() or "sandbox"
                 self._ip_leases[clean_ip] = (lease_id, resolved_owner)
+                self._ip_bound_at_s[clean_ip] = int(self._clock_s())
 
     def lease_for_ip(self, client_ip: str | None) -> tuple[str, str] | None:
         clean_ip = _normalize_client_ip(client_ip)
@@ -536,13 +542,20 @@ class SentinelProxyRuntime:
             return merged
 
     def _sign_model_surrogate(
-        self, *, lease_id: str, owner_id: str, expires_at_s: int, bound_ip: str = ""
+        self,
+        *,
+        lease_id: str,
+        owner_id: str,
+        expires_at_s: int,
+        bound_ip: str = "",
+        issued_at_s: int = 0,
     ) -> str:
         raw_payload = json.dumps(
             {
                 "l": lease_id,
                 "o": owner_id,
                 "e": int(expires_at_s),
+                "i": int(issued_at_s),
                 "ip": _normalize_client_ip(bound_ip),
                 "n": secrets.token_hex(4),
             },
@@ -586,6 +599,10 @@ class SentinelProxyRuntime:
         if not lease_id or not owner_id or expires_at_s <= 0:
             return None
         bound_ip = _normalize_client_ip(str(decoded.get("ip") or ""))
+        try:
+            issued_at_s = max(0, int(decoded.get("i") or 0))
+        except (TypeError, ValueError):
+            issued_at_s = 0
         return (
             ModelSurrogateGrant(
                 surrogate_token=token,
@@ -593,15 +610,22 @@ class SentinelProxyRuntime:
                 lease_id=lease_id,
                 expires_at_s=expires_at_s,
                 bound_ip=bound_ip,
+                issued_at_s=issued_at_s,
             ),
             bound_ip,
         )
 
     def mint_model_surrogate(
-        self, *, lease_id: str, owner_id: str, ttl_seconds: int = 3600
+        self,
+        *,
+        lease_id: str,
+        owner_id: str,
+        ttl_seconds: int = 3600,
+        pod_ip: str | None = None,
     ) -> tuple[str, int]:
         ttl = max(60, min(7200, int(ttl_seconds)))
-        expires_at_s = int(self._clock_s()) + ttl
+        issued_at_s = int(self._clock_s())
+        expires_at_s = issued_at_s + ttl
         clean_lease = str(lease_id)
         clean_owner = str(owner_id)
         reused_token: str | None = None
@@ -618,7 +642,9 @@ class SentinelProxyRuntime:
                     if reused_token is None:
                         reused_token = existing.surrogate_token
             if reused_token is None:
-                bound_ip = next(
+                # The gateway names the pod it just placed. Another replica may hold its lease
+                # policy, so this replica's own record is only the fallback.
+                bound_ip = _normalize_client_ip(pod_ip) or next(
                     (ip for ip, pair in self._ip_leases.items() if pair[0] == clean_lease),
                     "",
                 )
@@ -627,6 +653,7 @@ class SentinelProxyRuntime:
                     owner_id=clean_owner,
                     expires_at_s=expires_at_s,
                     bound_ip=bound_ip,
+                    issued_at_s=issued_at_s,
                 )
                 self._model_surrogates[reused_token] = ModelSurrogateGrant(
                     surrogate_token=reused_token,
@@ -634,6 +661,7 @@ class SentinelProxyRuntime:
                     lease_id=clean_lease,
                     expires_at_s=expires_at_s,
                     bound_ip=bound_ip,
+                    issued_at_s=issued_at_s,
                 )
         self.audit_sink.append(
             lease_id=clean_lease,
@@ -657,6 +685,7 @@ class SentinelProxyRuntime:
             stale_ips = [ip for ip, pair in self._ip_leases.items() if pair[0] == clean_lease]
             for ip in stale_ips:
                 self._ip_leases.pop(ip, None)
+                self._ip_bound_at_s.pop(ip, None)
         self.audit_sink.append(
             lease_id=clean_lease or "unknown",
             owner_id="control",
@@ -723,6 +752,7 @@ class SentinelProxyRuntime:
                     )
                 if signed_ip and signed_ip not in self._ip_leases:
                     self._ip_leases[signed_ip] = (grant.lease_id, grant.owner_id)
+                    self._ip_bound_at_s[signed_ip] = grant.issued_at_s
                 self._model_surrogates[token] = grant
             if (
                 grant.revoked
@@ -734,7 +764,20 @@ class SentinelProxyRuntime:
                 )
             ip_binding = self._ip_leases.get(clean_ip) if clean_ip else None
             effective_bound_ip = grant.bound_ip or signed_ip
-            ip_mismatch = (ip_binding is not None and ip_binding[0] != grant.lease_id) or (
+            conflicting_lease = ip_binding is not None and ip_binding[0] != grant.lease_id
+            if (
+                conflicting_lease
+                and effective_bound_ip == clean_ip
+                and grant.issued_at_s > self._ip_bound_at_s.get(clean_ip, 0)
+            ):
+                # The token names this very address and was minted after this replica last
+                # heard of the lease it holds here. That record is a past tenant of the pod
+                # IP, left behind because control calls reach only one replica. The signed,
+                # newer token is the truth; a token older than the record still conflicts.
+                self._ip_leases[clean_ip] = (grant.lease_id, grant.owner_id)
+                self._ip_bound_at_s[clean_ip] = grant.issued_at_s
+                conflicting_lease = False
+            ip_mismatch = conflicting_lease or (
                 bool(effective_bound_ip) and bool(clean_ip) and clean_ip != effective_bound_ip
             )
             if ip_mismatch:
@@ -1212,6 +1255,7 @@ class SentinelProxyRuntime:
                             lease_id=lease_id,
                             owner_id=owner_id,
                             ttl_seconds=int(body.get("ttl_seconds", 3600)),
+                            pod_ip=str(body.get("pod_ip") or "").strip() or None,
                         )
                     except SentinelEgressError as exc:
                         self._send_json(exc.status, {"code": exc.code, "detail": str(exc)})

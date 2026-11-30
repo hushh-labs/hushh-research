@@ -1,5 +1,6 @@
 """Progressive, request-local assessment of one fixed mailbox window."""
 
+import asyncio
 from datetime import datetime, timezone
 from functools import partial
 
@@ -8,6 +9,21 @@ from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.mail_overview import MailOverviewError
 from hushh_mcp.services.mail_source_identity import seal_source_id
 from hushh_mcp.services.pod_ai_selection import ai_selection_revision
+
+# A model call that fails once is tried again before the scan gives up, so one dropped call
+# never costs the owner the batches already read or the ones still to come.
+_MODEL_ATTEMPTS = 3
+_MODEL_RETRY_PAUSE_SECONDS = 0.6
+
+
+async def _assess(prompt, owner, consent, model):
+    for attempt in range(1, _MODEL_ATTEMPTS + 1):
+        try:
+            return await brief._run_gene(prompt, owner, consent, model=model)
+        except MailOverviewError as exc:
+            if exc.code != "BRIEF_UNAVAILABLE" or attempt == _MODEL_ATTEMPTS:
+                raise
+            await asyncio.sleep(_MODEL_RETRY_PAUSE_SECONDS * attempt)
 
 
 async def brief_batches(new_reader, check, owner, account, credential, key, consent, model_factory):
@@ -49,11 +65,11 @@ async def brief_batches(new_reader, check, owner, account, credential, key, cons
         if ai_selection_revision() != revision:
             raise GmailMetadataError("source_changed")
         if messages:
-            raw = await brief._run_gene(
+            raw = await _assess(
                 brief.model_prompt(brief.Packet(messages=messages, today=packet.today)),
                 owner,
                 consent,
-                model=model,
+                model,
             )
             allowed_threads = {message.thread for message in messages}
             for section in proposed:

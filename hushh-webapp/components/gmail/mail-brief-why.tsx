@@ -33,6 +33,9 @@ type Loaded =
   | { status: "ready"; message: OpenedOverviewMessage }
   | { status: "error"; error: MailOverviewError };
 
+/** The summary is an extra on top of the email: it may arrive late, or never. */
+type Summarised = { sourceId: string; status: "loading" | "ready" | "none"; text?: string };
+
 /** The quote marked inside the message text, whatever whitespace separates its words. */
 function Marked({ text, quote }: { text: string; quote: string }) {
   const parts = useMemo(() => {
@@ -64,6 +67,7 @@ export function MailWhySheet({
   vaultOwnerToken,
   expectedAccount,
   readMessage,
+  readSummary,
   onClose,
   onReconnect,
   onUnlock,
@@ -75,24 +79,27 @@ export function MailWhySheet({
    * Reads one message for a mailbox the shared hub cannot serve: a private agent
    * answers from its own runtime. Absent, the shared Mail reader is used.
    */
-  readMessage?: (sourceId: string, signal: AbortSignal, original?: boolean) => Promise<OpenedOverviewMessage>;
+  readMessage?: (sourceId: string, signal: AbortSignal) => Promise<OpenedOverviewMessage>;
+  /**
+   * A short AI summary of that message. The email itself never waits for it, and an
+   * email whose summary cannot be made still opens in full.
+   */
+  readSummary?: (sourceId: string, signal: AbortSignal) => Promise<string>;
   onClose: () => void;
   onReconnect: () => void;
   onUnlock: () => void;
 }) {
   const [viewing, setViewing] = useState<BriefEvidence | null>(null);
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
-  const [originalSource, setOriginalSource] = useState<string | null>(null);
+  const [summarised, setSummarised] = useState<Summarised | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   // A new card starts at its list, or at its one message when asked to.
   useEffect(() => {
-    setOriginalSource(null);
     setViewing(target?.openFirst ? (target.evidence[0] ?? null) : null);
   }, [target]);
 
   const sourceId = viewing?.sourceId ?? null;
-  const original = originalSource === sourceId;
   useEffect(() => {
     if (!sourceId) return;
     if (!readMessage && !vaultOwnerToken) {
@@ -102,7 +109,7 @@ export function MailWhySheet({
     const controller = new AbortController();
     setLoaded({ status: "loading" });
     (readMessage
-      ? readMessage(sourceId, controller.signal, original)
+      ? readMessage(sourceId, controller.signal)
       : openMailMessage({ vaultOwnerToken: vaultOwnerToken as string, expectedAccount, sourceId, signal: controller.signal }).then(({ message }) => message)
     )
       .then((message) => {
@@ -114,7 +121,26 @@ export function MailWhySheet({
         if (error.reason !== "aborted") setLoaded({ status: "error", error });
       });
     return () => controller.abort();
-  }, [sourceId, vaultOwnerToken, expectedAccount, readMessage, original, attempt]);
+  }, [sourceId, vaultOwnerToken, expectedAccount, readMessage, attempt]);
+
+  // Once the email is on screen, its summary is asked for on the side.
+  const emailReady = loaded.status === "ready" && loaded.message.sourceId === sourceId;
+  useEffect(() => {
+    if (!sourceId || !readSummary || !emailReady) {
+      setSummarised(null);
+      return;
+    }
+    const controller = new AbortController();
+    setSummarised({ sourceId, status: "loading" });
+    readSummary(sourceId, controller.signal)
+      .then((text) => {
+        if (!controller.signal.aborted) setSummarised({ sourceId, status: "ready", text });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSummarised({ sourceId, status: "none" });
+      });
+    return () => controller.abort();
+  }, [sourceId, readSummary, emailReady]);
 
   const close = useCallback(() => {
     setViewing(null);
@@ -123,6 +149,7 @@ export function MailWhySheet({
 
   const failure = loaded.status === "error" ? mailReadFailureCopy(loaded.error) : null;
   const message = loaded.status === "ready" && loaded.message.sourceId === sourceId ? loaded.message : null;
+  const summary = summarised?.sourceId === sourceId ? summarised : null;
   // A message opened from a list has no day of its own; none is invented.
   const eyebrow = viewing
     ? [viewing.from, viewing.on ? formatEvidenceDay(viewing.on) : ""].filter(Boolean).join(" · ")
@@ -154,7 +181,7 @@ export function MailWhySheet({
                 <button
                   type="button"
                   className={styles.link}
-                  onClick={() => { setOriginalSource(null); setViewing(item); }}
+                  onClick={() => setViewing(item)}
                   data-testid="brief-view-email"
                 >
                   View email
@@ -174,9 +201,11 @@ export function MailWhySheet({
             </button>
           ) : null}
           {loaded.status === "loading" ? (
-            <p className={styles.whyFrom} role="status">
-              Opening the email…
-            </p>
+            <div className={styles.whyLoading} role="status" aria-label="Opening the email">
+              <span className={styles.skeletonLine} />
+              <span className={styles.skeletonLine} />
+              <span className={styles.skeletonLine} data-short="true" />
+            </div>
           ) : null}
           {failure ? (
             <div role="alert" className="space-y-2">
@@ -198,16 +227,27 @@ export function MailWhySheet({
               ) : null}
             </div>
           ) : null}
-          {message ? (
-            <>
-              <p className={styles.whyBody} data-testid="brief-message-body">
-                {message.summary && !original ? message.summary : <Marked text={message.body} quote={viewing.quote} />}
-              </p>
-              {message.bodyTruncated ? <p className={styles.whyFrom}>{message.summary && !original ? "Partial summary · based on the available text." : "Showing the available portion of this email."}</p> : null}
-            </>
+          {message && readSummary && summary?.status === "loading" ? (
+            <section className={styles.whySection} aria-label="Summary" data-testid="brief-summary-loading">
+              <p className={styles.whyLabel} role="status">Summarising…</p>
+              <span className={styles.skeletonLine} />
+              <span className={styles.skeletonLine} data-short="true" />
+            </section>
           ) : null}
-          {readMessage && !original ? (
-            <button className={styles.link} onClick={() => setOriginalSource(sourceId)}>View original email</button>
+          {message && summary?.status === "ready" ? (
+            <section className={styles.whySection} aria-label="Summary" data-testid="brief-summary">
+              <p className={styles.whyLabel}>Summary</p>
+              <p className={styles.whyBody}>{summary.text}</p>
+            </section>
+          ) : null}
+          {message ? (
+            <section className={styles.whySection} aria-label="Email">
+              {readSummary ? <p className={styles.whyLabel}>Email</p> : null}
+              <p className={styles.whyBody} data-testid="brief-message-body">
+                <Marked text={message.body} quote={viewing.quote} />
+              </p>
+              {message.bodyTruncated ? <p className={styles.whyFrom}>Showing the available portion of this email.</p> : null}
+            </section>
           ) : null}
         </div>
       ) : null}

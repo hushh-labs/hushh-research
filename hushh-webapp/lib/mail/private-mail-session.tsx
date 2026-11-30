@@ -19,6 +19,8 @@ export const MAX_MAIL_ACCOUNTS = 3;
 const INVENTORY_RETRY_MS = [2_000, 6_000, 15_000] as const;
 
 const BRIEF_FRESH_MS = 5 * 60_000;
+/** A scan that fails is run again by itself, quietly, before the owner is told anything. */
+const BRIEF_RETRY_MS = [2_500, 6_000, 14_000] as const;
 const RECHECK_COOLDOWN_MS = 15_000;
 const MAX_AUTO_RECHECKS = 2;
 const BRIEF_PREFIX = "mail.brief.v1/";
@@ -220,8 +222,11 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       setSaved(old => old[briefScope]?.brief ? old : { ...old, [briefScope]: { ...old[briefScope], brief } });
     }).catch(() => {});
     let pending = false;
+    let failedScans = 0;
+    let retryTimer: number | undefined;
     const update = (force = false) => {
       if (pending || !current()) return;
+      window.clearTimeout(retryTimer);
       if (!force && Date.now() - (checkedAt.current.get(briefScope) ?? 0) < BRIEF_FRESH_MS) {
         setSummary({scope: briefScope, updating: false, error: false});
         return;
@@ -250,13 +255,23 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       }).then(brief => {
         if (!current()) return;
         liveResult = true;
+        failedScans = 0;
         lastRecheckAt.current = 0;
         autoRechecks.current = 0;
         checkedAt.current.set(briefScope, Date.now());
         setSaved(old => ({ ...old, [briefScope]: { ...old[briefScope], brief } }));
         setSummary({scope: briefScope, updating: false, error: false});
       }).catch(() => {
-        if (current()) setSummary({scope: briefScope, updating: false, error: true});
+        if (!current()) return;
+        const pause = BRIEF_RETRY_MS[failedScans];
+        if (pause === undefined) {
+          setSummary({scope: briefScope, updating: false, error: true});
+          return;
+        }
+        // Still checking as far as the owner can tell; the next try is already queued.
+        failedScans += 1;
+        setSummary({scope: briefScope, updating: true, error: false});
+        retryTimer = window.setTimeout(() => update(true), pause);
       }).finally(() => { pending = false; });
     };
     update(manualRefresh.current);
@@ -266,6 +281,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     document.addEventListener("visibilitychange", wake);
     return () => {
       abort.abort();
+      window.clearTimeout(retryTimer);
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };

@@ -466,6 +466,103 @@ async def test_brief_retries_only_failed_batch_and_stops_on_revocation():
 
 
 @pytest.mark.asyncio
+async def test_a_dropped_model_call_is_retried_instead_of_ending_the_scan(monkeypatch):
+    from hushh_mcp.services import private_mail_brief_batches as batches
+    from hushh_mcp.services.mail_overview import MailOverviewError
+
+    monkeypatch.setattr(batches, "_MODEL_RETRY_PAUSE_SECONDS", 0)
+    calls = []
+
+    async def gene(prompt, *args, **kwargs):
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise MailOverviewError("BRIEF_UNAVAILABLE", "One can't check right now.", 503)
+        return {"attention": [], "updates": []}
+
+    monkeypatch.setattr(batches.brief, "_run_gene", gene)
+    ids = [str(i) for i in range(6)]
+
+    async def fetch(batch):
+        return [
+            dict(
+                message_id=i,
+                thread_id=i,
+                subject="Fixture",
+                received_at="2026-11-29T11:00:00Z",
+                text="Synthetic note",
+            )
+            for i in batch
+        ]
+
+    reader = SimpleNamespace(
+        brief_listing=AsyncMock(return_value={i: i for i in ids}),
+        brief_batch=fetch,
+        brief_has_more=False,
+    )
+    frames = [
+        frame
+        async for frame in batches.brief_batches(
+            lambda: reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object
+        )
+    ]
+    assert [frame["scan"]["complete"] for frame in frames] == [True]
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_model_call_that_keeps_failing_or_times_out_is_not_retried_forever(monkeypatch):
+    from hushh_mcp.services import private_mail_brief_batches as batches
+    from hushh_mcp.services.mail_overview import MailOverviewError
+
+    monkeypatch.setattr(batches, "_MODEL_RETRY_PAUSE_SECONDS", 0)
+
+    async def fetch(batch):
+        return [
+            dict(
+                message_id=i,
+                thread_id=i,
+                subject="Fixture",
+                received_at="2026-11-29T11:00:00Z",
+                text="Synthetic note",
+            )
+            for i in batch
+        ]
+
+    def reader():
+        return SimpleNamespace(
+            brief_listing=AsyncMock(return_value={"0": "0"}),
+            brief_batch=fetch,
+            brief_has_more=False,
+        )
+
+    for code, expected_calls in (("BRIEF_UNAVAILABLE", 3), ("BRIEF_TIMEOUT", 1)):
+        calls = []
+
+        async def gene(prompt, *args, _code=code, _calls=calls, **kwargs):
+            _calls.append(prompt)
+            raise MailOverviewError(_code, "Not now.", 503)
+
+        monkeypatch.setattr(batches.brief, "_run_gene", gene)
+        shared = reader()
+        with pytest.raises(MailOverviewError) as failure:
+            _ = [
+                frame
+                async for frame in batches.brief_batches(
+                    lambda shared=shared: shared,
+                    AsyncMock(),
+                    "owner",
+                    "slot",
+                    "grant",
+                    KEY,
+                    "consent",
+                    object,
+                )
+            ]
+        assert failure.value.code == code
+        assert len(calls) == expected_calls
+
+
+@pytest.mark.asyncio
 async def test_draft_model_authorization_is_distinct_from_mailbox_access(monkeypatch):
     message = row("mail:1", "Please confirm collection.", "2026-05-01T00:00:00Z")
     reader = SimpleNamespace(

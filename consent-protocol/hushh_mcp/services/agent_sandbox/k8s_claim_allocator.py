@@ -493,13 +493,15 @@ class SentinelControlClient:
         lease_id: str,
         owner_id: str,
         ttl_seconds: int = 3600,
+        pod_ip: str | None = None,
     ) -> str:
         encoded_lease = urllib.parse.quote(str(lease_id).strip(), safe="")
-        res = self._call(
-            "POST",
-            f"/v1/leases/{encoded_lease}/model-surrogate",
-            {"owner_id": owner_id, "ttl_seconds": int(ttl_seconds)},
-        )
+        body: dict[str, Any] = {"owner_id": owner_id, "ttl_seconds": int(ttl_seconds)}
+        if pod_ip:
+            # Sentinel runs as several replicas and the lease policy may have reached another
+            # one, so the token itself names the pod it is for.
+            body["pod_ip"] = pod_ip
+        res = self._call("POST", f"/v1/leases/{encoded_lease}/model-surrogate", body)
         return str(res["surrogate_token"])
 
     def delete_lease(self, lease_id: str) -> bool:
