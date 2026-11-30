@@ -1,5 +1,6 @@
 "use client";
 
+import { displayConversationLabel, resolveConversationCategory } from "./agent-history-sidebar";
 import { useChatHistorySearch, type ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
 import { useNativeHistoryPresentation, type HistoryPort } from "./native-history-presentation";
 
@@ -362,7 +363,10 @@ export function AgentChatHistoryDrawer({ history, searchAccess, chats, ...props 
   searchAccess: Parameters<typeof useChatHistorySearch>[0];
   chats: (search: ChatHistorySearch | undefined) => React.ReactNode;
 } & Omit<React.ComponentProps<typeof AgentConnectionsDrawer>, "historyRenderer" | "chats">) {
-  const search = useChatHistorySearch(searchAccess);
+  const search = useChatHistorySearch({ ...searchAccess, titleMatches: query => history.conversations
+    .filter(conversation => [displayConversationLabel(conversation), resolveConversationCategory(conversation)]
+      .some(label => label.toLocaleLowerCase().includes(query.toLocaleLowerCase())))
+    .map(conversation => ({ conversation, messageId: null, excerpt: "", createdAt: null })) });
   const renderer = useNativeHistoryPresentation({ ...history,
     search: history.surface === "one" ? search : undefined });
   return <AgentConnectionsDrawer {...props} historyRenderer={renderer}

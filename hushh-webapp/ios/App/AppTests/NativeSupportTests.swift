@@ -2256,6 +2256,31 @@ final class NativeSupportTests: XCTestCase {
     }
 
     @MainActor
+    func testHistorySearchAndCloseRetainTheAuthoredCategory() {
+        var row = NativeDrawerRow(id: "finance-chat", label: "Public sample", detail: nil, symbol: nil, enabled: true, destructive: nil, selected: nil, pending: nil)
+        row.historyTopic = NativeHistoryTopic(label: "Finance", custom: false, actionId: nil)
+        row.renameActionId = "rename-finance"
+        var normal = privateDrawerState(family: "history", sampleRow: row)
+        normal.historyCategories = ["Finance"]
+        normal.historySearch = NativeHistorySearch(id: "query", query: "", pending: false)
+        let model = NativeDrawerModel(normal)
+        model.historyFilter = "Finance"
+        var searching = privateDrawerState(family: "history", update: 2)
+        searching.historySearch = NativeHistorySearch(id: "query", query: "sample", pending: true)
+        model.update(searching)
+        XCTAssertEqual(model.historyFilter, "Finance")
+        var closed = privateDrawerState(family: "history", open: false, update: 3)
+        closed.historySearch = NativeHistorySearch(id: "query", query: "sample", pending: false)
+        model.update(closed)
+        XCTAssertEqual(model.historyFilter, "Finance")
+        normal = privateDrawerState(family: "history", update: 4, sampleRow: row)
+        normal.historyCategories = ["Finance"]
+        normal.historySearch = NativeHistorySearch(id: "query", query: "", pending: false)
+        model.update(normal)
+        XCTAssertEqual(model.historyFilter, "Finance")
+    }
+
+    @MainActor
     func testNativeHistorySearchDeliversTheLatestDraftAfterChoiceSettlement() async throws {
         func projection(_ update: Int = 1, _ query: String = "", pending: Bool = false, enabled: Bool = true) -> NativeDrawerProjection {
             var state = privateDrawerState(family: "history", update: update, enabled: enabled)

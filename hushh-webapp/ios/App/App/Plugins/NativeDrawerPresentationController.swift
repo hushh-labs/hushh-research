@@ -115,12 +115,16 @@ final class NativeDrawerModel: ObservableObject {
             projection.open != self.projection.open || projection.privacyGeneration != self.projection.privacyGeneration || !projection.enabled {
             backPending = false
         }
-        if !projection.enabled || !projection.open || projection.title != self.projection.title {
+        if !projection.enabled || projection.title != self.projection.title {
             search = ""
             historyFilter = nil
+        } else if !projection.open {
+            search = ""
         } else if !self.projection.enabled || !self.projection.open {
             search = projection.historySearch?.query ?? ""
-        } else if let filter = historyFilter, !projection.sections.contains(where: { $0.rows.contains { $0.historyTopic?.label == filter } }) {
+        }
+        if projection.historySearch?.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+           let filter = historyFilter, !projection.sections.contains(where: { $0.rows.contains { $0.historyTopic?.label == filter } }) {
             historyFilter = nil
         }
         self.projection = projection

@@ -7,11 +7,11 @@ import { nativeDrawerChoiceAllowed, validNativeDrawerProjection } from "@/lib/ca
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
 
 import { useChatHistorySearch } from "@/lib/agent/use-chat-history-search";
-import { searchAgentChatHistory } from "@/lib/services/agent-chat-client";
+import { AgentChatSearchUnavailableError, searchAgentChatHistory } from "@/lib/services/agent-chat-client";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT } from "@/lib/agent/agent-chat-history-events";
-vi.mock("@/lib/services/agent-chat-client", () => ({ searchAgentChatHistory: vi.fn() }));
+vi.mock("@/lib/services/agent-chat-client", () => ({ searchAgentChatHistory: vi.fn(), AgentChatSearchUnavailableError: class extends Error {} }));
 
 const conversations: AgentChatConversation[] = [
   {
@@ -503,7 +503,9 @@ describe("shared content search presentation", () => {
     const select = vi.fn();
     const search = { query: "orchard", results: [hit], pending: true, error: false, incomplete: false,
       hasMore: false, limited: false, setQuery: vi.fn(), more: vi.fn(), retry: vi.fn() };
-    const view = renderSidebar({ search, onSelectSearchResult: select });
+    const view = renderSidebar({ search, onSelectSearchResult: select,
+      pinnedOneConversationId: "main-chat", onSelectOneStream: vi.fn() });
+    expect(screen.getByTestId("agent-history-pinned-one")).toHaveTextContent("Main chat");
     expect(screen.getByText("orchard").tagName).toBe("MARK");
     fireEvent.click(screen.getByRole("button", { name: /synthetic orchard/ }));
     expect(select).toHaveBeenCalledWith(hit);
@@ -524,7 +526,10 @@ describe("shared content search presentation", () => {
       hasMore: false, limited: false, setQuery, more: vi.fn(), retry: vi.fn() };
     const projection = nativeHistoryProjection({ owner: "owner", vaultEpoch: 1, ready: true, open: true,
       surface: "one", conversations, selected: null, pending: null, loading: false,
-      search, selectSearchResult: select, create: vi.fn(), select: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn() });
+      search, selectSearchResult: select,
+      pinnedOne: { id: "main-chat", selected: true, waiting: 0, select: vi.fn() },
+      create: vi.fn(), select: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn() });
+    expect(projection.sections.find(section => section.id === "pinned")?.rows[0]).toMatchObject({ id: "one-stream", label: "One", detail: "Main chat" });
     const row = projection.sections.find(section => section.id === "search-results")!.rows[0];
     await projection.actions.rows.get(row.id)?.({} as never);
     expect(select).toHaveBeenCalledWith(hit);
@@ -583,6 +588,41 @@ describe("memory-only history search lifecycle", () => {
     expect(hook.result.current.query).toBe("");
     expect(hook.result.current.results).toEqual([]);
     await act(async () => { tail.resolve({ results: [], nextCursor: null, incomplete: false }); await Promise.resolve(); });
+    expect(hook.result.current.results).toEqual([]);
+    hook.unmount();
+  });
+});
+
+
+describe("predecessor search compatibility", () => {
+  afterEach(() => { vi.useRealTimers(); publishValidatedAuthSessionOwner(null); });
+  it("retains existing title search only for an unsupported endpoint, never an authorization failure", async () => {
+    vi.useFakeTimers(); publishValidatedAuthSessionOwner("search-owner");
+    const hit = { conversation: conversations[0], messageId: null, excerpt: "", createdAt: null };
+    let loadedTitles = [hit];
+    const titleMatches = vi.fn(() => loadedTitles);
+    vi.mocked(searchAgentChatHistory).mockReset().mockRejectedValueOnce(new AgentChatSearchUnavailableError());
+    const hook = renderHook(() => useChatHistorySearch({ owner: "search-owner", epoch: snapshotVaultSessionEpoch(),
+      enabled: true, open: true, token: () => "synthetic-owner-token", vaultKey: "0f".repeat(32), titleMatches }));
+    act(() => hook.result.current.setQuery("reply"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(180); });
+    expect(hook.result.current.titleOnly).toBe(true);
+    expect(hook.result.current.results).toEqual([hit]);
+    loadedTitles = [];
+    hook.rerender();
+    expect(hook.result.current.results).toEqual([]);
+    loadedTitles = [hit];
+    hook.rerender();
+    expect(hook.result.current.results).toEqual([hit]);
+    act(() => hook.result.current.setQuery("different"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(180); });
+    expect(searchAgentChatHistory).toHaveBeenCalledTimes(1);
+    expect(titleMatches).toHaveBeenLastCalledWith("different");
+    act(() => window.dispatchEvent(new CustomEvent(AGENT_CHAT_HISTORY_INVALIDATED_EVENT, { detail: { userId: "search-owner" } })));
+    vi.mocked(searchAgentChatHistory).mockRejectedValueOnce(new Error("authorization refused"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(180); });
+    expect(hook.result.current.titleOnly).not.toBe(true);
+    expect(hook.result.current.error).toBe(true);
     expect(hook.result.current.results).toEqual([]);
     hook.unmount();
   });

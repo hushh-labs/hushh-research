@@ -802,7 +802,7 @@ export function AgentHistorySidebar({
                 <h2 data-agent-history-title className="truncate text-[20px] font-semibold leading-[23px] tracking-[-0.025em] text-foreground">
                   {listTitle}
                 </h2>
-                {chatConversations.length > 0 ? (
+                {!searchingMessages && chatConversations.length > 0 ? (
                   <span className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-[color:var(--one-chat-meta)]">
                     {chatConversations.length}
                   </span>
@@ -1028,6 +1028,7 @@ export function AgentHistorySidebar({
 
           {searchingMessages ? (
             <div aria-label="Chat search results" aria-busy={search.pending} className="space-y-1 py-2">
+              {search.titleOnly ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Showing chat titles. Message search is not available yet.</p> : null}
               {search.results.map((result) => (
                 <button key={`${result.conversation.id}:${result.messageId ?? "title"}`} type="button"
                   className="block min-h-11 w-full rounded-xl px-3 py-3 text-left hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]"

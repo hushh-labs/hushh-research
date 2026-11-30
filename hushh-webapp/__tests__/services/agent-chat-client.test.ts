@@ -73,6 +73,7 @@ import {
   parseRestoredTurnActivity,
   getAgentChatHistory,
   searchAgentChatHistory,
+  AgentChatSearchUnavailableError,
   listAgentChatConversations,
   InformationRequestReceiptError,
   isRetryableReceiptStatus,
@@ -2695,4 +2696,13 @@ describe("owner-bound history search", () => {
     await rejected;
     publishValidatedAuthSessionOwner(null);
   });
+});
+
+
+it.each([404, 405, 403])("distinguishes unavailable message search from authorization: %s", async status => {
+  publishValidatedAuthSessionOwner("user-1");
+  vi.mocked(ApiService.searchAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({}), { status }));
+  const failure = await searchAgentChatHistory({ query: "synthetic", vaultKey: TEST_VAULT_KEY, vaultOwnerToken: "owner-token" }).catch(error => error);
+  expect(failure instanceof AgentChatSearchUnavailableError).toBe(status === 404 || status === 405);
+  publishValidatedAuthSessionOwner(null);
 });

@@ -3415,6 +3415,10 @@ export function createQueuedInputPorts(getVaultOwnerToken: () => string | null, 
   return queuedInputPorts(getVaultOwnerToken, readError, isCurrent);
 }
 
+export class AgentChatSearchUnavailableError extends Error {
+  constructor() { super("Message search is not available on this agent yet."); }
+}
+
 export type AgentChatSearchResult = {
   conversation: AgentChatConversation;
   messageId: string | null;
@@ -3441,6 +3445,7 @@ export async function searchAgentChatHistory(input: {
   });
   input.signal?.throwIfAborted();
   if (!current()) throw new Error("Chat search session changed");
+  if (response.status === 404 || response.status === 405) throw new AgentChatSearchUnavailableError();
   if (!response.ok) throw new Error("Chat search is unavailable. Please try again.");
   const page = await response.json() as AgentChatSearchPage;
   input.signal?.throwIfAborted();

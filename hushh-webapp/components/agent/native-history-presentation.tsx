@@ -67,8 +67,10 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
       return { id, label: result.excerpt || displayConversationLabel(result.conversation),
         detail: result.excerpt ? [displayConversationLabel(result.conversation), result.createdAt ? formatRelativeTime(parseChatTimestamp(result.createdAt)?.getTime() ?? 0) : ""].filter(Boolean).join(" · ") : undefined, enabled };
     });
-    sections.splice(0, sections.length, { id: "create", rows: [{ id: "new", label: "New chat", symbol: "square.and.pencil", enabled }] },
+    const pinnedSections = sections.filter(section => section.id === "pinned");
+    sections.splice(0, sections.length, ...pinnedSections, { id: "create", rows: [{ id: "new", label: "New chat", symbol: "square.and.pencil", enabled }] },
       { id: "search-results", rows: searchRows });
+    if (port.search.titleOnly) sections.push({ id: "search-availability", rows: [{ id: "title-search-only", label: "Showing chat titles. Message search is not available yet.", enabled: false }] });
     if (port.search.error) {
       callbacks.set("search-retry", port.search.retry);
       sections.push({ id: "search-status", rows: [{ id: "search-retry", label: "Search couldn’t finish. Try again", enabled }] });

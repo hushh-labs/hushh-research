@@ -10798,7 +10798,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         <AgentChatHistoryDrawer
           history={nativeHistoryPort}
           searchAccess={{ owner: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch,
-            enabled: !isPuppySurface && hasChatAccess && isVaultUnlocked && !sessionVerificationRequired,
+            enabled: !isPuppySurface && nativeHistoryPort.ready,
             open: isHistoryDrawerOpen, token: getVaultOwnerToken, vaultKey }}
           presentationKey={`${pathname}:${renderedWorkspaceOwnerId}:${agentSurface}:${isVaultUnlocked}`}
           gestureSurfaceRef={transcriptRef}
