@@ -62552,25 +62552,12 @@
     }
   ],
   "semantic_diff": {
-    "added": [
-      "actions:credentials.add",
-      "actions:credentials.cancel",
-      "actions:credentials.edit",
-      "actions:credentials.forget_browser",
-      "actions:credentials.refresh",
-      "actions:credentials.remove",
-      "actions:credentials.save",
-      "actions:credentials.share",
-      "actions:credentials.share_cancel",
-      "actions:credentials.share_confirm",
-      "actions:route.one_pkm_logins",
-      "screens:screen:/one/pkm/logins"
-    ],
+    "added": [],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": "39414476edae6b47",
+    "from_revision": null,
     "migrated": [],
     "removed": []
   },
