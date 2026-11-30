@@ -753,7 +753,7 @@ async def test_search_continuation_keeps_all_matches_and_refuses_a_changed_query
     )
 
     session = Session(
-        id="private-chat",
+        id="chat-" + "x" * 251,
         app_name="hussh_one",
         user_id="owner",
         state={"hussh:thread_title": "Quiet chat"},

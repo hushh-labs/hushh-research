@@ -46,8 +46,12 @@ def _read_cursor(value: str | None) -> dict[str, str]:
             not isinstance(decoded, dict)
             or not set(decoded) <= {"after", "session", "before", "queryHash"}
             or any(
-                not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9_\-:.]{1,160}", v)
-                for v in decoded.values()
+                not isinstance(v, str)
+                or not re.fullmatch(
+                    r"[A-Za-z0-9_\-:.]{1," + str(256 if key in {"after", "session"} else 160) + "}",
+                    v,
+                )
+                for key, v in decoded.items()
             )
             or ("before" in decoded and "session" not in decoded)
         ):
