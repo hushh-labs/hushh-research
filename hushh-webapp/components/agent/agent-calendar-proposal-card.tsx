@@ -53,6 +53,8 @@ export type AgentCalendarProposalCardProps = {
   timeOptions?: string[];
   onChangeTime?: (startAt: string) => void;
   validationError?: string | null;
+  reviewPulse?: boolean;
+  reviewNudge?: string | null;
 };
 
 const VERB_LABEL: Record<CalendarProposalAction, string> = {
@@ -153,6 +155,8 @@ export function AgentCalendarProposalCard({
   onChangeTime,
   timeOptions = [],
   validationError,
+  reviewPulse = false,
+  reviewNudge = null,
 }: AgentCalendarProposalCardProps) {
   const [changingTime, setChangingTime] = useState(false);
   const isCancel = action === "cancel";
@@ -171,6 +175,7 @@ export function AgentCalendarProposalCard({
     <div
       data-testid="agent-calendar-proposal-card"
       data-calendar-presentation
+      data-review-pulse={reviewPulse ? "true" : undefined}
       className={
         isCancel
           ? `${calendarPresentation.chatCard} w-full rounded-[var(--app-card-radius-compact)] bg-destructive/5 p-4 sm:p-5`
@@ -294,6 +299,11 @@ export function AgentCalendarProposalCard({
       ) : null}
 
       {reviewError ? <p role="alert" className="mt-4 text-sm text-destructive">{reviewError}</p> : null}
+      {!reviewError && reviewNudge ? (
+        <p role="status" data-testid="agent-calendar-review-nudge" className="mt-3.5 text-xs font-medium text-[color:var(--app-accent)]">
+          {reviewNudge}
+        </p>
+      ) : null}
       {changingTime && onChangeTime ? <div className="mt-4">
         {timeOptions.length ? <Select onValueChange={value => { setChangingTime(false); onChangeTime(value); }}>
           <SelectTrigger aria-label="Choose a start inside your free window" className="w-full"><SelectValue placeholder="Choose a time" /></SelectTrigger>
@@ -314,6 +324,7 @@ export function AgentCalendarProposalCard({
         {onChangeTime && !isCancel ? <Button size="compact" variant="ghost" disabled={busy} className={`${calendarPresentation.utility} w-full sm:w-auto`} onClick={() => setChangingTime(value => !value)}>Change time</Button> : null}
         <Button
           data-testid="agent-calendar-proposal-confirm"
+          data-review-pulse={reviewPulse ? "true" : undefined}
           size="standard"
           variant={isCancel ? "destructive" : "default"}
           disabled={busy || !!reviewError || changingTime}

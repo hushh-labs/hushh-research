@@ -41,14 +41,12 @@ import {
  */
 
 // Kept in sync with the route-transition motion tokens in globals.css.
-// On browsers supporting document.startViewTransition, navigation runs a
-// simultaneous GPU-composited directional transition (150-170ms, crisp ease-out)
-// with Top App Bar and Bottom Shell pinned rock-steady and zero blank-canvas
-// blink. On fallback browsers, the CSS directional envelope uses EXIT_MS + ENTER_MS.
-const EXIT_MS = 60;
+// Navigation commits synchronously on Frame 1 (EXIT_MS = 0) with zero pre-push
+// delay and zero unresolved View-Transition promise hold, so screen painting
+// never freezes while waiting on async RSC chunks.
+const EXIT_MS = 0;
 const ENTER_MS = 160;
 const MAX_PENDING_MS = 9_000;
-const VIEW_TRANSITION_SETTLE_TIMEOUT_MS = 120;
 const prefetchedInternalHrefs = new Set<string>();
 
 type RouteTransitionState = "idle" | "pending" | "entering";
@@ -297,37 +295,26 @@ export function beginRouteTransition(
       );
       setRouteDirection(direction);
 
-      // Capture route content only. Captured controls cannot receive input,
-      // so persistent shell controls must stay live outside the snapshot.
+      // Capture route content only, and never return an unresolved Promise that
+      // freezes viewport painting while async RSC chunks load.
       if (supportsNativeViewTransitions() && hasSingleRouteContentForViewTransition()) {
         const doc = document as DocumentWithViewTransition;
         const root = document.documentElement;
         root.dataset.viewTransitionActive = "true";
         try {
           const transition = doc.startViewTransition!(() => {
-            return new Promise<void>((resolve) => {
-              if (!appInteractionCoordinator.isCurrentNavigation(intent.id)) {
-                resolve();
-                return;
-              }
-              pendingViewTransitionResolve = resolve;
-              viewTransitionTimeout = window.setTimeout(() => {
-                // An unresolved destination is not an incoming snapshot. Keep
-                // the old canvas live; the route effect owns its eventual enter.
-                if (pendingViewTransitionResolve === resolve) {
-                  cancelActiveViewTransition();
-                }
-              }, VIEW_TRANSITION_SETTLE_TIMEOUT_MS);
-              appInteractionCoordinator.markNavigationCommitting(intent.id);
-              transitionInFlight = true;
-              try {
-                commit();
-              } finally {
-                Promise.resolve().then(() => {
-                  transitionInFlight = false;
-                });
-              }
-            });
+            if (!appInteractionCoordinator.isCurrentNavigation(intent.id)) {
+              return;
+            }
+            appInteractionCoordinator.markNavigationCommitting(intent.id);
+            transitionInFlight = true;
+            try {
+              commit();
+            } finally {
+              Promise.resolve().then(() => {
+                transitionInFlight = false;
+              });
+            }
           });
           activeViewTransition = transition;
           // Skipping a visual transition rejects ready even when navigation
@@ -367,9 +354,8 @@ export function beginRouteTransition(
         },
         MAX_PENDING_MS,
       );
-      // This timer is intentionally owned by the navigation intent. A newer
-      // destination clears it before it can mutate history; that is the native
-      // rapid-tap invariant the former global timer did not provide.
+      // Commit router.push on Frame 1 (EXIT_MS = 0) with zero 60ms exit hold
+      // while preserving same-tick double-tap coalescing in the coordinator.
       commitTimer = window.setTimeout(() => {
         if (!appInteractionCoordinator.isCurrentNavigation(intent.id)) return;
         appInteractionCoordinator.markNavigationCommitting(intent.id);
@@ -791,16 +777,6 @@ export function useRouteTransition() {
         setRouteState("idle");
       } else if (activeViewTransition) {
         setRouteState("idle");
-      } else if (document.documentElement.dataset.routeTransition === "pending") {
-        // Fallback browsers without View Transitions: let the incoming page's
-        // first layout/paint frame complete before starting the directional enter.
-        if (enterFrame !== null) window.cancelAnimationFrame(enterFrame);
-        enterFrame = window.requestAnimationFrame(() => {
-          enterFrame = window.requestAnimationFrame(() => {
-            enterFrame = null;
-            playEnter();
-          });
-        });
       } else {
         playEnter();
       }

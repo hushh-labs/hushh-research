@@ -39,6 +39,8 @@ export type SpecialistCardProps = {
   busyLabel?: string;
   /** Keeps Cancel available while busy, so an open sign-in can be abandoned. */
   cancelWhileBusy?: boolean;
+  reviewPulse?: boolean;
+  reviewNudge?: string | null;
 };
 
 export function SpecialistDirectiveCard({
@@ -52,11 +54,14 @@ export function SpecialistDirectiveCard({
   busy,
   busyLabel,
   cancelWhileBusy = false,
+  reviewPulse = false,
+  reviewNudge = null,
 }: SpecialistCardProps) {
   return (
     <div
       className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} rounded-2xl border border-primary/20 bg-primary/5 p-3`}
       data-testid="specialist-directive-card"
+      data-review-pulse={reviewPulse ? "true" : undefined}
       data-connect-type-scale={brand === "calendar" ? "page" : undefined}
     >
       <div className="flex items-center gap-3">
@@ -87,6 +92,11 @@ export function SpecialistDirectiveCard({
           ))}
         </ul>
       ) : null}
+      {reviewNudge ? (
+        <p role="status" data-testid="specialist-directive-review-nudge" className="mt-2.5 text-xs font-medium text-[color:var(--app-accent)]">
+          {reviewNudge}
+        </p>
+      ) : null}
       <SpecialistDirectiveActions
         brand={brand}
         confirmLabel={confirmLabel}
@@ -95,6 +105,7 @@ export function SpecialistDirectiveCard({
         busy={busy}
         busyLabel={busyLabel}
         cancelWhileBusy={cancelWhileBusy}
+        reviewPulse={reviewPulse}
       />
     </div>
   );

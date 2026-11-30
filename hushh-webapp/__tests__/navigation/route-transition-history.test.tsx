@@ -64,13 +64,13 @@ describe("route transition History compatibility observer", () => {
     view.unmount();
   });
 
-  it("releases the captured page on route commit while WebKit withholds animation frames", async () => {
+  it("settles startViewTransition synchronously on Frame 1 without holding an unresolved 120ms snapshot freeze", async () => {
     const settled = vi.fn();
     const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
-      value: (update: () => Promise<void>) => {
-        const ready = update().then(settled);
+      value: (update: () => void | Promise<void>) => {
+        const ready = Promise.resolve(update()).then(settled);
         return { ready, finished: ready, skipTransition: vi.fn() };
       },
     });
@@ -79,7 +79,7 @@ describe("route transition History compatibility observer", () => {
       const href = "/portfolio/shared";
       beginRouteTransition(href, () => window.history.pushState({}, "", href), "programmatic");
       await Promise.resolve();
-      expect(settled).not.toHaveBeenCalled();
+      expect(settled).toHaveBeenCalledOnce();
 
       view.rerender(<RouteTransitionHarness />);
       await Promise.resolve();
@@ -91,24 +91,27 @@ describe("route transition History compatibility observer", () => {
     }
   });
 
-  it.each(["idle", "pending", "entering"])("skips an uncommitted snapshot from %s without fading the old canvas or the late commit", async (previousPhase) => {
-    const skip = vi.fn();
+  it.each(["idle", "pending", "entering"])("does not freeze painting on an async destination from %s and plays enter when the late commit arrives", async (previousPhase) => {
+    let finishVt!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finishVt = resolve;
+    });
     const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
-      value: (update: () => Promise<void>) => {
-        const done = update();
-        return { ready: done, finished: done, skipTransition: skip };
+      value: (update: () => void | Promise<void>) => {
+        const ready = Promise.resolve(update());
+        return { ready, finished, skipTransition: vi.fn() };
       },
     });
     const view = render(<RouteTransitionHarness />);
     try {
       document.documentElement.dataset.routeTransition = previousPhase;
       beginRouteTransition("/one/pkm", () => undefined, "tap", "full");
-      vi.advanceTimersByTime(120);
+      finishVt();
+      await finished;
       await Promise.resolve();
 
-      expect(skip).toHaveBeenCalledOnce();
       expect(window.location.pathname).toBe("/");
       expect(document.documentElement.dataset.routeTransition).toBe("idle");
       expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
@@ -124,15 +127,18 @@ describe("route transition History compatibility observer", () => {
     }
   });
 
-  it("releases a pending capture after an outgoing query update settles its navigation", async () => {
-    const skip = vi.fn();
+  it("releases a capture immediately even when an outgoing query update runs before the destination commits", async () => {
     const settled = vi.fn();
+    let finishVt!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finishVt = resolve;
+    });
     const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
-      value: (update: () => Promise<void>) => {
-        const done = update().then(settled);
-        return { ready: done, finished: done, skipTransition: skip };
+      value: (update: () => void | Promise<void>) => {
+        const ready = Promise.resolve(update()).then(settled);
+        return { ready, finished, skipTransition: vi.fn() };
       },
     });
     const view = render(<RouteTransitionHarness />);
@@ -140,13 +146,13 @@ describe("route transition History compatibility observer", () => {
       beginRouteTransition("/one/pkm", () => undefined, "tap", "full");
       window.history.replaceState({}, "", "/?pane=saved");
       view.rerender(<RouteTransitionHarness />);
-      expect(settled).not.toHaveBeenCalled();
+      await Promise.resolve();
+      expect(settled).toHaveBeenCalledOnce();
 
-      vi.advanceTimersByTime(120);
+      finishVt();
+      await finished;
       await Promise.resolve();
 
-      expect(skip).toHaveBeenCalledOnce();
-      expect(settled).toHaveBeenCalledOnce();
       expect(window.location.pathname).toBe("/");
       expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
       expect(document.documentElement.dataset.routeTransition).toBe("idle");
@@ -163,9 +169,9 @@ describe("route transition History compatibility observer", () => {
     const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
-      value: (update: () => Promise<void>) => ({
+      value: (update: () => void | Promise<void>) => ({
         ready: Promise.reject(new DOMException("Capture unavailable", "InvalidStateError")),
-        finished: update(),
+        finished: Promise.resolve(update()),
         skipTransition: skip,
       }),
     });
@@ -190,9 +196,9 @@ describe("route transition History compatibility observer", () => {
     const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
-      value: (update: () => Promise<void>) => {
-        const done = update();
-        return { ready: done, finished: done, skipTransition: skip };
+      value: (update: () => void | Promise<void>) => {
+        const done = Promise.resolve(update());
+        return { ready: done, finished: new Promise<void>(() => {}), skipTransition: skip };
       },
     });
     const view = render(<><RouteTransitionHarness /><button onClick={action}>Actions</button></>);

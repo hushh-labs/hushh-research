@@ -14,6 +14,7 @@ interface CacheEntry<T> {
   data: T;
   timestamp: number;
   ttl: number;
+  lastSnapshot?: CacheSnapshot<T>;
 }
 
 export interface CacheSnapshot<T> {
@@ -83,8 +84,19 @@ class CacheService {
     const ageMs = Math.max(0, Date.now() - entry.timestamp);
     const expiresAt = entry.timestamp + entry.ttl;
     const isFresh = ageMs <= entry.ttl;
+    const previous = entry.lastSnapshot;
+    if (
+      previous &&
+      Object.is(previous.data, entry.data) &&
+      previous.timestamp === entry.timestamp &&
+      previous.ttl === entry.ttl &&
+      previous.ageMs === ageMs &&
+      previous.isFresh === isFresh
+    ) {
+      return previous;
+    }
 
-    return {
+    const snapshot: CacheSnapshot<T> = {
       data: entry.data,
       timestamp: entry.timestamp,
       ttl: entry.ttl,
@@ -93,6 +105,8 @@ class CacheService {
       isFresh,
       isStale: !isFresh,
     };
+    entry.lastSnapshot = snapshot;
+    return snapshot;
   }
 
   /**
