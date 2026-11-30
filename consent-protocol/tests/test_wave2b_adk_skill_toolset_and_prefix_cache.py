@@ -5,13 +5,10 @@ and 100% per-turn prompt & tool prefix-cache immutability across multi-step turn
 from __future__ import annotations
 
 import json
-import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-import yaml
 from ag_ui_adk import AGUIToolset
 from google.adk.events import Event
 from google.adk.models.base_llm import BaseLlm
@@ -42,8 +39,7 @@ from hushh_mcp.one_adk.tool_scoping import (
     deduplicate_root_roster_tools,
 )
 
-# Verified legacy root agent_one system_instruction footprint on dev immediately
-# prior to Wave 2B (commit c6d558a53e).
+# Verified legacy root agent_one system_instruction footprint prior to Wave 2B.
 _LEGACY_MONOLITH_CHAR_BASELINE = 33_196
 
 
@@ -204,20 +200,7 @@ def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_duplica
     current_instruction = str(agent_tree._ONE_MANIFEST.system_instruction)
     assert "\u2014" not in current_instruction and "\u2013" not in current_instruction
 
-    repo_root = Path(__file__).resolve().parents[2]
     legacy_baseline = _LEGACY_MONOLITH_CHAR_BASELINE
-    git_probe = subprocess.run(
-        ["git", "show", "origin/dev:consent-protocol/hushh_mcp/agents/one/agent.yaml"],
-        cwd=repo_root,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if git_probe.returncode == 0 and git_probe.stdout.strip():
-        parsed = yaml.safe_load(git_probe.stdout)
-        if isinstance(parsed, dict) and isinstance(parsed.get("system_instruction"), str):
-            legacy_baseline = max(legacy_baseline, len(parsed["system_instruction"]))
-
     assert len(current_instruction) <= legacy_baseline * 0.50, (
         f"Expected >=50% reduction from {legacy_baseline} chars, got {len(current_instruction)}"
     )
