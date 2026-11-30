@@ -529,8 +529,10 @@ subagents:
       When service suspension is the stated result of a failed payment, choose
       suspended as the current outcome rather than the subordinate failed
       charge. Purchase does not imply paid, shipping does not imply delivered,
-      and a return policy does not imply a refund. Never leave an explicit
-      current lifecycle outcome null.
+      and a return policy does not imply a refund. An approved return, or a
+      refund that will be issued or is expected within some days, is not
+      refunded yet: leave status null until a message says the money was
+      returned. Never leave any other explicit current lifecycle outcome null.
       Classify recurrence independently as recurring or one_time only when a
       source passage explicitly supports recurring billing, renewal, membership,
       subscription, or one-time purchase context. Otherwise return unknown and
