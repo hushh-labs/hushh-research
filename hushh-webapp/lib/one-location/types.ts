@@ -797,7 +797,11 @@ export type PlainLocationPoint = {
 export type OneLocationGeofenceRule = {
   id: string;
   ownerUserId: string;
-  triggerType: "share_on_arrival" | "stop_on_arrival";
+  triggerType:
+    | "share_on_arrival"
+    | "stop_on_arrival"
+    | "check_in_on_arrival"
+    | "check_in_on_departure";
   placeKind: "public_place" | "saved_home";
   placeLabel: string;
   publicPlaceId?: string | null;
@@ -808,6 +812,7 @@ export type OneLocationGeofenceRule = {
   recipientNames: string[];
   shareDurationHours?: number | null;
   precision?: "precise" | "approximate" | "city" | null;
+  checkInMessage?: string | null;
   status: "armed" | "triggered" | "cancelled" | "expired" | string;
   triggeredAt?: string | null;
   expiresAt?: string | null;
@@ -839,6 +844,26 @@ export type EmergencyOverrideResponse = {
   durationHours: number;
   recipientCount: number;
   grants: OneLocationGrant[];
+};
+
+export type EmergencyStopResponse = {
+  status: string;
+  revokedCount: number;
+  revokedGrantIds: string[];
+  notifiedRecipients: number;
+};
+
+export type EmergencyTestResponse = {
+  status: string;
+  dryRun: boolean;
+  locationSent: boolean;
+  contactsAlerted: boolean;
+  recipientCount: number;
+  orderedContacts: string[];
+  sharingEnabled: boolean;
+  osPermissionReported: string;
+  priorityConfigured: boolean;
+  summary: string;
 };
 
 export type OneLocationEncryptedEnvelope = {

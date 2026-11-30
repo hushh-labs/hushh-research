@@ -301,6 +301,8 @@ PATCH /api/one/location/grants/{grant_id}/duration
 POST /api/one/location/grants/{grant_id}/refer
 PATCH /api/one/location/grants/{grant_id}/shorten
 POST /api/one/location/emergency-override
+POST /api/one/location/emergency-stop
+POST /api/one/location/emergency-test
 POST /api/one/location/history/forget
 GET,POST /api/one/location/geofences
 DELETE /api/one/location/geofences/{rule_id}

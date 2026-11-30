@@ -403,7 +403,8 @@
     "468_browser_credential_fill_authority.sql",
     "469_open_ended_fulfillment_and_vault_blob.sql",
     "470_information_exchange_and_secret_shares.sql",
-    "471_one_location_history_privacy.sql"
+    "471_one_location_history_privacy.sql",
+    "472_one_location_next44.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -861,6 +862,7 @@
     "468_browser_credential_fill_authority.sql": "rollback/468_browser_credential_fill_authority.rollback.sql",
     "469_open_ended_fulfillment_and_vault_blob.sql": "rollback/469_open_ended_fulfillment_and_vault_blob.rollback.sql",
     "470_information_exchange_and_secret_shares.sql": "rollback/470_information_exchange_and_secret_shares.rollback.sql",
-    "471_one_location_history_privacy.sql": "rollback/471_one_location_history_privacy.rollback.sql"
+    "471_one_location_history_privacy.sql": "rollback/471_one_location_history_privacy.rollback.sql",
+    "472_one_location_next44.sql": "rollback/472_one_location_next44.rollback.sql"
   }
 }

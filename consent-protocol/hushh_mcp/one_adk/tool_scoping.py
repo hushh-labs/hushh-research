@@ -43,6 +43,10 @@ LOCATION_LEAF_TOOLS: frozenset[str] = frozenset(
         "list_my_outgoing_location_requests",
         "list_eligible_location_recipients",
         "get_location_sharing_history",
+        "get_location_checkin_history",
+        "get_last_sos_summary",
+        "list_my_public_location_links",
+        "get_location_setup_status",
     }
 )
 

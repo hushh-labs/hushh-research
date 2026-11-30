@@ -4,8 +4,8 @@ import { splitSpokenNames } from "@/lib/one-location/resolve-spoken-names";
 export const MAIN_CHAT_LOCATION_ENABLED = process.env.NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED === "true" || isSharedDevIosSimulator();
 
 export const locationRecoveryActions = ["setup_location", "enable_location", "enable_device_location", "resume_updates", "pause_updates"] as const;
-export const locationSafetyActions = ["sos_review", "sos_stop", "sms_contacts", "emergency_share"] as const;
-export const locationWorkspaceActions = ["manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer"] as const;
+export const locationSafetyActions = ["sos_review", "sos_stop", "sos_test", "sms_contacts", "emergency_share"] as const;
+export const locationWorkspaceActions = ["manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer", "refer_location_share", "stop_viewing"] as const;
 export type LocationRecoveryAction = typeof locationRecoveryActions[number];
 export type LocationSafetyAction = typeof locationSafetyActions[number];
 export type LocationWorkspaceAction = typeof locationWorkspaceActions[number];
@@ -34,13 +34,18 @@ export type MainLocationProposal = {
   taskLabel?: string;
   includeEta?: boolean;
   destination?: string;
-  geofenceTrigger?: "share_on_arrival" | "stop_on_arrival";
+  geofenceTrigger?: "share_on_arrival" | "stop_on_arrival" | "check_in_on_arrival" | "check_in_on_departure";
   geofencePlace?: string;
   geofencePlaceKind?: "public_place" | "saved_home";
   stopAll?: boolean;
   historyDays?: number;
-  circleMemberOp?: "add" | "remove";
+  circleMemberOp?: "add" | "remove" | "create" | "rename";
+  newCircleName?: string;
   neverShareHistory?: boolean;
+  checkInPlace?: string;
+  checkInMessage?: string;
+  sourceOwner?: string;
+  autoStopOnArrival?: boolean;
 };
 export type MainLocationContinuation = {
   step: "visibility" | "audience" | "duration" | "review" | "receipt";
@@ -200,12 +205,15 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
       input.durationMode != null || input.direction != null)) return null;
   const dedicatedReview = [
     "setup_location", "enable_location", "enable_device_location", "resume_updates",
-    ...locationSafetyActions,
+    "sos_review", "sos_stop", "sos_test",
     "manage_places", "manage_ratings", "manage_contacts", "manage_settings",
     "disable_auto_approve", "manage_links", "nearby_check_in", "view_self", "manage_geofences",
   ].some((entry) => entry === action);
   if (dedicatedReview && (people?.length || circles?.length || input.durationHours != null ||
       input.durationMode != null || input.direction != null)) return null;
+  if (action === "emergency_share" && (people?.length || circles?.length || input.durationMode != null || input.direction != null ||
+      (input.durationHours != null && (typeof input.durationHours !== "number" || !Number.isFinite(input.durationHours) || input.durationHours > 2)))) return null;
+  if (action === "sms_contacts" && (input.durationHours != null || input.durationMode != null || input.direction != null)) return null;
   const shareMode = input.shareMode === "live" || input.shareMode === "static_pin" || input.shareMode === "task_bound"
     ? input.shareMode : undefined;
   const precision = input.precision === "precise" || input.precision === "approximate" || input.precision === "city"
@@ -214,15 +222,31 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
   const endsAt = typeof input.endsAt === "string" && input.endsAt.trim() ? input.endsAt.trim().slice(0, 64) : undefined;
   const taskLabel = typeof input.taskLabel === "string" && input.taskLabel.trim() ? input.taskLabel.trim().slice(0, 120) : undefined;
   const destination = typeof input.destination === "string" && input.destination.trim() ? input.destination.trim().slice(0, 160) : undefined;
-  const geofenceTrigger = input.geofenceTrigger === "share_on_arrival" || input.geofenceTrigger === "stop_on_arrival"
-    ? input.geofenceTrigger : undefined;
+  const geofenceTrigger =
+    input.geofenceTrigger === "share_on_arrival" ||
+    input.geofenceTrigger === "stop_on_arrival" ||
+    input.geofenceTrigger === "check_in_on_arrival" ||
+    input.geofenceTrigger === "check_in_on_departure"
+      ? input.geofenceTrigger : undefined;
   const geofencePlace = typeof input.geofencePlace === "string" && input.geofencePlace.trim() ? input.geofencePlace.trim().slice(0, 140) : undefined;
   const geofencePlaceKind = input.geofencePlaceKind === "public_place" || input.geofencePlaceKind === "saved_home"
     ? input.geofencePlaceKind : undefined;
   const historyDays = typeof input.historyDays === "number" && Number.isInteger(input.historyDays) && input.historyDays >= 1 && input.historyDays <= 30
     ? input.historyDays : undefined;
-  const circleMemberOp = input.circleMemberOp === "add" || input.circleMemberOp === "remove"
-    ? input.circleMemberOp : undefined;
+  const circleMemberOp =
+    input.circleMemberOp === "add" ||
+    input.circleMemberOp === "remove" ||
+    input.circleMemberOp === "create" ||
+    input.circleMemberOp === "rename"
+      ? input.circleMemberOp : undefined;
+  const newCircleName = typeof input.newCircleName === "string" && input.newCircleName.trim()
+    ? input.newCircleName.trim().slice(0, 120) : undefined;
+  const checkInPlace = typeof input.checkInPlace === "string" && input.checkInPlace.trim()
+    ? input.checkInPlace.trim().slice(0, 140) : undefined;
+  const checkInMessage = typeof input.checkInMessage === "string" && input.checkInMessage.trim()
+    ? input.checkInMessage.trim().slice(0, 160) : undefined;
+  const sourceOwner = typeof input.sourceOwner === "string" && input.sourceOwner.trim()
+    ? input.sourceOwner.trim().slice(0, 120) : undefined;
   return {
     id: input.id, action, people, circles,
     ...(input.conversation === true ? { conversation: true as const } : {}),
@@ -243,6 +267,11 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ...(input.stopAll === true ? { stopAll: true } : {}),
     ...(historyDays ? { historyDays } : {}),
     ...(circleMemberOp ? { circleMemberOp } : {}),
+    ...(newCircleName ? { newCircleName } : {}),
     ...(input.neverShareHistory === true ? { neverShareHistory: true } : {}),
+    ...(checkInPlace ? { checkInPlace } : {}),
+    ...(checkInMessage ? { checkInMessage } : {}),
+    ...(sourceOwner ? { sourceOwner } : {}),
+    ...(input.autoStopOnArrival === true ? { autoStopOnArrival: true } : {}),
   };
 }

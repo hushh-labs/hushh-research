@@ -57,6 +57,8 @@ import type {
   OneLocationRequestBlock,
   RevokeAllGrantsResponse,
   EmergencyOverrideResponse,
+  EmergencyStopResponse,
+  EmergencyTestResponse,
   TriggerGeofenceResponse,
   OneLocationMapState,
   OneLocationNetworkConnection,
@@ -2464,6 +2466,31 @@ export class OneLocationService {
     return response;
   }
 
+  static async stopEmergencySos(
+    vaultOwnerToken: string,
+  ): Promise<EmergencyStopResponse> {
+    const response = await apiJson<EmergencyStopResponse>(
+      "/api/one/location/emergency-stop",
+      {
+        method: "POST",
+        cache: "no-store",
+        headers: jsonAuthHeaders(vaultOwnerToken),
+      },
+    );
+    announceFeedActivity();
+    return response;
+  }
+
+  static async testEmergencySos(
+    vaultOwnerToken: string,
+  ): Promise<EmergencyTestResponse> {
+    return apiJson<EmergencyTestResponse>("/api/one/location/emergency-test", {
+      method: "POST",
+      cache: "no-store",
+      headers: jsonAuthHeaders(vaultOwnerToken),
+    });
+  }
+
   static async listGeofences(params: {
     vaultOwnerToken: string;
     status?: "armed" | "triggered" | "cancelled" | "expired";
@@ -2485,7 +2512,11 @@ export class OneLocationService {
 
   static async createGeofence(params: {
     vaultOwnerToken: string;
-    triggerType: "share_on_arrival" | "stop_on_arrival";
+    triggerType:
+      | "share_on_arrival"
+      | "stop_on_arrival"
+      | "check_in_on_arrival"
+      | "check_in_on_departure";
     placeKind: "public_place" | "saved_home";
     placeLabel: string;
     publicPlaceId?: string | null;
@@ -2496,6 +2527,7 @@ export class OneLocationService {
     recipientNames?: string[];
     shareDurationHours?: number | null;
     precision?: "precise" | "approximate" | "city" | null;
+    checkInMessage?: string | null;
     ttlHours?: number;
   }): Promise<{ rule: OneLocationGeofenceRule }> {
     return apiJson<{ rule: OneLocationGeofenceRule }>(
@@ -2516,6 +2548,7 @@ export class OneLocationService {
           recipientNames: params.recipientNames ?? [],
           shareDurationHours: params.shareDurationHours ?? 1.0,
           precision: params.precision ?? null,
+          checkInMessage: params.checkInMessage ?? null,
           ttlHours: params.ttlHours ?? 72.0,
         }),
       },

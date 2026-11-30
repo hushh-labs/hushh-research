@@ -14,6 +14,7 @@ tag, but cannot see or coarsen coordinates itself.
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
@@ -59,6 +60,7 @@ class AccountSettings:
     os_permission_reported_at: str | None = None
     paused_until: str | None = None
     never_share_location_history: bool = False
+    sos_priority_user_ids: tuple[str, ...] = ()
 
     @property
     def sharing_enabled(self) -> bool:
@@ -78,6 +80,7 @@ class AccountSettings:
 
     def as_payload(self) -> dict[str, Any]:
         payload = asdict(self)
+        payload["sos_priority_user_ids"] = list(self.sos_priority_user_ids)
         payload["sharing_enabled"] = self.sharing_enabled
         payload["is_paused"] = self.is_paused
         return payload
@@ -101,6 +104,25 @@ class SharingTransition:
         }
 
 
+def _parse_priority_user_ids(value: Any) -> tuple[str, ...]:
+    raw: Any = value
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return ()
+    if not isinstance(raw, list | tuple):
+        return ()
+    seen: list[str] = []
+    for item in raw:
+        uid = str(item or "").strip()
+        if uid and uid not in seen:
+            seen.append(uid)
+        if len(seen) >= 25:
+            break
+    return tuple(seen)
+
+
 def _row_to_settings(user_id: str, row: dict[str, Any] | None) -> AccountSettings:
     if not row:
         return AccountSettings(user_id=user_id)
@@ -116,6 +138,7 @@ def _row_to_settings(user_id: str, row: dict[str, Any] | None) -> AccountSetting
         os_permission_reported_at=_iso(row.get("os_permission_reported_at")),
         paused_until=_iso(row.get("paused_until")),
         never_share_location_history=bool(row.get("never_share_location_history", False)),
+        sos_priority_user_ids=_parse_priority_user_ids(row.get("sos_priority_user_ids")),
     )
 
 
@@ -184,6 +207,17 @@ class OneLocationAccountSettingsService:
             user_id=user_id,
             assignments="never_share_location_history = :never_share_location_history",
             params={"never_share_location_history": bool(enabled)},
+        )
+
+    def set_sos_priority_order(
+        self, *, user_id: str, priority_user_ids: list[str]
+    ) -> AccountSettings:
+        """Persist ordered SOS priority contacts (LOC-058)."""
+        cleaned = list(_parse_priority_user_ids(priority_user_ids))
+        return self._upsert(
+            user_id=user_id,
+            assignments="sos_priority_user_ids = CAST(:sos_priority_user_ids AS JSONB)",
+            params={"sos_priority_user_ids": json.dumps(cleaned)},
         )
 
     def set_timed_pause(self, *, user_id: str, duration_hours: float) -> AccountSettings:
