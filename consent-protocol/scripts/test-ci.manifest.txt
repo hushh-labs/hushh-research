@@ -1787,3 +1787,8 @@ tests/one_adk/test_m8_files_and_adk_resilience.py
 tests/test_shared_to_ace_continuity.py
 tests/test_simulation_phone_lane.py
 tests/test_ace_lifecycle_deletion_and_byoc.py
+
+# #9736 Phase 2 Unified Zero-Knowledge Information Exchange & Single-Item Secrets Authority.
+tests/services/test_information_exchange_reader_and_assessor.py
+tests/services/test_information_exchange_escrow_and_secrets.py
+tests/test_information_exchange_routes.py

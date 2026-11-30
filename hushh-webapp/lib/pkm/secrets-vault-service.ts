@@ -34,6 +34,7 @@ import type { SecretFileTo, SecretKind } from "@/lib/pkm/secret-patterns";
 import type { ResolvedSecret, SecretCapture } from "@/lib/pkm/secret-span-guard";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
+import { InformationExchangeService } from "@/lib/services/information-exchange-service";
 
 export const SECRETS_DOMAIN = "secrets";
 const ITEMS_BRANCH = "items";
@@ -315,6 +316,12 @@ export class SecretsVaultService {
         return items;
       },
     });
+    if (result.success) {
+      await InformationExchangeService.cascadeWipeSecrets(
+        { secret_id: context.secretId, reason: "secrets_vault_remove" },
+        unlocked.vaultOwnerToken,
+      ).catch(() => undefined);
+    }
     return result.success;
   }
 

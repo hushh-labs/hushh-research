@@ -336,6 +336,10 @@ POST /api/one/circles/{circle}/chat/read
 GET /api/one/circles/{circle}/chat/wait
 PUT /api/one/circles/{circle}/photo
 GET /api/one/information-requests/{bundle_id}/exports
+POST /api/one/information-exchange/envelopes/allow
+GET /api/one/information-exchange/envelopes/{envelope_id}/open
+POST /api/one/information-exchange/secrets/shares
+POST /api/one/information-exchange/secrets/shares/{share_id}/access
 POST /api/one/location/grants/with-envelope
 GET /api/one/location/grants/{grant_id}/envelope
 POST /api/one/location/grants/{grant_id}/envelopes
