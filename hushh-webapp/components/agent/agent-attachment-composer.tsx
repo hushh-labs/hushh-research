@@ -19,6 +19,7 @@ import {
   FileText,
   FileUp,
   FolderLock,
+  Globe,
   Image as ImageIcon,
   Loader2,
   Plus,
@@ -117,6 +118,7 @@ export function AgentAttachmentLeadingControls({
   onSelectLocalFiles,
   onSelectOneFile,
   onOpenGoogleDrive,
+  onLaunchBrowser,
   onRequireVault,
 }: {
   disabled?: boolean;
@@ -125,6 +127,7 @@ export function AgentAttachmentLeadingControls({
   onSelectLocalFiles: (files: File[], source: ChatAttachmentSource) => void;
   onSelectOneFile: (attachment: AgentMediaAttachment) => void;
   onOpenGoogleDrive?: () => void;
+  onLaunchBrowser?: () => void;
   onRequireVault?: () => void;
 }) {
   const isMobile = useIsMobile();
@@ -373,6 +376,18 @@ export function AgentAttachmentLeadingControls({
           onClick={() => {
             setMenuOpen(false);
             onOpenGoogleDrive();
+          }}
+        />
+      ) : null}
+      {onLaunchBrowser ? (
+        <AttachSourceRow
+          testId="attach-source-browser"
+          icon={<Globe className="size-[18px]" aria-hidden="true" />}
+          title="Browser"
+          subtitle="Launch private cloud browser workspace"
+          onClick={() => {
+            setMenuOpen(false);
+            onLaunchBrowser();
           }}
         />
       ) : null}

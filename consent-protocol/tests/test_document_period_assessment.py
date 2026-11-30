@@ -571,3 +571,54 @@ async def test_pending_input_is_separately_labeled_and_clock_stays_current_bound
         ],
     }
     assert payload["current_user_messages"][0]["text"] == TEXT
+
+
+def test_unbounded_period_supports_undated_requests_and_any_replies():
+    undated = "Request Kushal's latest brokerage PDF"
+    located = periods.locate_period_assessment(
+        {
+            "decision": "supported",
+            "basis": "unbounded",
+            "period_start": None,
+            "period_end": None,
+            "missing_dimension": None,
+            "source_refs": [{"source": "current", "message_index": 0, "quote": undated}],
+        },
+        current_user_texts=(undated,),
+    )
+    validated = periods.validate_period_assessment(
+        located, current_user_texts=(undated,), invocation_id="turn-undated"
+    )
+    assert validated.basis == "unbounded"
+    assert validated.period_start is None and validated.period_end is None
+
+    pending = periods.PendingPeriodContext(
+        original_user_texts=[undated], asked_missing_dimension="requested_period"
+    )
+    any_reply = "any"
+    any_located = periods.locate_period_assessment(
+        {
+            "decision": "supported",
+            "basis": "unbounded",
+            "period_start": None,
+            "period_end": None,
+            "missing_dimension": None,
+            "source_refs": [
+                {"source": "pending", "message_index": 0, "quote": undated},
+                {"source": "current", "message_index": 0, "quote": any_reply},
+            ],
+        },
+        current_user_texts=(any_reply,),
+        pending_context=pending,
+    )
+    any_validated = periods.validate_period_assessment(
+        any_located,
+        current_user_texts=(any_reply,),
+        invocation_id="turn-any",
+        pending_context=pending,
+    )
+    assert any_validated.basis == "unbounded"
+    assert any_validated.period_start is None and any_validated.period_end is None
+
+    with pytest.raises(ValueError, match="unbounded period cannot assert period bounds"):
+        validate(assessment(basis="unbounded", period_start="2026-01-01", period_end=None))

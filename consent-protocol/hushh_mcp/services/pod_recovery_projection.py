@@ -18,6 +18,7 @@ from hushh_mcp.services.pod_memory_replay import _location
 from hushh_mcp.services.pod_object_version import ABSENT
 
 KEY = "projections/owner-recovery-v1.bin"
+SCHEMA_VERSION = 2
 MAX_RECORDS = 10_000
 MAX_BYTES = 8 * 1024 * 1024
 INTERVAL = 64
@@ -42,6 +43,8 @@ def record_kinds() -> set[str]:
         AUTHORITY_TRUST_KIND,
         AUTHORITY_TOMBSTONE_KIND,
         *MEMORY_RECORD_KINDS,
+        "browser_task_v1",
+        "browser_task_closed_v1",
         "pod_upgrade_fence",
         "pod_upgrade_idle",
         "pod_upgrade_release",
@@ -70,10 +73,15 @@ class OwnerRecoveryProjection:
         if len(blob) > self.max_bytes:
             raise PodLogTampered("Owner recovery projection exceeds its bound.")
         value = log._unseal(blob)
+        valid_keys = (
+            {*binding, "cursor", "records"},
+            {*binding, "schema", "cursor", "records"},
+        )
         if (
             not isinstance(value, dict)
-            or set(value) != {*binding, "cursor", "records"}
+            or set(value) not in valid_keys
             or any(value.get(k) != v for k, v in binding.items())
+            or ("schema" in value and value.get("schema") != SCHEMA_VERSION)
             or not isinstance(value["cursor"], dict)
             or set(value["cursor"]) != {"seq", "key", "sha"}
             or not isinstance(value["records"], list)
@@ -93,6 +101,8 @@ class OwnerRecoveryProjection:
             ):
                 raise PodLogTampered("Owner recovery projection records invalid.")
             previous = row["seq"]
+        if value.get("schema") != SCHEMA_VERSION:
+            return None, []
         return cursor, value["records"]
 
     async def recover(self, log: Any, *, force_save: bool = False) -> list[dict] | None:
@@ -135,13 +145,15 @@ class OwnerRecoveryProjection:
             records.extend(reversed(tail))
             if cursor is None:
                 return records
-            sealed = log._seal({**binding, "cursor": asdict(cursor), "records": records})
+            sealed = log._seal(
+                {**binding, "schema": SCHEMA_VERSION, "cursor": asdict(cursor), "records": records}
+            )
             if len(sealed) > self.max_bytes:
                 self._uncached, self._sealed = True, None
                 return None
             # Publish no partial replay. A fresh caller must also hold its lease.
             self._sealed, self._generation, self._loaded = sealed, generation, True
-            if force_save or blob is None or cursor.seq - saved_seq >= INTERVAL:
+            if force_save or blob is None or anchor is None or cursor.seq - saved_seq >= INTERVAL:
                 await log.require_open()
                 try:
                     written = await log._store.put_if_generation(KEY, sealed, generation)

@@ -180,3 +180,42 @@ async def test_prefix_token_store_projection_caches_tail_and_rejects_foreign_pre
     log_b = PodCommitLog(store_b, DEK, owner_id=OWNER)
     with pytest.raises(PodLogTampered):
         await OwnerRecoveryProjection(owner=OWNER).replay(log_b)
+
+
+async def test_legacy_v1_checkpoint_upgrades_in_place_and_retains_browser_tasks(
+    tmp_path, monkeypatch
+):
+    from dataclasses import asdict
+
+    from hushh_mcp.services.pod_commit_log import PodLogCursor
+    from hushh_mcp.services.pod_memory_replay import _location
+
+    log = log_at(tmp_path)
+    first = await log.append("pod_config_v1", {"hushh_id": OWNER})
+    await log.append("browser_task_v1", {"request_id": "req_browser_1", "snapshot": {"seq": 1}})
+    head = json.loads(await log._store.get(log.HEAD))
+    # Write a legacy schema-less v1 checkpoint missing browser_task_v1.
+    legacy_payload = {
+        "kind": KEY,
+        "owner": OWNER,
+        "location": _location(log),
+        "cursor": asdict(PodLogCursor(head["seq"], head["key"], head["sha"])),
+        "records": [first],
+    }
+    await log._store.put(KEY, log._seal(legacy_payload))
+
+    upgraded = await OwnerRecoveryProjection(owner=OWNER).replay(log)
+    assert [row["kind"] for row in upgraded] == ["pod_config_v1", "browser_task_v1"]
+
+    # Subsequent restart reads only the tail (0 historical record fetches when unchanged).
+    reads: list[str] = []
+    original_get = log._store.get
+
+    async def spy_get(key: str):
+        reads.append(key)
+        return await original_get(key)
+
+    monkeypatch.setattr(log._store, "get", spy_get)
+    warm = await OwnerRecoveryProjection(owner=OWNER).replay(log)
+    assert [row["kind"] for row in warm] == ["pod_config_v1", "browser_task_v1"]
+    assert reads == []

@@ -230,6 +230,7 @@ APP_SURFACE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"/api/one/pod/browser/tasks/browser_[a-f0-9]{32}(?:/(?:frame|events|control|input|review|session))?",
         r"/api/one/pod/browser/tasks/browser_[a-f0-9]{32}/downloads/[a-f0-9]{32}",
         r"/api/one/pod/browser/tasks/browser_[a-f0-9]{32}/credentials(?:/(?:use|transient))?",
+        r"/api/one/pod/browser/tasks/browser_[a-f0-9]{32}/captured-login/(?:claim|dismiss)",
     )
 )
 

@@ -695,3 +695,131 @@ async def test_halt_in_place_stop_compact_receipt_and_sse_events_stream(monkeypa
                 sse_task.cancel()
                 await asyncio.gather(sse_task, return_exceptions=True)
             await fixture.runtime.drain()
+
+
+async def test_start_paused_and_post_takeover_login_capture_one_time_claim(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from api.routes.one import pod_browser
+    from hushh_mcp.services.pod_browser.login_capture import TransientCapturedLogin
+
+    fixture = task_runtime_fixture(monkeypatch)
+
+    async def held():
+        return None
+
+    authority = SimpleNamespace(environment="dev", epoch=1, require_held=held)
+    monkeypatch.setattr(
+        pod_browser,
+        "verified_session",
+        lambda authorization, *, role, scope: (
+            authority,
+            {"user_id": fixture.owner.owner_id, "hushh_id": fixture.owner.pod_id, "exp": 1900},
+        ),
+    )
+    monkeypatch.setattr(pod_browser, "pod_incarnation", lambda: fixture.owner.incarnation)
+    app = FastAPI()
+    app.state.browser_task_runtime = fixture.runtime
+    app.include_router(pod_browser.router)
+    headers = {"Authorization": "Bearer owner-session"}
+    pinned = {**headers, "X-Browser-Pod-Incarnation": fixture.owner.incarnation}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://pod") as client:
+        try:
+            created = await client.post(
+                "/api/one/pod/browser/tasks",
+                headers=headers,
+                json={
+                    "request_id": "ui_interactive_launch_1",
+                    "goal": "Interactive owner browser session",
+                    "allowed_origins": ["https://example.com"],
+                    "fields": [],
+                    "start_paused": True,
+                },
+            )
+            assert created.status_code == 202
+            task_id = created.json()["binding"]["task_id"]
+            await fixture.runtime._tasks[task_id].worker
+            initial = await client.get(f"/api/one/pod/browser/tasks/{task_id}", headers=pinned)
+            approved = await client.post(
+                f"/api/one/pod/browser/tasks/{task_id}/review",
+                headers=pinned,
+                json={
+                    "review_id": initial.json()["review"]["review_id"],
+                    "receipt": "synthetic-owner-receipt-" + "x" * 32,
+                },
+            )
+            assert approved.status_code == 200
+            await fixture.runtime._tasks[task_id].worker
+
+            paused = await client.get(f"/api/one/pod/browser/tasks/{task_id}", headers=pinned)
+            assert paused.status_code == 200
+            assert paused.json()["phase"] == "needs_owner"
+            assert paused.json()["control_owner"] == "owner"
+            assert paused.json()["code"] == "BROWSER_AGENT_HALTED"
+            assert not fixture.model.entered.is_set()
+
+            # Stage a post-takeover login capture in memory and verify non-secret offer + one-time claim.
+            captured = TransientCapturedLogin.create(
+                origin="https://the-internet.herokuapp.com",
+                username="tomsmith@example.com",
+                password="SYNTHETIC_CAPTURED_PASSWORD_99",  # noqa: S106
+            )
+            fixture.runtime._tasks[task_id].set_captured_login(captured)
+            await fixture.runtime._checkpoint(fixture.runtime._tasks[task_id])
+
+            # Commit log checkpoints must never persist login_capture or secret fields.
+            raw_log = json.dumps(await fixture.log.replay())
+            assert "SYNTHETIC_CAPTURED_PASSWORD_99" not in raw_log
+            assert "tomsmith@example.com" not in raw_log
+            assert '"login_capture": null' in raw_log
+
+            offered = await client.get(f"/api/one/pod/browser/tasks/{task_id}", headers=pinned)
+            offer = offered.json()["login_capture"]
+            assert offer["can_save_login"] is True
+            assert offer["origin"] == "https://the-internet.herokuapp.com"
+            assert offer["username_hint"] == "to***@example.com"
+            assert "SYNTHETIC_CAPTURED_PASSWORD_99" not in json.dumps(offered.json())
+
+            claimed = await client.post(
+                f"/api/one/pod/browser/tasks/{task_id}/captured-login/claim",
+                headers=pinned,
+            )
+            assert claimed.status_code == 200
+            assert claimed.headers["cache-control"] == "no-store, private"
+            assert claimed.json() == {
+                "origin": "https://the-internet.herokuapp.com",
+                "username": "tomsmith@example.com",
+                "password": "SYNTHETIC_CAPTURED_PASSWORD_99",
+            }
+            assert all(byte == 0 for byte in captured.password)
+            assert all(byte == 0 for byte in captured.username)
+
+            # Second claim is refused because the capture is one-time read-and-wipe.
+            second = await client.post(
+                f"/api/one/pod/browser/tasks/{task_id}/captured-login/claim",
+                headers=pinned,
+            )
+            assert second.status_code == 409
+            assert second.json()["detail"]["code"] == "BROWSER_LOGIN_CAPTURE_UNAVAILABLE"
+
+            # Verify dismiss also wipes an un-claimed capture cleanly.
+            second_capture = TransientCapturedLogin.create(
+                origin="https://example.com",
+                username="alice",
+                password="SYNTHETIC_SECOND_PASSWORD",  # noqa: S106
+            )
+            fixture.runtime._tasks[task_id].set_captured_login(second_capture)
+            dismissed = await client.post(
+                f"/api/one/pod/browser/tasks/{task_id}/captured-login/dismiss",
+                headers=pinned,
+            )
+            assert dismissed.status_code == 200
+            assert dismissed.json()["login_capture"] is None
+            assert all(byte == 0 for byte in second_capture.password)
+        finally:
+            await fixture.runtime.drain()

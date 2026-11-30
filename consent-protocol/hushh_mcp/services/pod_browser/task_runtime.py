@@ -227,7 +227,18 @@ class BrowserTaskRuntime:
         )
         self._hydrated = True
 
+    def _harvest_owner_login(self, task: _Task, *, promote_pending: bool = False) -> None:
+        if self._public_research_only or task.control is None:
+            return
+        executor = getattr(task.control, "_executor", None)
+        take = getattr(executor, "take_ready_owner_login", None)
+        if callable(take):
+            captured = take(promote_pending=promote_pending)
+            if captured is not None:
+                task.set_captured_login(captured)
+
     def _snapshot(self, task: _Task) -> BrowserTaskSnapshot:
+        login_offer = None if self._public_research_only else task.login_capture_offer()
         if task.terminal is not None:
             return task.terminal.model_copy(
                 update={
@@ -235,6 +246,7 @@ class BrowserTaskRuntime:
                     "code": task.code,
                     "revision": task.revision,
                     "capability": self.capability(),
+                    "login_capture": login_offer,
                 }
             )
         control = task.control
@@ -266,6 +278,7 @@ class BrowserTaskRuntime:
                 if control and control.credentials and control.credentials.selection
                 else None
             ),
+            login_capture=login_offer,
             summary=task.summary,
             activity_receipt=task.activity_receipt,
             review=task.review,
@@ -513,6 +526,7 @@ class BrowserTaskRuntime:
         if pod_id != self._pod:
             raise BrowserRefused("BROWSER_OWNER_REFUSED")
         for task in tuple(self._tasks.values()):
+            task.clear_captured_login()
             if not task.closed and self._has_private_context(task):
                 await self._lifecycle.close(task, phase="cancelled", code="BROWSER_SESSION_ONLY")
 
@@ -653,6 +667,7 @@ class BrowserTaskRuntime:
             (snapshot.credential_request or {}).get("operation_id")
             if snapshot.credential_request
             else None,
+            snapshot.login_capture.model_dump() if snapshot.login_capture else None,
             snapshot.activity_receipt,
         )
 
@@ -676,6 +691,7 @@ class BrowserTaskRuntime:
             # interrupt. The same close task retains admission until teardown.
             if control_epoch != self._snapshot(task).control_epoch:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
+            task.clear_captured_login()
             await self._lifecycle.close(task, phase="cancelled", code="BROWSER_OWNER_CANCELLED")
             return self._snapshot(task)
         async with task.operation:
@@ -719,6 +735,7 @@ class BrowserTaskRuntime:
                     raise BrowserRefused("BROWSER_TASK_COMPOSITION_UNAVAILABLE")
                 await task.processing.require()
                 await control.resume_agent()
+                self._harvest_owner_login(task, promote_pending=True)
                 task.review, task.phase, task.code = None, "running", None
                 task.worker = asyncio.create_task(
                     self._lifecycle.run(task), name="owner-browser-task"
@@ -1017,10 +1034,35 @@ class BrowserTaskRuntime:
             credential_authorization=authorized,
         )
 
+    async def claim_captured_login(
+        self, access: BrowserOwnerAccess, task_id: str
+    ) -> dict[str, str]:
+        task = await self._metadata_task(access, task_id)
+        await access.check()
+        if self._public_research_only:
+            raise BrowserRefused("BROWSER_LOGIN_CAPTURE_UNAVAILABLE")
+        captured = task.pop_captured_login()
+        if captured is None:
+            raise BrowserRefused("BROWSER_LOGIN_CAPTURE_UNAVAILABLE")
+        task.revision += 1
+        task.notify_observers()
+        return captured.claim_once()
+
+    async def dismiss_captured_login(
+        self, access: BrowserOwnerAccess, task_id: str
+    ) -> BrowserTaskSnapshot:
+        task = await self._metadata_task(access, task_id)
+        await access.check()
+        task.clear_captured_login()
+        task.revision += 1
+        task.notify_observers()
+        return self._owner_snapshot(task)
+
     async def fence_live_contexts(self, site: str) -> None:
         # Pilot runs at most one live browser. Forget closes it regardless of
         # whether the opaque site was imported, preventing retained live login.
         for task in self._tasks.values():
+            task.clear_captured_login()
             if not task.closed:
                 await self._lifecycle.close(
                     task, phase="cancelled", code="BROWSER_SESSION_FORGOTTEN"
@@ -1030,5 +1072,6 @@ class BrowserTaskRuntime:
         async with self._lock:
             self._draining = True
         for task in self._tasks.values():
+            task.clear_captured_login()
             if not task.closed:
                 await self._lifecycle.close(task, phase="cancelled", code="BROWSER_DRAINING")

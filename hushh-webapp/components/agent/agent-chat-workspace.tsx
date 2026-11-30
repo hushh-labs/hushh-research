@@ -1582,6 +1582,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   const [appActionBusy, setAppActionBusy] = useState(false);
   const [pendingMcpReviews, setPendingMcpReviews] = useState<McpChatReview[]>([]);
   const [browserTasksRefresh, setBrowserTasksRefresh] = useState(0);
+  const [browserLaunchSignal, setBrowserLaunchSignal] = useState(0);
   const [browserReviewCount, setBrowserReviewCount] = useState(0);
   const [browserOpenReviewSignal, setBrowserOpenReviewSignal] = useState(0);
   const browserActivity = useRef<{ identity: string; sent: Set<string>; responses: Awaited<ReturnType<typeof ApiService.syncBrowserActivity>>[] }>({ identity: "", sent: new Set(), responses: [] });
@@ -1589,6 +1590,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     const owner = snapshotValidatedAuthSessionOwner();
     const conversation = conversationIdRef.current;
     if (!snapshot.activityReceipt || owner?.userId !== applicationOwnerId || snapshot.binding.ownerId !== applicationOwnerId || !conversation || !isVaultUnlocked || !vaultKey) return;
+    if (!messagesRef.current.some((msg) => msg.role === "assistant" && Boolean(msg.serverMessageId))) return;
     const identity = JSON.stringify([owner.generation, vaultSessionEpoch, conversation]);
     if (browserActivity.current.identity !== identity) browserActivity.current = { identity, sent: new Set(), responses: [] };
     const receiptKey = JSON.stringify([snapshot.binding, snapshot.activityReceipt]);
@@ -12219,6 +12221,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   key={applicationOwnerId}
                   ownerId={applicationOwnerId}
                   refreshKey={browserTasksRefresh}
+                  launchSignal={browserLaunchSignal}
                   route={pathname || "/"}
                   getVaultOwnerToken={getVaultOwnerToken}
                   openReviewSignal={browserOpenReviewSignal}
@@ -13352,6 +13355,11 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                         onSelectLocalFiles={handleSelectLocalFiles}
                         onSelectOneFile={handleSelectOneFile}
                         onOpenGoogleDrive={() => openConnectorSurface("drive")}
+                        onLaunchBrowser={
+                          hasChatAccess && !isPuppySurface && applicationOwnerId
+                            ? () => setBrowserLaunchSignal((value) => value + 1)
+                            : undefined
+                        }
                         onRequireVault={() => setVaultDialogOpen(true)}
                       />
                     ) : null}

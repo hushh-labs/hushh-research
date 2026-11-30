@@ -134,6 +134,28 @@ export class ComputerUseTaskController {
       snapshot.credentialRequest!.operationId, snapshot.controlEpoch, selection, signal), true);
   };
 
+  claimCapturedLogin = async (): Promise<import("./contracts").ClaimedBrowserLogin> => {
+    const claim = this.transport.claimCapturedLogin;
+    if (!this.state.verified || !this.state.snapshot?.loginCapture || !claim) {
+      throw new Error("BROWSER_LOGIN_CAPTURE_UNAVAILABLE");
+    }
+    let claimed: import("./contracts").ClaimedBrowserLogin | null = null;
+    await this.perform(async (signal) => {
+      claimed = await claim(this.binding, signal);
+      return this.transport.read(this.binding, signal);
+    });
+    if (!claimed) throw new Error("BROWSER_LOGIN_CAPTURE_UNAVAILABLE");
+    return claimed;
+  };
+
+  dismissCapturedLogin = async (): Promise<void> => {
+    const dismiss = this.transport.dismissCapturedLogin;
+    if (!this.state.verified || !this.state.snapshot?.loginCapture || !dismiss) {
+      return;
+    }
+    await this.perform((signal) => dismiss(this.binding, signal));
+  };
+
   saveDownload = async (
     id: string,
   ): Promise<{ fileId: string; name: string; bytes: number; sha256: string }> => {
@@ -210,6 +232,16 @@ export class ComputerUseTaskController {
     }
     if (this.inputs.length >= 16 || (action.operation === "type" && action.text.length > 4096)) {
       return Promise.reject(new Error("BROWSER_INPUT_BUSY"));
+    }
+    if (action.operation === "navigate") {
+      try {
+        const parsed = new URL(action.url);
+        if (parsed.protocol !== "https:" || !parsed.hostname || action.url.length > 4096) {
+          return Promise.reject(new Error("BROWSER_DESTINATION_REFUSED"));
+        }
+      } catch {
+        return Promise.reject(new Error("BROWSER_DESTINATION_REFUSED"));
+      }
     }
     if (action.operation === "resize" && (!snapshot.viewport || snapshot.review || this.request
       || !Number.isSafeInteger(action.width) || action.width < 320 || action.width > 1920

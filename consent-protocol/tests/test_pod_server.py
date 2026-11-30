@@ -394,6 +394,8 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/browser/tasks/{task_id}/credentials",
         "/api/one/pod/browser/tasks/{task_id}/credentials/use",
         "/api/one/pod/browser/tasks/{task_id}/credentials/transient",
+        "/api/one/pod/browser/tasks/{task_id}/captured-login/claim",
+        "/api/one/pod/browser/tasks/{task_id}/captured-login/dismiss",
         "/api/one/pod/connectors/{connector_id}",
         "/api/one/pod/connectors/gmail/accounts",
         "/api/one/pod/connectors/gmail/accounts/{account_id}",
@@ -542,6 +544,8 @@ def test_the_owner_reachable_surface_is_exactly_these_paths():
         "/api/one/pod/browser/tasks/{task_id}/credentials": {"GET"},
         "/api/one/pod/browser/tasks/{task_id}/credentials/use": {"POST"},
         "/api/one/pod/browser/tasks/{task_id}/credentials/transient": {"POST"},
+        "/api/one/pod/browser/tasks/{task_id}/captured-login/claim": {"POST"},
+        "/api/one/pod/browser/tasks/{task_id}/captured-login/dismiss": {"POST"},
         "/api/one/pod/agent-chat/browser-activity": {"POST"},
     }
     methods = {

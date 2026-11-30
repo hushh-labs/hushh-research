@@ -286,4 +286,76 @@ describe("canonical Secrets website logins", () => {
       wipeSpy.mockRestore();
     }
   });
+
+  it("parses 1Password, Chrome, Bitwarden, and Apple Passwords CSV exports locally and seals in one commit", async () => {
+    const { parseWebsiteLoginCsv } = await import("@/lib/pkm/website-login-csv-import");
+
+    // 1. Chrome CSV export
+    const chromeCsv = [
+      "name,url,username,password,note",
+      'Heroku Login,https://the-internet.herokuapp.com/login,tomsmith,"Super,Secret""Pass!","Test note"',
+      "Insecure HTTP,http://insecure.example.com/login,bob,pass123,",
+    ].join("\r\n");
+    const chromeParsed = parseWebsiteLoginCsv(chromeCsv);
+    expect(chromeParsed.inputs).toHaveLength(1);
+    expect(chromeParsed.skippedNonHttps).toBe(1);
+    expect(chromeParsed.inputs[0]).toMatchObject({
+      label: "Heroku Login",
+      boundOrigins: ["https://the-internet.herokuapp.com"],
+      username: "tomsmith",
+      password: 'Super,Secret"Pass!',
+      notes: "Test note",
+    });
+
+    // 2. 1Password CSV export with archived skip
+    const onePasswordCsv = [
+      "Title,Url,Username,Password,OTPAuth,Archived",
+      "GitHub,https://github.com/login,octocat,SYNTHETIC_GH_PASS,otpauth://totp/GitHub?secret=JBSWY3DPEHPK3PXP,false",
+      "Old Portal,https://old.example.com,legacy,SYNTHETIC_OLD_PASS,,true",
+    ].join("\n");
+    const onePassParsed = parseWebsiteLoginCsv(onePasswordCsv);
+    expect(onePassParsed.inputs).toHaveLength(1);
+    expect(onePassParsed.skippedArchived).toBe(1);
+    expect(onePassParsed.inputs[0]).not.toHaveProperty("totpSecret");
+
+    // 3. Bitwarden + Apple Passwords headers
+    const bitwardenCsv = [
+      "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp",
+      ",0,login,Portal,Note,,0,https://portal.example.com/app,alice@example.com,SYNTHETIC_BW_PASS,",
+      ",0,note,Secure Note,Body,,,,,,",
+    ].join("\n");
+    const bwParsed = parseWebsiteLoginCsv(bitwardenCsv);
+    expect(bwParsed.inputs).toHaveLength(1);
+    expect(bwParsed.inputs[0]?.boundOrigins).toEqual(["https://portal.example.com"]);
+
+    const appleCsv = [
+      "Title,URL,Username,Password,Notes,OTPAuth",
+      "Apple Cloud,https://icloud.com,kushal@example.com,SYNTHETIC_APPLE_PASS,,",
+    ].join("\n");
+    const appleParsed = parseWebsiteLoginCsv(appleCsv);
+    expect(appleParsed.inputs).toHaveLength(1);
+
+    // Seal batch into Secrets in a single writeItems commit and verify idempotent update.
+    sent.length = 0;
+    const firstImport = await SecretsVaultService.importCsvWebsiteLogins(guarded, [
+      ...chromeParsed.inputs,
+      ...onePassParsed.inputs,
+      ...bwParsed.inputs,
+      ...appleParsed.inputs,
+    ]);
+    expect(firstImport).toEqual({ created: 4, updated: 0 });
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent[0]!.ciphertext)).not.toContain("SYNTHETIC_GH_PASS");
+
+    const secondImport = await SecretsVaultService.importCsvWebsiteLogins(guarded, [
+      { ...onePassParsed.inputs[0]!, password: "SYNTHETIC_GH_ROTATED_PASS" },
+    ]);
+    expect(secondImport).toEqual({ created: 0, updated: 1 });
+    const allLogins = await SecretsVaultService.listWebsiteLogins(guarded);
+    expect(allLogins).toHaveLength(4);
+    const ghSummary = allLogins.find((row) => row.boundOrigins.includes("https://github.com"));
+    expect((await SecretsVaultService.readWebsiteLogin(guarded, ghSummary!.id)).password).toBe(
+      "SYNTHETIC_GH_ROTATED_PASS",
+    );
+  });
 });
