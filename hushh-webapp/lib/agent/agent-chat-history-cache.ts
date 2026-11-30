@@ -569,6 +569,7 @@ export async function loadOlderAgentChatConversationHistory(input: {
   conversationId: string;
   vaultOwnerToken: string;
   vaultKey: string;
+  limit?: number;
 }): Promise<AgentChatMessage[]> {
   const entry = entriesByUser.get(input.userId);
   const pagination = entry?.paginationByConversation?.get(input.conversationId);
@@ -585,7 +586,7 @@ export async function loadOlderAgentChatConversationHistory(input: {
     conversationId: input.conversationId,
     vaultOwnerToken: input.vaultOwnerToken,
     vaultKey: input.vaultKey,
-    limit: MESSAGE_LIMIT,
+    limit: Math.min(100, Math.max(1, input.limit ?? MESSAGE_LIMIT)),
     before,
   })
     .then((older: AgentChatHistoryList) => {

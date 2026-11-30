@@ -106,6 +106,7 @@ final class NativeDrawerModel: ObservableObject {
     }
     init(_ projection: NativeDrawerProjection) {
         self.projection = projection
+        search = projection.historySearch?.query ?? ""
         navigationPath = projection.profileStack?.map(\.id) ?? []
         projection.profileStack?.forEach { navigationPages[$0.id] = $0 }
     }
@@ -117,7 +118,13 @@ final class NativeDrawerModel: ObservableObject {
         if !projection.enabled || projection.title != self.projection.title {
             search = ""
             historyFilter = nil
-        } else if let filter = historyFilter, !projection.sections.contains(where: { $0.rows.contains { $0.historyTopic?.label == filter } }) {
+        } else if !projection.open {
+            search = ""
+        } else if !self.projection.enabled || !self.projection.open {
+            search = projection.historySearch?.query ?? ""
+        }
+        if projection.historySearch?.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+           let filter = historyFilter, !projection.sections.contains(where: { $0.rows.contains { $0.historyTopic?.label == filter } }) {
             historyFilter = nil
         }
         self.projection = projection
@@ -943,6 +950,7 @@ struct NativeDrawerContent: View {
     @ScaledMetric(relativeTo: .body) private var historyTitleFont: CGFloat = 15
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var editFocused: String?
+    @State private var historyQueryAttempt: String?
     var body: some View {
         if let profilePage {
             switch profilePage {
@@ -1031,12 +1039,12 @@ struct NativeDrawerContent: View {
         let query = model.search.trimmingCharacters(in: .whitespacesAndNewlines)
         let visible = groups.compactMap { section -> NativeDrawerSection? in
             let rows = section.rows.filter { row in
-                row.id == model.detailRow || (model.historyFilter == nil || model.historyFilter == row.historyTopic?.label) &&
+                projection.historySearch?.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false || row.id == model.detailRow || (model.historyFilter == nil || model.historyFilter == row.historyTopic?.label) &&
                     (query.isEmpty || row.label.localizedCaseInsensitiveContains(query) || row.historyTopic?.label.localizedCaseInsensitiveContains(query) == true)
             }
             return rows.isEmpty ? nil : NativeDrawerSection(id: section.id, title: section.title, rows: rows)
         }
-        ForEach(projection.sections.filter { ["pinned", "create"].contains($0.id) }) { section in
+        ForEach(projection.sections.filter { $0.id == "pinned" }) { section in
             ForEach(section.rows) { row in
                 if section.id == "pinned" { pinnedOne(row) } else { historyRow(row) }
             }
@@ -1044,10 +1052,7 @@ struct NativeDrawerContent: View {
         if projection.historyCategories != nil && projection.title == "Puppy chats" {
             Text("Puppy One’s chats stay on your machine.").font(.footnote).foregroundStyle(.secondary)
         }
-        if projection.searchable == true {
-            searchField.padding(.horizontal, 16).padding(.bottom, 4)
-        }
-        if let categories = projection.historyCategories, !counts.isEmpty {
+        if let categories = projection.historyCategories, !counts.isEmpty, query.isEmpty {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     historyFilterButton(nil, count: focusedChatCount)
@@ -1060,7 +1065,7 @@ struct NativeDrawerContent: View {
         if projection.loading == true { ProgressView("Loading chats").padding() }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                if projection.historyCategories != nil && projection.loading != true && visible.isEmpty {
+                if projection.historyCategories != nil && projection.historySearch == nil && projection.loading != true && visible.isEmpty {
                     VStack(spacing: 8) {
                         Text(counts.isEmpty ? "No chats yet" : "No matches found").font(.headline)
                         if counts.isEmpty, let new = projection.sections.first(where: { $0.id == "create" })?.rows.first {
@@ -1081,12 +1086,28 @@ struct NativeDrawerContent: View {
                 }
             }.padding(.horizontal, 16).padding(.vertical, 4)
         }.accessibilityIdentifier("native-history-chats-scroll").scrollDismissesKeyboard(.interactively)
+            .disabled(projection.historySearch.map { $0.query != model.search } ?? false)
+        if projection.historySearch?.pending == true || projection.historySearch.map({ $0.query != model.search }) == true {
+            ProgressView("Searching messages…").font(.footnote).padding(.vertical, 4)
+        }
         ForEach(projection.sections.filter { $0.id == "footer" }) { section in
             VStack(spacing: 0) {
                 Divider()
                 ForEach(section.rows) { historyRow($0) }
             }.padding(.horizontal, 16).padding(.vertical, 8)
                 .accessibilityElement(children: .contain).accessibilityIdentifier("native-history-footer")
+        }
+        if projection.searchable == true {
+            HStack(spacing: 8) {
+                searchField
+                if let row = projection.sections.first(where: { $0.id == "create" })?.rows.first {
+                    Button { model.choice("row", row: row.id) } label: {
+                        Image(systemName: "square.and.pencil").font(.system(size: 18))
+                            .frame(width: 44, height: 44).contentShape(Circle())
+                    }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(!row.enabled)
+                        .accessibilityLabel("Create new chat").accessibilityIdentifier("native-history-row-new")
+                }
+            }.padding(.horizontal, 16).padding(.vertical, 8)
         }
     }
     private func historyFilterButton(_ category: String?, count: Int) -> some View {
@@ -1112,6 +1133,11 @@ struct NativeDrawerContent: View {
         }.buttonStyle(.plain).disabled(!row.enabled)
             .accessibilityLabel(row.label).accessibilityValue([row.detail, row.trailing.map { "\($0) waiting" }].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(row.selected == true ? .isSelected : []).accessibilityIdentifier("native-history-row-one-stream")
+    }
+    private func historyLabel(_ label: String) -> Text {
+        guard let query = model.projection.historySearch?.query.trimmingCharacters(in: .whitespacesAndNewlines),
+              !query.isEmpty, let range = label.range(of: query, options: .caseInsensitive) else { return Text(label) }
+        return Text(label[..<range.lowerBound]) + Text(label[range]).bold() + Text(label[range.upperBound...])
     }
     private func historyAge(_ detail: String?) -> Text {
         guard let detail, !detail.isEmpty else { return Text("") }
@@ -1149,12 +1175,15 @@ struct NativeDrawerContent: View {
                     // One compact baseline at standard text sizes. Age never
                     // creates another padding track; AX retains the full label.
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(Text(row.label).foregroundStyle(row.destructive == true ? Color.red : Color.primary))\(historyAge(row.detail))")
+                        Text("\(historyLabel(row.label).foregroundStyle(row.destructive == true ? Color.red : Color.primary))\(model.projection.historySearch?.query.isEmpty == false ? Text("") : historyAge(row.detail))")
                             .font(.system(size: historyTitleFont))
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                            .lineLimit(model.projection.historySearch?.query.isEmpty == false ? 3 : dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                             .fixedSize(horizontal: false, vertical: true)
                             .modifier(NativeHistoryLayoutMeasurement(observe: historyLayoutObserver, row: row.id, part: .title))
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        if model.projection.historySearch?.query.isEmpty == false, let detail = row.detail {
+                            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
                         if let topic = row.historyTopic, topic.custom {
                             Text(topic.label).font(.caption2).foregroundStyle(.secondary)
                         }
@@ -1327,9 +1356,29 @@ struct NativeDrawerContent: View {
     private var searchContent: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("Search chats", text: $model.search)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .accessibilityIdentifier("native-history-search")
+            TextField("Search", text: $model.search)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
+                .accessibilityLabel("Search chats").accessibilityIdentifier("native-history-search")
+                .onChange(of: model.search) { _, value in
+                    if value.utf16.count > 128 {
+                        var bounded = String(value.prefix(128))
+                        while bounded.utf16.count > 128 { bounded.removeLast() }
+                        model.search = bounded
+                    }
+                }
+                .task(id: "\(model.projection.updateSequence)/\(model.interactionEnabled)/\(model.choicePending)/\(model.search)") {
+                    guard let search = model.projection.historySearch, model.search != search.query else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, model.interactionEnabled, !model.choicePending,
+                          model.search != model.projection.historySearch?.query,
+                          model.search.utf16.count <= 128 else { return }
+                    let attempt = "\(model.projection.updateSequence)/\(model.search)"
+                    // A newer draft waits for the current choice to settle. A
+                    // rejected identical revision must not start a retry loop.
+                    guard historyQueryAttempt != attempt else { return }
+                    historyQueryAttempt = attempt
+                    model.choice("row", row: search.id, text: model.search)
+                }
             if !model.search.isEmpty {
                 Button { model.search = "" } label: {
                     Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle())

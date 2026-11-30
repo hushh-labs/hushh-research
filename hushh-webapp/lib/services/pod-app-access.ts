@@ -101,6 +101,7 @@ const OWNER_POD_ROUTES = new Set([
   "memory/provider-consent",
   "status",
   "config",
+  "agent-chat/search",
   "agent-chat/browser-activity",
   "circle-rules",
   "circle-rules/preview",

@@ -33,25 +33,64 @@ export function typedLocationEnableAuthority(text: string): LocationEnableAction
 
 export function locationReviewDecision(text: string) {
   const reply = normalize(text).replace(/[.!]+$/, "");
-  if (["yes", "yes please", "confirm", "approve", "share", "share it", "yes share", "yes, share it", "send it", "go ahead"].includes(reply)) return "confirm";
-  if (["no", "cancel", "no thanks", "never mind"].includes(reply)) return "cancel";
+  if ([
+    "yes", "yes please", "confirm", "approve", "share", "share it", "yes share",
+    "yes, share it", "send it", "go ahead", "sounds good", "yup", "yep", "yeah",
+    "sure", "ok", "okay", "do it", "go for it", "let's do it",
+  ].includes(reply)) return "confirm";
+  if (["no", "cancel", "no thanks", "never mind", "nevermind", "forget it", "nah", "nope", "not now", "stop"].includes(reply)) return "cancel";
   return null;
 }
 
+const ORDINAL_CHOICE_WORDS: Readonly<Record<string, number>> = {
+  first: 1, "1st": 1,
+  second: 2, "2nd": 2,
+  third: 3, "3rd": 3,
+  fourth: 4, "4th": 4,
+  fifth: 5, "5th": 5,
+};
+
 export function locationChoiceFromReply(text: string, choices: readonly MainLocationTarget[], visible?: { start: number; end: number }) {
-  const reply = normalize(text);
+  const reply = normalize(text).replace(/[.!]+$/, "");
   const number = /^(?:option )?([1-9]\d*)$/.exec(reply);
   if (number) {
     const index = Number(number[1]) - 1;
     return !visible || (index >= visible.start && index < visible.end) ? choices[index] : undefined;
+  }
+  const ordinalMatch = /^(?:the )?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)(?: one| option)?$/.exec(reply);
+  if (ordinalMatch) {
+    const ordinal = ORDINAL_CHOICE_WORDS[ordinalMatch[1]!];
+    if (ordinal) {
+      const index = ordinal - 1;
+      return !visible || (index >= visible.start && index < visible.end) ? choices[index] : undefined;
+    }
   }
   const matches = choices.filter(({ label, detail }) => [label, detail && `${label} ${detail}`, detail && `${label}, ${detail}`]
     .some((value) => value && normalize(value) === reply));
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+const DURATION_NUMBER_WORDS: Readonly<Record<string, number>> = {
+  a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5,
+  six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+  fifteen: 15, thirty: 30, "forty five": 45, "forty-five": 45,
+};
+
 export function locationDurationReply(text: string) {
-  const match = /^(?:for )?(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h)[.!]?$/.exec(normalize(text));
+  const cleaned = normalize(text).replace(/[.!]+$/, "").replace(/^for /, "");
+  if (["half an hour", "a half hour", "half hour"].includes(cleaned)) return 0.5;
+  if (["an hour and a half", "one and a half hours", "1.5 hours", "1.5 hrs"].includes(cleaned)) return 1.5;
+  if (["a couple hours", "a couple of hours", "couple hours", "couple of hours"].includes(cleaned)) return 2;
+  if (["a day", "one day", "1 day"].includes(cleaned)) return 24;
+  const wordMatch = /^(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|thirty|forty[- ]five)\s+(minutes?|mins?|m|hours?|hrs?|h)$/.exec(cleaned);
+  if (wordMatch) {
+    const amount = DURATION_NUMBER_WORDS[wordMatch[1]!];
+    if (amount) {
+      const hours = amount / (wordMatch[2]!.startsWith("m") ? 60 : 1);
+      return hours >= 0.25 && hours <= 24 && Number.isInteger(hours * 60) ? hours : undefined;
+    }
+  }
+  const match = /^(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h)$/.exec(cleaned);
   if (!match) return undefined;
   const hours = Number(match[1]) / (match[2]!.startsWith("m") ? 60 : 1);
   return hours >= 0.25 && hours <= 24 && Number.isInteger(hours * 60) ? hours : undefined;

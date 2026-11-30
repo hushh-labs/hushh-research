@@ -167,7 +167,7 @@ def test_a_receipts_handback_admits_only_the_receipt_functions():
         # Nothing opens until the model has seen the hand-back, so a receipt call in
         # the Email call's own batch stays refused.
         assert before_external_read_tool(receipts, {}, context)["status"] == "blocked"
-        assert next_model_step() == {"receipt_spending", "get_current_time"}
+        assert next_model_step() == {"receipt_spending", "get_current_time", "list_my_connections"}
         assert before_external_read_tool(receipts, {}, context) is None
         assert before_external_read_tool(clock, {}, context) is None
         # Every other tool stays refused, including same-name stand-ins for the proxy
@@ -187,7 +187,7 @@ def test_a_receipts_handback_admits_only_the_receipt_functions():
     context.invocation_id = "c"
     assert before_external_read_tool(mail, asked, context) is None
     after_external_read_tool(mail, {}, context, {"status": "ok"})
-    assert next_model_step() == set()
+    assert next_model_step() == {"receipt_spending", "get_current_time", "list_my_connections"}
     assert before_external_read_tool(receipts, {}, context)["reason"] == "connector_read_complete"
 
 

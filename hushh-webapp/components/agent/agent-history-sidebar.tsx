@@ -51,12 +51,16 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { AnimatedMenuCrossIcon } from "@/components/agent/animated-menu-cross-icon";
 import { HusshOneLockup } from "@/components/brand/hussh-one-lockup";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import type { ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
+import type { AgentChatSearchResult } from "@/lib/services/agent-chat-client";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
 import { parseChatTimestamp } from "@/lib/agent/chat-time-separators";
 import { cn } from "@/lib/utils";
 
 type AgentHistorySidebarProps = {
   conversations: AgentChatConversation[];
+  search?: ChatHistorySearch;
+  onSelectSearchResult?: (result: AgentChatSearchResult) => void;
   activeConversationId: string | null;
   loading?: boolean;
   disabled?: boolean;
@@ -249,6 +253,8 @@ export function conversationGroupKey(
 
 export function AgentHistorySidebar({
   conversations,
+  search,
+  onSelectSearchResult,
   activeConversationId,
   loading = false,
   disabled = false,
@@ -290,7 +296,10 @@ export function AgentHistorySidebar({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<AgentChatConversation | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const searchQuery = search?.query ?? localSearchQuery;
+  const setSearchQuery = search?.setQuery ?? setLocalSearchQuery;
+  const searchingMessages = !!search && !!searchQuery.trim();
   const [activeCategory, setActiveCategory] = useState<string>("All");
   const [customCategoryTarget, setCustomCategoryTarget] =
     useState<AgentChatConversation | null>(null);
@@ -686,6 +695,9 @@ export function AgentHistorySidebar({
         type="search"
         value={searchQuery}
         onChange={(event) => setSearchQuery(event.target.value)}
+        maxLength={128}
+        disabled={disabled}
+        onKeyDown={(event) => { if (event.key === "Escape" && searchQuery) { event.stopPropagation(); setSearchQuery(""); } }}
         // Short, as in the reference: "Search chats" was cut to "Search ch"
         // in the narrower column. The accessible name keeps the full phrase.
         placeholder="Search"
@@ -694,7 +706,7 @@ export function AgentHistorySidebar({
         autoCorrect="off"
         spellCheck={false}
         className={cn(
-          "rounded-full border border-[color:var(--one-chat-search-border)] bg-[color:var(--one-chat-search-bg)] pl-9 pr-9 text-[14px] text-foreground shadow-none placeholder:text-[color:var(--one-chat-meta)] focus-visible:border-[color:var(--app-accent)]/50 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25",
+          "rounded-full border border-[color:var(--one-chat-search-border)] bg-[color:var(--one-chat-search-bg)] pl-9 pr-9 text-[14px] text-foreground shadow-none placeholder:text-[color:var(--one-chat-meta)] focus-visible:border-[color:var(--app-accent)]/50 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25 [&::-webkit-search-cancel-button]:appearance-none",
           isMobileMode ? "h-11" : "h-9",
         )}
       />
@@ -790,7 +802,7 @@ export function AgentHistorySidebar({
                 <h2 data-agent-history-title className="truncate text-[20px] font-semibold leading-[23px] tracking-[-0.025em] text-foreground">
                   {listTitle}
                 </h2>
-                {chatConversations.length > 0 ? (
+                {!searchingMessages && chatConversations.length > 0 ? (
                   <span className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-[color:var(--one-chat-meta)]">
                     {chatConversations.length}
                   </span>
@@ -841,31 +853,9 @@ export function AgentHistorySidebar({
                 </button>
               </div>
             ) : null}
-            <div data-agent-history-controls className="px-4 pb-1">
-              {showPinnedOneStream ? (
-                <div
-                  aria-hidden="true"
-                  className="mb-1.5 border-t border-[color:var(--one-chat-divider)]"
-                />
-              ) : null}
-              {puppyFootnote}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-chat-new-button
-                className="flex h-11 w-full items-center justify-start gap-2 rounded-[12px] border-0 bg-transparent px-3 text-[15px] font-medium text-foreground shadow-none transition-[transform,background-color] motion-reduce:transition-none duration-150 hover:bg-[color:var(--one-chat-row-hover)] active:bg-[color:var(--one-chat-row-active)] dark:bg-transparent dark:hover:bg-[color:var(--one-chat-row-hover)]"
-                onClick={onCreateNew}
-                disabled={createNewDisabled}
-                aria-label="Create new chat"
-                title="Create new chat"
-              >
-                <Plus className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                <span data-agent-history-row-title>New chat</span>
-              </Button>
-            </div>
-            <div data-agent-history-controls className="pb-1 pt-1.5">{searchField}</div>
-            {categoryFilterBar}
+            {puppyFootnote}
+            {!searchingMessages && categoryFilterBar}
+
           </>
         ) : railMode ? (
           <div className="flex w-full flex-col items-center gap-2 p-3">
@@ -965,24 +955,7 @@ export function AgentHistorySidebar({
                 </div>
               </div>
             ) : null}
-            {/* Search first, scoped directly to Chats, then New chat beside it. */}
-            <div className={cn("flex shrink-0 items-center gap-2 px-3", showPinnedOneStream ? "py-1" : "h-[var(--agent-chat-header-height,4rem)] pt-[var(--agent-chat-header-safe-top,0px)]")}>
-              {searchField}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                data-chat-new-button
-                className="h-11 w-11 shrink-0 rounded-full text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60"
-                onClick={onCreateNew}
-                disabled={createNewDisabled}
-                aria-label="Create new chat"
-                title="New chat"
-              >
-                <Plus className="h-[18px] w-[18px]" aria-hidden="true" />
-              </Button>
-            </div>
-            {categoryFilterBar}
+            {!searchingMessages && categoryFilterBar}
           </>
         )}
 
@@ -1001,7 +974,7 @@ export function AgentHistorySidebar({
             </div>
           ) : null}
 
-          {!railMode && !loading && chatConversations.length === 0 ? (
+          {!railMode && !searchingMessages && !loading && chatConversations.length === 0 ? (
             <div className="my-3 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[color:var(--one-chat-divider)] px-4 py-8 text-center">
               <div className="mb-2.5 grid h-10 w-10 place-items-center rounded-xl bg-[color:var(--one-chat-field)] text-muted-foreground">
                 <MessageSquare className="h-5 w-5 opacity-70" aria-hidden="true" />
@@ -1025,7 +998,7 @@ export function AgentHistorySidebar({
           ) : null}
 
           {!railMode &&
-          !loading &&
+          !searchingMessages && !loading &&
           chatConversations.length > 0 &&
           filteredConversations.length === 0 ? (
             <div className="my-3 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[color:var(--one-chat-divider)] px-4 py-7 text-center">
@@ -1053,7 +1026,28 @@ export function AgentHistorySidebar({
             </div>
           ) : null}
 
-          {railMode ? (
+          {searchingMessages ? (
+            <div aria-label="Chat search results" aria-busy={search.pending} className="space-y-1 py-2">
+              {search.titleOnly ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Showing chat titles. Message search is not available yet.</p> : null}
+              {search.results.map((result) => (
+                <button key={`${result.conversation.id}:${result.messageId ?? "title"}`} type="button"
+                  className="block min-h-11 w-full rounded-xl px-3 py-3 text-left hover:bg-[color:var(--one-chat-row-hover)] focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]"
+                  disabled={disabled} onClick={() => onSelectSearchResult?.(result)}>
+                  {result.excerpt ? <p className="line-clamp-3 text-[14px] leading-relaxed"><SearchExcerpt text={result.excerpt} query={searchQuery} /></p> : null}
+                  <p className={cn("mt-1 truncate text-[12px]", result.excerpt ? "text-muted-foreground" : "text-foreground")}>
+                    {displayConversationLabel(result.conversation)}
+                    {result.createdAt ? ` · ${formatRelativeTime(parseChatTimestamp(result.createdAt)?.getTime() ?? 0)}` : ""}
+                  </p>
+                </button>
+              ))}
+              {search.pending ? <div role="status" className="flex min-h-11 items-center gap-2 px-3 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" />Searching messages…</div> : null}
+              {search.error ? <div role="status" className="px-3 py-3 text-sm text-muted-foreground">Search couldn’t finish. <Button variant="ghost" size="sm" onClick={search.retry}>Try again</Button></div> : null}
+              {!search.pending && !search.error && !search.incomplete && !search.results.length ? <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">No matches found</p> : null}
+              {search.limited ? <p className="px-3 py-2 text-xs text-muted-foreground">Refine your search for more matches.</p> : null}
+              {search.incomplete ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Some chats couldn’t be searched.</p> : null}
+              {!search.pending && search.hasMore && !search.error ? <Button variant="ghost" className="min-h-11 w-full" onClick={search.more}>More results</Button> : null}
+            </div>
+          ) : railMode ? (
             <div
               className="space-y-1"
               role="list"
@@ -1130,6 +1124,16 @@ export function AgentHistorySidebar({
                 {railMode ? null : <span data-agent-history-row-title className="truncate">Connectors</span>}
               </ShellActionSurface>
             ) : null}
+          </div>
+        ) : null}
+        {!railMode ? (
+          <div data-agent-history-search-controls className="flex shrink-0 items-center gap-2 border-t border-[color:var(--one-chat-divider)] px-4 py-3">
+            {searchField}
+            <Button type="button" variant="ghost" size="icon" data-chat-new-button
+              className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground"
+              onClick={onCreateNew} disabled={createNewDisabled} aria-label="Create new chat" title="New chat">
+              <Pencil className="size-[18px]" aria-hidden="true" />
+            </Button>
           </div>
         ) : null}
         </SidePanelMotionBody>
@@ -1215,4 +1219,11 @@ export function AgentHistorySidebar({
       </Dialog>
     </>
   );
+}
+
+function SearchExcerpt({ text, query }: { text: string; query: string }) {
+  const normalized = query.trim().toLocaleLowerCase();
+  const position = text.toLocaleLowerCase().indexOf(normalized);
+  if (!normalized || position < 0) return text;
+  return <>{text.slice(0, position)}<mark className="bg-transparent font-semibold text-foreground">{text.slice(position, position + normalized.length)}</mark>{text.slice(position + normalized.length)}</>;
 }

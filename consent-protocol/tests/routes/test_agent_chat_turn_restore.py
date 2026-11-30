@@ -217,17 +217,23 @@ async def test_roster_tool_turn_restores_its_row_and_its_markdown(monkeypatch) -
 
 def _roster_tool_names() -> set[str]:
     from google.adk.tools.agent_tool import AgentTool
+    from google.adk.tools.skill_toolset import SkillToolset
 
     from hushh_mcp.one_adk import agent_tree
 
     tools = agent_tree._one_roster_tools(specialist_model="test-model", allow_workspace_tools=True)
-    names = {
-        tool.agent.name
-        if isinstance(tool, AgentTool)
-        else getattr(tool, "name", None) or getattr(tool, "__name__", "")
-        for tool in tools
-        if type(tool).__name__ != "RegisteredMcpToolset"  # opaque mcp_<digest> tools
-    }
+    names: set[str] = set()
+    for tool in tools:
+        if type(tool).__name__ == "RegisteredMcpToolset":  # opaque mcp_<digest> tools
+            continue
+        if isinstance(tool, SkillToolset):
+            names.update(getattr(tool, "exposed_tool_names", ()))
+            continue
+        names.add(
+            tool.agent.name
+            if isinstance(tool, AgentTool)
+            else getattr(tool, "name", None) or getattr(tool, "__name__", "")
+        )
     # Added to the roster only when the CRM product is available.
     return names | {"ask_connected_systems_agent"}
 
@@ -253,6 +259,8 @@ def _browser_presentations() -> dict[str, dict[str, str]]:
 # ADK's confirmation envelope for a reviewed connector call. The browser names
 # it live; history restores the reviewed call's own row instead.
 _LIVE_ONLY_TOOLS = {"adk_request_confirmation"}
+# ADK SkillToolset tools stream live adk_trace metadata directly from backend.
+_ADK_SKILL_TOOLSET_TOOLS = {"list_skills", "load_skill", "load_skill_resource"}
 # Reactions decorate live user bubbles and never become history activity.
 _SESSION_ONLY_PRESENTATION_TOOLS = {"react_to_message"}
 _GENERIC_LABELS = {"", "Agent step", "Connected tool", "Action", "Working on your request"}
@@ -265,7 +273,10 @@ def test_every_tool_one_can_call_has_a_specific_name_live_and_restored() -> None
     roster = _roster_tool_names()
     presentations = _browser_presentations()
     assert roster - agent_chat._ACTIVITY_TOOLS == _SESSION_ONLY_PRESENTATION_TOOLS
-    assert set(presentations) == agent_chat._ACTIVITY_TOOLS | _LIVE_ONLY_TOOLS
+    assert (
+        set(presentations)
+        == (agent_chat._ACTIVITY_TOOLS - _ADK_SKILL_TOOLSET_TOOLS) | _LIVE_ONLY_TOOLS
+    )
     assert _SESSION_ONLY_PRESENTATION_TOOLS.isdisjoint(presentations)
     for tool, presentation in presentations.items():
         assert presentation["label"] not in _GENERIC_LABELS, tool
@@ -673,3 +684,119 @@ async def test_rename_conversation_supports_category_without_bumping_timestamp(m
     )
     assert cleared["category_source"] == "auto"
     assert cleared["updated_at"] == 1700000000.0
+
+
+@pytest.mark.asyncio
+async def test_search_uses_visible_selection_labels_and_never_ended_answers(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk.conversation_search import (
+        ConversationSearchRequest,
+        _excerpt,
+        search_conversations,
+    )
+
+    bundle = "0f0e0d0c-0b0a-4908-8706-050403020100"
+    legacy = _text("seed", "I selected: hidden-seed-sentinel do not guess", author="user")
+    selected = _text("selected", "hidden-recipient-sentinel", author="user", invocation="selection")
+    # The wire projection normally obtains this metadata from its allowlisted descriptor.
+    original = agent_chat._safe_agent_history_metadata
+    from hushh_mcp.one_adk import conversation_search
+
+    def metadata(event, submitted, providers):
+        return (
+            {"kind": "selection", "display": "Selected a meeting"}
+            if event.id == "selected"
+            else original(event, submitted, providers)
+        )
+
+    monkeypatch.setattr(conversation_search, "_safe_agent_history_metadata", metadata)
+    session = Session(
+        id="private-chat",
+        app_name="hussh_one",
+        user_id="owner",
+        state={"hussh:thread_title": "Quiet chat"},
+        events=[
+            legacy,
+            selected,
+            _text("ended", "revoked-answer-sentinel", invocation="ended-turn"),
+        ],
+    )
+    store = SimpleNamespace(scan_sessions_page=AsyncMock(return_value=([session], None, False)))
+
+    async def run(query):
+        return await search_conversations(
+            ConversationSearchRequest(query=query),
+            owner="owner",
+            sessions=store,
+            consent=AsyncMock(return_value=({"ended-turn": bundle}, {bundle: "revoked"})),
+            check_access=AsyncMock(),
+            disconnected=AsyncMock(return_value=False),
+        )
+
+    for term in ["hidden-seed-sentinel", "hidden-recipient-sentinel", "revoked-answer-sentinel"]:
+        assert (await run(term))["results"] == []
+    assert (await run("Selected a meeting"))["results"][0]["excerpt"] == "Selected a meeting"
+    assert (await run("Your selection"))["results"][0]["excerpt"] == "Your selection"
+    assert "needle" in _excerpt("ß" * 260 + "needle", "needle")
+    session.state = {}
+    session.events = [
+        _text(
+            "long-seed",
+            "I selected: hidden-seed-sentinel " + "x" * 120 + " do not guess",
+            author="user",
+        )
+    ]
+    assert (await run("hidden-seed-sentinel"))["results"] == []
+    assert (await run("Your selection"))["results"][0]["conversation"]["title"] == "Your selection"
+
+
+@pytest.mark.asyncio
+async def test_search_continuation_keeps_all_matches_and_refuses_a_changed_query_or_removed_anchor():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk.conversation_search import (
+        ConversationSearchRequest,
+        InvalidSearchCursor,
+        search_conversations,
+    )
+
+    session = Session(
+        id="chat-" + "x" * 251,
+        app_name="hussh_one",
+        user_id="owner",
+        state={"hussh:thread_title": "Quiet chat"},
+        events=[_text(f"message-{i:03}", "orchard detail", author="user") for i in range(51)],
+    )
+
+    async def scan(**kwargs):
+        return ([session] if not kwargs["after_session_id"] else [], None, False)
+
+    store = SimpleNamespace(scan_sessions_page=scan, get_session=AsyncMock(return_value=session))
+
+    async def run(query="orchard", cursor=None):
+        return await search_conversations(
+            ConversationSearchRequest(query=query, cursor=cursor),
+            owner="owner",
+            sessions=store,
+            consent=AsyncMock(return_value=({}, {})),
+            check_access=AsyncMock(),
+            disconnected=AsyncMock(return_value=False),
+        )
+
+    first = await run()
+    second = await run(cursor=first["nextCursor"])
+    third = await run(cursor=second["nextCursor"])
+    assert [len(page["results"]) for page in [first, second, third]] == [20, 20, 11]
+    assert third["nextCursor"] is None
+    assert (
+        len({hit["messageId"] for page in [first, second, third] for hit in page["results"]}) == 51
+    )
+    with pytest.raises(InvalidSearchCursor, match="query changed"):
+        await run("different", first["nextCursor"])
+    anchor = first["results"][-1]["messageId"]
+    session.events = [event for event in session.events if event.id != anchor]
+    with pytest.raises(InvalidSearchCursor, match="history changed"):
+        await run(cursor=first["nextCursor"])

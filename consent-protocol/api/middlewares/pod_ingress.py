@@ -118,6 +118,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/plaid/vault/remove",
         "/api/one/pod/agent-chat",
         "/api/one/pod/agent-chat/capabilities",
+        "/api/one/pod/agent-chat/search",
         "/api/one/pod/agent-chat/browser-activity",
         "/api/one/pod/agent-chat/portfolio-context",
         "/api/one/pod/agent-chat/migration/import",

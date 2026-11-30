@@ -190,7 +190,7 @@ async def test_ordinary_booking_still_requires_explicit_confirmation(monkeypatch
     )
     service.propose.assert_awaited_once()
     service.execute.assert_not_awaited()
-    assert model._assessments == 1
+    assert model._assessments == 0
 
 
 def calendar_port(monkeypatch, *, unreadable=False, secondary_busy=False):
@@ -353,6 +353,7 @@ async def test_door_read_keeps_explicit_zone_and_local_midnight(monkeypatch):
 
 
 async def test_expired_read_only_receipt_never_reassesses_into_booking(monkeypatch):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
     from hushh_mcp.one_adk.request_secrets import consume_request_secret
 
     assessor = AsyncMock(
@@ -362,6 +363,7 @@ async def test_expired_read_only_receipt_never_reassesses_into_booking(monkeypat
     )
     monkeypatch.setattr(request_scope, "assess_scope", assessor)
     context = scope_context()
+    context.state[STATE_EXTERNAL_READ] = "current"
     assert await request_scope.request_scope(context) == ()
     consume_request_secret(context.state[request_scope.STATE_REQUEST_SCOPE])
     assessor.side_effect = AssertionError("Expired authority must not be reassessed")
@@ -371,6 +373,8 @@ async def test_expired_read_only_receipt_never_reassesses_into_booking(monkeypat
 
 @pytest.mark.parametrize("failure", ["timeout", "wrong_evidence", "malformed"])
 async def test_failed_scope_never_authorizes_a_review(monkeypatch, failure):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+
     scope = request_scope.CalendarRequestScope(
         read_only=False,
         allowed_actions=["create"],
@@ -380,7 +384,9 @@ async def test_failed_scope_never_authorizes_a_review(monkeypatch, failure):
     if failure == "timeout":
         assessor.side_effect = TimeoutError()
     monkeypatch.setattr(request_scope, "assess_scope", assessor)
-    assert await request_scope.require_action(scope_context(), "create")
+    context = scope_context()
+    context.state[STATE_EXTERNAL_READ] = "current"
+    assert await request_scope.require_action(context, "create")
 
 
 async def test_explicit_read_zone_overrides_browser_zone(monkeypatch):
@@ -477,6 +483,8 @@ def test_request_start_clock_survives_later_sdk_retry():
 
 
 async def test_parallel_calls_share_one_pending_deny_ceiling(monkeypatch):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+
     started, finish = asyncio.Event(), asyncio.Event()
 
     async def assess(context, messages):
@@ -489,6 +497,7 @@ async def test_parallel_calls_share_one_pending_deny_ceiling(monkeypatch):
     assessor = AsyncMock(side_effect=assess)
     monkeypatch.setattr(request_scope, "assess_scope", assessor)
     context = scope_context()
+    context.state[STATE_EXTERNAL_READ] = "current"
     first = asyncio.create_task(request_scope.request_scope(context))
     await started.wait()
     assert await request_scope.require_action(context, "create")

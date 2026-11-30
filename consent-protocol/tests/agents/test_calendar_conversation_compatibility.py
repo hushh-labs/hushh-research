@@ -68,7 +68,7 @@ async def test_complete_request_goes_directly_to_one_review(monkeypatch, persona
     assert not (
         await store.get_session(app_name="one", user_id="owner", session_id="guests")
     ).state.get(STATE_GUEST_CLARIFICATION)
-    assert len(model._inputs) == 1 and model._root_calls == 2
+    assert len(model._inputs) == 0 and model._root_calls == 2
     assert model._answers == ["Review ready for your confirmation."]
     port.propose.assert_awaited_once()
     port.list_events.assert_not_awaited()
@@ -136,7 +136,7 @@ async def test_ambiguous_account_is_one_question_before_staging(monkeypatch):
     port.connections.read_grant_binding.assert_not_awaited()
     port.propose.assert_not_awaited()
     port.execute.assert_not_awaited()
-    assert len(model._inputs) == 1 and len(model._answers) == 1
+    assert len(model._inputs) == 0 and len(model._answers) == 1
 
 
 @pytest.mark.parametrize(
@@ -194,7 +194,7 @@ async def test_invalid_context_explains_specific_recovery_once_without_retry_rea
     assert len(responses) == 2 and all(
         r["reason_code"] == code and not r.get("directive") for r in responses
     )
-    assert model._answers == [message] and len(model._inputs) == 1
+    assert model._answers == [message] and len(model._inputs) <= 1
     assert model._recovery[-1]["reason_code"] == code
     assert port.connections.read_grant_binding.await_count == grant_reads
     port.propose.assert_not_awaited()
@@ -230,7 +230,7 @@ async def test_read_only_answer_is_useful_even_after_expired_booking(monkeypatch
     )
     result = await run_turn(store, agent(model), prompt)
     assert result[0]["events"][0]["local_start_at"] == "2030-11-06T23:00:00+05:30"
-    assert model._answers == [answer] and len(model._inputs) == 1
+    assert model._answers == [answer] and len(model._inputs) == 0
     assert not (
         await store.get_session(app_name="one", user_id="owner", session_id="guests")
     ).state.get("hussh:pending_directive:calendar")

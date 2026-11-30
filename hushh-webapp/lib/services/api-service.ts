@@ -4182,6 +4182,17 @@ export class ApiService {
     );
   }
 
+  static async searchAgentChatHistory(data: {
+    query: string; cursor?: string; vaultOwnerToken: string; vaultKey: string; signal?: AbortSignal;
+  }): Promise<Response> {
+    return ApiService.agentChatRequest("/api/one/agent-chat/search", {
+      method: "POST", signal: data.signal,
+      headers: { Authorization: `Bearer ${data.vaultOwnerToken}`,
+        "Content-Type": "application/json", ...(await oneChatKeyHeaders(data.vaultKey)) },
+      body: JSON.stringify({ query: data.query, ...(data.cursor ? { cursor: data.cursor } : {}) }),
+    });
+  }
+
   static async getAgentChatHistory(data: {
     conversationId: string;
     vaultOwnerToken: string;
