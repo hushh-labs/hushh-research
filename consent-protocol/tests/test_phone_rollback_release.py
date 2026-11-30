@@ -623,3 +623,72 @@ def test_plan_prepare_and_verify_bind_dark_hold_continuity_only_for_active_emerg
     )
     with pytest.raises(ValueError, match="preparation_evidence_mismatch"):
         state.plan.verify(_verify_args(state))
+
+
+def test_plan_admits_chained_published_hotfix_and_subtractive_leaf_dep_removal(
+    release_plan, monkeypatch, tmp_path
+):
+    import subprocess as sp
+
+    state = release_plan
+    hold_anchor = "9" * 40
+    hold_dir = tmp_path / "deploy"
+    hold_dir.mkdir()
+    (hold_dir / "production-dark-stage-hold.json").write_text(
+        json.dumps(
+            {
+                "active": True,
+                "train": "train-2026-11-49-one-agentic-os",
+                "live_baseline_sha": hold_anchor,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(state.plan, "ROOT", tmp_path)
+    monkeypatch.setattr(state.plan, "validate_emergency_receipt", lambda _path, *, root: PRIMARY)
+    monkeypatch.setattr(
+        state.plan, "published_production_tag_shas", lambda _root: frozenset({FALLBACK})
+    )
+
+    def fake_git(cmd, **_kwargs):
+        pair = (cmd[3], cmd[4]) if len(cmd) >= 5 else ()
+        rc = 0 if pair in {(hold_anchor, FALLBACK), (FALLBACK, PRIMARY)} else 1
+        return sp.CompletedProcess(cmd, rc, "", "")
+
+    monkeypatch.setattr(state.plan.subprocess, "run", fake_git)
+    ctx = state.plan._dark_hold_continuity(PRIMARY, FALLBACK, PRIMARY, mode="existing")
+    assert ctx == {
+        "train": "train-2026-11-49-one-agentic-os",
+        "live_baseline_sha": FALLBACK,
+        "emergency_sha": PRIMARY,
+    }
+
+    # Negative control: untagged fallback_sha must be rejected even if ancestral.
+    monkeypatch.setattr(state.plan, "published_production_tag_shas", lambda _root: frozenset())
+    assert state.plan._dark_hold_continuity(PRIMARY, FALLBACK, PRIMARY, mode="existing") is None
+
+    compat = state.compat
+    prev_py = b'[project]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\ndependencies = ["fastapi>=0.115", "pytesseract>=0.3.10"]\n'
+    curr_py = b'[project]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\ndependencies = ["fastapi>=0.115"]\n'
+    bad_py = b'[project]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\ndependencies = []\n'
+    assert compat._dark_hold_subtractive_pyproject(prev_py, curr_py, curr_py) == ["pytesseract"]
+    assert compat._dark_hold_subtractive_pyproject(prev_py, bad_py, bad_py) is None
+
+    prev_lock = (
+        b"version = 1\n"
+        b'[[package]]\nname = "fastapi"\nversion = "0.115.0"\n'
+        b'[[package]]\nname = "pytesseract"\nversion = "0.3.13"\n'
+        b'[[package]]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\nsource = { virtual = "." }\n'
+        b'dependencies = [{ name = "fastapi" }, { name = "pytesseract" }]\n'
+        b'[package.metadata]\nrequires-dist = [{ name = "fastapi" }, { name = "pytesseract" }]\n'
+    )
+    curr_lock = (
+        b"version = 1\n"
+        b'[[package]]\nname = "fastapi"\nversion = "0.115.0"\n'
+        b'[[package]]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\nsource = { virtual = "." }\n'
+        b'dependencies = [{ name = "fastapi" }]\n'
+        b'[package.metadata]\nrequires-dist = [{ name = "fastapi" }]\n'
+    )
+    bumped_lock = curr_lock.replace(b'version = "0.115.0"', b'version = "0.116.0"')
+    assert compat._dark_hold_subtractive_uv_lock(prev_lock, curr_lock, curr_lock) == ["pytesseract"]
+    assert compat._dark_hold_subtractive_uv_lock(prev_lock, bumped_lock, bumped_lock) is None

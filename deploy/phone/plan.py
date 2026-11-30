@@ -237,13 +237,35 @@ def _dark_hold_continuity(
     train = str(hold.get("train") or "").strip()
     if (
         not train
-        or baseline_sha != fallback_sha
         or not re.fullmatch(r"[0-9a-f]{40}", baseline_sha)
+        or not re.fullmatch(r"[0-9a-f]{40}", fallback_sha)
     ):
         return None
+    if fallback_sha != baseline_sha:
+        if fallback_sha not in published_production_tag_shas(ROOT):
+            return None
+        if (
+            subprocess.run(
+                ["git", "merge-base", "--is-ancestor", baseline_sha, fallback_sha],
+                cwd=ROOT,
+                capture_output=True,
+                timeout=30,
+                check=False,
+            ).returncode
+            != 0
+            or subprocess.run(
+                ["git", "merge-base", "--is-ancestor", fallback_sha, emergency_sha],
+                cwd=ROOT,
+                capture_output=True,
+                timeout=30,
+                check=False,
+            ).returncode
+            != 0
+        ):  # noqa: S603
+            return None
     return {
         "train": train,
-        "live_baseline_sha": baseline_sha,
+        "live_baseline_sha": fallback_sha,
         "emergency_sha": emergency_sha,
     }
 
