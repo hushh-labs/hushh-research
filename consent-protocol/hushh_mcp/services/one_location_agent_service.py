@@ -12826,6 +12826,16 @@ class OneLocationAgentService:
         )
 
         hours = max(0.25, min(float(duration_hours or EMERGENCY_OVERRIDE_DURATION_HOURS), 2.0))
+        priority_ids: list[str] = []
+        try:
+            from hushh_mcp.services.one_location_account_settings_service import (
+                OneLocationAccountSettingsService,
+            )
+
+            settings = OneLocationAccountSettingsService(self).get(user_id=owner_user_id)
+            priority_ids = list(settings.sos_priority_user_ids or ())
+        except Exception:  # noqa: BLE001
+            priority_ids = []
         sms_ids = self.list_sms_contact_ids(owner_user_id=owner_user_id)
         recipients = self.list_verified_recipients(owner_user_id=owner_user_id)
         by_id = {
@@ -12835,10 +12845,14 @@ class OneLocationAgentService:
         }
 
         ordered_ids: list[str] = []
-        for uid in sms_ids:
+        for uid in (*priority_ids, *sms_ids):
             if uid in by_id and uid not in ordered_ids:
                 ordered_ids.append(uid)
+            if len(ordered_ids) >= EMERGENCY_OVERRIDE_MAX_RECIPIENTS:
+                break
         for item in recipients:
+            if len(ordered_ids) >= EMERGENCY_OVERRIDE_MAX_RECIPIENTS:
+                break
             uid = str(item.get("userId") or "")
             if (
                 uid
@@ -12847,8 +12861,6 @@ class OneLocationAgentService:
                 and item.get("canReceiveLocation", True) is not False
             ):
                 ordered_ids.append(uid)
-            if len(ordered_ids) >= EMERGENCY_OVERRIDE_MAX_RECIPIENTS:
-                break
 
         if not ordered_ids:
             raise OneLocationAgentError(
@@ -13035,9 +13047,10 @@ class OneLocationAgentService:
         }
 
     def list_eligible_location_recipients(self, *, owner_user_id: str) -> dict[str, Any]:
-        """List Connections and Circles eligible for private Location sharing (LOC-045).
+        """List Connections and Circles eligible for private Location sharing (LOC-045 / LOC-089).
 
-        Returns names and readiness booleans only (zero coordinates, zero raw UUIDs).
+        Returns names, circle memberships, trusted status, and readiness booleans only
+        (zero coordinates, zero raw UUIDs).
         """
         from hushh_mcp.services.one_location_circle_service import OneLocationCircleService
 
@@ -13046,6 +13059,31 @@ class OneLocationAgentService:
             str(b.get("blockedUserId") or "")
             for b in self.list_blocked_location_peers(owner_user_id=owner_user_id)
         }
+        circle_svc = OneLocationCircleService()
+        circles_raw = circle_svc.list_circles(user_id=owner_user_id)
+        circles: list[dict[str, Any]] = []
+        member_circles: dict[str, list[str]] = {}
+        for c in circles_raw:
+            cname = str(c.get("name") or "").strip()
+            cid = str(c.get("id") or "").strip()
+            if not cname:
+                continue
+            circles.append(
+                {
+                    "name": cname,
+                    "memberCount": int(c.get("memberCount") or 0),
+                    "kind": str(c.get("kind") or "custom"),
+                }
+            )
+            if cid and hasattr(circle_svc, "list_circle_members"):
+                try:
+                    members = circle_svc.list_circle_members(user_id=owner_user_id, circle_id=cid)
+                    for m in members or []:
+                        muid = str(m.get("userId") or m.get("user_id") or "").strip()
+                        if muid:
+                            member_circles.setdefault(muid, []).append(cname)
+                except Exception:  # noqa: BLE001
+                    pass
         people: list[dict[str, Any]] = []
         for item in recipients:
             uid = str(item.get("userId") or "")
@@ -13054,28 +13092,399 @@ class OneLocationAgentService:
             label = str(
                 item.get("displayName") or item.get("name") or item.get("email") or "Connection"
             ).strip()
+            user_circles = member_circles.get(uid, [])
             people.append(
                 {
                     "name": label,
                     "readyToReceive": bool(item.get("keyId"))
                     and item.get("canReceiveLocation", True) is not False,
+                    "circles": user_circles,
+                    "isTrusted": bool(user_circles),
                 }
             )
-        circles_raw = OneLocationCircleService().list_circles(user_id=owner_user_id)
-        circles = [
-            {
-                "name": str(c.get("name") or "").strip(),
-                "memberCount": int(c.get("memberCount") or 0),
-                "kind": str(c.get("kind") or "custom"),
-            }
-            for c in circles_raw
-            if str(c.get("name") or "").strip()
-        ]
         return {
             "people": people,
             "peopleCount": len(people),
             "circles": circles,
             "circlesCount": len(circles),
+        }
+
+    def stop_emergency_sos(self, *, owner_user_id: str) -> dict[str, Any]:
+        """Immediately stop all active SOS and emergency_override shares (LOC-056)."""
+        rows = self._execute_many(
+            """
+            UPDATE one_location_share_grants
+            SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
+            WHERE owner_user_id = :owner_user_id
+              AND status = 'active'
+              AND (
+                COALESCE(metadata->>'share_kind', '') = 'sos'
+                OR COALESCE(metadata->>'reason', '') IN ('sos', 'emergency_override')
+              )
+            RETURNING id, recipient_user_id
+            """,
+            {"owner_user_id": owner_user_id},
+        )
+        stopped_ids = [str(r.get("id") or "") for r in rows if r.get("id")]
+        recipient_ids = sorted(
+            {str(r.get("recipient_user_id") or "") for r in rows if r.get("recipient_user_id")}
+        )
+        try:
+            self._insert_event(
+                owner_user_id=owner_user_id,
+                actor_user_id=owner_user_id,
+                event_type="location_sos_safe_stopped",
+                metadata={
+                    "stopped_grant_count": len(stopped_ids),
+                    "notified_recipient_count": len(recipient_ids),
+                },
+                required=False,
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("one_location.sos.safe_stop_audit_failed")
+        return {
+            "status": "sos_stopped",
+            "revokedCount": len(stopped_ids),
+            "revokedGrantIds": stopped_ids,
+            "notifiedRecipients": len(recipient_ids),
+        }
+
+    def run_sos_dry_run_test(self, *, owner_user_id: str) -> dict[str, Any]:
+        """Dry-run SOS readiness test without creating grants or alerting contacts (LOC-059)."""
+        from hushh_mcp.services.one_location_account_settings_service import (
+            OneLocationAccountSettingsService,
+        )
+
+        settings = OneLocationAccountSettingsService(self).get(user_id=owner_user_id)
+        priority_ids = list(settings.sos_priority_user_ids or ())
+        sms_ids = self.list_sms_contact_ids(owner_user_id=owner_user_id)
+        recipients = self.list_verified_recipients(owner_user_id=owner_user_id)
+        by_id = {str(item.get("userId") or ""): item for item in recipients if item.get("userId")}
+        ordered_names: list[str] = []
+        seen: set[str] = set()
+        for uid in (*priority_ids, *sms_ids):
+            rec = by_id.get(uid)
+            if rec and uid not in seen:
+                seen.add(uid)
+                ordered_names.append(str(rec.get("displayName") or "Emergency contact"))
+        for rec in recipients:
+            uid = str(rec.get("userId") or "")
+            if uid and uid not in seen and rec.get("keyId"):
+                seen.add(uid)
+                ordered_names.append(str(rec.get("displayName") or "Connection"))
+            if len(ordered_names) >= 25:
+                break
+        try:
+            self._insert_event(
+                owner_user_id=owner_user_id,
+                actor_user_id=owner_user_id,
+                event_type="location_sos_tested",
+                metadata={
+                    "ready_contact_count": len(ordered_names),
+                    "location_sent": False,
+                    "contacts_alerted": False,
+                },
+                required=False,
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("one_location.sos.test_audit_failed")
+        summary = (
+            f"SOS test done: no location sent, contacts not alerted. "
+            f"{len(ordered_names)} verified contact{'s' if len(ordered_names) != 1 else ''} ready."
+        )
+        return {
+            "status": "test_passed",
+            "dryRun": True,
+            "locationSent": False,
+            "contactsAlerted": False,
+            "recipientCount": len(ordered_names),
+            "orderedContacts": ordered_names[:10],
+            "sharingEnabled": settings.sharing_state == "on",
+            "osPermissionReported": settings.os_permission_reported,
+            "priorityConfigured": bool(priority_ids),
+            "summary": summary,
+        }
+
+    def get_owner_checkin_history_summary(
+        self,
+        *,
+        owner_user_id: str,
+        days: int = 30,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """Metadata-only check-in history summary over the past 1-90 days (LOC-053)."""
+        bounded_days = max(1, min(int(days or 30), 90))
+        bounded_limit = max(1, min(int(limit or 100), 200))
+        cutoff = _utcnow() - timedelta(days=bounded_days)
+        rows = self._execute_many(
+            """
+            SELECT
+              g.id,
+              g.created_at,
+              g.task_label,
+              g.metadata,
+              COALESCE(
+                NULLIF(TRIM(ap.display_name), ''),
+                NULLIF(TRIM(ap.email), ''),
+                'Connection'
+              ) AS recipient_label
+            FROM one_location_share_grants g
+            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            WHERE g.owner_user_id = :owner_user_id
+              AND g.created_at >= :cutoff
+              AND (
+                COALESCE(g.metadata->>'share_kind', '') = 'check_in'
+                OR COALESCE(g.metadata->>'reason', '') IN (
+                  'check_in', 'geofence_arrival_checkin', 'geofence_departure_checkin'
+                )
+              )
+            ORDER BY g.created_at DESC
+            LIMIT :limit
+            """,
+            {"owner_user_id": owner_user_id, "cutoff": cutoff, "limit": bounded_limit},
+        )
+        by_place: dict[str, int] = {}
+        entries: list[dict[str, Any]] = []
+        for row in rows:
+            raw_meta = _loads_json(row.get("metadata"))
+            meta = raw_meta if isinstance(raw_meta, dict) else {}
+            place = (
+                str(row.get("task_label") or meta.get("place_label") or "Check-in").strip()
+                or "Check-in"
+            )
+            by_place[place] = by_place.get(place, 0) + 1
+            entries.append(
+                {
+                    "place": place,
+                    "recipientLabel": str(row.get("recipient_label") or "Connection"),
+                    "createdAt": _iso(row.get("created_at")),
+                }
+            )
+        return {
+            "days": bounded_days,
+            "totalCount": len(entries),
+            "byPlace": by_place,
+            "entries": entries[:25],
+        }
+
+    def get_last_sos_summary(self, *, owner_user_id: str) -> dict[str, Any]:
+        """Metadata-only audit summary of the owner's most recent SOS / Save My Soul event (LOC-057)."""
+        rows = self._execute_many(
+            """
+            SELECT
+              g.id,
+              g.status,
+              g.duration_hours,
+              g.created_at,
+              g.expires_at,
+              g.revoked_at,
+              COALESCE(
+                NULLIF(TRIM(ap.display_name), ''),
+                NULLIF(TRIM(ap.email), ''),
+                'Emergency contact'
+              ) AS recipient_label
+            FROM one_location_share_grants g
+            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            WHERE g.owner_user_id = :owner_user_id
+              AND (
+                COALESCE(g.metadata->>'share_kind', '') = 'sos'
+                OR COALESCE(g.metadata->>'reason', '') IN ('sos', 'emergency_override')
+              )
+            ORDER BY g.created_at DESC
+            LIMIT 25
+            """,
+            {"owner_user_id": owner_user_id},
+        )
+        if not rows:
+            return {"hasSosHistory": False, "recipientCount": 0, "recipients": []}
+        latest_ts = _parse_datetime(rows[0].get("created_at"), field_name="createdAt")
+        incident_rows = [
+            r
+            for r in rows
+            if abs(
+                (
+                    latest_ts - _parse_datetime(r.get("created_at"), field_name="createdAt")
+                ).total_seconds()
+            )
+            <= 120
+        ]
+        now = _utcnow()
+        active_count = 0
+        recipients: list[dict[str, Any]] = []
+        for row in incident_rows:
+            expires_at = row.get("expires_at")
+            raw_status = str(row.get("status") or "expired")
+            is_live = raw_status == "active" and (
+                expires_at is None or _parse_datetime(expires_at, field_name="expiresAt") > now
+            )
+            if is_live:
+                active_count += 1
+            recipients.append(
+                {
+                    "recipientLabel": str(row.get("recipient_label") or "Emergency contact"),
+                    "status": "active"
+                    if is_live
+                    else ("expired" if raw_status == "active" else raw_status),
+                }
+            )
+        return {
+            "hasSosHistory": True,
+            "occurredAt": _iso(rows[0].get("created_at")),
+            "durationHours": float(rows[0].get("duration_hours") or 2.0),
+            "recipientCount": len(recipients),
+            "activeCount": active_count,
+            "allEnded": active_count == 0,
+            "recipients": recipients,
+        }
+
+    def list_owner_public_links_summary(self, *, owner_user_id: str) -> dict[str, Any]:
+        """List active public location links with relative expiry labels (LOC-062 / LOC-065).
+
+        Never returns raw coordinates or bearer URLs to LLM memory.
+        """
+        state = self.list_state(user_id=owner_user_id)
+        now = _utcnow()
+        links: list[dict[str, Any]] = []
+        for invite in state.get("publicInvites", []):
+            if invite.get("status") != "active":
+                continue
+            expires_raw = invite.get("expiresAt")
+            remaining_minutes: int | None = None
+            remaining_label = "active"
+            if expires_raw:
+                try:
+                    exp_dt = _parse_datetime(expires_raw, field_name="expiresAt")
+                    secs = int((exp_dt - now).total_seconds())
+                    if secs <= 0:
+                        continue
+                    remaining_minutes = max(1, (secs + 59) // 60)
+                    if remaining_minutes < 60:
+                        remaining_label = f"{remaining_minutes} minute{'s' if remaining_minutes != 1 else ''} left"
+                    else:
+                        hrs = remaining_minutes // 60
+                        mins = remaining_minutes % 60
+                        remaining_label = (
+                            f"{hrs}h {mins}m left"
+                            if mins
+                            else f"{hrs} hour{'s' if hrs != 1 else ''} left"
+                        )
+                except Exception:  # noqa: BLE001
+                    remaining_label = "active"
+            links.append(
+                {
+                    "inviteId": str(invite.get("id") or ""),
+                    "status": "active",
+                    "remainingMinutes": remaining_minutes,
+                    "remainingLabel": remaining_label,
+                    "expiresAt": str(expires_raw or "") or None,
+                }
+            )
+        return {"activeCount": len(links), "links": links}
+
+    def list_incoming_shares_summary(
+        self,
+        *,
+        recipient_user_id: str,
+        include_expired: bool = False,
+        days: int = 7,
+    ) -> dict[str, Any]:
+        """Metadata-only summary of incoming shares (active + optional expired window, LOC-067/069/073)."""
+        state = self.list_state(user_id=recipient_user_id)
+        now = _utcnow()
+        active: list[dict[str, Any]] = []
+        for grant in state.get("receivedGrants", []):
+            if grant.get("status") != "active":
+                continue
+            exp_raw = grant.get("expiresAt")
+            if exp_raw:
+                try:
+                    if _parse_datetime(exp_raw, field_name="expiresAt") <= now:
+                        continue
+                except Exception:  # noqa: BLE001
+                    pass
+            active.append(
+                {
+                    "ownerDisplayName": str(grant.get("ownerDisplayName") or "Connection"),
+                    "expiresAt": exp_raw,
+                    "status": "active",
+                }
+            )
+        result: dict[str, Any] = {"activeCount": len(active), "activeShares": active}
+        if include_expired:
+            bounded_days = max(1, min(int(days or 7), 30))
+            cutoff = now - timedelta(days=bounded_days)
+            expired_rows = self._execute_many(
+                """
+                SELECT
+                  g.status,
+                  g.created_at,
+                  g.expires_at,
+                  g.revoked_at,
+                  COALESCE(
+                    NULLIF(TRIM(ap.display_name), ''),
+                    NULLIF(TRIM(ap.email), ''),
+                    'Connection'
+                  ) AS owner_label
+                FROM one_location_share_grants g
+                LEFT JOIN actor_profiles ap ON ap.user_id = g.owner_user_id
+                WHERE g.recipient_user_id = :recipient_user_id
+                  AND g.created_at >= :cutoff
+                  AND (
+                    g.status IN ('expired', 'revoked')
+                    OR (g.status = 'active' AND g.expires_at IS NOT NULL AND g.expires_at <= NOW())
+                  )
+                ORDER BY g.created_at DESC
+                LIMIT 30
+                """,
+                {"recipient_user_id": recipient_user_id, "cutoff": cutoff},
+            )
+            result["expiredWindowDays"] = bounded_days
+            result["expiredCount"] = len(expired_rows)
+            result["expiredShares"] = [
+                {
+                    "ownerDisplayName": str(r.get("owner_label") or "Connection"),
+                    "status": "expired"
+                    if str(r.get("status") or "") == "active"
+                    else str(r.get("status") or "expired"),
+                    "createdAt": _iso(r.get("created_at")),
+                    "expiresAt": _iso(r.get("expires_at")),
+                }
+                for r in expired_rows
+            ]
+        return result
+
+    def get_location_setup_status(self, *, owner_user_id: str) -> dict[str, Any]:
+        """Read-only Location permission & availability diagnostic (LOC-076 / LOC-077)."""
+        from hushh_mcp.services.one_location_account_settings_service import (
+            OneLocationAccountSettingsService,
+        )
+
+        settings = OneLocationAccountSettingsService(self).get(user_id=owner_user_id)
+        setup_required = (
+            settings.sharing_state == "unset" or not settings.sharing_consent_accepted_at
+        )
+        unavailable_reason: str | None = None
+        if setup_required:
+            unavailable_reason = "setup_required"
+        elif settings.sharing_state == "off":
+            unavailable_reason = "sharing_off"
+        elif settings.os_permission_reported == "denied":
+            unavailable_reason = "device_permission_denied"
+        elif settings.os_permission_reported in {"unknown", "prompt"}:
+            unavailable_reason = "device_permission_unconfirmed"
+        elif settings.is_paused:
+            unavailable_reason = "updates_paused"
+        return {
+            "sharingState": settings.sharing_state,
+            "precision": settings.precision,
+            "consentAccepted": bool(settings.sharing_consent_accepted_at),
+            "osPermissionReported": settings.os_permission_reported,
+            "isPaused": settings.is_paused,
+            "pausedUntil": settings.paused_until,
+            "neverShareLocationHistory": settings.never_share_location_history,
+            "setupRequired": setup_required,
+            "available": unavailable_reason is None,
+            "unavailableReason": unavailable_reason,
         }
 
 

@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 471,
-  "expected_schema_head": 471,
+  "expected_migration_version": 472,
+  "expected_schema_head": 472,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -3225,6 +3225,7 @@
       "sharing_disabled_at",
       "sharing_enabled_at",
       "sharing_state",
+      "sos_priority_user_ids",
       "updated_at",
       "user_id"
     ],

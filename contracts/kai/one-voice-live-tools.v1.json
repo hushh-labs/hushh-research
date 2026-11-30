@@ -2270,6 +2270,7 @@
               "pause_updates",
               "sos_review",
               "sos_stop",
+              "sos_test",
               "emergency_share",
               "sms_contacts",
               "manage_circles",
@@ -2287,17 +2288,59 @@
               "forget_location_history",
               "set_geofence",
               "manage_geofences",
-              "block_location_peer"
+              "block_location_peer",
+              "refer_location_share",
+              "stop_viewing"
             ],
             "title": "Action",
             "type": "string"
+          },
+          "autoStopOnArrival": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Autostoponarrival"
+          },
+          "checkInMessage": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Checkinmessage"
+          },
+          "checkInPlace": {
+            "anyOf": [
+              {
+                "maxLength": 140,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Checkinplace"
           },
           "circleMemberOp": {
             "anyOf": [
               {
                 "enum": [
                   "add",
-                  "remove"
+                  "remove",
+                  "create",
+                  "rename"
                 ],
                 "type": "string"
               },
@@ -2424,7 +2467,9 @@
               {
                 "enum": [
                   "share_on_arrival",
-                  "stop_on_arrival"
+                  "stop_on_arrival",
+                  "check_in_on_arrival",
+                  "check_in_on_departure"
                 ],
                 "type": "string"
               },
@@ -2473,6 +2518,19 @@
             "default": null,
             "title": "Neversharehistory"
           },
+          "newCircleName": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Newcirclename"
+          },
           "people": {
             "description": "Named people",
             "items": {
@@ -2515,6 +2573,19 @@
             ],
             "default": null,
             "title": "Sharemode"
+          },
+          "sourceOwner": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sourceowner"
           },
           "startsAt": {
             "anyOf": [

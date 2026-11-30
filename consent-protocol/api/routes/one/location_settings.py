@@ -34,6 +34,9 @@ class UpdateAccountSettingsRequest(_CamelModel):
     never_share_location_history: bool | None = Field(
         default=None, alias="neverShareLocationHistory"
     )
+    sos_priority_user_ids: list[str] | None = Field(
+        default=None, alias="sosPriorityUserIds", max_length=25
+    )
 
 
 class AdvanceSetupProgressRequest(_CamelModel):
@@ -108,6 +111,10 @@ def update_location_account_settings(
         if payload.never_share_location_history is not None:
             service.set_never_share_location_history(
                 user_id=user_id, enabled=payload.never_share_location_history
+            )
+        if payload.sos_priority_user_ids is not None:
+            service.set_sos_priority_order(
+                user_id=user_id, priority_user_ids=payload.sos_priority_user_ids
             )
         if payload.sharing_state is not None:
             transition = service.set_sharing_state(
