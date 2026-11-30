@@ -1,0 +1,107 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { searchAgentChatHistory, type AgentChatSearchResult } from "@/lib/services/agent-chat-client";
+import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT } from "./agent-chat-history-events";
+
+export type ChatHistorySearch = {
+  query: string; results: readonly AgentChatSearchResult[]; pending: boolean;
+  error: boolean; incomplete: boolean; hasMore: boolean; limited: boolean;
+  setQuery: (query: string) => void; more: () => void; retry: () => void;
+};
+
+/** One memory-only query owner for React and native presentations. */
+export function useChatHistorySearch(input: {
+  owner: string | null; epoch: number; enabled: boolean; open: boolean;
+  token: () => string | null; vaultKey: string | null;
+}): ChatHistorySearch {
+  const [draft, setDraft] = useState({ owner: input.owner, epoch: input.epoch, value: "" });
+  const query = draft.owner === input.owner && draft.epoch === input.epoch ? draft.value : "";
+  const [revision, refresh] = useState(0);
+  const [state, setState] = useState<{
+    owner: string | null; epoch: number; query: string; results: AgentChatSearchResult[];
+    pending: boolean; error: boolean; incomplete: boolean; cursor: string | null;
+  }>({ owner: input.owner, epoch: input.epoch, query: "", results: [], pending: false,
+    error: false, incomplete: false, cursor: null });
+  const latest = useRef(input);
+  useLayoutEffect(() => { latest.current = input; });
+  const request = useRef<AbortController | null>(null);
+  const nextCursor = useRef<string | null>(null);
+  const change = useCallback((value: string) => {
+    request.current?.abort(); nextCursor.current = null;
+    setDraft({ owner: latest.current.owner, epoch: latest.current.epoch, value: value.slice(0, 128) });
+  }, []);
+  const reset = useCallback(() => {
+    request.current?.abort(); nextCursor.current = null;
+    setState(previous => ({ ...previous, query: "", results: [], cursor: null }));
+    refresh(value => value + 1);
+  }, []);
+  useEffect(() => subscribeAuthSessionGeneration(() => { change(""); reset(); }), [change, reset]);
+  useEffect(() => {
+    const invalidate = (event: Event) => {
+      const owner = (event as CustomEvent<{ userId?: string }>).detail?.userId;
+      if (!owner || owner === latest.current.owner) reset();
+    };
+    window.addEventListener(AGENT_CHAT_HISTORY_INVALIDATED_EVENT, invalidate);
+    return () => window.removeEventListener(AGENT_CHAT_HISTORY_INVALIDATED_EVENT, invalidate);
+  }, [reset]);
+  useEffect(() => {
+    const normalized = query.trim();
+    if (!input.enabled || !input.open || !normalized) {
+      if (!input.enabled || !input.open) change("");
+      setState(previous => previous.owner === input.owner && previous.epoch === input.epoch &&
+        !previous.query && !previous.results.length && !previous.pending && !previous.error ? previous :
+        { owner: input.owner, epoch: input.epoch, query: "", results: [], pending: false,
+          error: false, incomplete: false, cursor: null });
+      return;
+    }
+    const auth = snapshotValidatedAuthSessionOwner();
+    const owner = input.owner, epoch = input.epoch, key = input.vaultKey;
+    if (!auth || auth.userId !== owner || !key) return;
+    const controller = new AbortController(); request.current = controller;
+    const cursor = nextCursor.current; nextCursor.current = null;
+    const current = () => !controller.signal.aborted && isValidatedAuthSessionOwnerCurrent(auth) &&
+      isVaultSessionEpochCurrent(epoch) && latest.current.enabled && latest.current.open &&
+      latest.current.owner === owner && latest.current.vaultKey === key;
+    setState(previous => ({ owner, epoch, query: normalized,
+      results: cursor && previous.query === normalized ? previous.results : [],
+      pending: true, error: false, incomplete: cursor && previous.query === normalized ? previous.incomplete : false,
+      cursor: null }));
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        let continuation = cursor;
+        do {
+          const token = latest.current.token();
+          if (!current()) return;
+          if (!token) throw new Error("Vault access expired");
+          const page = await searchAgentChatHistory({ query: normalized, cursor: continuation ?? undefined,
+            vaultOwnerToken: token, vaultKey: key, signal: controller.signal });
+          if (!current()) return;
+          continuation = page.nextCursor;
+          setState(previous => {
+            const seen = new Set(previous.results.map(row => `${row.conversation.id}:${row.messageId ?? "title"}`));
+            const results = [...previous.results, ...page.results.filter(row => !seen.has(`${row.conversation.id}:${row.messageId ?? "title"}`))];
+            return { ...previous, results: results.slice(0, 200), pending: !!continuation && page.results.length === 0,
+              cursor: continuation, incomplete: previous.incomplete || page.incomplete };
+          });
+          // Empty scan pages are continuation, never a false "no matches".
+          if (page.results.length) break;
+        } while (continuation && current());
+      })().catch(() => {
+        if (current()) setState(previous => ({ ...previous, pending: false, error: true }));
+      });
+    }, cursor ? 0 : 180);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [input.owner, input.epoch, input.enabled, input.open, input.vaultKey, query, revision, change]);
+  const admitted = input.enabled && input.open && state.owner === input.owner && state.epoch === input.epoch && state.query === query.trim();
+  const active = !!query.trim() && input.enabled && input.open;
+  return { query: input.enabled ? query : "", results: admitted ? state.results : [],
+    pending: active && (!admitted || state.pending), error: admitted && state.error,
+    incomplete: admitted && state.incomplete, hasMore: admitted && !!state.cursor && state.results.length < 200,
+    limited: admitted && !!state.cursor && state.results.length >= 200,
+    setQuery: change, retry: reset,
+    more: () => { if (!state.cursor || state.pending || state.results.length >= 200) return; nextCursor.current = state.cursor; refresh(value => value + 1); },
+  };
+}

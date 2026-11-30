@@ -151,6 +151,7 @@ PATCH /api/one/agent-chat/conversations/{conversation_id}
 GET /api/one/agent-chat/conversations/{user_id}
 GET,PUT /api/one/agent-chat/feedback
 GET /api/one/agent-chat/history/{conversation_id}
+POST /api/one/agent-chat/search
 POST /api/one/agent-chat/history/{conversation_id}/information-requests
 GET /api/one/agent-chat/information-requests/{bundle_id}/conversation
 POST /api/one/agent-chat/proposals

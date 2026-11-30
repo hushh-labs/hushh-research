@@ -27,7 +27,9 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useNativeHistoryPresentation } from "@/components/agent/native-history-presentation";
+import type { ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
+import type { AgentChatSearchResult } from "@/lib/services/agent-chat-client";
+import type { HistoryPort } from "@/components/agent/native-history-presentation";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { agentPkmCaptureJobKey, aggregateAgentPkmCaptures, createAgentPkmCaptureGuard, isAgentPkmCaptureRunning, isAgentPkmProcessingReady, resumedAgentPkmCaptureMessageId, shouldPresentAgentPkmCapture, shouldPublishAgentPkmCapture, type AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
@@ -165,7 +167,7 @@ import { serverNow } from "@/lib/agent/server-clock";
 import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
 import {
-  AgentConnectionsDrawer,
+  AgentChatHistoryDrawer,
   transitionConnectionsDrawer,
   type ConnectionsDrawerMode,
 } from "@/components/agent/agent-connections-drawer";
@@ -5114,6 +5116,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       void chatMemory.trigger("switch").catch(() => undefined);
       pendingChatKeyRetryRef.current = null;
       chatSessionRef.current.start();
+      const chatEpoch = chatSessionRef.current.value;
       liveTurnQueueRef.current = new LiveTurnQueue(createQueuedInputPorts(() => vaultOwnerTokenGetterRef.current()));
       clearActiveAgentTurnSession(applicationOwnerId ?? undefined, { abort: true });
       abortAgentTurnWork();
@@ -5121,9 +5124,9 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       try {
         await restoreConversationMessages(nextConversationId, token);
       } catch {
-        toast.error("Could not load Agent chat.");
+        if (chatSessionRef.current.isCurrent(chatEpoch)) toast.error("Could not load Agent chat.");
       } finally {
-        setIsLoadingHistory(false);
+        if (chatSessionRef.current.isCurrent(chatEpoch)) setIsLoadingHistory(false);
       }
     },
     [
@@ -10346,7 +10349,65 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     handleHistoryDrawerOpenChange(false);
     setGetAppOpen(true);
   }, [handleHistoryDrawerOpenChange]);
+  const searchMessageTarget = useRef<{ id: string; owner: string; epoch: number; chatEpoch: number } | null>(null);
+  const selectHistorySearchResult = async (result: AgentChatSearchResult) => {
+    if (historyInteractionDisabled || !applicationOwnerId || !vaultKey) return;
+    handleHistoryDrawerOpenChange(false);
+    setAgentSurface("one");
+    setIsOneStreamDraft(result.conversation.id === pinnedOneConversationId);
+    if (!result.messageId) { await handleSelectConversation(result.conversation.id); return; }
+    const auth = snapshotValidatedAuthSessionOwner();
+    const epoch = vaultSessionEpoch, owner = applicationOwnerId, token = getVaultOwnerToken();
+    if (conversationIdRef.current === result.conversation.id) chatSessionRef.current.start();
+    const selection = handleSelectConversation(result.conversation.id);
+    const chatEpoch = chatSessionRef.current.value;
+    const current = () => !!auth && isValidatedAuthSessionOwnerCurrent(auth) &&
+      isVaultSessionEpochCurrent(epoch) && chatSessionRef.current.isCurrent(chatEpoch) &&
+      isWorkspaceMountedRef.current && vaultKeyRef.current === vaultKey &&
+      workspaceOwnerIdRef.current === owner && conversationIdRef.current === result.conversation.id &&
+      window.location.pathname === ROUTES.HOME;
+    await selection;
+    if (!token || !current()) return;
+    setIsLoadingHistory(true);
+    try {
+      let stored = await loadAgentChatConversationHistory({ userId: owner, conversationId: result.conversation.id,
+        vaultOwnerToken: token, vaultKey, force: true });
+      if (!current()) return;
+      while (!stored.some(row => row.id === result.messageId) && peekAgentChatConversationHasMore(owner, result.conversation.id)) {
+        await loadOlderAgentChatConversationHistory({ userId: owner, conversationId: result.conversation.id,
+          vaultOwnerToken: token, vaultKey, limit: 100 });
+        if (!current()) return;
+        stored = peekAgentChatConversationMessages(owner, result.conversation.id) ?? [];
+      }
+      if (!current()) return;
+      const restored = storedMessagesToAgentMessages(stored).map(row => ({ ...row, restoredFromHistory: true }));
+      const match = restored.find(row => row.id === result.messageId && row.text && !row.consentAccessEnded);
+      clearTranscriptProgrammaticScroll();
+      transcriptUserScrollRef.current = true;
+      initialBottomPinPendingRef.current = false;
+      searchMessageTarget.current = match ? { id: result.messageId, owner, epoch, chatEpoch } : null;
+      setMessages(current => result.conversation.id === pinnedOneConversationIdRef.current
+        ? mergePendingConsentMessages(restored, current) : restored);
+      if (!match) toast.info("This message is no longer available.");
+    } catch {
+      if (current()) toast.error("Could not open this message. Try again.");
+    } finally {
+      if (current()) setIsLoadingHistory(false);
+    }
+  };
+  useLayoutEffect(() => {
+    const target = searchMessageTarget.current;
+    if (!target || isHistoryDrawerOpen) return;
+    if (workspaceOwnerIdRef.current !== target.owner || !isVaultSessionEpochCurrent(target.epoch) ||
+        !chatSessionRef.current.isCurrent(target.chatEpoch)) { searchMessageTarget.current = null; return; }
+    const row = transcriptRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target.id)}"]`);
+    if (!row) return;
+    searchMessageTarget.current = null;
+    row.scrollIntoView({ block: "center", behavior: "instant" });
+    row.focus({ preventScroll: true });
+  }, [messages, isHistoryDrawerOpen]);
   const renderHistorySidebar = (
+    historySearch: ChatHistorySearch | undefined,
     sidebarClassName?: string,
     onClose?: () => void,
     collapsed = false,
@@ -10354,6 +10415,8 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   ) => (
     <AgentHistorySidebar
       conversations={isPuppySurface ? puppyConversations : conversations}
+      search={isPuppySurface ? undefined : historySearch}
+      onSelectSearchResult={(result) => { void selectHistorySearchResult(result); }}
       activeConversationId={isPuppySurface ? puppyConversationId : conversationId}
       loading={isPuppySurface ? false : (isLoadingHistory && conversations.length === 0)}
       disabled={isPuppySurface ? false : (!hasChatAccess || historyInteractionDisabled)}
@@ -10386,7 +10449,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       onDeleteConversation={isPuppySurface ? handleDeletePuppyConversation : handleDeleteConversation}
     />
   );
-  const nativeHistoryRenderer = useNativeHistoryPresentation({
+  const nativeHistoryPort: HistoryPort = {
     owner: renderedWorkspaceOwnerId, vaultEpoch: vaultSessionEpoch,
     ready: isCanonicalChatRoute && hasChatAccess && !authLoading && !sessionVerificationRequired && isVaultUnlocked,
     disabled: !isPuppySurface && historyInteractionDisabled,
@@ -10395,6 +10458,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       isValidatedAuthSessionOwnerCurrent(historyListOwner.current.auth) && isVaultSessionEpochCurrent(historyListOwner.current.epoch)
       ? conversations : [],
     selected: isPuppySurface ? puppyConversationId : conversationId,
+    selectSearchResult: (result) => { void selectHistorySearchResult(result); },
     pending: historyActionPendingId,
     loading: !isPuppySurface && isLoadingHistory && conversations.length === 0,
     create: handleSidebarCreateNewChat, select: handleSidebarSelectConversation,
@@ -10407,7 +10471,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       id: pinnedOneConversationId, selected: isOneStreamActive, waiting: pendingOneActionCount, select: handleSidebarSelectOneStream,
     },
     categorize: isPuppySurface ? undefined : handleCategorizeConversation,
-  });
+  };
   const getEmailDeliveryAuth = async (scope = emailScopeRef.current) => {
     const isCurrent = () => emailScopeRef.current === scope &&
       workspaceOwnerIdRef.current === scope.ownerId && isVaultSessionEpochCurrent(scope.epoch);
@@ -10731,8 +10795,11 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
           "overflow-hidden",
         )}
       >
-        <AgentConnectionsDrawer
-          historyRenderer={nativeHistoryRenderer}
+        <AgentChatHistoryDrawer
+          history={nativeHistoryPort}
+          searchAccess={{ owner: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch,
+            enabled: !isPuppySurface && hasChatAccess && isVaultUnlocked && !sessionVerificationRequired,
+            open: isHistoryDrawerOpen, token: getVaultOwnerToken, vaultKey }}
           presentationKey={`${pathname}:${renderedWorkspaceOwnerId}:${agentSurface}:${isVaultUnlocked}`}
           gestureSurfaceRef={transcriptRef}
           gestureEnabled={isCanonicalChatRoute && hasChatAccess && !isPuppySurface}
@@ -10744,8 +10811,8 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
           onOpenChange={handleHistoryDrawerOpenChange}
           mode={drawerMode}
           externalModalOpen={false}
-          chats={renderHistorySidebar(
-            "h-full w-full",
+          chats={(search) => renderHistorySidebar(
+            search, "h-full w-full",
             () => handleHistoryDrawerOpenChange(false),
             false,
             "mobile",

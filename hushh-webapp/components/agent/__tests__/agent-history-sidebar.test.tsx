@@ -1,10 +1,17 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentHistorySidebar } from "@/components/agent/agent-history-sidebar";
 import { nativeHistoryProjection } from "@/components/agent/native-history-presentation";
 import { nativeDrawerChoiceAllowed, validNativeDrawerProjection } from "@/lib/capacitor/native-drawers";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
+
+import { useChatHistorySearch } from "@/lib/agent/use-chat-history-search";
+import { searchAgentChatHistory } from "@/lib/services/agent-chat-client";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { AGENT_CHAT_HISTORY_INVALIDATED_EVENT } from "@/lib/agent/agent-chat-history-events";
+vi.mock("@/lib/services/agent-chat-client", () => ({ searchAgentChatHistory: vi.fn() }));
 
 const conversations: AgentChatConversation[] = [
   {
@@ -151,7 +158,7 @@ describe("AgentHistorySidebar", () => {
     expect(footer).toHaveClass("shrink-0", "border-t");
     expect(footer?.contains(getApp)).toBe(true);
     expect(getApp.compareDocumentPosition(connectors) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByLabelText("Agent chat history").lastElementChild).toBe(footer);
+    expect(screen.getByLabelText("Agent chat history").lastElementChild).toHaveAttribute("data-agent-history-search-controls");
     expect(footer?.contains(screen.getByRole("searchbox", { name: "Search chats" }))).toBe(false);
 
     expect(getApp).toHaveAttribute("aria-haspopup", "dialog");
@@ -475,7 +482,7 @@ describe("AgentHistorySidebar", () => {
     const todayList = screen.getByRole("list", { name: "Today conversations" });
     expect(pinnedOne.compareDocumentPosition(newChat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(pinnedOne.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(search.compareDocumentPosition(todayList) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(todayList.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(todayList).queryByText("One")).toBeNull();
     expect(within(todayList).getByText("What needs a reply today?")).toBeInTheDocument();
 
@@ -486,5 +493,97 @@ describe("AgentHistorySidebar", () => {
 
     fireEvent.click(pinnedOne);
     expect(onSelectOneStream).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe("shared content search presentation", () => {
+  it("renders a message-only match, delegates its locator and keeps loading distinct from empty", () => {
+    const hit = { conversation: conversations[0], messageId: "old-message", excerpt: "A synthetic orchard detail", createdAt: null };
+    const select = vi.fn();
+    const search = { query: "orchard", results: [hit], pending: true, error: false, incomplete: false,
+      hasMore: false, limited: false, setQuery: vi.fn(), more: vi.fn(), retry: vi.fn() };
+    const view = renderSidebar({ search, onSelectSearchResult: select });
+    expect(screen.getByText("orchard").tagName).toBe("MARK");
+    fireEvent.click(screen.getByRole("button", { name: /synthetic orchard/ }));
+    expect(select).toHaveBeenCalledWith(hit);
+    expect(screen.getByRole("status")).toHaveTextContent("Searching messages");
+    expect(screen.queryByText("No matches found")).toBeNull();
+    view.rerender(<AgentHistorySidebar conversations={conversations} activeConversationId={null}
+      search={{ ...search, pending: false, results: [], error: true }} onCreateNew={vi.fn()}
+      onSelectConversation={vi.fn()} onRenameConversation={vi.fn()} onDeleteConversation={vi.fn()} />);
+    expect(screen.queryByText("No matches found")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(search.retry).toHaveBeenCalledOnce();
+  });
+
+  it("binds the identical content match and bounded query to native actions", async () => {
+    const hit = { conversation: conversations[0], messageId: "old-message", excerpt: "A synthetic orchard detail", createdAt: null };
+    const select = vi.fn(), setQuery = vi.fn();
+    const search = { query: "orchard", results: [hit], pending: false, error: false, incomplete: false,
+      hasMore: false, limited: false, setQuery, more: vi.fn(), retry: vi.fn() };
+    const projection = nativeHistoryProjection({ owner: "owner", vaultEpoch: 1, ready: true, open: true,
+      surface: "one", conversations, selected: null, pending: null, loading: false,
+      search, selectSearchResult: select, create: vi.fn(), select: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn() });
+    const row = projection.sections.find(section => section.id === "search-results")!.rows[0];
+    await projection.actions.rows.get(row.id)?.({} as never);
+    expect(select).toHaveBeenCalledWith(hit);
+    await projection.actions.rows.get("history-query")?.({ text: "new query" } as never);
+    expect(setQuery).toHaveBeenCalledWith("new query");
+    expect(projection.historySearch).toEqual({ id: "history-query", query: "orchard", pending: false });
+    const state = { documentId: "test", ownerEpoch: "epoch", ownerGeneration: 1, revision: 1, family: "history" as const,
+      updateSequence: 2, privacyGeneration: 0, appearance: "light" as const, accentHex: "#112233", foregroundHex: "#112233",
+      title: "Chats", open: true, enabled: true, backEnabled: false, sections: projection.sections,
+      historyCategories: projection.historyCategories, historySearch: projection.historySearch };
+    expect(validNativeDrawerProjection(state)).toBe(true);
+    expect(validNativeDrawerProjection({ ...state, historySearch: { ...state.historySearch!, query: "" } })).toBe(true);
+    const event = { ...state, action: "row" as const, rowId: "history-query", text: "orchard", sequence: 1, interactionGeneration: 1 };
+    expect(nativeDrawerChoiceAllowed(event, state)).toBe(true);
+    expect(nativeDrawerChoiceAllowed({ ...event, text: "x".repeat(129) }, state)).toBe(false);
+    expect(nativeDrawerChoiceAllowed({ ...event, updateSequence: 1 }, state)).toBe(false);
+    expect(nativeDrawerChoiceAllowed(event, { ...state, enabled: false })).toBe(false);
+  });
+});
+
+
+describe("memory-only history search lifecycle", () => {
+  afterEach(() => { vi.useRealTimers(); publishValidatedAuthSessionOwner(null); });
+  it("keeps the latest query when an aborted older request finishes last, and clears on invalidation", async () => {
+    vi.useFakeTimers(); publishValidatedAuthSessionOwner("search-owner");
+    const old = Promise.withResolvers<{ results: never[]; nextCursor: null; incomplete: boolean }>();
+    const hit = { conversation: conversations[0], messageId: "message", excerpt: "orchard", createdAt: null };
+    vi.mocked(searchAgentChatHistory).mockReset().mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce({ results: [hit], nextCursor: null, incomplete: false });
+    const hook = renderHook(() => useChatHistorySearch({ owner: "search-owner", epoch: snapshotVaultSessionEpoch(),
+      enabled: true, open: true, token: () => "synthetic-owner-token", vaultKey: "0f".repeat(32) }));
+    act(() => hook.result.current.setQuery("old query"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(180); });
+    act(() => hook.result.current.setQuery("orchard"));
+    expect(hook.result.current.pending).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(180); });
+    expect(hook.result.current.results).toEqual([hit]);
+    await act(async () => { old.resolve({ results: [], nextCursor: null, incomplete: false }); await Promise.resolve(); });
+    expect(hook.result.current.results).toEqual([hit]);
+    act(() => window.dispatchEvent(new CustomEvent(AGENT_CHAT_HISTORY_INVALIDATED_EVENT, { detail: { userId: "search-owner" } })));
+    expect(hook.result.current.results).toEqual([]);
+    hook.unmount();
+  });
+  it("follows empty scan pages and rejects private results after an owner change", async () => {
+    vi.useFakeTimers(); publishValidatedAuthSessionOwner("search-owner");
+    const tail = Promise.withResolvers<{ results: never[]; nextCursor: null; incomplete: boolean }>();
+    vi.mocked(searchAgentChatHistory).mockReset().mockResolvedValueOnce({ results: [], nextCursor: "continued", incomplete: false })
+      .mockReturnValueOnce(tail.promise);
+    const hook = renderHook(() => useChatHistorySearch({ owner: "search-owner", epoch: snapshotVaultSessionEpoch(),
+      enabled: true, open: true, token: () => "synthetic-owner-token", vaultKey: "0f".repeat(32) }));
+    act(() => hook.result.current.setQuery("private query"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(180); });
+    expect(searchAgentChatHistory).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.pending).toBe(true);
+    act(() => publishValidatedAuthSessionOwner("another-owner"));
+    expect(hook.result.current.query).toBe("");
+    expect(hook.result.current.results).toEqual([]);
+    await act(async () => { tail.resolve({ results: [], nextCursor: null, incomplete: false }); await Promise.resolve(); });
+    expect(hook.result.current.results).toEqual([]);
+    hook.unmount();
   });
 });

@@ -1,5 +1,8 @@
 "use client";
 
+import { useChatHistorySearch, type ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
+import { useNativeHistoryPresentation, type HistoryPort } from "./native-history-presentation";
+
 import {
   useEffect,
   useLayoutEffect,
@@ -350,4 +353,18 @@ export function AgentConnectionsDrawer({
       )}
     </>
   );
+}
+
+
+/** Query typing and native result updates stay inside the drawer subtree. */
+export function AgentChatHistoryDrawer({ history, searchAccess, chats, ...props }: {
+  history: HistoryPort;
+  searchAccess: Parameters<typeof useChatHistorySearch>[0];
+  chats: (search: ChatHistorySearch | undefined) => React.ReactNode;
+} & Omit<React.ComponentProps<typeof AgentConnectionsDrawer>, "historyRenderer" | "chats">) {
+  const search = useChatHistorySearch(searchAccess);
+  const renderer = useNativeHistoryPresentation({ ...history,
+    search: history.surface === "one" ? search : undefined });
+  return <AgentConnectionsDrawer {...props} historyRenderer={renderer}
+    chats={chats(history.surface === "one" ? search : undefined)} />;
 }
