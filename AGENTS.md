@@ -56,9 +56,10 @@ Start with [the development-system map](.agents/README.md), then the existing
 `./bin/hushh agents route-task <workflow-id>` command for the owning workflow.
 Route CI work through the existing `ci-watch-and-heal` or `release-readiness`
 workflow and the `repo-operations` skill; keep required checks and release
-authority intact. Poll active CI, merge queues, Cloud Builds, and deploys at a
-2-minute (`120s`) ceiling (`30-90s` near completion) so early failures are
-caught and healed without blind long waits. During `./bin/hushh agents pre-pr`,
+authority intact. Monitor active CI, merge queues, Cloud Builds, and deploys
+with a local event-driven shell watcher (`30-45s` shell poll, waking the model
+only on failure, conflict, queue ejection, or completion) rather than repeated
+model timers. During `./bin/hushh agents pre-pr`,
 route open GitHub security advisories through the `dependency-security-hygiene`
 skill to open deduplicated non-breaking companion PRs and track breaking
 upgrades on Project 79.
