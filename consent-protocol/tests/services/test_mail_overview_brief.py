@@ -473,6 +473,86 @@ def test_an_approval_without_evidence_of_approval_is_refused():
         assert result["updates"] == []
 
 
+def _pickup_rows():
+    return [
+        _row(
+            "g-moved",
+            thread="th-m",
+            name="Sharukhan",
+            address="sharukhan@example.com",
+            subject="Delivery schedule revised",
+            text=(
+                "The Birch sample pickup previously scheduled for December 1 at 09:00 IST "
+                "has moved to December 2 at 11:00 IST. The booking is already updated; "
+                "no confirmation is needed."
+            ),
+            day=22,
+        )
+    ]
+
+
+def _self_stated_change(packet, **over):
+    ref = next(m for m in packet.messages if m.message_id == "g-moved")
+    item = {
+        "kind": "change",
+        "thread": ref.thread,
+        "title": "Birch pickup moved",
+        "line": "Pickup moved from 1 Dec 09:00 to 2 Dec 11:00 IST.",
+        "before": None,
+        "after": {
+            "ref": ref.ref,
+            "quote": "previously scheduled for December 1 at 09:00 IST has moved to December 2 at 11:00 IST",
+        },
+        "action": "none",
+        "draft": None,
+    }
+    item.update(over)
+    return item
+
+
+def test_a_received_message_can_state_its_own_change():
+    packet = build_packet(_pickup_rows(), now=NOW)
+    result = verify_brief(
+        _raw(updates=[_self_stated_change(packet)]), packet, owner_user_id=OWNER, account=ACCOUNT
+    )
+
+    [update] = result["updates"]
+    assert (update["kind"], update["person"], update["on"]) == ("change", "Sharukhan", "2026-11-22")
+    # Only the one message is cited, and the card opens exactly that message.
+    [evidence] = update["evidence"]
+    assert evidence["direction"] == "received"
+    assert open_source_id(evidence["source_id"], owner_user_id=OWNER).message_id == "g-moved"
+    assert update["action"] == {"kind": "none", "source_id": None, "draft": None}
+
+
+def test_a_change_without_an_earlier_message_must_quote_what_changed():
+    packet = build_packet(_pickup_rows(), now=NOW)
+    # The quote states no date, time or amount, so there is nothing that changed to compare.
+    no_numbers = _self_stated_change(
+        packet,
+        line="The pickup was rescheduled.",
+        after={
+            "ref": next(m.ref for m in packet.messages),
+            "quote": "The booking is already updated; no confirmation is needed",
+        },
+    )
+    result = verify_brief(_raw(updates=[no_numbers]), packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert result["updates"] == []
+    assert result["rejected"] == {"change_without_before": 1}
+    # An update that is not a change still does not need an earlier message.
+    received = _self_stated_change(packet, kind="received")
+    result = verify_brief(_raw(updates=[received]), packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert [row["kind"] for row in result["updates"]] == ["received"]
+
+
+def test_a_self_stated_change_still_cannot_invent_a_number():
+    packet = build_packet(_pickup_rows(), now=NOW)
+    inflated = _self_stated_change(packet, line="Pickup moved from 1 Dec 09:00 to 3 Dec 11:00 IST.")
+    result = verify_brief(_raw(updates=[inflated]), packet, owner_user_id=OWNER, account=ACCOUNT)
+    assert result["updates"] == []
+    assert result["rejected"] == {"number_not_in_quote": 1}
+
+
 def test_a_number_in_an_update_must_come_from_its_quotes():
     packet = build_packet(_approval_rows(), now=NOW)
     inflated = _approval(packet, line="Scope and Rs 3.4 lakh budget confirmed.")
