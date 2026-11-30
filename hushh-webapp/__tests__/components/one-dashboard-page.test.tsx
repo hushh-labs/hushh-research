@@ -26,6 +26,20 @@ vi.mock("@/lib/services/pod-scheduled-tasks", async (importOriginal) => ({
     status = schedule.status;
   },
 }));
+const linkPrefetchValues = vi.hoisted(() => [] as Array<boolean | null | undefined>);
+vi.mock("next/link", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/link")>();
+  const ActualLink = actual.default;
+  return {
+    ...actual,
+    default: function RosterLinkSpy(props: import("react").ComponentProps<typeof ActualLink>) {
+      if (typeof props["data-testid"] === "string" && props["data-testid"].startsWith("one-agent-")) {
+        linkPrefetchValues.push(props.prefetch);
+      }
+      return <ActualLink {...props} />;
+    },
+  };
+});
 vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: () => undefined }));
 
 describe("Scheduled tasks placement", () => {
@@ -512,5 +526,29 @@ describe("OneDashboardPage", () => {
     );
 
     expect(screen.queryByText(/winner/i)).toBeNull();
+  });
+
+  it("disables Next built-in full Link prefetch on Standard-mode agent tiles and list rows so packaged iOS route cache stays unpoisoned", () => {
+    linkPrefetchValues.length = 0;
+    render(
+      <OneDashboardPage
+        userId="standard-roster-owner"
+        capabilityStatusById={buildStatusMap({ location: {} })}
+      />,
+    );
+
+    const walletTile = screen.getByTestId("one-agent-tile-wallet");
+    const locationTile = screen.getByTestId("one-agent-tile-location");
+    expect(walletTile.getAttribute("href")).toBe("/one/wallet");
+    expect(locationTile.getAttribute("href")).toBe("/one/location");
+    expect(linkPrefetchValues.length).toBeGreaterThanOrEqual(10);
+    expect(linkPrefetchValues.every((value) => value === false)).toBe(true);
+
+    linkPrefetchValues.length = 0;
+    fireEvent.click(screen.getByTestId("one-agents-view-list"));
+    const walletRow = screen.getByTestId("one-agent-list-row-wallet");
+    expect(walletRow.getAttribute("href")).toBe("/one/wallet");
+    expect(linkPrefetchValues.length).toBeGreaterThanOrEqual(10);
+    expect(linkPrefetchValues.every((value) => value === false)).toBe(true);
   });
 });

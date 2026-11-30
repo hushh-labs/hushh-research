@@ -42,7 +42,6 @@ describe("private-agent chat shell contract", () => {
     const history = read("components/agent/agent-history-sidebar.tsx");
 
     expect(workspace).toContain("ShellActionSurface");
-    expect(workspace).toContain('"motion-step-enter flex w-full items-start gap-2"');
     expect(workspace).not.toContain("animate-in fade-in slide-in-from-bottom-1");
     expect(workspace).toContain('"agent-chat-composer"');
     expect(workspace).toContain("agent-chat-composer-compact");

@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import {
+  isChunkLoadError,
+  safeErrorClass,
+  safeErrorDigest,
+  tryOneShotChunkReload,
+} from "@/lib/errors/chunk-load-recovery";
+import { reloadWindow } from "@/lib/utils/browser-navigation";
 
 type GlobalErrorProps = {
   error: Error & { digest?: string };
   reset: () => void;
 };
-
-function safeErrorClass(error: GlobalErrorProps["error"]): string {
-  const name = String(error?.name || "Error").replace(/[^A-Za-z0-9_-]/g, "");
-  return name.slice(0, 48) || "Error";
-}
 
 /**
  * Last-resort App Router boundary.
@@ -20,12 +22,26 @@ function safeErrorClass(error: GlobalErrorProps["error"]): string {
  * details and must never cross the native log boundary.
  */
 export default function GlobalError({ error, reset }: GlobalErrorProps) {
+  const retriedOnceRef = useRef(false);
   const errorClass = safeErrorClass(error);
-  const digest = String(error?.digest || "").slice(0, 96);
+  const digest = safeErrorDigest(error);
+  const isChunkError = isChunkLoadError(error);
 
   useEffect(() => {
-    console.error("[GlobalErrorBoundary]", { errorClass, digest });
-  }, [digest, errorClass]);
+    console.error("[GlobalErrorBoundary]", { errorClass, digest, isChunkError });
+    if (isChunkError) {
+      tryOneShotChunkReload("global-error");
+    }
+  }, [digest, errorClass, isChunkError]);
+
+  const handleRetry = () => {
+    if (isChunkError || retriedOnceRef.current) {
+      reloadWindow();
+      return;
+    }
+    retriedOnceRef.current = true;
+    reset();
+  };
 
   return (
     <html lang="en">
@@ -43,7 +59,7 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
               <button
                 type="button"
                 className="rounded-lg bg-foreground px-4 py-2 text-sm font-[650] text-background"
-                onClick={reset}
+                onClick={handleRetry}
               >
                 Retry
               </button>

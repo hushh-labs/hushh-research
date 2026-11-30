@@ -1,3 +1,4 @@
+import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 import type { AgentTextAttachment } from "@/lib/agent/large-text-attachment";
 import type { DriveSearchSelection } from "@/lib/services/drive-search-service";
 
@@ -6,6 +7,8 @@ export type QueuedAgentPrompt = {
   text: string;
   /** Pasted text queued with this turn; sent as its own part, shown as a chip. */
   attachments?: AgentTextAttachment[];
+  /** Encrypted staged media/files queued with this turn (compact handles only). */
+  mediaAttachments?: AgentMediaAttachment[];
   createdAtMs: number;
   /**
    * An opaque, owner-selected Gmail information-request reference. It is

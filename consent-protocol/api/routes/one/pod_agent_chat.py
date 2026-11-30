@@ -47,6 +47,10 @@ from hushh_mcp.one_adk.location_chat_proposal import (
 )
 from hushh_mcp.one_adk.mcp_call_approval import STATE_MCP_APPROVAL, admit_resume_receipt
 from hushh_mcp.one_adk.mcp_turn_scope import STATE_MCP_CONFIGURATION, admit_turn_configurations
+from hushh_mcp.one_adk.multimodal_attachments import (
+    STATE_CHAT_ATTACHMENTS,
+    validate_turn_attachments,
+)
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT, admit_nws_report
 from hushh_mcp.one_adk.plaid_connector_tools import (
     STATE_PLAID_CLIENT_READY,
@@ -198,9 +202,22 @@ async def import_migration_sessions(
 async def capabilities(owner: PodChatContext = Depends(context)):
     # Discovery performs no model construction, turn admission or history write.
     from hushh_mcp.services.action_gateway import list_action_gateway_actions
+    from hushh_mcp.services.pod_files.chat_staging import (
+        CHAT_STAGING_RETENTION_DAYS,
+        MAX_CHAT_ATTACHMENT_BYTES,
+        MAX_CHAT_ATTACHMENTS_PER_TURN,
+        MAX_CHAT_TURN_TOTAL_BYTES,
+    )
 
     return {
         **_authenticated_capabilities,
+        "nativeMultimodalAttachments": True,
+        "chatAttachmentLimits": {
+            "maxFiles": MAX_CHAT_ATTACHMENTS_PER_TURN,
+            "maxFileBytes": MAX_CHAT_ATTACHMENT_BYTES,
+            "maxTurnBytes": MAX_CHAT_TURN_TOTAL_BYTES,
+            "retentionDays": CHAT_STAGING_RETENTION_DAYS,
+        },
         "podCommandCheckpointVersion": 1,
         "receiptToolVersion": 1,
         "plaidConnectorToolVersion": 1,
@@ -328,6 +345,7 @@ def trusted_state(input: RunAgentInput, owner: PodChatContext) -> tuple[dict, Po
         STATE_WIKI_CLIENT_READY: wiki_client_ready,
         STATE_PLAID_POSTURE: plaid_posture,
         STATE_PLAID_CLIENT_READY: plaid_client_ready,
+        STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         **({"hussh:thread_title": "One"} if forwarded.get("mainChat") is True else {}),
     }
     return state, options
@@ -340,7 +358,7 @@ async def chat(input: RunAgentInput, owner: PodChatContext = Depends(context)):
 
         input = await restore_resume(owner, input)
         state, options = trusted_state(input, owner)
-    except (ValidationError, owner_style.OwnerStyleError):
+    except (ValidationError, ValueError, owner_style.OwnerStyleError):
         raise HTTPException(400, detail={"code": "POD_CHAT_REQUEST_INVALID"}) from None
     except ActionDirectiveAuthorityError:
         raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"}) from None

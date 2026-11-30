@@ -564,9 +564,16 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
     };
     const scheduleRootWrite = () => {
       window.clearTimeout(rootWriteTimer);
+      if (consumers.some((element) => element.isConnected)) {
+        return;
+      }
       rootWriteTimer = window.setTimeout(() => {
         rootWriteTimer = 0;
-        if (lastWrittenProgress !== null && lastWrittenCollapsePx !== null) {
+        if (
+          !consumers.some((element) => element.isConnected) &&
+          lastWrittenProgress !== null &&
+          lastWrittenCollapsePx !== null
+        ) {
           writeCollapse(document.documentElement, lastWrittenProgress, lastWrittenCollapsePx);
         }
       }, ROOT_SETTLE_MS);

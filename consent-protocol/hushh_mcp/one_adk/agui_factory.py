@@ -14,6 +14,7 @@ from google.adk.models.google_llm import Gemini
 from google.genai import types as genai_types
 
 from hushh_mcp.one_adk.agui_turn_timing import HEAD_ONE, TimedADKAgent
+from hushh_mcp.one_adk.multimodal_attachments import PodMultimodalAttachmentPlugin
 from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
 
 try:
@@ -116,6 +117,8 @@ def build_authenticated_agui(
     resolved_plugins = list(plugins or [])
     if not any(isinstance(p, SafeSchemaRetryToolPlugin) for p in resolved_plugins):
         resolved_plugins.append(SafeSchemaRetryToolPlugin())
+    if not any(isinstance(p, PodMultimodalAttachmentPlugin) for p in resolved_plugins):
+        resolved_plugins.append(PodMultimodalAttachmentPlugin())
     app_kwargs: dict[str, Any] = {
         "name": app_name,
         "root_agent": root_agent,

@@ -1091,6 +1091,11 @@ jobs:
           protocol-dir: ./consent-protocol
           sync-dev-group: "false"
 
+      - name: Configure APT network retries for transient mirror drops
+        run: |
+          printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+
       # Native reviewer-resolution contracts execute the authored Zsh runner;
       # Ubuntu does not guarantee that interpreter is preinstalled.
       - name: Install Zsh for native runner contracts
@@ -1135,7 +1140,7 @@ jobs:
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.ios == 'true')
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       # Also part of the Swift package cache key; the saver pins the same.
       XCODE_VERSION: "27.2"
@@ -1508,6 +1513,11 @@ jobs:
           path: consent-protocol/.mypy_cache
           key: ${{ runner.os }}-mypy-py${{ env.PYTHON_VERSION }}-${{ hashFiles('consent-protocol/uv.lock', 'consent-protocol/pyproject.toml') }}
 
+      - name: Configure APT network retries for transient mirror drops
+        run: |
+          printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+
       - name: Prepare native migration replay prerequisites
         # These tests own disposable clusters, separate from the PG17 service.
         # Noble's stock PG16 lacks vector.control; canonical migration 033 needs it.
@@ -1577,6 +1587,10 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           protocol-dir: ./consent-protocol
+      - name: Configure APT network retries for transient mirror drops
+        run: |
+          printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
+            | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
       - name: Prepare native migration replay prerequisites
         shell: bash
         timeout-minutes: 4

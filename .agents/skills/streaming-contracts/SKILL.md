@@ -58,6 +58,7 @@ Non-owned surfaces:
 5. Route broad quality-policy work to `quality-contracts` and broad backend routing to `backend`.
 6. Separate transport detachment from explicit Stop. For private pods, verify original key expiry, owner-bound preparation cancellation, encrypted settlement and update permits; reconnect through the existing history or operation owner without replaying effects. Process-local tasks do not prove durable completion or scale-to-zero recovery.
 7. Keep progress reconciliation bounded and visible-only. Background status reads must not keep sleeping owner compute awake. Private pod changes use `tests/test_pod_agui_lifetime.py` and the nearest chat/Files suites; Kai checks alone cannot qualify this boundary.
+8. Expose a unified, sanitized live expandable ADK tool-calling trace across **every** connector (including Gmail, Memory, Calendar, Drive, Search, PKM, Consent, Location, and MCP) on both AG-UI (`/api/one/agent-chat`) and Native ADK (`/agent-chat`) streams. Never suppress connector tool steps from the live trace or strip step counts on settlement: collapse routine readiness probes into a compact nested sub-row, stream sanitized tool names and bounded count/status metadata (zero raw personal values), and settle completed turns into an expandable `"Used N tools · Xs"` trace pill.
 
 ## Handoff Rules
 

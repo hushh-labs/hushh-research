@@ -2466,4 +2466,54 @@ describe("stream health for the slow-reply notice", () => {
       }),
     ).rejects.toMatchObject({ status: 404 });
   });
+
+  it("projects sanitized adk_trace counts on AG-UI tool results and rejects malformed trace payloads", async () => {
+    const { parseSafeAdkTrace } = await import("@/lib/services/agent-chat-client");
+    expect(parseSafeAdkTrace({ adk_trace: { tool: "https://evil.test", provider: "gmail", status: "ok" } })).toBeNull();
+    expect(parseSafeAdkTrace({ adk_trace: { tool: "gmail_search_mail", provider: "evil", status: "ok" } })).toBeNull();
+    expect(parseSafeAdkTrace({
+      adk_trace: {
+        tool: "calendar_free_slots",
+        provider: "calendar",
+        status: "ok",
+        item_count: 3,
+        window: { start_date: "2026-12-01", end_date: "2026-12-02", query: "PRIVATE_QUERY" },
+      },
+    })).toEqual({
+      tool: "calendar_free_slots",
+      provider: "calendar",
+      status: "ok",
+      item_count: 3,
+      window: { start_date: "2026-12-01", end_date: "2026-12-02" },
+    });
+
+    const onToolResult = vi.fn();
+    mockTransport.emitEvents = (subscriber) => {
+      subscriber.onToolCallStartEvent({ event: { toolCallId: "slots-1", toolCallName: "calendar_free_slots" } });
+      subscriber.onToolCallResultEvent({
+        event: {
+          toolCallId: "slots-1",
+          content: '{"status":"ok"}',
+          metadata: {
+            adk_trace: { tool: "calendar_free_slots", provider: "calendar", status: "ok", item_count: 3 },
+          },
+        },
+      });
+    };
+    await streamAgentChat({
+      vaultKey: TEST_VAULT_KEY,
+      userId: "user-1",
+      message: "Find time tomorrow",
+      vaultOwnerToken: "fixture",
+      handlers: { onToolResult },
+    });
+    expect(onToolResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        label: "Google Calendar",
+        message: "3 slots found.",
+        adkTrace: { tool: "calendar_free_slots", provider: "calendar", status: "ok", item_count: 3 },
+      }),
+    );
+    mockTransport.emitEvents = null;
+  });
 });

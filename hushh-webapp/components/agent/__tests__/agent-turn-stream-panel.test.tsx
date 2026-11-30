@@ -39,6 +39,7 @@ vi.mock("@/lib/services/one-kyc-client-zk-service", () => ({
 }));
 
 beforeEach(() => {
+  window.localStorage.removeItem(ADK_TRACE_ALWAYS_OPEN_STORAGE_KEY);
   mocks.getViewer.mockResolvedValue({
     personRef: "1234567890abcdef",
     displayName: "Alex Morgan",
@@ -90,6 +91,7 @@ import {
   agentToolEventToVisibleStreamEvent,
   driveBatchProgressToVisibleStreamEvent,
 } from "@/components/agent/agent-turn-stream-panel";
+import { ADK_TRACE_ALWAYS_OPEN_STORAGE_KEY } from "@/components/app-ui/stream-progress-panel";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { driveOwnerCompileKey } from "@/lib/agent/connector-read-receipt";
 import type { AgentChatToolEvent } from "@/lib/services/agent-chat-client";
@@ -160,30 +162,36 @@ describe("AgentTurnStreamPanel", () => {
     expect(onOpenConnections).toHaveBeenCalledWith("gmail", expect.any(HTMLButtonElement));
     expect(screen.queryByText("Mail 1")).not.toBeInTheDocument();
   });
-  it("shows one human Mail status while reading and hides successful Mail telemetry afterward", () => {
+  it("shows live Gmail ADK tool activity and Email specialist provenance alongside the persistent tool summary", () => {
     const tool = makeToolEvent({
       callId: "mail-read",
       label: "Gmail",
-      message: "Mail read finished · 5 mails fetched",
-      raw: { toolName: "ask_email_agent" },
+      message: "4 threads found.",
+      raw: { toolName: "gmail_search_mail" },
+      adkTrace: { tool: "gmail_search_mail", provider: "gmail", status: "ok", item_count: 4 },
     });
     const running = agentToolEventToVisibleStreamEvent("start", tool, 1_700_000);
-    const finished = agentToolEventToVisibleStreamEvent("result", tool, 1_700_000);
+    const finished = { ...agentToolEventToVisibleStreamEvent("result", tool, 1_700_000), durationMs: 420 };
     const { rerender } = render(<AgentTurnStreamPanel
       streamEvents={[running]} responseText="" isStreaming />);
     expect(screen.getByText("Checking your email…")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Activity/ })).not.toBeInTheDocument();
-    expect(screen.queryByText(/mails fetched/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Activity/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("gmail_search_mail")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
 
-    rerender(<AgentTurnStreamPanel streamEvents={[finished]} responseText="Five messages found."
+    rerender(<AgentTurnStreamPanel streamEvents={[finished]} responseText="Four threads found."
       sources={[{ agentId: "agent_email", label: "Mail", reason: "read" }]}
       structuredExperience={{ type: "one.connector_read.v1", connector: "mail",
         status: "ok", sourceRefs: ["mail:1"], metadataOnly: true, truncated: false }}
       isStreaming={false} />);
     expect(screen.queryByText("Checking your email…")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Activity/ })).not.toBeInTheDocument();
+    const summaryButton = screen.getByRole("button", { name: /Used 2 tools · 0\.4s/i });
+    expect(summaryButton).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(summaryButton);
+    expect(screen.getByText("gmail_search_mail")).toBeInTheDocument();
+    expect(screen.getByText("4 threads found.")).toBeInTheDocument();
+    expect(screen.getByText("Mail assistant consulted.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Mail read details" })).not.toBeInTheDocument();
-    expect(screen.getByText("Five messages found.")).toBeInTheDocument();
+    expect(screen.getByText("Four threads found.")).toBeInTheDocument();
   });
   it("renders tool progress without leaking raw action payloads", () => {
     const event = {
@@ -305,7 +313,7 @@ describe("AgentTurnStreamPanel", () => {
     if (activity.getAttribute("aria-expanded") === "false") fireEvent.click(activity);
     expect(screen.getByText("Private memory could not load.")).toBeInTheDocument();
     expect(screen.getAllByText("Connector access checked.")).toHaveLength(1);
-    expect(screen.queryByText("Mail read finished.")).not.toBeInTheDocument();
+    expect(screen.getByText("Mail read finished.")).toBeInTheDocument();
   });
 
   it("shows a still-running memory preparation only once it is slow", () => {
@@ -520,13 +528,83 @@ describe("AgentTurnStreamPanel", () => {
       />
     );
 
-    // A finished turn keeps Activity one tap away.
-    fireEvent.click(screen.getByRole("button", { name: /Activity 1/i }));
+    // A finished turn keeps Activity one tap away under the persistent tool count pill.
+    fireEvent.click(screen.getByRole("button", { name: /Used 1 tool/i }));
     expect(screen.getByText("Finance")).toBeInTheDocument();
     expect(screen.getByText("Finance specialist consulted.")).toBeInTheDocument();
     expect(screen.queryByText("agent_kai")).not.toBeInTheDocument();
     expect(screen.queryByText("Review the portfolio question.")).not.toBeInTheDocument();
     expect(screen.queryByText("Duplicate source.")).not.toBeInTheDocument();
+  });
+
+  it("persists the Always expand toggle across turns via localStorage and displays ADK tool badges and durations", () => {
+    const slotsStep = {
+      ...agentToolEventToVisibleStreamEvent(
+        "result",
+        makeToolEvent({
+          callId: "cal-slots",
+          actionId: null,
+          label: "Google Calendar",
+          execution: "server",
+          message: "3 slots found.",
+          raw: { protocol: "ag-ui", toolName: "calendar_free_slots" },
+          adkTrace: { tool: "calendar_free_slots", provider: "calendar", status: "ok", item_count: 3 },
+        }),
+        10,
+      ),
+      durationMs: 800,
+    };
+    const proposeStep = {
+      ...agentToolEventToVisibleStreamEvent(
+        "result",
+        makeToolEvent({
+          callId: "cal-propose",
+          actionId: null,
+          label: "Google Calendar",
+          execution: "server",
+          message: "Ready for your confirmation.",
+          raw: { protocol: "ag-ui", toolName: "propose_calendar_event" },
+          adkTrace: { tool: "propose_calendar_event", provider: "calendar", status: "proposal_ready" },
+        }),
+        20,
+      ),
+      durationMs: 400,
+    };
+
+    const firstTurn = render(
+      <AgentTurnStreamPanel
+        streamEvents={[slotsStep, proposeStep]}
+        responseText="Prepared your 2pm event."
+        isStreaming={false}
+      />,
+    );
+
+    const summary = screen.getByRole("button", { name: /Used 2 tools · 1\.2s/i });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    const pinButton = screen.getByRole("button", { name: "Always expand tool trace" });
+    expect(pinButton).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(pinButton);
+    expect(window.localStorage.getItem(ADK_TRACE_ALWAYS_OPEN_STORAGE_KEY)).toBe("true");
+    expect(pinButton).toHaveAttribute("aria-pressed", "true");
+    expect(summary).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("calendar_free_slots")).toHaveAttribute("data-adk-tool-badge", "calendar_free_slots");
+    expect(screen.getByText("propose_calendar_event")).toHaveAttribute("data-adk-tool-badge", "propose_calendar_event");
+    expect(screen.getByText("3 slots found.")).toBeInTheDocument();
+    expect(screen.getByText("0.8s")).toBeInTheDocument();
+    expect(screen.getByText("0.4s")).toBeInTheDocument();
+    firstTurn.unmount();
+
+    // A subsequent completed turn mounts already expanded when the preference is stored.
+    render(
+      <AgentTurnStreamPanel
+        streamEvents={[slotsStep]}
+        responseText="Checked availability."
+        isStreaming={false}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /Used 1 tool · 0\.8s/i })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("calendar_free_slots")).toBeInTheDocument();
   });
 
   it("renders validated AG-UI scope discovery as a Morphy information surface", async () => {

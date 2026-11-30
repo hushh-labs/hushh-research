@@ -217,17 +217,23 @@ async def test_roster_tool_turn_restores_its_row_and_its_markdown(monkeypatch) -
 
 def _roster_tool_names() -> set[str]:
     from google.adk.tools.agent_tool import AgentTool
+    from google.adk.tools.skill_toolset import SkillToolset
 
     from hushh_mcp.one_adk import agent_tree
 
     tools = agent_tree._one_roster_tools(specialist_model="test-model", allow_workspace_tools=True)
-    names = {
-        tool.agent.name
-        if isinstance(tool, AgentTool)
-        else getattr(tool, "name", None) or getattr(tool, "__name__", "")
-        for tool in tools
-        if type(tool).__name__ != "RegisteredMcpToolset"  # opaque mcp_<digest> tools
-    }
+    names: set[str] = set()
+    for tool in tools:
+        if type(tool).__name__ == "RegisteredMcpToolset":  # opaque mcp_<digest> tools
+            continue
+        if isinstance(tool, SkillToolset):
+            names.update(getattr(tool, "exposed_tool_names", ()))
+            continue
+        names.add(
+            tool.agent.name
+            if isinstance(tool, AgentTool)
+            else getattr(tool, "name", None) or getattr(tool, "__name__", "")
+        )
     # Added to the roster only when the CRM product is available.
     return names | {"ask_connected_systems_agent"}
 
@@ -253,6 +259,8 @@ def _browser_presentations() -> dict[str, dict[str, str]]:
 # ADK's confirmation envelope for a reviewed connector call. The browser names
 # it live; history restores the reviewed call's own row instead.
 _LIVE_ONLY_TOOLS = {"adk_request_confirmation"}
+# ADK SkillToolset tools stream live adk_trace metadata directly from backend.
+_ADK_SKILL_TOOLSET_TOOLS = {"list_skills", "load_skill", "load_skill_resource"}
 # Reactions decorate live user bubbles and never become history activity.
 _SESSION_ONLY_PRESENTATION_TOOLS = {"react_to_message"}
 _GENERIC_LABELS = {"", "Agent step", "Connected tool", "Action", "Working on your request"}
@@ -265,7 +273,10 @@ def test_every_tool_one_can_call_has_a_specific_name_live_and_restored() -> None
     roster = _roster_tool_names()
     presentations = _browser_presentations()
     assert roster - agent_chat._ACTIVITY_TOOLS == _SESSION_ONLY_PRESENTATION_TOOLS
-    assert set(presentations) == agent_chat._ACTIVITY_TOOLS | _LIVE_ONLY_TOOLS
+    assert (
+        set(presentations)
+        == (agent_chat._ACTIVITY_TOOLS - _ADK_SKILL_TOOLSET_TOOLS) | _LIVE_ONLY_TOOLS
+    )
     assert _SESSION_ONLY_PRESENTATION_TOOLS.isdisjoint(presentations)
     for tool, presentation in presentations.items():
         assert presentation["label"] not in _GENERIC_LABELS, tool

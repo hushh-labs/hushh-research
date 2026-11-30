@@ -5,10 +5,12 @@ import android.net.Uri
 import android.content.pm.ApplicationInfo
 import android.content.res.AssetManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -274,6 +276,7 @@ class MainActivity : BridgeActivity() {
         applyPerfProbeLaunchExtras(intent?.extras)
 
         super.onCreate(savedInstanceState)
+        preferHighRefreshDisplayMode()
 
         // Only the non-shipping perf build sets this (android/app/build.gradle).
         if (resources.getBoolean(R.bool.webview_inspectable)) {
@@ -343,6 +346,7 @@ class MainActivity : BridgeActivity() {
             showSessionPrivacyOverlay()
         }
         super.onResume()
+        preferHighRefreshDisplayMode()
         publishSessionPrivacyState()
         if (sessionPrivacyShielded) scheduleSessionPrivacyRecovery()
     }
@@ -351,6 +355,33 @@ class MainActivity : BridgeActivity() {
      * Cover the WebView before BridgeActivity/Capacitor observes the pause so
      * Android never snapshots or reveals stale vault content while inactive.
      */
+    private fun preferHighRefreshDisplayMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        runCatching {
+            val currentDisplay: Display =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    display ?: @Suppress("DEPRECATION") windowManager.defaultDisplay
+                } else {
+                    @Suppress("DEPRECATION") windowManager.defaultDisplay
+                } ?: return
+            val activeMode = currentDisplay.mode ?: return
+            val supportedModes = currentDisplay.supportedModes ?: return
+            val bestMode = supportedModes
+                .filter {
+                    it.physicalWidth == activeMode.physicalWidth &&
+                        it.physicalHeight == activeMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: return
+            val attrs = window.attributes
+            if (attrs.preferredDisplayModeId != bestMode.modeId) {
+                window.attributes = attrs.apply {
+                    preferredDisplayModeId = bestMode.modeId
+                }
+            }
+        }
+    }
+
     override fun onPause() {
         HushhNotificationsPlugin.activityActive = false
         val wasResumed = sessionPrivacyActivityResumed

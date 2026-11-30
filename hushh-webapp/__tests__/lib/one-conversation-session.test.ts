@@ -131,10 +131,14 @@ describe("Calendar slot proposal constraints", () => {
     { startAt: "2030-01-17T11:45:00Z", endAt: "2030-01-17T12:15:00Z" },
     { endAt: "2030-01-17T11:00:00Z" }, { startAt: null }, { endAt: "invalid" },
     { accountId: "account-b" }, { accountId: undefined },
-    { action: "cancel" }, { attendees: [] }, { conflicts: [{ title: "Busy" }] },
+    { action: "cancel" }, { attendees: "not-an-array" }, { conflicts: [{ title: "Busy" }] },
     { expiresAt: "2030-01-17T08:00:00Z" },
   ])("rejects an invalid or unavailable proposal: %j", changes => {
     expect(calendarSlotProposalError(slot, { ...proposal, ...changes }, Date.parse("2030-01-17T09:00:00Z"))).not.toBeNull();
+  });
+  it("allows solo focus blocks without attendees while rejecting non-string attendee entries", () => {
+    expect(calendarSlotProposalError(slot, { ...proposal, attendees: [] }, Date.parse("2030-01-17T09:00:00Z"))).toBeNull();
+    expect(calendarSlotProposalError(slot, { ...proposal, attendees: [123] }, Date.parse("2030-01-17T09:00:00Z"))).not.toBeNull();
   });
   it("accepts only fitting duration and rejects time elapsed before confirmation", () => {
     expect(calendarSlotProposalError(slot, proposal, Date.parse("2030-01-17T09:00:00Z"))).toBeNull();

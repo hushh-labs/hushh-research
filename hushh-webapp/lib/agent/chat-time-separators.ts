@@ -14,14 +14,45 @@
  * accepted too. `Date.parse` on an epoch-seconds value is NaN, which once
  * dated every history row as unknown ("Older", no time).
  */
+/** Maximum millisecond epoch accepted by ECMAScript Date (`8.64e15`). */
+export const MAX_VALID_EPOCH_MS = 8_640_000_000_000_000;
+
+function normalizeNumericEpochMs(raw: number): number | null {
+  if (!Number.isFinite(raw) || raw <= 0) return null;
+  let ms: number;
+  if (raw < 1e12) {
+    ms = raw * 1_000;
+  } else if (raw >= 1e14 && raw < 1e17) {
+    ms = Math.trunc(raw / 1_000);
+  } else if (raw >= 1e17) {
+    ms = Math.trunc(raw / 1_000_000);
+  } else {
+    ms = Math.trunc(raw);
+  }
+  return ms > 0 && ms <= MAX_VALID_EPOCH_MS ? ms : null;
+}
+
 export function parseChatTimestamp(value: unknown): Date | null {
   if (value === null || value === undefined || value === "") return null;
   const numeric = typeof value === "number" ? value
     : typeof value === "string" && /^\d+(\.\d+)?$/.test(value.trim()) ? Number(value) : null;
-  const date = numeric !== null
-    ? new Date(numeric < 1e12 ? numeric * 1000 : numeric)
-    : new Date(String(value));
-  return Number.isNaN(date.getTime()) ? null : date;
+  if (numeric !== null) {
+    const ms = normalizeNumericEpochMs(numeric);
+    if (ms === null) return null;
+    const date = new Date(ms);
+    const time = date.getTime();
+    return Number.isNaN(time) || time <= 0 || time > MAX_VALID_EPOCH_MS ? null : date;
+  }
+  const date = new Date(String(value));
+  const time = date.getTime();
+  return Number.isNaN(time) || time <= 0 || time > MAX_VALID_EPOCH_MS ? null : date;
+}
+
+/** Safe ISO serializer that returns undefined instead of throwing RangeError on out-of-bounds ms. */
+export function safeIsoTimestamp(ms: number | null | undefined): string | undefined {
+  if (!isTime(ms)) return undefined;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 /** A new group starts after this much quiet between two timed items. */
@@ -45,7 +76,12 @@ export type ChatTimeSeparator = {
 };
 
 function isTime(value: number | null | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value > 0 &&
+    value <= MAX_VALID_EPOCH_MS
+  );
 }
 
 function startOfDay(ms: number): number {
