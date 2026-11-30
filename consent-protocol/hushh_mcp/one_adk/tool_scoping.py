@@ -432,6 +432,7 @@ def _is_gemini_model_name(model: Any) -> bool:
 
 
 def _is_tool_scoping_enabled(model: Any = None) -> bool:
+    del model
     if os.getenv("HUSHH_ONE_TOOL_SCOPING_DISABLED", "").strip().lower() in {
         "1",
         "true",
@@ -441,17 +442,10 @@ def _is_tool_scoping_enabled(model: Any = None) -> bool:
     explicit = os.getenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "").strip().lower()
     if explicit in {"1", "true", "yes"}:
         return True
-    if explicit in {"0", "false", "no"}:
-        return False
-    # Live Gemini 4 Hydrogen measurements showed dynamic per-turn tool-list
-    # mutation busts Vertex implicit prefix caching on every topic shift (13.3%
-    # hit rate vs 92% on static tools — ~2.9x higher uncached token burn). Keep
-    # tool declarations static by default on Gemini unless explicitly opted in.
-    if _is_gemini_model_name(model):
-        return False
-    from hushh_mcp.runtime_settings import pod_sentinel_model_enabled
-
-    return pod_sentinel_model_enabled()
+    # Keep tool declarations static by default across all models (Gemini, Azure,
+    # BYOK) so prefix caches remain warm and multilingual/natural prompts retain
+    # full capability parity without English keyword stripping.
+    return False
 
 
 def scope_leaf_tools_before_model(callback_context: Any, llm_request: Any) -> None:

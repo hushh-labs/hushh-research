@@ -1442,6 +1442,7 @@ async def test_sdk_pins_epoch_across_sibling_tasks_and_drops_unadmitted_or_finis
         )
         is None
     )
+    await plugin.flush()
     assert observations[0][1] == "old-epoch"
     assert observations[0][2] == "runtime-tool:agent_one"
     assert "PRIVATE" not in repr(observations)
@@ -1456,6 +1457,7 @@ async def test_sdk_pins_epoch_across_sibling_tasks_and_drops_unadmitted_or_finis
         await plugin.on_run_error_callback(invocation_context=run, error=RuntimeError("PRIVATE"))
         is None
     )
+    await plugin.flush()
     assert observations[1][1:5] == ("old-epoch", "agent:agent_one", "failed", "execution_observed")
     assert "PRIVATE" not in repr(observations)
     await plugin.after_run_callback(invocation_context=run)

@@ -25,9 +25,9 @@ export function calendarSlotInstruction(slot: CalendarSlotHandoff, now = Date.no
     "Calendar Free time selection (context only, not authorization to create an event):",
     JSON.stringify({ accountId: slot.accountId ?? "default", date: slot.date, windowStart: slot.windowStart, windowEnd: slot.windowEnd,
       durationMinutes: slot.durationMinutes, timeZone: slot.timeZone, accountEmail: slot.accountEmail, ...suggested }),
-    "The user was asked Who should join? Their message supplies the attendee or changes this request.",
-    "The selected window and duration are mandatory constraints. Every proposal must fit entirely inside that window with exactly the selected duration. Use the suggested earliest fitting time unless the user chooses another fitting start. Preserve any title the user supplies; otherwise use a recipient-facing title such as Meeting with the owner's verified name, or Meeting invitation if no verified name is available. Never title it Meeting with the attendee. Do not ask for a title.",
-    "Resolve the attendee through existing tools if needed. Recheck availability and show the existing Calendar proposal with exact time, duration, title and attendees for explicit confirmation. Never create or send an invitation from this context alone.",
+    "The user was asked Who should join? Their message supplies the attendee, asks for a solo focus block with no attendees, or changes this request.",
+    "The selected window and duration are mandatory constraints. Every proposal must fit entirely inside that window with exactly the selected duration. Use the suggested earliest fitting time unless the user chooses another fitting start. Preserve any title the user supplies; otherwise use a personal block title when there are no attendees, or a recipient-facing title such as Meeting with the owner's verified name, or Meeting invitation if no verified name is available. Never title it Meeting with the attendee. Do not ask for a title.",
+    "Resolve named attendees through existing tools if needed; solo focus blocks need no attendees. Recheck availability and show the existing Calendar proposal with exact time, duration, title and any attendees for explicit confirmation. Never create or send an invitation from this context alone.",
   ].join("\n");
 }
 
@@ -46,7 +46,7 @@ export function calendarSlotProposalError(slot: CalendarSlotHandoff, payload: Re
   if (start < now || (typeof payload.expiresAt === "string" && Date.parse(payload.expiresAt) <= now)) {
     return "This proposed time has expired. Ask One to check a new time before scheduling.";
   }
-  if (!Array.isArray(payload.attendees) || !payload.attendees.length || payload.attendees.some(value => typeof value !== "string" || !value.trim()) ||
+  if (!Array.isArray(payload.attendees) || payload.attendees.some(value => typeof value !== "string" || !value.trim()) ||
       typeof payload.title !== "string" || !payload.title.trim()) {
     return "Ask One to finish the meeting title and attendee details before scheduling.";
   }

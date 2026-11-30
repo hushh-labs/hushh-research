@@ -1760,8 +1760,11 @@ async def test_document_request_preserves_independently_assessed_dates_without_c
     ["invented", "empty", "whitespace", "model", "tool", "thought", "too_long", "cross_message"],
 )
 async def test_document_request_rejects_ungrounded_assessment_references(period_model, source):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+
     excerpt = "September 1 to October 9, 2026"
     context = _document_context(excerpt)
+    context.state[STATE_EXTERNAL_READ] = context.invocation_id
     if source == "invented":
         excerpt = "January 1 to February 2, 2026"
     elif source == "empty":
@@ -1838,7 +1841,10 @@ async def test_document_request_candidate_cannot_override_assessment(period_mode
 async def test_document_request_never_authors_success_card_when_assessor_fails(
     period_model, failure
 ):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+
     context = _document_context("Statements from 2026-01-01 through 2026-12-31")
+    context.state[STATE_EXTERNAL_READ] = context.invocation_id
     period_model[0].append(failure)
     with _document_boundary():
         result = await action_tools.propose_document_request(
@@ -1851,6 +1857,23 @@ async def test_document_request_never_authors_success_card_when_assessor_fails(
     assert result["status"] == "failed"
     assert "clientRequestId" not in result
     assert len(period_model[1]) == 1
+
+
+@pytest.mark.asyncio
+async def test_clean_turn_valid_iso_document_request_bypasses_extra_period_llm_call(period_model):
+    context = _document_context("Statements from 2026-01-01 through 2026-12-31")
+    with _document_boundary():
+        result = await action_tools.propose_document_request(
+            "Rahul",
+            "statements",
+            context,
+            period_start="2026-01-01",
+            period_end="2026-12-31",
+        )
+    assert result["status"] == "proposal_ready"
+    assert result["purpose"]["periodStart"] == "2026-01-01"
+    assert result["purpose"]["periodEnd"] == "2026-12-31"
+    assert len(period_model[1]) == 0
 
 
 @pytest.mark.asyncio
@@ -2063,19 +2086,21 @@ async def test_explicit_timezone_reply_uses_request_clock_without_changing_prefe
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("words", "zone"),
-    [
-        ("Statements for this entire year", "Asia/Kolkata"),
-        ("Use not/a/real/zone", "not/a/real/zone"),
-    ],
-)
-async def test_clock_rejects_model_timezone_without_valid_current_user_quote(words, zone):
-    context = _document_context(words)
-    result = await action_tools.get_current_time(context, time_zone=zone)
-    assert result["status"] == "needs_clarification"
-    assert action_tools._STATE_DOCUMENT_CLOCK_RECEIPT not in context.state
-    assert "hussh:timezone" not in context.state
+@pytest.mark.asyncio
+async def test_clock_rejects_invalid_iana_zone_and_accepts_natural_city_time_query():
+    bad_context = _document_context("Use not/a/real/zone")
+    bad = await action_tools.get_current_time(bad_context, time_zone="not/a/real/zone")
+    assert bad["status"] == "needs_clarification"
+    assert action_tools._STATE_DOCUMENT_CLOCK_RECEIPT not in bad_context.state
+    assert "hussh:timezone" not in bad_context.state
+
+    tokyo_context = _document_context("What time is it in Tokyo?")
+    ok = await action_tools.get_current_time(tokyo_context, time_zone="Asia/Tokyo")
+    assert ok["status"] == "ok"
+    assert ok["time_zone"] == "Asia/Tokyo"
+    assert ok["resolved_time_zone"] == "Asia/Tokyo"
+    assert ok["time_zone_source"] == "request"
+    assert "hussh:timezone" not in tokyo_context.state
 
 
 @pytest.mark.asyncio
