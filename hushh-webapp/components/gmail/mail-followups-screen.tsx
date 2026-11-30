@@ -45,6 +45,17 @@ type Evidence = z.infer<typeof evidenceSchema>;
 /** A draft the Overview asked for on one email. It becomes a Task only when the owner saves it. */
 export type MailDraftRequest = { id: string; sourceId: string; title: string; expectation: string };
 
+/** The one open Task already tracking this exact email, so a draft is attached to it and nothing is created twice. */
+function trackedFor(rows: readonly TodoItem[], box: FollowupMailbox, source: string) {
+  return rows.find(
+    (row) =>
+      row.status === "pending" &&
+      row.mailFollowup?.source === source &&
+      row.mailFollowup.connection === box.connection &&
+      row.mailFollowup.account === box.account,
+  );
+}
+
 const EDIT_PREFIX = "mail_followup_draft_edit:";
 subscribeVaultSessionEpoch(() => CacheService.getInstance().invalidatePattern(EDIT_PREFIX));
 
@@ -428,6 +439,13 @@ export function MailFollowupsScreen({
     setPendingDraft({ sourceId: draftRequest.sourceId, title: draftRequest.title, expectation: draftRequest.expectation });
     setDraft(undefined);
     if (!onDraftSaved) setView("draft");
+    // A draft already saved for this email is shown at once, with no model call.
+    const saved = tasksReady ? trackedFor(items, box, draftRequest.sourceId)?.mailFollowup?.draft : undefined;
+    if (saved) {
+      setDraft(saved);
+      setView("draft");
+      return;
+    }
     void run(
       (signal) => mail.draft(box, draftRequest.sourceId, draftRequest.expectation, signal),
       (prepared) => {
@@ -438,6 +456,26 @@ export function MailFollowupsScreen({
     // `run` and `cancel` are recreated on every render; the request id is the trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [box, draftRequest, draftAttempt]);
+
+  // While the owner reads the draft, One already works out which promise it is for, so
+  // Save for review only has to write the Task.
+  const trackAhead = useRef<{ key: string; promise: Promise<MailFollowup>; controller: AbortController }>(undefined);
+  const hasDraft = Boolean(draft);
+  useEffect(() => {
+    if (!box || !pendingDraft || activeTask || !hasDraft || !tasksReady) return;
+    if (trackedFor(items, box, pendingDraft.sourceId)) return;
+    const key = `${box.account}\u0000${box.connection}\u0000${pendingDraft.sourceId}\u0000${pendingDraft.expectation}`;
+    if (trackAhead.current?.key === key && !trackAhead.current.controller.signal.aborted) return;
+    trackAhead.current?.controller.abort();
+    const controller = new AbortController();
+    const quotes = items.flatMap((row) =>
+      row.mailFollowup?.source === pendingDraft.sourceId && row.mailFollowup.connection === box.connection ? [row.mailFollowup.quote] : [],
+    );
+    const promise = Promise.resolve().then(() => mail.track(box, pendingDraft.sourceId, pendingDraft.expectation, controller.signal, quotes));
+    promise.catch(() => undefined);
+    trackAhead.current = { key, promise, controller };
+  }, [box, pendingDraft, activeTask, hasDraft, tasksReady, items, mail]);
+  useEffect(() => () => trackAhead.current?.controller.abort(), []);
 
   const retry =
     view === "evidence" && !evidence && sourceItem && !explanation
@@ -632,18 +670,30 @@ export function MailFollowupsScreen({
                       onDraftSavingChange?.(true);
                       let task = activeTask;
                       if (!task && pendingDraft) {
-                        // Saving is the confirmation: it creates or reuses the one Task for this exact email.
-                        const found = await mail.track(
-                          box,
-                          pendingDraft.sourceId,
-                          pendingDraft.expectation,
-                          signal,
-                          items.flatMap((row) =>
-                            row.mailFollowup?.source === pendingDraft.sourceId && row.mailFollowup.connection === box.connection
-                              ? [row.mailFollowup.quote]
-                              : [],
-                          ),
-                        );
+                        // Saving is the confirmation. An open Task for this exact email takes the draft;
+                        // otherwise one is created, from the promise One already worked out.
+                        const known = trackedFor(items, box, pendingDraft.sourceId);
+                        // Read the Task as it is stored now, so its revision is the live one.
+                        if (known) task = (await tasks.load(session)).tasks.find((row) => row.id === known.id && row.status === "pending");
+                        signal.throwIfAborted();
+                      }
+                      if (!task && pendingDraft) {
+                        const ahead = trackAhead.current;
+                        const usable = ahead && !ahead.controller.signal.aborted && ahead.key.endsWith(`\u0000${pendingDraft.sourceId}\u0000${pendingDraft.expectation}`);
+                        const found = await (usable
+                          ? ahead.promise
+                          : mail.track(
+                              box,
+                              pendingDraft.sourceId,
+                              pendingDraft.expectation,
+                              signal,
+                              items.flatMap((row) =>
+                                row.mailFollowup?.source === pendingDraft.sourceId && row.mailFollowup.connection === box.connection
+                                  ? [row.mailFollowup.quote]
+                                  : [],
+                              ),
+                            ));
+                        signal.throwIfAborted();
                         if (found.account !== box.account || found.connection !== box.connection || found.source !== pendingDraft.sourceId)
                           throw new Error("The mailbox changed. Open the email again.");
                         const tracked = await tasks.trackMail(session, { ...found, draft });

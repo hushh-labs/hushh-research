@@ -102,6 +102,7 @@ _VERTEX_MODEL_PATH_RE = re.compile(
     r"^/(v1|v1beta1)/projects/([a-z][a-z0-9-]{4,28}[a-z0-9])/locations/([a-z0-9-]+)/"
     r"publishers/google/models/([A-Za-z0-9._-]+):(generateContent|streamGenerateContent|countTokens)$"
 )
+SENTINEL_REPLICA_HEADER = "X-Sentinel-Replica"
 _CONTROL_POLICY_PATH_RE = re.compile(r"^/v1/leases/([^/]+)/policy$")
 _CONTROL_SURROGATE_PATH_RE = re.compile(r"^/v1/leases/([^/]+)/model-surrogate$")
 _CONTROL_LEASE_PATH_RE = re.compile(r"^/v1/leases/([^/]+)$")
@@ -441,6 +442,7 @@ class SentinelProxyRuntime:
         vertex_token_provider: VertexTokenProvider | None = None,
         dns_resolver: DnsResolver | None = None,
         clock_s: Callable[[], int] | None = None,
+        replica_id: str | None = None,
     ) -> None:
         clean_token = str(control_token or "").strip()
         if len(clean_token) < 16:
@@ -463,6 +465,11 @@ class SentinelProxyRuntime:
         self._vertex_token_provider = vertex_token_provider or _CachedVertexTokenProvider()
         self._dns = dns_resolver or _default_dns_resolver
         self._lock = threading.Lock()
+        # Names this replica in every control answer, so a caller that reaches Sentinel through a
+        # load balancer can tell which replica it has updated and keep going until all have it.
+        self.replica_id = str(
+            replica_id or os.environ.get("HOSTNAME") or ""
+        ).strip() or secrets.token_hex(6)
         self._lease_policies: dict[str, dict[str, DomainRuleMode]] = {}
         self._ip_leases: dict[str, tuple[str, str]] = {}
         # When each IP binding was recorded. Control calls reach one replica only, so a replica
@@ -1179,6 +1186,7 @@ class SentinelProxyRuntime:
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header(SENTINEL_REPLICA_HEADER, runtime.replica_id)
                 self.end_headers()
                 self.wfile.write(body)
 

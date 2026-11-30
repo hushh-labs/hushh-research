@@ -477,7 +477,10 @@ async function write(
       const state = readTodoListState(currentDomain);
       const updatedAt = new Date().toISOString();
       const updatedTasks = update(state);
-      if (updatedTasks === state.tasks && (source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder")) {
+      // Nothing to write: a reminder already in place, or an email that is already tracked.
+      // Writing again under the same plan id would be refused as a different request.
+      if (updatedTasks === state.tasks && (source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder" ||
+        (source === "one_todo_list_gmail_follow_up" && selectedCapabilities === undefined))) {
         return { unchanged: true, domainData: currentDomain, summary: {} };
       }
       const tasks = updatedTasks.map((task) => {
