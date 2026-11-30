@@ -174,6 +174,77 @@ function readCustomVar(style: CSSProperties, key: string): string {
   return value === undefined || value === null ? "" : String(value).trim();
 }
 
+const AppDomainProviders = memo(function AppDomainProviders({
+  children,
+}: ProvidersProps) {
+  return (
+    <CacheProvider>
+      <PersonaProvider>
+        <RiaSurfaceScopeSync />
+        <VaultProvider>
+          <OneLocationInteractionSurfaceProvider>
+            <AgentRuntimeStateProvider>
+              <OneVoiceReadinessProvider>
+                <AgentOwnerGate>
+                  <AgentDockProvider>
+                    <SiriOneVoiceHandoff />
+                    <SiriOneRequestHandoff />
+                    <SiriOneActionHandoff />
+                    <SiriOneEntityIndexPublisher />
+                    {/* Proof for the boot surface that the route tree has
+                        committed: after it, an empty set of guard claims means
+                        there is nothing left to wait for. */}
+                    <BootRouteCommitted />
+                    <NativeTestRouter />
+                    <NativeTestBootstrap />
+                    <NativeTestRouteStatus />
+                    <InteractionRuntime />
+                    {/* One turns outlive the screen that started them: reattach,
+                        and say "One replied" when the person is elsewhere. */}
+                    {/* A request sent from chat continues once it is answered. */}
+                    <AgentAppNotifiers />
+                    <RenderPerfProbe />
+                    <FoundationPublicAmbient />
+                    <PersonProfilePreview />
+                    {/* This bridge owns one post-unlock reconciliation for the whole
+                        app. Keeping it outside the route Suspense boundary prevents
+                        fallback/resolved remounts from launching the same sync twice. */}
+                    <PostAuthOnboardingSyncBridge />
+                    <FinanceSharePublisher />
+                    <InitialContactsBridge />
+                    <ReceiptDeviceSyncBridge />
+                    <MailFollowupsVaultBridge />
+                    <WalletProfileBootstrap />
+                    <LocationBusAccountBridge />
+                    {children}
+                  </AgentDockProvider>
+                </AgentOwnerGate>
+              </OneVoiceReadinessProvider>
+              {/*
+                Inside VaultProvider, not beside GlobalVoiceActionHandlers.
+                Signing out needs only the session, so that one sits above the
+                vault. Asking someone for information needs the vault key to mint
+                the connector the request is encrypted to, so mounting it in the
+                same place threw "useVault must be used within a VaultProvider"
+                and took the whole app down with it.
+              */}
+              <GlobalConsentActionHandlers />
+              {/* hussh careers from chat: needs the vault for the saved resume. */}
+              <GlobalCareerActionHandlers />
+              {/* A voice-armed account reset or deletion runs its device half
+                  here: it needs the vault-owner token this provider holds and
+                  must work from Home, not only with Profile mounted. */}
+              <AccountLifecycleStepBridge />
+              <NativePrivateGoogleConnectorHandoff />
+              <LiveActivityBridge />
+            </AgentRuntimeStateProvider>
+          </OneLocationInteractionSurfaceProvider>
+        </VaultProvider>
+      </PersonaProvider>
+    </CacheProvider>
+  );
+});
+
 function AppShellFrame({ children }: ProvidersProps) {
   const interfaceRevision = useInterfaceRevision();
   const router = useRouter();
@@ -874,77 +945,6 @@ function AppShellFrame({ children }: ProvidersProps) {
     </>
   );
 }
-
-const AppDomainProviders = memo(function AppDomainProviders({
-  children,
-}: ProvidersProps) {
-  return (
-    <CacheProvider>
-      <PersonaProvider>
-        <RiaSurfaceScopeSync />
-        <VaultProvider>
-          <OneLocationInteractionSurfaceProvider>
-            <AgentRuntimeStateProvider>
-              <OneVoiceReadinessProvider>
-                <AgentOwnerGate>
-                  <AgentDockProvider>
-                    <SiriOneVoiceHandoff />
-                    <SiriOneRequestHandoff />
-                    <SiriOneActionHandoff />
-                    <SiriOneEntityIndexPublisher />
-                    {/* Proof for the boot surface that the route tree has
-                        committed: after it, an empty set of guard claims means
-                        there is nothing left to wait for. */}
-                    <BootRouteCommitted />
-                    <NativeTestRouter />
-                    <NativeTestBootstrap />
-                    <NativeTestRouteStatus />
-                    <InteractionRuntime />
-                    {/* One turns outlive the screen that started them: reattach,
-                        and say "One replied" when the person is elsewhere. */}
-                    {/* A request sent from chat continues once it is answered. */}
-                    <AgentAppNotifiers />
-                    <RenderPerfProbe />
-                    <FoundationPublicAmbient />
-                    <PersonProfilePreview />
-                    {/* This bridge owns one post-unlock reconciliation for the whole
-                        app. Keeping it outside the route Suspense boundary prevents
-                        fallback/resolved remounts from launching the same sync twice. */}
-                    <PostAuthOnboardingSyncBridge />
-                    <FinanceSharePublisher />
-                    <InitialContactsBridge />
-                    <ReceiptDeviceSyncBridge />
-                    <MailFollowupsVaultBridge />
-                    <WalletProfileBootstrap />
-                    <LocationBusAccountBridge />
-                    {children}
-                  </AgentDockProvider>
-                </AgentOwnerGate>
-              </OneVoiceReadinessProvider>
-              {/*
-                Inside VaultProvider, not beside GlobalVoiceActionHandlers.
-                Signing out needs only the session, so that one sits above the
-                vault. Asking someone for information needs the vault key to mint
-                the connector the request is encrypted to, so mounting it in the
-                same place threw "useVault must be used within a VaultProvider"
-                and took the whole app down with it.
-              */}
-              <GlobalConsentActionHandlers />
-              {/* hussh careers from chat: needs the vault for the saved resume. */}
-              <GlobalCareerActionHandlers />
-              {/* A voice-armed account reset or deletion runs its device half
-                  here: it needs the vault-owner token this provider holds and
-                  must work from Home, not only with Profile mounted. */}
-              <AccountLifecycleStepBridge />
-              <NativePrivateGoogleConnectorHandoff />
-              <LiveActivityBridge />
-            </AgentRuntimeStateProvider>
-          </OneLocationInteractionSurfaceProvider>
-        </VaultProvider>
-      </PersonaProvider>
-    </CacheProvider>
-  );
-});
 
 export function Providers({ children }: ProvidersProps) {
   return (
