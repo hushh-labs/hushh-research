@@ -345,6 +345,37 @@ describe("private browser control", () => {
     expect(start).not.toHaveBeenCalled();
     expect(api.apiFetch).not.toHaveBeenCalled();
   });
+  it("supersedes prior-incarnation interrupted notices once a current task exists and supports dismissing standalone notices", async () => {
+    const staleBinding = { ...binding, incarnation: "previous", taskId: "browser_" + "b".repeat(32) };
+    const discover = vi.spyOn(ComputerUseClient.prototype, "tasks")
+      .mockResolvedValueOnce([{ binding: staleBinding, phase: "outcome_uncertain", current: false }])
+      .mockResolvedValueOnce([
+        { binding: staleBinding, phase: "outcome_uncertain", current: false },
+        { binding, phase: "unavailable", current: true },
+      ]);
+    const direct = transport();
+    vi.mocked(direct.read).mockResolvedValue(
+      snapshot({ phase: "unavailable", controlOwner: "stopped", code: "BROWSER_MODEL_RATE_LIMITED" }),
+    );
+    vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+    const count = vi.fn();
+    const view = render(
+      <ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/one" onReviewCountChange={count} />,
+    );
+    expect(await screen.findByLabelText("Interrupted browser task")).toBeVisible();
+    await waitFor(() => expect(count).toHaveBeenLastCalledWith(1));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByLabelText("Interrupted browser task")).toBeNull());
+    await waitFor(() => expect(count).toHaveBeenLastCalledWith(0));
+
+    view.rerender(
+      <ComputerUseActiveTasks ownerId="owner" refreshKey={2} route="/one" onReviewCountChange={count} />,
+    );
+    expect(await screen.findByText("Your AI is busy. Try this task again later.")).toBeVisible();
+    expect(screen.queryByLabelText("Interrupted browser task")).toBeNull();
+    expect(discover).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
   it("Back closes preview before leaving chat without stopping the owner's task", async () => {
     const api = transport();
     const view = render(<ComputerUseTaskCard binding={binding} transport={api} route="/" />);

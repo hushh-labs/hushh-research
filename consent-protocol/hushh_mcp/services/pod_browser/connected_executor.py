@@ -38,6 +38,16 @@ def _bound(payload: dict, binding: BrowserBinding, fields: set[str]) -> None:
         raise BrowserRefused("BROWSER_BINDING_REFUSED")
 
 
+_RECOVERABLE_CREDENTIAL_CHECK_ERRORS = frozenset(
+    {
+        "BROWSER_CREDENTIAL_TARGET_REFUSED",
+        "BROWSER_CREDENTIAL_FORM_REFUSED",
+        "BROWSER_CREDENTIAL_ORIGIN_CHANGED",
+        "BROWSER_CREDENTIAL_TARGET_CHANGED",
+    }
+)
+
+
 def _error(exc: Exception, fallback: str) -> dict:
     # No URL, cookie, browser diagnostic or arbitrary exception string crosses.
     return {
@@ -144,10 +154,12 @@ class ConnectedBrowserExecutor:
                 # Even observation can overlap an autosave network request.
                 raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN") from None
             await self._broker.check_observation()
-            if operation == "credential_verify" and result == {
-                "error": "BROWSER_CREDENTIAL_TARGET_REFUSED"
-            }:
-                raise BrowserRefused("BROWSER_CREDENTIAL_TARGET_REFUSED")
+            if (
+                operation in {"credential_verify", "credential_prepare"}
+                and isinstance(result.get("error"), str)
+                and result["error"] in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
+            ):
+                raise BrowserRefused(result["error"])
             if "error" in result:
                 raise BrowserRefused(
                     "BROWSER_OUTCOME_UNCERTAIN"
@@ -157,9 +169,9 @@ class ConnectedBrowserExecutor:
             return dict(result)
         except BaseException as exc:
             if not (
-                operation == "credential_verify"
+                operation in {"credential_verify", "credential_prepare"}
                 and isinstance(exc, BrowserRefused)
-                and exc.code == "BROWSER_CREDENTIAL_TARGET_REFUSED"
+                and exc.code in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
             ):
                 await self.close()
             raise
@@ -353,12 +365,16 @@ class ConnectedBrowserWorker:
                 _bound(payload, self._binding, fields)
                 return await self._dispatch(executor, payload)
             except Exception as exc:
-                return _error(
-                    exc,
-                    "BROWSER_CREDENTIAL_TARGET_REFUSED"
+                fallback = (
+                    exc.code
+                    if payload.get("operation") in {"credential_verify", "credential_prepare"}
+                    and isinstance(exc, BrowserRefused)
+                    and exc.code in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
+                    else "BROWSER_CREDENTIAL_TARGET_REFUSED"
                     if payload.get("operation") == "credential_verify"
-                    else "BROWSER_EXECUTOR_REFUSED",
+                    else "BROWSER_EXECUTOR_REFUSED"
                 )
+                return _error(exc, fallback)
 
         try:
             self._channel = await ConnectedBrowserTransport.connect(connection, command)

@@ -90,7 +90,11 @@ class PrivateEntryTargets:
             raise BrowserRefused("BROWSER_CREDENTIAL_ORIGIN_CHANGED")
         for name, target in self.request.targets.model_dump(exclude_none=True).items():
             handle = await self.page.evaluate_handle(
-                "({x,y}) => document.elementFromPoint(x,y)", target
+                """({name, x, y}) => {
+                  const hit = document.elementFromPoint(x, y);
+                  return name === 'submit' && hit ? (hit.closest('button, input') || hit) : hit;
+                }""",
+                {"name": name, **target},
             )
             element = handle.as_element()
             if element is None:
@@ -126,9 +130,13 @@ class PrivateEntryTargets:
         submit = self.elements["submit"]
         for name, target in self.request.targets.model_dump(exclude_none=True).items():
             if not await self.elements[name].evaluate(
-                """(el, point) => el.isConnected && !el.disabled &&
-                el.ownerDocument === document && document.elementFromPoint(point.x,point.y) === el""",
-                target,
+                """(el, {name, x, y}) => {
+                  if (!el.isConnected || el.disabled || el.ownerDocument !== document) return false;
+                  const hit = document.elementFromPoint(x, y);
+                  const resolved = name === 'submit' && hit ? (hit.closest('button, input') || hit) : hit;
+                  return resolved === el;
+                }""",
+                {"name": name, **target},
             ):
                 raise BrowserRefused("BROWSER_CREDENTIAL_TARGET_CHANGED")
             if name != "submit" and not await self.elements[name].evaluate(
