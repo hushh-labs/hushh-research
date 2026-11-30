@@ -1,19 +1,27 @@
-name: "Retire Standalone Drive Workers"
-run-name: "Drive Worker Retirement · env=${{ inputs.target_environment }} · apply=${{ inputs.apply }}"
+name: "Hibernate or Resume Standalone Drive Workers"
+run-name: "Drive Worker Lifecycle · env=${{ inputs.target_environment }} · mode=${{ inputs.mode }} · apply=${{ inputs.apply }}"
 
 on:
   workflow_dispatch:
     inputs:
       target_environment:
-        description: "Target GCP environment whose standalone Drive workers and drive-work-* schedulers will be inspected or retired"
+        description: "Target GCP environment whose standalone Drive workers and drive-work-* schedulers will be inspected, hibernated, or resumed"
         required: true
         default: uat
         type: choice
         options:
           - uat
           - production
+      mode:
+        description: "Reversible lifecycle action: hibernate (pause schedulers + scale-to-zero, zero deletion) or resume (unpause schedulers against ready worker)"
+        required: true
+        default: hibernate
+        type: choice
+        options:
+          - hibernate
+          - resume
       apply:
-        description: "Permanently delete drive-work-* Cloud Scheduler jobs and standalone Drive worker Cloud Run services (false = read-only inspect)"
+        description: "Apply the non-destructive hibernate/resume transition (false = read-only dry-run inspect)"
         required: true
         default: false
         type: boolean
@@ -28,8 +36,8 @@ permissions:
   id-token: write
 
 jobs:
-  retire-uat:
-    name: Retire standalone Drive workers in UAT (hushh-pda-uat)
+  lifecycle-uat:
+    name: Hibernate or resume standalone Drive workers in UAT (hushh-pda-uat)
     if: inputs.target_environment == 'uat'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -45,7 +53,8 @@ jobs:
       GCP_REGION: us-central1
       TARGET_SURFACE: uat
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      APPLY_RETIREMENT: ${{ inputs.apply }}
+      LIFECYCLE_MODE: ${{ inputs.mode }}
+      APPLY_LIFECYCLE: ${{ inputs.apply }}
     steps:
       - name: Checkout main governance tooling
         uses: actions/checkout@v6
@@ -72,119 +81,17 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3
 
-      - name: Inspect or retire UAT Drive schedulers and standalone Drive workers
+      - name: Inspect, hibernate, or resume UAT Drive schedulers and standalone Drive workers
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          import subprocess
-          import urllib.error
-          import urllib.request
+          python3 deploy/drive/hibernate_worker.py \
+            --project "$GCP_PROJECT_ID" \
+            --region "$GCP_REGION" \
+            --mode "$LIFECYCLE_MODE" \
+            --apply "$APPLY_LIFECYCLE"
 
-          PROJECT = os.environ["GCP_PROJECT_ID"]
-          REGION = os.environ["GCP_REGION"]
-          ALLOWLIST_SERVICES = (
-              "consent-protocol-drive-worker",
-              "consent-protocol-drive-v1-worker",
-          )
-          SCHEDULER_PREFIX = "drive-work-"
-          APPLY = os.environ.get("APPLY_RETIREMENT", "false").strip().lower() == "true"
-
-          token = subprocess.check_output(
-              ["gcloud", "auth", "print-access-token"], text=True
-          ).strip()
-
-          def api(method: str, url: str) -> tuple[int, dict]:
-              req = urllib.request.Request(
-                  url,
-                  headers={
-                      "Authorization": f"Bearer {token}",
-                      "X-Goog-User-Project": PROJECT,
-                  },
-                  method=method,
-              )
-              try:
-                  with urllib.request.urlopen(req, timeout=30) as resp:
-                      raw = resp.read()
-                      return resp.status, (json.loads(raw) if raw else {})
-              except urllib.error.HTTPError as exc:
-                  return exc.code, {"error": exc.read().decode(errors="replace")[:300]}
-
-          summary = [
-              f"## Standalone Drive Worker Retirement (`{PROJECT}`, `apply={str(APPLY).lower()}`)",
-              "",
-          ]
-
-          # 1. Delete drive-work-* Cloud Scheduler jobs FIRST so nothing wakes a deleting worker.
-          jobs_url = f"https://cloudscheduler.googleapis.com/v1/projects/{PROJECT}/locations/{REGION}/jobs"
-          code, payload = api("GET", jobs_url)
-          if code != 200:
-              raise RuntimeError(f"Failed listing Cloud Scheduler jobs: HTTP {code} {payload}")
-          drive_jobs = [
-              job["name"]
-              for job in (payload.get("jobs") or [])
-              if job.get("name", "").rsplit("/", 1)[-1].startswith(SCHEDULER_PREFIX)
-          ]
-          if not drive_jobs:
-              summary.append("- Cloud Scheduler `drive-work-*`: already 0 jobs")
-          for full_name in sorted(drive_jobs):
-              short = full_name.rsplit("/", 1)[-1]
-              if APPLY:
-                  dcode, dpayload = api("DELETE", f"https://cloudscheduler.googleapis.com/v1/{full_name}")
-                  if dcode not in (200, 204, 404):
-                      raise RuntimeError(f"Failed deleting scheduler job {short}: HTTP {dcode} {dpayload}")
-                  summary.append(f"- Deleted Cloud Scheduler job `{short}`")
-              else:
-                  summary.append(f"- Would delete Cloud Scheduler job `{short}` (dry-run)")
-
-          # 2. Delete allowlisted standalone Drive worker Cloud Run services.
-          for svc in ALLOWLIST_SERVICES:
-              svc_url = f"https://run.googleapis.com/v2/projects/{PROJECT}/locations/{REGION}/services/{svc}"
-              scode, spayload = api("GET", svc_url)
-              if scode == 404:
-                  summary.append(f"- Cloud Run service `{svc}`: already absent")
-                  continue
-              if scode != 200:
-                  raise RuntimeError(f"Failed inspecting Cloud Run service {svc}: HTTP {scode} {spayload}")
-              if APPLY:
-                  dcode, dpayload = api("DELETE", svc_url)
-                  if dcode not in (200, 202, 204, 404):
-                      raise RuntimeError(f"Failed deleting Cloud Run service {svc}: HTTP {dcode} {dpayload}")
-                  summary.append(f"- Deleted Cloud Run service `{svc}`")
-              else:
-                  summary.append(f"- Would delete Cloud Run service `{svc}` (dry-run)")
-
-          # 3. Independent live post-check when apply=true.
-          if APPLY:
-              code2, payload2 = api("GET", jobs_url)
-              if code2 != 200:
-                  raise RuntimeError(f"Post-check scheduler list failed: HTTP {code2}")
-              remaining_jobs = [
-                  job["name"].rsplit("/", 1)[-1]
-                  for job in (payload2.get("jobs") or [])
-                  if job.get("name", "").rsplit("/", 1)[-1].startswith(SCHEDULER_PREFIX)
-              ]
-              if remaining_jobs:
-                  raise RuntimeError(f"Remaining drive-work-* jobs after delete: {remaining_jobs}")
-              for svc in ALLOWLIST_SERVICES:
-                  svc_url = f"https://run.googleapis.com/v2/projects/{PROJECT}/locations/{REGION}/services/{svc}"
-                  rcode, _ = api("GET", svc_url)
-                  if rcode != 404:
-                      raise RuntimeError(f"Cloud Run service {svc} still present (HTTP {rcode})")
-              summary.append("")
-              summary.append("**Verified live:** 0 `drive-work-*` Cloud Scheduler jobs and 0 standalone Drive worker Cloud Run services remain.")
-
-          text = "\n".join(summary) + "\n"
-          print(text)
-          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          if summary_path:
-              with open(summary_path, "a", encoding="utf-8") as fh:
-                  fh.write(text)
-          PY
-
-  retire-production:
-    name: Retire standalone Drive workers in Production (hushh-pda)
+  lifecycle-production:
+    name: Hibernate or resume standalone Drive workers in Production (hushh-pda)
     if: inputs.target_environment == 'production'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -200,7 +107,8 @@ jobs:
       GCP_REGION: us-central1
       TARGET_SURFACE: production
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      APPLY_RETIREMENT: ${{ inputs.apply }}
+      LIFECYCLE_MODE: ${{ inputs.mode }}
+      APPLY_LIFECYCLE: ${{ inputs.apply }}
     steps:
       - name: Checkout main governance tooling
         uses: actions/checkout@v6
@@ -227,110 +135,11 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3
 
-      - name: Inspect or retire Production Drive schedulers and standalone Drive workers
+      - name: Inspect, hibernate, or resume Production Drive schedulers and standalone Drive workers
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          import subprocess
-          import urllib.error
-          import urllib.request
-
-          PROJECT = os.environ["GCP_PROJECT_ID"]
-          REGION = os.environ["GCP_REGION"]
-          ALLOWLIST_SERVICES = (
-              "consent-protocol-drive-worker",
-              "consent-protocol-drive-v1-worker",
-          )
-          SCHEDULER_PREFIX = "drive-work-"
-          APPLY = os.environ.get("APPLY_RETIREMENT", "false").strip().lower() == "true"
-
-          token = subprocess.check_output(
-              ["gcloud", "auth", "print-access-token"], text=True
-          ).strip()
-
-          def api(method: str, url: str) -> tuple[int, dict]:
-              req = urllib.request.Request(
-                  url,
-                  headers={
-                      "Authorization": f"Bearer {token}",
-                      "X-Goog-User-Project": PROJECT,
-                  },
-                  method=method,
-              )
-              try:
-                  with urllib.request.urlopen(req, timeout=30) as resp:
-                      raw = resp.read()
-                      return resp.status, (json.loads(raw) if raw else {})
-              except urllib.error.HTTPError as exc:
-                  return exc.code, {"error": exc.read().decode(errors="replace")[:300]}
-
-          summary = [
-              f"## Standalone Drive Worker Retirement (`{PROJECT}`, `apply={str(APPLY).lower()}`)",
-              "",
-          ]
-
-          jobs_url = f"https://cloudscheduler.googleapis.com/v1/projects/{PROJECT}/locations/{REGION}/jobs"
-          code, payload = api("GET", jobs_url)
-          if code != 200:
-              raise RuntimeError(f"Failed listing Cloud Scheduler jobs: HTTP {code} {payload}")
-          drive_jobs = [
-              job["name"]
-              for job in (payload.get("jobs") or [])
-              if job.get("name", "").rsplit("/", 1)[-1].startswith(SCHEDULER_PREFIX)
-          ]
-          if not drive_jobs:
-              summary.append("- Cloud Scheduler `drive-work-*`: already 0 jobs")
-          for full_name in sorted(drive_jobs):
-              short = full_name.rsplit("/", 1)[-1]
-              if APPLY:
-                  dcode, dpayload = api("DELETE", f"https://cloudscheduler.googleapis.com/v1/{full_name}")
-                  if dcode not in (200, 204, 404):
-                      raise RuntimeError(f"Failed deleting scheduler job {short}: HTTP {dcode} {dpayload}")
-                  summary.append(f"- Deleted Cloud Scheduler job `{short}`")
-              else:
-                  summary.append(f"- Would delete Cloud Scheduler job `{short}` (dry-run)")
-
-          for svc in ALLOWLIST_SERVICES:
-              svc_url = f"https://run.googleapis.com/v2/projects/{PROJECT}/locations/{REGION}/services/{svc}"
-              scode, spayload = api("GET", svc_url)
-              if scode == 404:
-                  summary.append(f"- Cloud Run service `{svc}`: already absent")
-                  continue
-              if scode != 200:
-                  raise RuntimeError(f"Failed inspecting Cloud Run service {svc}: HTTP {scode} {spayload}")
-              if APPLY:
-                  dcode, dpayload = api("DELETE", svc_url)
-                  if dcode not in (200, 202, 204, 404):
-                      raise RuntimeError(f"Failed deleting Cloud Run service {svc}: HTTP {dcode} {dpayload}")
-                  summary.append(f"- Deleted Cloud Run service `{svc}`")
-              else:
-                  summary.append(f"- Would delete Cloud Run service `{svc}` (dry-run)")
-
-          if APPLY:
-              code2, payload2 = api("GET", jobs_url)
-              if code2 != 200:
-                  raise RuntimeError(f"Post-check scheduler list failed: HTTP {code2}")
-              remaining_jobs = [
-                  job["name"].rsplit("/", 1)[-1]
-                  for job in (payload2.get("jobs") or [])
-                  if job.get("name", "").rsplit("/", 1)[-1].startswith(SCHEDULER_PREFIX)
-              ]
-              if remaining_jobs:
-                  raise RuntimeError(f"Remaining drive-work-* jobs after delete: {remaining_jobs}")
-              for svc in ALLOWLIST_SERVICES:
-                  svc_url = f"https://run.googleapis.com/v2/projects/{PROJECT}/locations/{REGION}/services/{svc}"
-                  rcode, _ = api("GET", svc_url)
-                  if rcode != 404:
-                      raise RuntimeError(f"Cloud Run service {svc} still present (HTTP {rcode})")
-              summary.append("")
-              summary.append("**Verified live:** 0 `drive-work-*` Cloud Scheduler jobs and 0 standalone Drive worker Cloud Run services remain.")
-
-          text = "\n".join(summary) + "\n"
-          print(text)
-          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          if summary_path:
-              with open(summary_path, "a", encoding="utf-8") as fh:
-                  fh.write(text)
-          PY
+          python3 deploy/drive/hibernate_worker.py \
+            --project "$GCP_PROJECT_ID" \
+            --region "$GCP_REGION" \
+            --mode "$LIFECYCLE_MODE" \
+            --apply "$APPLY_LIFECYCLE"
