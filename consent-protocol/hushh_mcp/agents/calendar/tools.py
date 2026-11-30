@@ -1452,6 +1452,7 @@ async def propose_calendar_reschedule(
     contact_ordinals: list[int] | None = None,
     reminder_minutes: list[int] | None = None,
     add_reminder_minutes: list[int] | None = None,
+    add_meet_link: bool | None = None,
 ) -> dict[str, Any]:
     """Prepare a reschedule for a real event id. It is not changed until confirmed.
 
@@ -1467,6 +1468,7 @@ async def propose_calendar_reschedule(
     existing guest, or contact_ordinals for verified Contacts choices. Do not mix
     additions and a replacement attendees list. add_reminder_minutes preserves
     effective existing reminders; reminder_minutes explicitly replaces them.
+    Set add_meet_link=True to attach a Google Meet video link to an existing event.
     """
     payload: dict[str, Any] = {
         "account_id": account_id,
@@ -1487,6 +1489,7 @@ async def propose_calendar_reschedule(
         "add_attendees": add_attendees,
         "reminder_minutes": reminder_minutes,
         "add_reminder_minutes": add_reminder_minutes,
+        "add_meet_link": True if add_meet_link is True else None,
     }
     payload.update({key: value for key, value in changes.items() if value is not None})
     contact_selection = None
@@ -1652,6 +1655,7 @@ async def _propose(
                     "reminder_minutes",
                     "add_reminder_minutes",
                     "add_attendees",
+                    "add_meet_link",
                 )
             )
             or contact_selection is not None
@@ -1938,7 +1942,7 @@ async def _propose(
     # New events always request a unique Google Meet conference after the
     # owner confirms. A link does not exist yet, so the directive deliberately
     # communicates the reviewed outcome rather than inventing one.
-    google_meet = action == "create"
+    google_meet = action == "create" or bool(plan.get("add_meet_link"))
     directive = {
         "kind": "action",
         "delegateAgentId": "agent_calendar",

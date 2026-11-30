@@ -63,7 +63,8 @@ const titles: Record<MainLocationAction, string> = {
   enable_auto_approve: "Turn on automatic approval", disable_auto_approve: "Turn off automatic approval",
   check_in: "Private check-in", nearby_check_in: "Nearby check-in",
   view_self: "Your current location",
-  sharing_history: "Location sharing history", set_geofence: "Arrival rule", manage_geofences: "Arrival rules", block_location_peer: "Remove from Location",
+  sharing_history: "Location sharing history", forget_location_history: "Forget location history",
+  set_geofence: "Arrival rule", manage_geofences: "Arrival rules", block_location_peer: "Remove from Location",
 };
 const initialDurations = [15, 60, 480];
 const editDurations = [15, 30, 60, 120, 480];
@@ -490,6 +491,18 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             await withPending(requestVersion => prepare(draft, exact, requestVersion, false, direct));
             return;
           }
+        }
+        if (
+          draft.action === "share_live" &&
+          draft.shareMode === "task_bound" &&
+          available.length > 0 &&
+          available.every((choice) => choice.targets.length === 0)
+        ) {
+          // Non-connection task recipients (e.g. a pickup/delivery driver) seamlessly
+          // get a task-bound temporary public link instead of a dead-end lookup failure.
+          setIntent({ ...draft, action: "share_public" });
+          setStage("public-share");
+          return;
         }
         setStage(isReadList(proposal.action) ? "settled" : "choose");
         if (isReadList(proposal.action)) refresh();
@@ -1075,11 +1088,33 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }, [allowReview, claimEnable, conversational, inRecovery, ownerId, paused, proposal.action, proposal.id, stage, token]);
 
   if (!ownerId || !token) return allowReview ? <UnlockLocationCard onUnlock={onUnlock} /> : null;
+  const conversationalConfirmLabel =
+    intent.action === "ask"
+      ? "Send location request"
+      : intent.action === "share_live"
+        ? intent.shareMode === "static_pin"
+          ? "Send static pin"
+          : intent.shareMode === "task_bound"
+            ? "Share pickup location"
+            : intent.includeEta
+              ? "Share live location & ETA"
+              : "Share live location"
+        : intent.action === "stop"
+          ? "Stop sharing"
+          : intent.action === "extend"
+            ? "Extend share"
+            : intent.action === "set_duration"
+              ? "Update end time"
+              : intent.action === "approve"
+                ? "Approve request"
+                : intent.action === "decline"
+                  ? "Decline request"
+                  : null;
   if (conversational && stage !== "setup" && stage !== "workspace" && stage !== "links" && stage !== "public-share") return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
     {!paused && allowReview && stage === "review" && reviewedText && plans?.length && !staleReview && !failedLabels.length &&
-      (intent.action === "share_live" || intent.action === "ask") ? <LocationChatSend host={sendHost}
-        label={intent.action === "ask" ? "Send location request" : "Share live location"} busy={busy}
+      conversationalConfirmLabel ? <LocationChatSend host={sendHost}
+        label={conversationalConfirmLabel} busy={busy}
         onSend={() => { setMembersPage(null); void withPending(version => commit(version)); }} /> : null}
     {allowReview && settled.filter(plan => plan.action === "view").map(plan => {
       const { id } = snapshotFor(state, plan);

@@ -210,9 +210,37 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
   }
   if (first.action === "ask") return completed ? `Sent your location request to ${audience}${term}.`
     : `Ask ${audience} to share their location${term}${includeDecision ? "? Reply yes to send or no to cancel." : "."}`;
-  const pin = first.action === "share_pin";
-  return completed ? pin ? `Sent your current location to ${audience}.` : `Shared your live location with ${audience}${term}.`
-    : `Share your ${pin ? "current" : "live"} location with ${audience}${term}${includeDecision ? "? Reply yes to share or no to cancel." : "."}`;
+  const pin = first.action === "share_pin" || first.shareMode === "static_pin";
+  const precisionNote =
+    first.precision === "city"
+      ? " (city-level only)"
+      : first.precision === "approximate"
+        ? " (approximate only)"
+        : "";
+  const etaNote = first.includeEta
+    ? first.destination
+      ? ` with live ETA to ${first.destination}`
+      : " with live ETA"
+    : "";
+  const taskNote =
+    first.shareMode === "task_bound" && first.taskLabel
+      ? ` for ${first.taskLabel}`
+      : "";
+  const scheduledStart = first.startsAt ? new Date(first.startsAt).toLocaleString() : "";
+  const fixedEnd = first.nextExpiresAt ? new Date(first.nextExpiresAt).toLocaleString() : "";
+  const effectiveTerm =
+    scheduledStart && fixedEnd
+      ? ` from ${scheduledStart} until ${fixedEnd}`
+      : !duration && first.durationMode !== "until_stopped" && fixedEnd
+        ? ` until ${fixedEnd}`
+        : term;
+  return completed
+    ? pin
+      ? `Sent your current location once as a static pin to ${audience}.`
+      : `Shared your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}.`
+    : pin
+      ? `Send your current location once as a static pin to ${audience}${includeDecision ? "? Reply yes to send or no to cancel." : "."}`
+      : `Share your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}${includeDecision ? "? Reply yes to share or no to cancel." : "."}`;
 }
 
 export function locationReviewText(plans: readonly MainLocationPlan[], targets: readonly MainLocationTarget[]) {

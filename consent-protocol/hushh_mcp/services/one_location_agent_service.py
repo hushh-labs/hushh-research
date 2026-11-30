@@ -12907,6 +12907,177 @@ class OneLocationAgentService:
             "grants": grants,
         }
 
+    def get_owner_sharing_history_summary(
+        self,
+        *,
+        owner_user_id: str,
+        days: int = 7,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Metadata-only sharing history for the owner over the past N days (LOC-033 / LOC-043).
+
+        Returns zero coordinates; includes recipient label, status, timestamps, and precision.
+        """
+        bounded_days = max(1, min(int(days or 7), 30))
+        bounded_limit = max(1, min(int(limit or 50), 100))
+        cutoff = _utcnow() - timedelta(days=bounded_days)
+        rows = self._execute_many(
+            """
+            SELECT
+              g.id,
+              g.recipient_user_id,
+              g.status,
+              g.duration_hours,
+              g.duration_mode,
+              g.created_at,
+              g.expires_at,
+              g.revoked_at,
+              g.metadata,
+              COALESCE(
+                NULLIF(TRIM(ap.display_name), ''),
+                NULLIF(TRIM(ap.email), ''),
+                'Connection'
+              ) AS recipient_label
+            FROM one_location_share_grants g
+            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            WHERE g.owner_user_id = :owner_user_id
+              AND g.created_at >= :cutoff
+            ORDER BY g.created_at DESC
+            LIMIT :limit
+            """,
+            {
+                "owner_user_id": owner_user_id,
+                "cutoff": cutoff,
+                "limit": bounded_limit,
+            },
+        )
+        entries: list[dict[str, Any]] = []
+        active_count = 0
+        now = _utcnow()
+        for row in rows:
+            raw_meta = _loads_json(row.get("metadata"))
+            meta = raw_meta if isinstance(raw_meta, dict) else {}
+            expires_at = row.get("expires_at")
+            raw_status = str(row.get("status") or "expired")
+            is_live = raw_status == "active" and (
+                expires_at is None or _parse_datetime(expires_at, field_name="expiresAt") > now
+            )
+            if is_live:
+                active_count += 1
+            entries.append(
+                {
+                    "recipientLabel": str(row.get("recipient_label") or "Connection"),
+                    "status": "active"
+                    if is_live
+                    else ("expired" if raw_status == "active" else raw_status),
+                    "shareMode": str(meta.get("share_mode") or meta.get("share_kind") or "live"),
+                    "precision": meta.get("precision"),
+                    "createdAt": _iso(row.get("created_at")),
+                    "expiresAt": _iso(expires_at),
+                    "revokedAt": _iso(row.get("revoked_at")),
+                }
+            )
+        return {
+            "days": bounded_days,
+            "totalCount": len(entries),
+            "activeCount": active_count,
+            "entries": entries,
+        }
+
+    def forget_owner_sharing_history(
+        self,
+        *,
+        owner_user_id: str,
+        days: int = 7,
+    ) -> dict[str, Any]:
+        """Forget historical (expired/revoked) location shares and non-active audit events (LOC-042).
+
+        Preserves any currently active live shares so forgetting history never drops
+        live safety or ongoing travel tracking unexpectedly.
+        """
+        bounded_days = max(1, min(int(days or 7), 30))
+        cutoff = _utcnow() - timedelta(days=bounded_days)
+        deleted_grants = self._execute_many(
+            """
+            DELETE FROM one_location_share_grants
+            WHERE owner_user_id = :owner_user_id
+              AND created_at >= :cutoff
+              AND (
+                status IN ('revoked', 'expired')
+                OR (status = 'active' AND expires_at IS NOT NULL AND expires_at <= NOW())
+              )
+            RETURNING id
+            """,
+            {"owner_user_id": owner_user_id, "cutoff": cutoff},
+        )
+        deleted_events = self._execute_many(
+            """
+            DELETE FROM one_location_events
+            WHERE owner_user_id = :owner_user_id
+              AND created_at >= :cutoff
+              AND event_type IN (
+                'location_share_created',
+                'location_envelope_updated',
+                'location_share_viewed',
+                'location_share_revoked',
+                'location_share_shortened',
+                'location_share_duration_changed',
+                'location_share_expired'
+              )
+            RETURNING id
+            """,
+            {"owner_user_id": owner_user_id, "cutoff": cutoff},
+        )
+        return {
+            "days": bounded_days,
+            "forgottenGrantCount": len(deleted_grants),
+            "forgottenEventCount": len(deleted_events),
+        }
+
+    def list_eligible_location_recipients(self, *, owner_user_id: str) -> dict[str, Any]:
+        """List Connections and Circles eligible for private Location sharing (LOC-045).
+
+        Returns names and readiness booleans only (zero coordinates, zero raw UUIDs).
+        """
+        from hushh_mcp.services.one_location_circle_service import OneLocationCircleService
+
+        recipients = self.list_verified_recipients(owner_user_id=owner_user_id)
+        blocked_ids = {
+            str(b.get("blockedUserId") or "")
+            for b in self.list_blocked_location_peers(owner_user_id=owner_user_id)
+        }
+        people: list[dict[str, Any]] = []
+        for item in recipients:
+            uid = str(item.get("userId") or "")
+            if not uid or uid in blocked_ids:
+                continue
+            label = str(
+                item.get("displayName") or item.get("name") or item.get("email") or "Connection"
+            ).strip()
+            people.append(
+                {
+                    "name": label,
+                    "readyToReceive": bool(item.get("keyId"))
+                    and item.get("canReceiveLocation", True) is not False,
+                }
+            )
+        circles_raw = OneLocationCircleService().list_circles(user_id=owner_user_id)
+        circles = [
+            {
+                "name": str(c.get("name") or "").strip(),
+                "memberCount": int(c.get("memberCount") or 0),
+                "kind": str(c.get("kind") or "custom"),
+            }
+            for c in circles_raw
+            if str(c.get("name") or "").strip()
+        ]
+        return {
+            "people": people,
+            "peopleCount": len(people),
+            "circles": circles,
+            "circlesCount": len(circles),
+        }
+
 
 def location_error_detail(exc: OneLocationAgentError) -> dict[str, str]:
     return {"code": exc.code, "message": exc.message}

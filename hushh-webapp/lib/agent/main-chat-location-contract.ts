@@ -4,7 +4,7 @@ export const MAIN_CHAT_LOCATION_ENABLED = process.env.NEXT_PUBLIC_ONE_MAIN_CHAT_
 
 export const locationRecoveryActions = ["setup_location", "enable_location", "enable_device_location", "resume_updates", "pause_updates"] as const;
 export const locationSafetyActions = ["sos_review", "sos_stop", "sms_contacts", "emergency_share"] as const;
-export const locationWorkspaceActions = ["manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "view_self", "sharing_history", "set_geofence", "manage_geofences", "block_location_peer"] as const;
+export const locationWorkspaceActions = ["manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer"] as const;
 export type LocationRecoveryAction = typeof locationRecoveryActions[number];
 export type LocationSafetyAction = typeof locationSafetyActions[number];
 export type LocationWorkspaceAction = typeof locationWorkspaceActions[number];
@@ -32,11 +32,14 @@ export type MainLocationProposal = {
   endsAt?: string;
   taskLabel?: string;
   includeEta?: boolean;
+  destination?: string;
   geofenceTrigger?: "share_on_arrival" | "stop_on_arrival";
   geofencePlace?: string;
   geofencePlaceKind?: "public_place" | "saved_home";
   stopAll?: boolean;
   historyDays?: number;
+  circleMemberOp?: "add" | "remove";
+  neverShareHistory?: boolean;
 };
 export type MainLocationContinuation = {
   step: "visibility" | "audience" | "duration" | "review" | "receipt";
@@ -209,6 +212,7 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
   const startsAt = typeof input.startsAt === "string" && input.startsAt.trim() ? input.startsAt.trim().slice(0, 64) : undefined;
   const endsAt = typeof input.endsAt === "string" && input.endsAt.trim() ? input.endsAt.trim().slice(0, 64) : undefined;
   const taskLabel = typeof input.taskLabel === "string" && input.taskLabel.trim() ? input.taskLabel.trim().slice(0, 120) : undefined;
+  const destination = typeof input.destination === "string" && input.destination.trim() ? input.destination.trim().slice(0, 160) : undefined;
   const geofenceTrigger = input.geofenceTrigger === "share_on_arrival" || input.geofenceTrigger === "stop_on_arrival"
     ? input.geofenceTrigger : undefined;
   const geofencePlace = typeof input.geofencePlace === "string" && input.geofencePlace.trim() ? input.geofencePlace.trim().slice(0, 140) : undefined;
@@ -216,6 +220,8 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ? input.geofencePlaceKind : undefined;
   const historyDays = typeof input.historyDays === "number" && Number.isInteger(input.historyDays) && input.historyDays >= 1 && input.historyDays <= 30
     ? input.historyDays : undefined;
+  const circleMemberOp = input.circleMemberOp === "add" || input.circleMemberOp === "remove"
+    ? input.circleMemberOp : undefined;
   return {
     id: input.id, action, people, circles,
     ...(input.conversation === true ? { conversation: true as const } : {}),
@@ -229,10 +235,13 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ...(endsAt ? { endsAt } : {}),
     ...(taskLabel ? { taskLabel } : {}),
     ...(input.includeEta === true ? { includeEta: true } : {}),
+    ...(destination ? { destination } : {}),
     ...(geofenceTrigger ? { geofenceTrigger } : {}),
     ...(geofencePlace ? { geofencePlace } : {}),
     ...(geofencePlaceKind ? { geofencePlaceKind } : {}),
     ...(input.stopAll === true ? { stopAll: true } : {}),
     ...(historyDays ? { historyDays } : {}),
+    ...(circleMemberOp ? { circleMemberOp } : {}),
+    ...(input.neverShareHistory === true ? { neverShareHistory: true } : {}),
   };
 }

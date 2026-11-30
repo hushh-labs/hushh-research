@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 470,
-  "expected_schema_head": 470,
+  "expected_migration_version": 471,
+  "expected_schema_head": 471,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -3215,6 +3215,7 @@
     ],
     "one_location_account_settings": [
       "created_at",
+      "never_share_location_history",
       "os_permission_reported",
       "os_permission_reported_at",
       "paused_until",
