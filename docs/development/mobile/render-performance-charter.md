@@ -88,6 +88,21 @@ cost on a phone is JavaScript and compositing:
    pays one layout per frame, and under a `backdrop-filter` it repaints the
    blur with it. The travel goes on a transform and the part that leaves the
    screen simply leaves it.
+9. **Delayed touch-feedback wrappers and pre-paint transition holds.** Web
+   components that hold touch ripples behind `100-150 ms` scroll-disambiguation
+   timers or attach per-button `MutationObserver`s, and route transitions that
+   hold `startViewTransition` behind multi-frame timeouts, add perceived lag to
+   every tap. Controls paint a `0 ms` `pointerdown` GPU ripple and press scale
+   on Frame 1; route pushes commit immediately without exit holds.
+10. **Capture-phase focus interception and whole-workspace composer state.**
+    When bottom chrome is scroll-compacted (`--bottom-chrome-progress > 0`),
+    tapping the composer must reveal chrome without capture-phase
+    `preventDefault` eating input focus; header presence compaction responds
+    directionally to upward/downward scroll deltas anywhere in a thread; and
+    keystroke state stays isolated in leaf composer components. Restored
+    transcript items, structured cards, and dynamic chunks render inside bounded
+    error boundaries with guarded `ChunkLoadError` recovery so no malformed
+    record or rollout skew wedges `GlobalError`.
 
 Load-bearing settings this program never touches: the Keyboard
 `resize: "none"` contract and `--kb-height`, `ios.scrollEnabled: false` and
