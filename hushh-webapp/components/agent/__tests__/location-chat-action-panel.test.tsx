@@ -825,3 +825,52 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
   expect(resumeLocationUpdates).not.toHaveBeenCalled();
 });
 
+test("parses and classifies focused E2E proposals for forget history, default precision, never-share-history, circle member ops, and ETA", () => {
+  const forget = parseMainLocationProposal({
+    id: "22222222-2222-4222-8222-222222222222",
+    type: "location.chat_action",
+    action: "forget_location_history",
+    historyDays: 7,
+  });
+  expect(forget?.action).toBe("forget_location_history");
+  expect(forget?.historyDays).toBe(7);
+
+  const approxSettings = parseMainLocationProposal({
+    id: "33333333-3333-4333-8333-333333333333",
+    type: "location.chat_action",
+    action: "manage_settings",
+    precision: "approximate",
+  });
+  expect(approxSettings?.precision).toBe("approximate");
+
+  const neverHistory = parseMainLocationProposal({
+    id: "44444444-4444-4444-8444-444444444444",
+    type: "location.chat_action",
+    action: "manage_settings",
+    neverShareHistory: true,
+  });
+  expect(neverHistory?.neverShareHistory).toBe(true);
+
+  const circleAdd = parseMainLocationProposal({
+    id: "55555555-5555-4555-8555-555555555555",
+    type: "location.chat_action",
+    action: "manage_circles",
+    circles: ["Family"],
+    people: ["Alka"],
+    circleMemberOp: "add",
+  });
+  expect(circleAdd?.circleMemberOp).toBe("add");
+
+  const etaShare = parseMainLocationProposal({
+    id: "66666666-6666-4666-8666-666666666666",
+    type: "location.chat_action",
+    action: "share_live",
+    people: ["Ankit"],
+    includeEta: true,
+    destination: "KPR Hall",
+    endsAt: "2026-11-30T21:30:00+05:30",
+  });
+  expect(etaShare?.includeEta).toBe(true);
+  expect(etaShare?.destination).toBe("KPR Hall");
+});
+

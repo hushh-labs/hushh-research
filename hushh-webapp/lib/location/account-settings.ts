@@ -47,6 +47,7 @@ export type LocationAccountSettings = {
   os_permission_reported_at: string | null;
   paused_until?: string | null;
   is_paused?: boolean;
+  never_share_location_history?: boolean;
   /** Alias of `sharing_state`. */
   sharingState: LocationSharingState;
   /** Alias of `sharing_enabled` (`sharing_state === "on"`). */
@@ -61,6 +62,8 @@ export type LocationAccountSettings = {
   pausedUntil?: string | null;
   /** Alias of `is_paused`. */
   isPaused?: boolean;
+  /** Alias of `never_share_location_history`. */
+  neverShareLocationHistory?: boolean;
 };
 
 /** `SharingTransition.as_payload()`; present only when `sharingState` changed. */
@@ -78,6 +81,7 @@ export type LocationAccountSettingsPatch = {
   includeSos?: boolean;
   consentVersion?: string;
   osPermissionReported?: LocationOsPermissionReported;
+  neverShareLocationHistory?: boolean;
 };
 
 export type LocationAccountSettingsUpdate = {
@@ -151,6 +155,9 @@ export function normalizeLocationAccountSettings(
     row.is_paused === true ||
     row.isPaused === true ||
     (pausedUntil !== null && Date.parse(pausedUntil) > Date.now());
+  const neverShareHistory =
+    row.never_share_location_history === true ||
+    row.neverShareLocationHistory === true;
   return {
     user_id: nullableString(row.user_id) ?? undefined,
     sharing_state: sharingState,
@@ -164,6 +171,7 @@ export function normalizeLocationAccountSettings(
     os_permission_reported_at: nullableString(row.os_permission_reported_at),
     paused_until: pausedUntil,
     is_paused: isPaused,
+    never_share_location_history: neverShareHistory,
     sharingState,
     sharingEnabled: sharingState === "on",
     sharingConsentVersion: consentVersion,
@@ -171,6 +179,7 @@ export function normalizeLocationAccountSettings(
     osPermissionReported: osPermission,
     pausedUntil,
     isPaused,
+    neverShareLocationHistory: neverShareHistory,
   };
 }
 
@@ -221,6 +230,8 @@ export async function updateLocationAccountSettings(
     body.consentVersion = patch.consentVersion;
   if (patch.osPermissionReported !== undefined)
     body.osPermissionReported = patch.osPermissionReported;
+  if (patch.neverShareLocationHistory !== undefined)
+    body.neverShareLocationHistory = patch.neverShareLocationHistory;
   const response = await apiJson<{ settings?: unknown; transition?: unknown }>(
     ACCOUNT_SETTINGS_PATH,
     {

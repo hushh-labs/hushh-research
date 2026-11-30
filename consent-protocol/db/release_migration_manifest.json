@@ -401,7 +401,8 @@
     "466_location_auto_approve_window.sql",
     "467_one_location_chat_e2e.sql",
     "468_browser_credential_fill_authority.sql",
-    "470_information_exchange_and_secret_shares.sql"
+    "470_information_exchange_and_secret_shares.sql",
+    "471_one_location_history_privacy.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -856,6 +857,7 @@
     "466_location_auto_approve_window.sql": "rollback/466_location_auto_approve_window.rollback.sql",
     "467_one_location_chat_e2e.sql": "rollback/467_one_location_chat_e2e.rollback.sql",
     "468_browser_credential_fill_authority.sql": "rollback/468_browser_credential_fill_authority.rollback.sql",
-    "470_information_exchange_and_secret_shares.sql": "rollback/470_information_exchange_and_secret_shares.rollback.sql"
+    "470_information_exchange_and_secret_shares.sql": "rollback/470_information_exchange_and_secret_shares.rollback.sql",
+    "471_one_location_history_privacy.sql": "rollback/471_one_location_history_privacy.rollback.sql"
   }
 }

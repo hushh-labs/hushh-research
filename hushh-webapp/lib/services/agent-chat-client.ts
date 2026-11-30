@@ -757,6 +757,16 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking location requests you sent.",
     activity: "Checking sent location requests",
   },
+  list_eligible_location_recipients: {
+    label: "Location recipients",
+    message: "Checking who you can share location with.",
+    activity: "Checking eligible location recipients",
+  },
+  get_location_sharing_history: {
+    label: "Location history",
+    message: "Checking your location sharing history.",
+    activity: "Checking location sharing history",
+  },
   list_information_shared_with_me: {
     label: "Shared with you",
     message: "Checking information shared with you.",

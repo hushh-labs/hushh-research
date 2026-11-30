@@ -1660,6 +1660,15 @@ class GoogleCalendarService:
             ] + [{"email": email} for email in added]
         if "reminders" in plan:
             body["reminders"] = plan["reminders"]
+        if plan.get("add_meet_link") and not _event_meeting(event):
+            body["conferenceData"] = {
+                "createRequest": {
+                    "requestId": str(
+                        plan.get("conference_request_id") or f"hushh-meet-{secrets.token_hex(10)}"
+                    ),
+                    "conferenceSolutionKey": {"type": "hangoutsMeet"},
+                }
+            }
         return body
 
     @staticmethod
@@ -1946,15 +1955,19 @@ class GoogleCalendarService:
                     async def check_guest_grant() -> None:
                         self._check_attendee_grant(plan)
 
+                    patch_body = self._reschedule_patch(plan, current)
+                    patch_params = {"sendUpdates": "all" if plan["send_updates"] else "none"}
+                    if "conferenceData" in patch_body:
+                        patch_params["conferenceDataVersion"] = "1"
                     response = await self._request(
                         user_id=user_id,
                         method="PATCH",
                         path=booking.event_path(plan),
                         access="manage",
                         expected_binding=binding,
-                        params={"sendUpdates": "all" if plan["send_updates"] else "none"},
+                        params=patch_params,
                         headers=headers,
-                        payload=self._reschedule_patch(plan, current),
+                        payload=patch_body,
                         **(
                             {"before_write": check_guest_grant}
                             if plan.get("attendee_grant_binding")

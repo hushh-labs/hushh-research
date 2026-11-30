@@ -58,6 +58,7 @@ class AccountSettings:
     os_permission_reported: str = "unknown"
     os_permission_reported_at: str | None = None
     paused_until: str | None = None
+    never_share_location_history: bool = False
 
     @property
     def sharing_enabled(self) -> bool:
@@ -114,6 +115,7 @@ def _row_to_settings(user_id: str, row: dict[str, Any] | None) -> AccountSetting
         os_permission_reported=str(row.get("os_permission_reported") or "unknown"),
         os_permission_reported_at=_iso(row.get("os_permission_reported_at")),
         paused_until=_iso(row.get("paused_until")),
+        never_share_location_history=bool(row.get("never_share_location_history", False)),
     )
 
 
@@ -174,6 +176,14 @@ class OneLocationAccountSettingsService:
             )
         return self._upsert(
             user_id=user_id, assignments="precision = :precision", params={"precision": precision}
+        )
+
+    def set_never_share_location_history(self, *, user_id: str, enabled: bool) -> AccountSettings:
+        """Persist owner-level 'never share location history' privacy preference (LOC-044)."""
+        return self._upsert(
+            user_id=user_id,
+            assignments="never_share_location_history = :never_share_location_history",
+            params={"never_share_location_history": bool(enabled)},
         )
 
     def set_timed_pause(self, *, user_id: str, duration_hours: float) -> AccountSettings:
