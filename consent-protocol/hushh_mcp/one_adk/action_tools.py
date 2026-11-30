@@ -1920,6 +1920,106 @@ async def get_location_sharing_history(
     return {"status": "ok", **summary}
 
 
+async def get_location_checkin_history(
+    tool_context: ToolContext,
+    days: int = 30,
+) -> dict[str, Any]:
+    """Read the owner's metadata-only check-in history over the past 1-90 days (LOC-053).
+
+    Returns total count, counts grouped by place label, and recent timestamps
+    with zero coordinates.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    bounded_days = max(1, min(int(days or 30), 90))
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().get_owner_checkin_history_summary(
+                owner_user_id=user_id, days=bounded_days
+            )
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("get_location_checkin_history failed")
+        return {
+            "status": "failed",
+            "message": "Could not load your check-in history right now.",
+        }
+    return {"status": "ok", **summary}
+
+
+async def get_last_sos_summary(tool_context: ToolContext) -> dict[str, Any]:
+    """Read a metadata-only audit summary of the owner's most recent SOS / Save My Soul share (LOC-057).
+
+    Returns recipient names/counts, duration, and active/expired state with zero coordinates.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().get_last_sos_summary(owner_user_id=user_id)
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("get_last_sos_summary failed")
+        return {
+            "status": "failed",
+            "message": "Could not load your last SOS summary right now.",
+        }
+    return {"status": "ok", **summary}
+
+
+async def list_my_public_location_links(tool_context: ToolContext) -> dict[str, Any]:
+    """List the owner's active public location links with human-friendly remaining time (LOC-062 / LOC-065).
+
+    Returns active count, link ids, and relative remaining durations (zero coordinates, zero bearer URLs).
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().list_owner_public_links_summary(owner_user_id=user_id)
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("list_my_public_location_links failed")
+        return {
+            "status": "failed",
+            "message": "Could not check your active public location links right now.",
+        }
+    return {"status": "ok", **summary}
+
+
+async def get_location_setup_status(tool_context: ToolContext) -> dict[str, Any]:
+    """Read the owner's Location setup, device permission, and availability posture (LOC-076 / LOC-077).
+
+    Read-only diagnostic: reports sharing state, precision, OS permission state,
+    pause status, and exact unavailableReason without mutating any setting.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().get_location_setup_status(owner_user_id=user_id)
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("get_location_setup_status failed")
+        return {
+            "status": "failed",
+            "message": "Could not check your Location setup status right now.",
+        }
+    return {"status": "ok", **summary}
+
+
 async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
     """List who the person is currently sharing their live location with."""
     user_id, blocked = await _information_read_user_id(tool_context)
@@ -1962,13 +2062,34 @@ async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
     return result
 
 
-async def list_location_shared_with_me(tool_context: ToolContext) -> dict[str, Any]:
-    """List who is currently sharing their live location with this person."""
+async def list_location_shared_with_me(
+    tool_context: ToolContext,
+    include_expired: bool = False,
+    days: int = 7,
+) -> dict[str, Any]:
+    """List who is currently sharing their live location with this person (LOC-067 / LOC-069 / LOC-073).
+
+    Set include_expired=True to also return recently expired incoming shares from the past 1-30 days.
+    """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
     if user_id is None:
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    if include_expired:
+        try:
+            summary = await asyncio.to_thread(
+                lambda: OneLocationAgentService().list_incoming_shares_summary(
+                    recipient_user_id=user_id, include_expired=True, days=days
+                )
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("list_location_shared_with_me(include_expired=True) failed")
+            return {
+                "status": "failed",
+                "message": "Could not check your incoming location shares right now.",
+            }
+        return {"status": "ok", **summary}
     try:
         pod_loc = await _pod_location_state(user_id)
     except Exception:  # noqa: BLE001

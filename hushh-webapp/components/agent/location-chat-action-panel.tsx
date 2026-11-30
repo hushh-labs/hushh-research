@@ -17,6 +17,7 @@ import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { coarsenPoint, type LocationPublishPrecision } from "@/lib/location/coarsen";
 import { getLocationAccountSettings, LocationAccountSettingsResource, updateLocationAccountSettings } from "@/lib/location/account-settings";
+import { dispatchLocationGeofencesChanged } from "@/lib/location/geofence-monitor";
 import { decryptLocationEnvelope, encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { liveFreshness } from "@/lib/one-location/freshness";
 import { isFixedLocationGrant } from "@/lib/one-location/notifications";
@@ -58,13 +59,14 @@ const titles: Record<MainLocationAction, string> = {
   ask_extension: "Request extra time", approve: "Approve request", decline: "Decline request",
   setup_location: "Set up Location", enable_location: "Turn on Location sharing", enable_device_location: "Enable device location",
   resume_updates: "Resume location updates", pause_updates: "Pause location updates",
-  sos_review: "Save My Soul", sos_stop: "Stop Save My Soul", emergency_share: "Emergency location sharing", sms_contacts: "Emergency contacts",
+  sos_review: "Save My Soul", sos_stop: "Stop Save My Soul", sos_test: "Test SOS mode", emergency_share: "Emergency location sharing", sms_contacts: "Emergency contacts",
   manage_circles: "Location Circles", manage_places: "Saved places", manage_ratings: "Place ratings", manage_contacts: "Find contacts", manage_settings: "Location settings", manage_links: "Public location links",
   enable_auto_approve: "Turn on automatic approval", disable_auto_approve: "Turn off automatic approval",
   check_in: "Private check-in", nearby_check_in: "Nearby check-in",
   view_self: "Your current location",
   sharing_history: "Location sharing history", forget_location_history: "Forget location history",
   set_geofence: "Arrival rule", manage_geofences: "Arrival rules", block_location_peer: "Remove from Location",
+  refer_location_share: "Refer location share", stop_viewing: "Stop viewing location",
 };
 const initialDurations = [15, 60, 480];
 const editDurations = [15, 30, 60, 120, 480];
@@ -220,13 +222,13 @@ export function LocationChatActionPanel(props: PanelProps) {
     return <div ref={node}>{!onConversationText && setupError ? <p role="status">{setupError}</p> : null}</div>;
   const safety = action === "sos_review" || action === "sos_stop" || action === "sms_contacts";
   const e2e = isE2eLocationAction(proposal);
-  return <div ref={node}>{activated ? safety
+  return <div ref={node}>{activated ? e2e
     ? props.ownerId && props.token
-      ? <LocationChatSafety key={props.ownerId} action={action} ownerId={props.ownerId} token={props.token} allowReview={props.allowReview} sendHost={props.sendHost} {...childConversation} />
+      ? <LocationChatE2eActions proposal={proposal} ownerId={props.ownerId} token={props.token} vaultKey={props.vaultKey} allowReview={props.allowReview} onConversationText={onConversationText ? publish : undefined} />
       : props.allowReview ? <UnlockLocationCard onUnlock={props.onUnlock} /> : null
-    : e2e
+    : safety
       ? props.ownerId && props.token
-        ? <LocationChatE2eActions proposal={proposal} ownerId={props.ownerId} token={props.token} vaultKey={props.vaultKey} allowReview={props.allowReview} onConversationText={onConversationText ? publish : undefined} />
+        ? <LocationChatSafety key={props.ownerId} action={action} ownerId={props.ownerId} token={props.token} allowReview={props.allowReview} sendHost={props.sendHost} {...childConversation} />
         : props.allowReview ? <UnlockLocationCard onUnlock={props.onUnlock} /> : null
       : <LocationChatActionContent {...props} firstObservation={firstUse ? checkedSetup : null} nearViewport={nearViewport} childConversation={childConversation} /> : null}</div>;
 }
@@ -898,6 +900,57 @@ function LocationChatActionContent({ sendHost, proposal, ownerId, token, vaultKe
     const delivered = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
     if (delivered.length) {
       for (const outcome of delivered) encryptedAttempts.current.delete(outcome.planId);
+      if (intent.action === "share_live" && intent.autoStopOnArrival && intent.destination?.trim()) {
+        const destLabel = intent.destination.trim();
+        const isHome = /^(?:my\s+)?home$/i.test(destLabel);
+        void (async () => {
+          try {
+            let publicLat: number | null = null;
+            let publicLng: number | null = null;
+            let publicPlaceId: string | null = null;
+            let resolvedLabel = isHome ? "Home" : destLabel;
+            if (!isHome) {
+              const suggestions = await OneLocationService.placesAutocomplete({
+                vaultOwnerToken: token,
+                input: destLabel,
+              });
+              const topMatch = suggestions.find((item) => Boolean(item.placeId));
+              if (topMatch?.placeId) {
+                const details = await OneLocationService.placeDetails({
+                  vaultOwnerToken: token,
+                  placeId: topMatch.placeId,
+                });
+                if (
+                  typeof details.latitude === "number" && Number.isFinite(details.latitude) &&
+                  typeof details.longitude === "number" && Number.isFinite(details.longitude)
+                ) {
+                  publicLat = details.latitude;
+                  publicLng = details.longitude;
+                  publicPlaceId = details.placeId ?? topMatch.placeId;
+                  resolvedLabel = details.label || topMatch.name || topMatch.text || destLabel;
+                }
+              }
+            }
+            if (isHome || (publicLat !== null && publicLng !== null)) {
+              await OneLocationService.createGeofence({
+                vaultOwnerToken: token,
+                triggerType: "stop_on_arrival",
+                placeKind: isHome ? "saved_home" : "public_place",
+                placeLabel: resolvedLabel,
+                publicPlaceId,
+                publicLat,
+                publicLng,
+              });
+              dispatchLocationGeofencesChanged(ownerId);
+              if (stillCurrent(version)) {
+                setStandaloneStatus(`Live location sharing active · auto-stops on arrival at ${resolvedLabel}.`);
+              }
+            }
+          } catch {
+            // Companion geofence is best-effort; live share already succeeded cleanly.
+          }
+        })();
+      }
       announce();
     }
     if (!stillCurrent(version)) return;
@@ -1035,6 +1088,7 @@ function LocationChatActionContent({ sendHost, proposal, ownerId, token, vaultKe
 
   useLayoutEffect(() => {
     if (!conversational || stage === "setup" || stage === "workspace" || stage === "links" || stage === "public-share" ||
+        stage === "check-in" || stage === "self-location" ||
         !allowReview || !ownerId || !token || !onConversationReply) return;
     const handle: LocationConversationReply = (text, displayedQuestion) => {
       if (!alive.current || busyRef.current) return false;
@@ -1103,7 +1157,7 @@ function LocationChatActionContent({ sendHost, proposal, ownerId, token, vaultKe
                 : intent.action === "decline"
                   ? "Decline request"
                   : null;
-  if (conversational && stage !== "setup" && stage !== "workspace" && stage !== "links" && stage !== "public-share") return <>
+  if (conversational && stage !== "setup" && stage !== "workspace" && stage !== "links" && stage !== "public-share" && stage !== "check-in" && stage !== "self-location") return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
     {allowReview && stage === "review" && reviewedText && plans?.length && !staleReview && !failedLabels.length &&
       conversationalConfirmLabel ? <LocationChatSend host={sendHost}
@@ -1137,7 +1191,7 @@ function LocationChatActionContent({ sendHost, proposal, ownerId, token, vaultKe
     onCreate={() => { setIntent({ ...proposal, action: "share_public" }); setStage("public-share"); }} />;
   if (stage === "check-in" && allowReview) return <LocationChatCheckIn
     proposal={proposal} ownerId={ownerId} token={token} vaultKey={vaultKey} capturePoint={() => capturePoint(token)}
-    onBack={dismiss} onChanged={announce}
+    onBack={dismiss} onChanged={announce} onConversationText={childConversation.onConversationText}
     renderPoint={(point) => <InlineLocationMap point={point} ownerId={ownerId} token={token} label="You" />} />;
   if (stage === "self-location" && allowReview) return <>
     <LocationChatActionCard model={{
@@ -1230,7 +1284,7 @@ function LocationChatActionContent({ sendHost, proposal, ownerId, token, vaultKe
         ...proposal, action, people: undefined, circles: undefined,
       }, targets, version));
     }} />;
-  if (stage === "public-share") return <LocationChatPublicShare {...childConversation} token={token} ownerId={ownerId} initialHours={publicDraftHours ?? proposal.durationHours}
+  if (stage === "public-share") return <LocationChatPublicShare {...childConversation} sendHost={sendHost} token={token} ownerId={ownerId} initialHours={publicDraftHours ?? proposal.durationHours}
     onDurationChange={(minutes) => setPublicDraftHours(minutes / 60)}
     loadState={loadState} capture={async () => {
       const settings = await getLocationAccountSettings(token);
@@ -1377,6 +1431,7 @@ function LocationChatActionContent({ sendHost, proposal, ownerId, token, vaultKe
             : []),
       ...(first.startsAt ? [{ label: "Starts", value: new Date(first.startsAt).toLocaleString() }] : []),
       ...(intent.includeEta ? [{ label: "ETA", value: "Live arrival ETA included" }] : []),
+      ...(intent.autoStopOnArrival && intent.destination ? [{ label: "Auto-stop", value: `Automatically stops on arrival at ${intent.destination}` }] : []),
       ...(first.durationMode === "until_stopped" ? [{ label: "Duration", value: "Until you stop" }]
         : effectiveShareMode !== "static_pin" && first.durationHours ? [{ label: intent.action === "extend" || intent.action === "ask_extension" ? "Extra time" : "Duration",
           value: `${Math.round(first.durationHours * 60)} minutes` }] : []),

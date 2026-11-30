@@ -33,7 +33,12 @@ from hushh_mcp.services.one_location_agent_service import (
 
 logger = logging.getLogger(__name__)
 
-GEOFENCE_TRIGGER_TYPES = ("share_on_arrival", "stop_on_arrival")
+GEOFENCE_TRIGGER_TYPES = (
+    "share_on_arrival",
+    "stop_on_arrival",
+    "check_in_on_arrival",
+    "check_in_on_departure",
+)
 GEOFENCE_PLACE_KINDS = ("public_place", "saved_home")
 DEFAULT_GEOFENCE_RADIUS_METERS = 250
 MIN_GEOFENCE_RADIUS_METERS = 50
@@ -101,6 +106,7 @@ class OneLocationGeofenceService:
                 else None
             ),
             "precision": str(row.get("precision") or "") or None,
+            "checkInMessage": str(metadata.get("checkInMessage") or "") or None,
             "status": str(row.get("status") or "armed"),
             "triggeredAt": _iso(row.get("triggered_at")),
             "expiresAt": _iso(row.get("expires_at")),
@@ -138,13 +144,14 @@ class OneLocationGeofenceService:
         recipient_names: list[str] | None = None,
         share_duration_hours: float | None = 1.0,
         precision: str | None = None,
+        check_in_message: str | None = None,
         ttl_hours: float = DEFAULT_GEOFENCE_RULE_TTL_HOURS,
     ) -> dict[str, Any]:
         norm_trigger = str(trigger_type or "").strip().lower()
         if norm_trigger not in GEOFENCE_TRIGGER_TYPES:
             raise OneLocationAgentError(
                 "LOCATION_GEOFENCE_TRIGGER_INVALID",
-                "Geofence trigger must be share_on_arrival or stop_on_arrival.",
+                "Geofence trigger must be share_on_arrival, stop_on_arrival, check_in_on_arrival, or check_in_on_departure.",
                 status_code=422,
             )
         norm_place_kind = str(place_kind or "").strip().lower()
@@ -189,23 +196,26 @@ class OneLocationGeofenceService:
         ]
         resolved_duration: float | None = None
         resolved_precision: str | None = None
-        if norm_trigger == "share_on_arrival":
+        if norm_trigger in {"share_on_arrival", "check_in_on_arrival", "check_in_on_departure"}:
             if not cleaned_recipients:
                 raise OneLocationAgentError(
                     "LOCATION_GEOFENCE_RECIPIENT_REQUIRED",
-                    "Choose at least one person to share with on arrival.",
+                    "Choose at least one person to notify on arrival or departure.",
                     status_code=422,
                 )
-            raw_dur = float(share_duration_hours if share_duration_hours is not None else 1.0)
-            if raw_dur < float(MIN_LOCATION_SHARE_HOURS) or raw_dur > float(
-                MAX_CHAT_LOCATION_SHARE_HOURS
-            ):
-                raise OneLocationAgentError(
-                    "LOCATION_DURATION_INVALID",
-                    "Arrival share duration must be between 15 minutes and 8 hours.",
-                    status_code=422,
-                )
-            resolved_duration = round(raw_dur, 2)
+            if norm_trigger == "share_on_arrival":
+                raw_dur = float(share_duration_hours if share_duration_hours is not None else 1.0)
+                if raw_dur < float(MIN_LOCATION_SHARE_HOURS) or raw_dur > float(
+                    MAX_CHAT_LOCATION_SHARE_HOURS
+                ):
+                    raise OneLocationAgentError(
+                        "LOCATION_DURATION_INVALID",
+                        "Arrival share duration must be between 15 minutes and 8 hours.",
+                        status_code=422,
+                    )
+                resolved_duration = round(raw_dur, 2)
+            else:
+                resolved_duration = float(MIN_LOCATION_SHARE_HOURS)
             try:
                 resolved_precision = normalize_grant_precision(precision)
             except ValueError as exc:
@@ -215,10 +225,12 @@ class OneLocationGeofenceService:
 
         bounded_ttl = max(1.0, min(float(ttl_hours or DEFAULT_GEOFENCE_RULE_TTL_HOURS), 720.0))
         expires_at = _utcnow() + timedelta(hours=bounded_ttl)
+        cleaned_message = str(check_in_message or "").strip()[:160] or None
         metadata: dict[str, Any] = {
             "recipientNames": [
                 str(n).strip()[:80] for n in (recipient_names or []) if str(n).strip()
             ],
+            **({"checkInMessage": cleaned_message} if cleaned_message else {}),
         }
         row = self._execute_one(
             """
@@ -438,13 +450,29 @@ class OneLocationGeofenceService:
                     include_public_links=True,
                 )
                 revoked_count = int(revoke_result.get("revokedCount") or 0)
-            elif trigger_type == "share_on_arrival":
+            elif trigger_type in {
+                "share_on_arrival",
+                "check_in_on_arrival",
+                "check_in_on_departure",
+            }:
+                is_checkin = trigger_type in {"check_in_on_arrival", "check_in_on_departure"}
                 recipients = agent.list_verified_recipients(owner_user_id=owner_user_id)
                 by_id = {str(r.get("userId") or ""): r for r in recipients if r.get("userId")}
-                duration_hours = float(rule.get("shareDurationHours") or 1.0)
+                duration_hours = (
+                    float(MIN_LOCATION_SHARE_HOURS)
+                    if is_checkin
+                    else float(rule.get("shareDurationHours") or 1.0)
+                )
                 precision = rule.get("precision")
                 envelopes_map = initial_envelopes if isinstance(initial_envelopes, dict) else {}
                 target_recipient_ids = list(rule.get("recipientUserIds") or [])
+                grant_reason = (
+                    "geofence_departure_checkin"
+                    if trigger_type == "check_in_on_departure"
+                    else "geofence_arrival_checkin"
+                    if trigger_type == "check_in_on_arrival"
+                    else "geofence_arrival"
+                )
                 for recipient_uid in target_recipient_ids:
                     rec = by_id.get(recipient_uid)
                     if not rec or not rec.get("keyId"):
@@ -455,8 +483,10 @@ class OneLocationGeofenceService:
                         recipient_key_id=str(rec.get("keyId") or ""),
                         duration_hours=duration_hours,
                         duration_mode=TIMED_LOCATION_SHARE_DURATION_MODE,
-                        reason="geofence_arrival",
-                        share_kind="share",
+                        reason=grant_reason,
+                        share_kind="check_in" if is_checkin else "share",
+                        share_mode="static_pin" if is_checkin else "live",
+                        task_label=str(rule.get("placeLabel") or "")[:120] or None,
                         precision=precision,
                         require_recipient_phone_verified=False,
                         enforce_connection=True,
@@ -475,7 +505,7 @@ class OneLocationGeofenceService:
                 if target_recipient_ids and not created_grants:
                     raise OneLocationAgentError(
                         "LOCATION_GEOFENCE_TRIGGER_FAILED",
-                        "Could not start the arrival location share yet. Try again when recipients are available.",
+                        "Could not complete the arrival or departure location trigger yet. Try again when recipients are available.",
                         status_code=503,
                     )
         except Exception:

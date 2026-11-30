@@ -21,11 +21,15 @@ import { indexRecipientsByUserId } from "@/lib/location/publisher";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
+import { clearSosIncident } from "@/lib/one-location/sos-incident";
 import type {
+  EmergencyTestResponse,
   OneLocationActivityEvent,
   OneLocationCircleSummary,
   OneLocationEncryptedEnvelope,
   OneLocationGeofenceRule,
+  OneLocationGrant,
+  OneLocationPublicInvite,
   OneLocationRecipient,
 } from "@/lib/one-location/types";
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
@@ -38,21 +42,33 @@ export function isE2eLocationAction(proposal: MainLocationProposal): boolean {
   ) {
     return true;
   }
+  if (proposal.action === "manage_circles" && proposal.circleMemberOp != null) {
+    return true;
+  }
   if (
-    proposal.action === "manage_circles" &&
-    proposal.circleMemberOp != null &&
-    Boolean(proposal.people?.length)
+    proposal.action === "sms_contacts" &&
+    Boolean(proposal.people?.length || proposal.circles?.length)
+  ) {
+    return true;
+  }
+  if (
+    proposal.action === "manage_links" &&
+    (proposal.stopAll === true || Boolean(proposal.taskLabel))
   ) {
     return true;
   }
   return (
     proposal.action === "pause_updates" ||
     proposal.action === "emergency_share" ||
+    proposal.action === "sos_stop" ||
+    proposal.action === "sos_test" ||
     proposal.action === "sharing_history" ||
     proposal.action === "forget_location_history" ||
     proposal.action === "set_geofence" ||
     proposal.action === "manage_geofences" ||
-    proposal.action === "block_location_peer"
+    proposal.action === "block_location_peer" ||
+    proposal.action === "refer_location_share" ||
+    proposal.action === "stop_viewing"
   );
 }
 
@@ -93,6 +109,9 @@ export function LocationChatE2eActions({
   const [rules, setRules] = useState<OneLocationGeofenceRule[]>([]);
   const [matchedPeers, setMatchedPeers] = useState<OneLocationRecipient[]>([]);
   const [matchedCircle, setMatchedCircle] = useState<OneLocationCircleSummary | null>(null);
+  const [activeLinks, setActiveLinks] = useState<OneLocationPublicInvite[]>([]);
+  const [matchedIncomingGrant, setMatchedIncomingGrant] = useState<OneLocationGrant | null>(null);
+  const [sosTestResult, setSosTestResult] = useState<EmergencyTestResponse | null>(null);
   const [resolvedPlace, setResolvedPlace] = useState<{
     placeLabel: string;
     placeKind: "public_place" | "saved_home";
@@ -202,19 +221,73 @@ export function LocationChatE2eActions({
           } catch {
             // Still establish emergency grants even if initial GPS capture is delayed.
           }
+          const durationHours = proposal.durationHours ?? 2.0;
           const result = await OneLocationService.startEmergencyOverride({
             vaultOwnerToken: token,
             initialEnvelopes,
-            durationHours: 2.0,
+            durationHours,
           });
           if (!active) return;
           announce();
-          const msg = `Emergency location sharing started with ${result.recipientCount} trusted ${result.recipientCount === 1 ? "contact" : "contacts"} for 2 hours.`;
+          const msg = `Emergency location sharing started with ${result.recipientCount} trusted ${result.recipientCount === 1 ? "contact" : "contacts"} for ${formatDurationMinutes(result.durationHours)}.`;
           setStatus(msg);
           setSettled(true);
           onConversationText?.(msg);
         } catch (err) {
           if (active) setError(err instanceof Error ? err.message : "Could not start emergency share.");
+        } finally {
+          if (active) setBusy(false);
+        }
+        return;
+      }
+
+      if (proposal.action === "sos_stop") {
+        if (!allowReview) return;
+        setBusy(true);
+        try {
+          const result = await OneLocationService.stopEmergencySos(token);
+          if (!active) return;
+          clearSosIncident();
+          announce();
+          const msg =
+            result.revokedCount > 0
+              ? `SOS sharing stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended). Trusted contacts notified you are safe.`
+              : "No active SOS sharing was running.";
+          setStatus(msg);
+          setSettled(true);
+          onConversationText?.(msg);
+        } catch (err) {
+          if (active) setError(err instanceof Error ? err.message : "Could not stop SOS sharing.");
+        } finally {
+          if (active) setBusy(false);
+        }
+        return;
+      }
+
+      if (proposal.action === "stop_viewing") {
+        const who = proposal.people?.[0] || "this contact";
+        const msg = `Stopped viewing ${who}’s share here. Their sharing to you continues until it expires or they revoke it.`;
+        setStatus(msg);
+        setSettled(true);
+        onConversationText?.(msg);
+        return;
+      }
+
+      if (proposal.action === "manage_links") {
+        setBusy(true);
+        try {
+          const state = await OneLocationService.getState(token);
+          if (!active) return;
+          const nowMs = Date.now();
+          const liveLinks = (state.publicInvites ?? []).filter(
+            (invite) =>
+              invite.ownerUserId === ownerId &&
+              invite.status === "active" &&
+              Boolean(invite.expiresAt && Date.parse(invite.expiresAt) > nowMs),
+          );
+          setActiveLinks(liveLinks);
+        } catch (err) {
+          if (active) setError(err instanceof Error ? err.message : "Could not load active public links.");
         } finally {
           if (active) setBusy(false);
         }
@@ -262,24 +335,97 @@ export function LocationChatE2eActions({
       if (
         proposal.action === "set_geofence" ||
         proposal.action === "block_location_peer" ||
-        proposal.action === "manage_circles"
+        proposal.action === "manage_circles" ||
+        proposal.action === "sms_contacts" ||
+        proposal.action === "refer_location_share"
       ) {
         setBusy(true);
         try {
+          const needsCircles =
+            proposal.action === "manage_circles" ||
+            ((proposal.action === "set_geofence" || proposal.action === "sms_contacts") &&
+              Boolean(proposal.circles?.length));
           const [state, circles] = await Promise.all([
             OneLocationService.getState(token),
-            proposal.action === "manage_circles"
+            needsCircles
               ? OneLocationService.listCircles(token)
               : Promise.resolve([] as OneLocationCircleSummary[]),
           ]);
           if (!active) return;
           const wanted = (proposal.people ?? []).map(normalizeLabel);
-          const peers = state.recipients.filter((rec) => {
-            if (!wanted.length) return false;
-            const norm = normalizeLabel(rec.displayName);
-            return wanted.some((q) => norm === q || norm.startsWith(`${q} `) || norm.split(" ").includes(q));
-          });
-          setMatchedPeers(peers);
+          const orderedPeers: OneLocationRecipient[] = [];
+          const seenPeerIds = new Set<string>();
+          for (const query of wanted) {
+            const match = state.recipients.find((rec) => {
+              const norm = normalizeLabel(rec.displayName);
+              return norm === query || norm.startsWith(`${query} `) || norm.split(" ").includes(query);
+            });
+            if (match && !seenPeerIds.has(match.userId)) {
+              seenPeerIds.add(match.userId);
+              orderedPeers.push(match);
+            }
+          }
+
+          if (
+            (proposal.action === "set_geofence" || proposal.action === "sms_contacts") &&
+            proposal.circles?.length
+          ) {
+            const recipientById = indexRecipientsByUserId(state.recipients);
+            const wantedCircles = proposal.circles.map((c) =>
+              normalizeLabel(c.replace(/\s+circle$/i, "")),
+            );
+            const matchingCircles = circles.filter((c) => {
+              const cn = normalizeLabel(c.name.replace(/\s+circle$/i, ""));
+              return wantedCircles.some((w) => w === cn || cn.includes(w) || w.includes(cn));
+            });
+            const details = await Promise.all(
+              matchingCircles.map((circle) =>
+                OneLocationService.getCircle({ vaultOwnerToken: token, circleId: circle.id }).catch(
+                  () => null,
+                ),
+              ),
+            );
+            if (!active) return;
+            for (const detail of details) {
+              for (const member of detail?.members ?? []) {
+                if (member.userId === ownerId || seenPeerIds.has(member.userId)) continue;
+                const rec = recipientById.get(member.userId);
+                if (rec) {
+                  seenPeerIds.add(rec.userId);
+                  orderedPeers.push(rec);
+                }
+              }
+            }
+          }
+
+          setMatchedPeers(orderedPeers);
+
+          if (proposal.action === "refer_location_share") {
+            const sourceQuery = normalizeLabel(proposal.sourceOwner ?? "");
+            const nowMs = Date.now();
+            const activeIncoming = (state.receivedGrants ?? []).filter(
+              (grant) =>
+                grant.recipientUserId === ownerId &&
+                grant.status === "active" &&
+                (!grant.expiresAt || Date.parse(grant.expiresAt) > nowMs),
+            );
+            const grantMatch =
+              activeIncoming.find((grant) => {
+                if (!sourceQuery) return false;
+                const ownerName = normalizeLabel(grant.ownerDisplayName ?? "");
+                return (
+                  ownerName === sourceQuery ||
+                  ownerName.startsWith(`${sourceQuery} `) ||
+                  ownerName.split(" ").includes(sourceQuery)
+                );
+              }) ?? (activeIncoming.length === 1 && !sourceQuery ? activeIncoming[0]! : null);
+            setMatchedIncomingGrant(grantMatch);
+            return;
+          }
+
+          if (proposal.action === "sms_contacts") {
+            return;
+          }
 
           if (proposal.action === "manage_circles") {
             const wantedCircles = (proposal.circles ?? []).map((c) =>
@@ -291,9 +437,11 @@ export function LocationChatE2eActions({
             });
             const fallback =
               exact ??
-              circles.find((c) => /trusted/i.test(c.name) || c.kind === "family") ??
-              circles[0] ??
-              null;
+              (proposal.circleMemberOp === "create"
+                ? null
+                : circles.find((c) => /trusted/i.test(c.name) || c.kind === "family") ??
+                  circles[0] ??
+                  null);
             setMatchedCircle(fallback);
             return;
           }
@@ -488,19 +636,306 @@ export function LocationChatE2eActions({
           if (!event.nativeEvent.isTrusted) return;
           setBusy(true);
           try {
-            await OneLocationService.revokeAllOwnerGrants({
-              vaultOwnerToken: token,
-              includeSos: false,
-              includePublicLinks: false,
-            });
+            await OneLocationService.stopEmergencySos(token);
+            clearSosIncident();
             announce();
             setSettled(false);
-            setStatus("Emergency location sharing stopped.");
+            setStatus("Emergency location sharing stopped. Trusted contacts notified you are safe.");
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not stop emergency share.");
           } finally {
             setBusy(false);
           }
+        }}
+      />
+    );
+  }
+
+  // LOC-056: Safe-stop SOS sharing receipt
+  if (proposal.action === "sos_stop") {
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "result",
+          title: "Stop Save My Soul",
+          status: status ?? (busy ? "Stopping SOS sharing…" : undefined),
+          error,
+        }}
+        busy={busy}
+      />
+    );
+  }
+
+  // LOC-059: Dry-run SOS readiness test (no location sent, no alerts)
+  if (proposal.action === "sos_test") {
+    if (settled && sosTestResult) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: "SOS dry-run test complete",
+            status: sosTestResult.summary,
+            facts: [
+              { label: "Location sent", value: "No (dry run)" },
+              { label: "Contacts alerted", value: "No (dry run)" },
+              {
+                label: "Verified recipients",
+                value:
+                  sosTestResult.orderedContacts.length > 0
+                    ? sosTestResult.orderedContacts.join(", ")
+                    : "None configured yet",
+              },
+              {
+                label: "Account sharing",
+                value: sosTestResult.sharingEnabled ? "Enabled" : "Off",
+              },
+            ],
+          }}
+        />
+      );
+    }
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "review",
+          title: "Test SOS mode (dry run)",
+          description:
+            "Checks your emergency contact roster, sharing state, and device readiness without sending your location or alerting anyone.",
+          confirmLabel: "Run SOS dry-run test",
+          error,
+        }}
+        busy={busy}
+        onDismiss={() => setDismissed(true)}
+        onConfirm={async (_, event) => {
+          if (!event.nativeEvent.isTrusted) return;
+          setBusy(true);
+          setError(undefined);
+          try {
+            const res = await OneLocationService.testEmergencySos(token);
+            setSosTestResult(res);
+            setStatus(res.summary);
+            setSettled(true);
+            onConversationText?.(res.summary);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not run SOS test.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    );
+  }
+
+  // LOC-058: Set SOS alert priority order
+  if (proposal.action === "sms_contacts") {
+    const orderedNames =
+      matchedPeers.map((p) => p.displayName).join(" → ") ||
+      [...(proposal.people ?? []), ...(proposal.circles ?? [])].join(" → ") ||
+      "Emergency contacts";
+    if (settled) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: "SOS priority updated",
+            status: status ?? `SOS alert priority saved: ${orderedNames}.`,
+          }}
+        />
+      );
+    }
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "review",
+          title: "Set SOS alert priority",
+          facts: [{ label: "Alert order", value: orderedNames }],
+          description:
+            "Saves your preferred SOS emergency alert order without starting an alert now.",
+          confirmLabel: "Save SOS priority",
+          error,
+        }}
+        busy={busy}
+        onDismiss={() => setDismissed(true)}
+        onConfirm={async (_, event) => {
+          if (!event.nativeEvent.isTrusted) return;
+          if (!matchedPeers.length) {
+            setError("Couldn’t match those contacts or Circle members in your Location connections.");
+            return;
+          }
+          setBusy(true);
+          setError(undefined);
+          try {
+            const { settings } = await updateLocationAccountSettings(token, {
+              sosPriorityUserIds: matchedPeers.map((p) => p.userId),
+            });
+            LocationAccountSettingsResource.write(ownerId, settings);
+            announce();
+            const msg = `SOS alert priority saved: ${matchedPeers.map((p) => p.displayName).join(" → ")}.`;
+            setStatus(msg);
+            setSettled(true);
+            onConversationText?.(msg);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not save SOS priority.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    );
+  }
+
+  // LOC-063 & LOC-064: Focused public link revocation (never revokes private shares)
+  if (proposal.action === "manage_links") {
+    const revokeAll = proposal.stopAll === true;
+    const targets = revokeAll ? activeLinks : activeLinks.slice(0, 1);
+    if (settled) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: revokeAll ? "Public links revoked" : "Public link revoked",
+            status: status ?? "Public link access stopped. Your private shares remain active.",
+          }}
+        />
+      );
+    }
+    if (!busy && activeLinks.length === 0) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: "Public location links",
+            status: "You have no active public location links right now.",
+            error,
+          }}
+        />
+      );
+    }
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "review",
+          title: revokeAll
+            ? `Revoke all public links (${activeLinks.length})`
+            : proposal.taskLabel
+              ? `Revoke public link (${proposal.taskLabel})`
+              : "Revoke public location link",
+          facts: targets.slice(0, 5).map((link, idx) => ({
+            label: `Active link ${idx + 1}`,
+            value: link.expiresAt
+              ? `Expires ${new Date(link.expiresAt).toLocaleTimeString()}`
+              : "Active",
+          })),
+          description:
+            "Revokes public link access immediately. Your private 1:1 and Circle shares will NOT be touched.",
+          confirmLabel: revokeAll ? "Revoke all public links" : "Revoke public link",
+          confirmTone: "destructive",
+          error,
+        }}
+        busy={busy}
+        onDismiss={() => setDismissed(true)}
+        onConfirm={async (_, event) => {
+          if (!event.nativeEvent.isTrusted) return;
+          setBusy(true);
+          setError(undefined);
+          try {
+            let revoked = 0;
+            for (const link of targets) {
+              await OneLocationService.revokePublicInvite({
+                vaultOwnerToken: token,
+                inviteId: link.id,
+              });
+              revoked += 1;
+            }
+            announce();
+            const msg = `Revoked ${revoked} public location ${revoked === 1 ? "link" : "links"}. Your private shares remain active.`;
+            setStatus(msg);
+            setSettled(true);
+            onConversationText?.(msg);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not revoke public link.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    );
+  }
+
+  // LOC-070: Refer an incoming location share to another contact (original owner still approves)
+  if (proposal.action === "refer_location_share") {
+    const targetPeer = matchedPeers[0];
+    const sourceLabel = matchedIncomingGrant?.ownerDisplayName || proposal.sourceOwner || "the sharer";
+    const personLabel = targetPeer?.displayName || proposal.people?.[0] || "Contact";
+    if (settled) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: "Referral sent",
+            status:
+              status ??
+              `Referred ${sourceLabel}’s location share to ${personLabel}. ${sourceLabel} decides whether to approve sharing with them.`,
+          }}
+        />
+      );
+    }
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "review",
+          title: "Refer location share",
+          facts: [
+            { label: "Sharer", value: sourceLabel },
+            { label: "Refer to", value: personLabel },
+          ],
+          description: `${sourceLabel} will receive a request to decide whether to share their location with ${personLabel}. No location is forwarded without ${sourceLabel}’s approval.`,
+          confirmLabel: "Send referral",
+          error,
+        }}
+        busy={busy}
+        onDismiss={() => setDismissed(true)}
+        onConfirm={async (_, event) => {
+          if (!event.nativeEvent.isTrusted) return;
+          if (!matchedIncomingGrant) {
+            setError(`No active incoming location share from ${sourceLabel} was found.`);
+            return;
+          }
+          if (!targetPeer) {
+            setError(`Could not find ${personLabel} in your Location connections.`);
+            return;
+          }
+          setBusy(true);
+          setError(undefined);
+          try {
+            await OneLocationService.referRecipient({
+              vaultOwnerToken: token,
+              grantId: matchedIncomingGrant.id,
+              referredUserId: targetPeer.userId,
+            });
+            announce();
+            const msg = `Referred ${sourceLabel}’s location share to ${targetPeer.displayName}. ${sourceLabel} decides whether to approve.`;
+            setStatus(msg);
+            setSettled(true);
+            onConversationText?.(msg);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not send location referral.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    );
+  }
+
+  // LOC-072: Stop viewing someone else's share (does not revoke their outgoing share)
+  if (proposal.action === "stop_viewing") {
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "result",
+          title: "Stopped viewing location",
+          status: status ?? "Stopped viewing this location share.",
         }}
       />
     );
@@ -555,17 +990,32 @@ export function LocationChatE2eActions({
               title:
                 rule.triggerType === "stop_on_arrival"
                   ? `Stop sharing at ${rule.placeLabel}`
-                  : `Share at ${rule.placeLabel}`,
+                  : rule.triggerType === "check_in_on_arrival"
+                    ? `Check-in on arrival at ${rule.placeLabel}`
+                    : rule.triggerType === "check_in_on_departure"
+                      ? `Check-in on leaving ${rule.placeLabel}`
+                      : `Share at ${rule.placeLabel}`,
               status:
                 rule.triggerType === "stop_on_arrival"
                   ? "Armed · stops all active shares on arrival"
-                  : `Armed · shares with ${rule.recipientNames.join(", ") || "selected contacts"}`,
+                  : rule.triggerType === "check_in_on_arrival"
+                    ? `Armed · one-time arrival check-in to ${rule.recipientNames.join(", ") || "selected contacts"}`
+                    : rule.triggerType === "check_in_on_departure"
+                      ? `Armed · one-time departure check-in to ${rule.recipientNames.join(", ") || "selected contacts"}`
+                      : `Armed · shares with ${rule.recipientNames.join(", ") || "selected contacts"}`,
               description:
                 rule.placeKind === "saved_home"
                   ? "Home coordinates stay encrypted in your vault on this device."
                   : undefined,
               actions: [
-                { id: "check_now", label: "Check arrival now", variant: "primary" },
+                {
+                  id: "check_now",
+                  label:
+                    rule.triggerType === "check_in_on_departure"
+                      ? "Check departure now"
+                      : "Check arrival now",
+                  variant: "primary",
+                },
                 { id: "cancel_rule", label: "Cancel rule" },
               ],
               error,
@@ -614,9 +1064,12 @@ export function LocationChatE2eActions({
     );
   }
 
-  // US-027 / US-034: Arm a new arrival rule
+  // US-027 / US-034 / LOC-047 / LOC-050 / LOC-052: Arm an arrival or departure rule
   if (proposal.action === "set_geofence") {
     const triggerType = proposal.geofenceTrigger ?? "share_on_arrival";
+    const isDeparture = triggerType === "check_in_on_departure";
+    const isCheckIn = triggerType === "check_in_on_arrival" || isDeparture;
+    const needsRecipients = triggerType !== "stop_on_arrival";
     const placeLabel = resolvedPlace?.placeLabel || proposal.geofencePlace || "Destination";
     if (settled) {
       const armedRule = rules[0];
@@ -627,15 +1080,23 @@ export function LocationChatE2eActions({
             title:
               triggerType === "stop_on_arrival"
                 ? `Auto-stop armed for ${placeLabel}`
-                : `Arrival share armed for ${placeLabel}`,
-            status: status ?? "Arrival rule armed.",
+                : triggerType === "check_in_on_arrival"
+                  ? `Arrival check-in armed for ${placeLabel}`
+                  : isDeparture
+                    ? `Departure check-in armed for ${placeLabel}`
+                    : `Arrival share armed for ${placeLabel}`,
+            status: status ?? (isDeparture ? "Departure rule armed." : "Arrival rule armed."),
             description:
               resolvedPlace?.placeKind === "saved_home"
                 ? "Home coordinates stay encrypted on your device and are never stored on our servers."
                 : "Checks automatically when you return to the app or move nearby.",
             actions: armedRule
               ? [
-                  { id: "check_now", label: "Check arrival now", variant: "primary" },
+                  {
+                    id: "check_now",
+                    label: isDeparture ? "Check departure now" : "Check arrival now",
+                    variant: "primary",
+                  },
                   { id: "cancel_rule", label: "Cancel rule" },
                 ]
               : undefined,
@@ -654,7 +1115,7 @@ export function LocationChatE2eActions({
                 });
                 dispatchLocationGeofencesChanged(ownerId);
                 setRules([]);
-                setStatus("Arrival rule cancelled.");
+                setStatus("Rule cancelled.");
               } else if (actionId === "check_now") {
                 const res = await checkGeofenceArrivalNow({
                   rule: armedRule,
@@ -665,17 +1126,25 @@ export function LocationChatE2eActions({
                 if (res.triggered) {
                   dispatchLocationGeofencesChanged(ownerId);
                   setRules([]);
-                  setStatus(`Arrived at ${armedRule.placeLabel} — rule executed.`);
+                  setStatus(
+                    isDeparture
+                      ? `Left ${armedRule.placeLabel} — check-in sent.`
+                      : `Arrived at ${armedRule.placeLabel} — rule executed.`,
+                  );
                 } else {
                   setError(
                     res.distanceMeters != null
-                      ? `About ${res.distanceMeters}m from ${armedRule.placeLabel} right now.`
-                      : "Arrival not yet detected.",
+                      ? isDeparture
+                        ? `Still within ${res.distanceMeters}m of ${armedRule.placeLabel} (triggers after leaving ${armedRule.radiusMeters}m).`
+                        : `About ${res.distanceMeters}m from ${armedRule.placeLabel} right now.`
+                      : isDeparture
+                        ? "Departure not yet detected."
+                        : "Arrival not yet detected.",
                   );
                 }
               }
             } catch (err) {
-              setError(err instanceof Error ? err.message : "Could not check arrival.");
+              setError(err instanceof Error ? err.message : "Could not check rule status.");
             } finally {
               setBusy(false);
             }
@@ -685,20 +1154,34 @@ export function LocationChatE2eActions({
     }
 
     const facts = [
-      { label: "Destination", value: placeLabel },
-      ...(triggerType === "share_on_arrival"
+      { label: isDeparture ? "Place" : "Destination", value: placeLabel },
+      ...(needsRecipients
         ? [
             {
-              label: "Share with",
+              label: isCheckIn ? "Notify" : "Share with",
               value:
                 matchedPeers.map((p) => p.displayName).join(", ") ||
-                (proposal.people ?? []).join(", ") ||
+                [...(proposal.people ?? []), ...(proposal.circles ?? [])].join(", ") ||
                 "Select a connected contact",
             },
-            {
-              label: "Duration",
-              value: formatDurationMinutes(proposal.durationHours ?? 1),
-            },
+            ...(isCheckIn
+              ? [
+                  {
+                    label: "Mode",
+                    value: isDeparture
+                      ? "One-time departure check-in · No live tracking"
+                      : "One-time arrival check-in · No live tracking",
+                  },
+                  ...(proposal.checkInMessage
+                    ? [{ label: "Message", value: proposal.checkInMessage }]
+                    : []),
+                ]
+              : [
+                  {
+                    label: "Duration",
+                    value: formatDurationMinutes(proposal.durationHours ?? 1),
+                  },
+                ]),
           ]
         : [{ label: "Action", value: "Stop all active shares on arrival" }]),
     ];
@@ -710,21 +1193,31 @@ export function LocationChatE2eActions({
           title:
             triggerType === "stop_on_arrival"
               ? `Auto-stop sharing at ${placeLabel}`
-              : `Share location on arrival at ${placeLabel}`,
+              : triggerType === "check_in_on_arrival"
+                ? `Check in on arrival at ${placeLabel}`
+                : isDeparture
+                  ? `Check in when leaving ${placeLabel}`
+                  : `Share location on arrival at ${placeLabel}`,
           facts,
           description:
             resolvedPlace?.placeKind === "saved_home"
               ? "Your saved Home coordinates stay encrypted in your vault and are never sent to the server."
-              : "Triggers automatically when you arrive while this app is active or reopened.",
-          confirmLabel: "Arm arrival rule",
+              : isDeparture
+                ? "Sends a one-time check-in automatically when you leave this place while this app is active or reopened."
+                : "Triggers automatically when you arrive while this app is active or reopened.",
+          confirmLabel: isDeparture
+            ? "Arm departure rule"
+            : isCheckIn
+              ? "Arm arrival check-in"
+              : "Arm arrival rule",
           error,
         }}
         busy={busy}
         onDismiss={() => setDismissed(true)}
         onConfirm={async (_, event) => {
           if (!event.nativeEvent.isTrusted) return;
-          if (triggerType === "share_on_arrival" && matchedPeers.length === 0) {
-            setError("No connected contact matched. Ask with the person’s exact connection name.");
+          if (needsRecipients && matchedPeers.length === 0) {
+            setError("No connected contact matched. Ask with the person’s or Circle’s exact name.");
             return;
           }
           const targetKind = resolvedPlace?.placeKind ?? "public_place";
@@ -750,16 +1243,28 @@ export function LocationChatE2eActions({
               publicLng: resolvedPlace?.publicLng,
               recipientUserIds: matchedPeers.map((p) => p.userId),
               recipientNames: matchedPeers.map((p) => p.displayName),
-              shareDurationHours: triggerType === "share_on_arrival" ? (proposal.durationHours ?? 1) : null,
+              shareDurationHours:
+                triggerType === "share_on_arrival"
+                  ? (proposal.durationHours ?? 1)
+                  : isCheckIn
+                    ? 0.25
+                    : null,
               precision: proposal.precision ?? null,
+              checkInMessage: proposal.checkInMessage ?? null,
             });
             dispatchLocationGeofencesChanged(ownerId);
             setRules([rule]);
-            setStatus(`Arrival rule armed for ${rule.placeLabel}.`);
+            const msg = isDeparture
+              ? `Departure check-in armed for ${rule.placeLabel}.`
+              : isCheckIn
+                ? `Arrival check-in armed for ${rule.placeLabel}.`
+                : `Arrival rule armed for ${rule.placeLabel}.`;
+            setStatus(msg);
             setSettled(true);
             announce();
+            onConversationText?.(msg);
           } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not arm arrival rule.");
+            setError(err instanceof Error ? err.message : "Could not arm location rule.");
           } finally {
             setBusy(false);
           }
@@ -893,37 +1398,160 @@ export function LocationChatE2eActions({
     );
   }
 
-  // LOC-037 & LOC-038: Focused 1-tap Circle member add / remove confirmation
+  // LOC-037, LOC-038, LOC-084, LOC-086: Focused 1-tap Circle create / rename / invite / remove confirmation
   if (proposal.action === "manage_circles") {
-    const isRemove = proposal.circleMemberOp === "remove";
+    const op = proposal.circleMemberOp ?? "add";
+    const isCreate = op === "create";
+    const isRename = op === "rename";
+    const isRemove = op === "remove";
     const targetPeer = matchedPeers[0];
-    const personLabel = targetPeer?.displayName || proposal.people?.[0] || "Contact";
+    const personLabels =
+      matchedPeers.map((p) => p.displayName).join(", ") ||
+      (proposal.people ?? []).join(", ") ||
+      "";
     const circleLabel = matchedCircle?.name || proposal.circles?.[0] || "Trusted Location Circle";
+    const newCircleName = proposal.newCircleName?.trim() || proposal.circles?.[0]?.trim() || "";
+
     if (settled) {
       return (
         <LocationChatActionCard
           model={{
             phase: "result",
-            title: isRemove ? "Removed from Circle" : "Added to Circle",
+            title: isCreate
+              ? "Circle created"
+              : isRename
+                ? "Circle renamed"
+                : isRemove
+                  ? "Removed from Circle"
+                  : "Invitation sent",
             status:
               status ??
-              (isRemove
-                ? `${personLabel} removed from ${circleLabel}.`
-                : `${personLabel} added to ${circleLabel}.`),
+              (isCreate
+                ? `Created ${circleLabel}.`
+                : isRename
+                  ? `Renamed ${circleLabel} to ${newCircleName}.`
+                  : isRemove
+                    ? `${personLabels || "Member"} removed from ${circleLabel}.`
+                    : `Invited ${personLabels || "contact"} to ${circleLabel} — they join only if they accept.`),
           }}
         />
       );
     }
+
+    if (isCreate) {
+      const targetName = proposal.circles?.[0]?.trim() || newCircleName || "New Circle";
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "review",
+            title: `Create Circle “${targetName}”`,
+            facts: [
+              { label: "Circle name", value: targetName },
+              ...(personLabels ? [{ label: "Invite", value: personLabels }] : []),
+            ],
+            description: personLabels
+              ? `Creates ${targetName} and sends Circle invitations to ${personLabels}. They join only if they accept, and no live location is shared automatically.`
+              : `Creates a new Location Circle named ${targetName}.`,
+            confirmLabel: "Create Circle",
+            error,
+          }}
+          busy={busy}
+          onDismiss={() => setDismissed(true)}
+          onConfirm={async (_, event) => {
+            if (!event.nativeEvent.isTrusted) return;
+            setBusy(true);
+            setError(undefined);
+            try {
+              const created = await OneLocationService.createNamedCircle({
+                vaultOwnerToken: token,
+                name: targetName,
+                kind: "other",
+              });
+              if (matchedPeers.length > 0) {
+                await OneLocationService.addNamedCircleMembers({
+                  vaultOwnerToken: token,
+                  circleId: created.id,
+                  inviteeUserIds: matchedPeers.map((p) => p.userId),
+                });
+              }
+              announce();
+              const invitedNames = matchedPeers.map((p) => p.displayName).join(", ");
+              const msg = invitedNames
+                ? `Created ${created.name} Circle and invited ${invitedNames} — they join only if they accept.`
+                : `Created ${created.name} Circle.`;
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not create Circle.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      );
+    }
+
+    if (isRename) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "review",
+            title: `Rename ${circleLabel}`,
+            facts: [
+              { label: "Current name", value: circleLabel },
+              { label: "New name", value: newCircleName || "Enter a new name" },
+            ],
+            description: "Renames this Circle without affecting any active or future location shares.",
+            confirmLabel: "Rename Circle",
+            error,
+          }}
+          busy={busy}
+          onDismiss={() => setDismissed(true)}
+          onConfirm={async (_, event) => {
+            if (!event.nativeEvent.isTrusted) return;
+            if (!matchedCircle) {
+              setError(`Could not find Circle “${circleLabel}”.`);
+              return;
+            }
+            if (!newCircleName) {
+              setError("Please specify the new Circle name.");
+              return;
+            }
+            setBusy(true);
+            setError(undefined);
+            try {
+              await OneLocationService.updateNamedCircle({
+                vaultOwnerToken: token,
+                circleId: matchedCircle.id,
+                name: newCircleName,
+              });
+              announce();
+              const msg = `Renamed ${matchedCircle.name} to ${newCircleName}. Existing shares continue unchanged.`;
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not rename Circle.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      );
+    }
+
+    const personLabel = targetPeer?.displayName || proposal.people?.[0] || "Contact";
     return (
       <LocationChatActionCard
         model={{
           phase: "review",
-          title: isRemove ? `Remove from ${circleLabel}` : `Add to ${circleLabel}`,
+          title: isRemove ? `Remove from ${circleLabel}` : `Invite to ${circleLabel}`,
           subject: { label: personLabel },
           description: isRemove
             ? `Removes ${personLabel} from ${circleLabel} and stops any active location shares with them.`
-            : `Adds ${personLabel} to ${circleLabel}. Adding them does not automatically start sharing your live location.`,
-          confirmLabel: isRemove ? "Remove member" : "Add to Circle",
+            : `Sends ${personLabel} an invitation to join ${circleLabel}. They join only if they accept, and this does not automatically start sharing your live location.`,
+          confirmLabel: isRemove ? "Remove member" : "Send Circle invite",
           confirmTone: isRemove ? "destructive" : "default",
           error,
         }}
@@ -959,7 +1587,7 @@ export function LocationChatE2eActions({
                 circleId: matchedCircle.id,
                 inviteeUserIds: [targetPeer.userId],
               });
-              const msg = `${targetPeer.displayName} added to ${matchedCircle.name}.`;
+              const msg = `Invited ${targetPeer.displayName} to ${matchedCircle.name} — they join only if they accept.`;
               announce();
               setStatus(msg);
               setSettled(true);

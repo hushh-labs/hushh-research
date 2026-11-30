@@ -794,6 +794,70 @@ def test_conversational_location_allows_enforced_terms_and_blocks_unenforced_dow
         == "unsupported_terms"
     )
 
+    # Next-44 contracts (LOC-046..LOC-089): check-in, departure geofence, SOS test/duration/priority,
+    # public link bulk revoke, referral, stop viewing, circle create/rename, driving auto-stop.
+    assert propose("sos_test", terms_check="as_requested")["status"] == "proposal_ready"
+    sos_1h = propose("emergency_share", duration_hours=1.0, terms_check="as_requested")
+    assert sos_1h["status"] == "proposal_ready" and sos_1h["durationHours"] == 1.0
+    assert (
+        propose("emergency_share", duration_hours=4.0, terms_check="as_requested")["status"]
+        == "invalid_proposal"
+    )
+    sms_prio = propose(
+        "sms_contacts", people=["Alka"], circles=["Family"], terms_check="as_requested"
+    )
+    assert sms_prio["status"] == "proposal_ready" and sms_prio["people"] == ["Alka"]
+    dep_geo = propose(
+        "set_geofence",
+        geofence_trigger="check_in_on_departure",
+        geofence_place="Office",
+        geofence_place_kind="public_place",
+        people=["Alka"],
+        check_in_message="Heading home",
+        terms_check="conditional",
+    )
+    assert dep_geo["status"] == "proposal_ready" and dep_geo["checkInMessage"] == "Heading home"
+    bulk_links = propose("manage_links", stop_all=True, terms_check="as_requested")
+    assert bulk_links["status"] == "proposal_ready" and bulk_links["stopAll"] is True
+    ref = propose(
+        "refer_location_share",
+        source_owner="Jhumma",
+        people=["Ankit"],
+        terms_check="as_requested",
+    )
+    assert ref["status"] == "proposal_ready" and ref["sourceOwner"] == "Jhumma"
+    assert (
+        propose("stop_viewing", people=["Jhumma"], terms_check="as_requested")["status"]
+        == "proposal_ready"
+    )
+    create_c = propose(
+        "manage_circles",
+        circle_member_op="create",
+        circles=["Pune Weekend"],
+        people=["Ankit", "Jhumma"],
+        terms_check="as_requested",
+    )
+    assert create_c["status"] == "proposal_ready" and create_c["circleMemberOp"] == "create"
+    rename_c = propose(
+        "manage_circles",
+        circle_member_op="rename",
+        circles=["NM"],
+        new_circle_name="Core Team",
+        terms_check="as_requested",
+    )
+    assert rename_c["status"] == "proposal_ready" and rename_c["newCircleName"] == "Core Team"
+    # Clear held share restriction from the negative control above before testing a fresh driving turn.
+    context.state.pop("location_chat:restricted_terms:share", None)
+    drive_stop = propose(
+        "share_live",
+        people=["Ankit"],
+        destination="Hinjewadi",
+        auto_stop_on_arrival=True,
+        duration_hours=2.0,
+        terms_check="conditional",
+    )
+    assert drive_stop["status"] == "proposal_ready" and drive_stop["autoStopOnArrival"] is True
+
 
 @pytest.mark.asyncio
 async def test_ask_location_agent_fails_closed_for_chat_review_and_governed_journeys(monkeypatch):

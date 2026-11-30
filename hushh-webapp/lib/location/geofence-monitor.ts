@@ -189,17 +189,31 @@ async function buildInitialEnvelopesForShareRule(params: {
   defaultPrecision: LocationPublishPrecision;
 }): Promise<Record<string, OneLocationEncryptedEnvelope>> {
   const envelopes: Record<string, OneLocationEncryptedEnvelope> = {};
-  if (
-    params.rule.triggerType !== "share_on_arrival" ||
-    params.rule.recipientUserIds.length === 0
-  ) {
+  const sendsLocation =
+    params.rule.triggerType === "share_on_arrival" ||
+    params.rule.triggerType === "check_in_on_arrival" ||
+    params.rule.triggerType === "check_in_on_departure";
+  if (!sendsLocation || params.rule.recipientUserIds.length === 0) {
     return envelopes;
   }
   const state = await OneLocationService.getState(params.vaultOwnerToken);
   const byUserId = indexRecipientsByUserId(state.recipients);
   const precision: LocationPublishPrecision =
     params.rule.precision ?? params.defaultPrecision ?? "precise";
-  const coarsened = coarsenPoint(params.point, precision);
+  const isCheckIn =
+    params.rule.triggerType === "check_in_on_arrival" ||
+    params.rule.triggerType === "check_in_on_departure";
+  const defaultCheckInNote =
+    params.rule.triggerType === "check_in_on_departure"
+      ? `Left ${params.rule.placeLabel}`
+      : `Arrived at ${params.rule.placeLabel}`;
+  const coarsenedBase = coarsenPoint(params.point, precision) as PlainLocationPoint;
+  const pointToEncrypt: PlainLocationPoint = isCheckIn
+    ? {
+        ...coarsenedBase,
+        checkIn: { message: params.rule.checkInMessage?.trim() || defaultCheckInNote },
+      }
+    : coarsenedBase;
 
   await Promise.all(
     params.rule.recipientUserIds.map(async (recipientUid) => {
@@ -207,7 +221,7 @@ async function buildInitialEnvelopesForShareRule(params: {
       if (!rec?.keyId || !rec.publicKeyJwk) return;
       try {
         const encrypted = await encryptLocationForRecipient({
-          point: coarsened as PlainLocationPoint,
+          point: pointToEncrypt,
           recipientPublicKeyJwk: rec.publicKeyJwk as JsonWebKey,
           recipientKeyId: rec.keyId,
         });
@@ -273,17 +287,23 @@ export async function checkGeofenceArrivalNow(params: {
     target,
     radiusMeters: params.rule.radiusMeters,
   });
-  if (!proximity.inside) {
+  const isDeparture = params.rule.triggerType === "check_in_on_departure";
+  const conditionMet = isDeparture ? !proximity.inside : proximity.inside;
+  if (!conditionMet) {
     return {
       triggered: false,
-      inside: false,
+      inside: proximity.inside,
       distanceMeters: Math.round(proximity.distanceMeters),
-      reason: "outside_radius",
+      reason: isDeparture ? "still_inside_radius" : "outside_radius",
     };
   }
 
   let initialEnvelopes: Record<string, OneLocationEncryptedEnvelope> | undefined;
-  if (params.rule.triggerType === "share_on_arrival") {
+  if (
+    params.rule.triggerType === "share_on_arrival" ||
+    params.rule.triggerType === "check_in_on_arrival" ||
+    params.rule.triggerType === "check_in_on_departure"
+  ) {
     initialEnvelopes = await buildInitialEnvelopesForShareRule({
       rule: params.rule,
       point,
@@ -305,11 +325,18 @@ export async function checkGeofenceArrivalNow(params: {
     const title =
       params.rule.triggerType === "stop_on_arrival"
         ? `Reached ${params.rule.placeLabel} — location sharing stopped`
-        : `Reached ${params.rule.placeLabel} — location sharing started`;
+        : params.rule.triggerType === "check_in_on_arrival"
+          ? `Reached ${params.rule.placeLabel} — check-in sent`
+          : params.rule.triggerType === "check_in_on_departure"
+            ? `Left ${params.rule.placeLabel} — check-in sent`
+            : `Reached ${params.rule.placeLabel} — location sharing started`;
     const body =
       params.rule.triggerType === "stop_on_arrival"
         ? `Stopped ${response.revokedCount} active location ${response.revokedCount === 1 ? "share" : "shares"}.`
-        : `Now sharing with ${params.rule.recipientNames.join(", ") || "your contacts"}.`;
+        : params.rule.triggerType === "check_in_on_arrival" ||
+            params.rule.triggerType === "check_in_on_departure"
+          ? `Sent one-time check-in to ${params.rule.recipientNames.join(", ") || "your contacts"}.`
+          : `Now sharing with ${params.rule.recipientNames.join(", ") || "your contacts"}.`;
     morphyToast.success(title, { description: body });
     sendBrowserArrivalNotification(title, body);
   }
@@ -317,7 +344,7 @@ export async function checkGeofenceArrivalNow(params: {
   return {
     triggered: true,
     alreadyTriggered: response.alreadyTriggered,
-    inside: true,
+    inside: proximity.inside,
     distanceMeters: Math.round(proximity.distanceMeters),
     response,
   };
@@ -347,6 +374,7 @@ export function createGeofenceMonitor(params: {
   let lastReportedCount = -1;
   const targetCache = new Map<string, GeofenceTargetCoords>();
   const dwellCounts = new Map<string, number>();
+  const wasInside = new Map<string, boolean>();
   const firingIds = new Set<string>();
   let catchUpInFlight = false;
 
@@ -364,6 +392,7 @@ export function createGeofenceMonitor(params: {
       if (!activeIds.has(cachedId)) {
         targetCache.delete(cachedId);
         dwellCounts.delete(cachedId);
+        wasInside.delete(cachedId);
         void clearNativeGeofence(cachedId);
       }
     }
@@ -424,14 +453,26 @@ export function createGeofenceMonitor(params: {
         target,
         radiusMeters: rule.radiusMeters,
       });
-      if (!check.inside) {
+      const isDeparture = rule.triggerType === "check_in_on_departure";
+      if (isDeparture) {
+        if (check.inside) {
+          wasInside.set(rule.id, true);
+          dwellCounts.set(rule.id, 0);
+          continue;
+        }
+        if (!immediate && wasInside.get(rule.id) !== true) {
+          continue;
+        }
+      } else if (!check.inside) {
         dwellCounts.set(rule.id, 0);
         continue;
       }
       const hits = (dwellCounts.get(rule.id) ?? 0) + 1;
       dwellCounts.set(rule.id, hits);
       const shouldTrigger =
-        immediate || check.highConfidence || hits >= DWELL_HITS_REQUIRED;
+        immediate ||
+        (!isDeparture && check.highConfidence) ||
+        hits >= DWELL_HITS_REQUIRED;
       if (!shouldTrigger) continue;
 
       firingIds.add(rule.id);
@@ -448,6 +489,7 @@ export function createGeofenceMonitor(params: {
           armedRules = armedRules.filter((r) => r.id !== rule.id);
           targetCache.delete(rule.id);
           dwellCounts.delete(rule.id);
+          wasInside.delete(rule.id);
           notifyArmedCount(armedRules.length);
         }
       } catch (error) {

@@ -48,6 +48,7 @@ export type LocationAccountSettings = {
   paused_until?: string | null;
   is_paused?: boolean;
   never_share_location_history?: boolean;
+  sos_priority_user_ids?: string[];
   /** Alias of `sharing_state`. */
   sharingState: LocationSharingState;
   /** Alias of `sharing_enabled` (`sharing_state === "on"`). */
@@ -64,6 +65,8 @@ export type LocationAccountSettings = {
   isPaused?: boolean;
   /** Alias of `never_share_location_history`. */
   neverShareLocationHistory?: boolean;
+  /** Alias of `sos_priority_user_ids`. */
+  sosPriorityUserIds?: string[];
 };
 
 /** `SharingTransition.as_payload()`; present only when `sharingState` changed. */
@@ -82,6 +85,7 @@ export type LocationAccountSettingsPatch = {
   consentVersion?: string;
   osPermissionReported?: LocationOsPermissionReported;
   neverShareLocationHistory?: boolean;
+  sosPriorityUserIds?: string[];
 };
 
 export type LocationAccountSettingsUpdate = {
@@ -158,6 +162,12 @@ export function normalizeLocationAccountSettings(
   const neverShareHistory =
     row.never_share_location_history === true ||
     row.neverShareLocationHistory === true;
+  const rawPriority = row.sos_priority_user_ids ?? row.sosPriorityUserIds;
+  const sosPriorityUserIds = Array.isArray(rawPriority)
+    ? rawPriority
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((item) => item.trim())
+    : [];
   return {
     user_id: nullableString(row.user_id) ?? undefined,
     sharing_state: sharingState,
@@ -172,6 +182,7 @@ export function normalizeLocationAccountSettings(
     paused_until: pausedUntil,
     is_paused: isPaused,
     never_share_location_history: neverShareHistory,
+    sos_priority_user_ids: sosPriorityUserIds,
     sharingState,
     sharingEnabled: sharingState === "on",
     sharingConsentVersion: consentVersion,
@@ -180,6 +191,7 @@ export function normalizeLocationAccountSettings(
     pausedUntil,
     isPaused,
     neverShareLocationHistory: neverShareHistory,
+    sosPriorityUserIds,
   };
 }
 
@@ -232,6 +244,8 @@ export async function updateLocationAccountSettings(
     body.osPermissionReported = patch.osPermissionReported;
   if (patch.neverShareLocationHistory !== undefined)
     body.neverShareLocationHistory = patch.neverShareLocationHistory;
+  if (patch.sosPriorityUserIds !== undefined)
+    body.sosPriorityUserIds = patch.sosPriorityUserIds;
   const response = await apiJson<{ settings?: unknown; transition?: unknown }>(
     ACCOUNT_SETTINGS_PATH,
     {

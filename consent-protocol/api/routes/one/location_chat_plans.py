@@ -68,7 +68,12 @@ class EmergencyOverrideRequest(BaseModel):
 
 class CreateGeofenceRuleRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
-    trigger_type: Literal["share_on_arrival", "stop_on_arrival"] = Field(alias="triggerType")
+    trigger_type: Literal[
+        "share_on_arrival",
+        "stop_on_arrival",
+        "check_in_on_arrival",
+        "check_in_on_departure",
+    ] = Field(alias="triggerType")
     place_kind: Literal["public_place", "saved_home"] = Field(alias="placeKind")
     place_label: str = Field(alias="placeLabel", min_length=1, max_length=140)
     public_place_id: str | None = Field(default=None, alias="publicPlaceId", max_length=200)
@@ -83,6 +88,7 @@ class CreateGeofenceRuleRequest(BaseModel):
         default=1.0, alias="shareDurationHours", ge=0.25, le=8.0
     )
     precision: Literal["precise", "approximate", "city"] | None = None
+    check_in_message: str | None = Field(default=None, alias="checkInMessage", max_length=160)
     ttl_hours: float = Field(default=72.0, alias="ttlHours", ge=1.0, le=720.0)
 
 
@@ -204,6 +210,32 @@ def start_location_emergency_override(
         raise _handle_error(exc) from exc
 
 
+@router.post("/location/emergency-stop")
+def stop_location_emergency_sos(
+    response: Response,
+    token_data: dict = Depends(require_vault_owner_token),
+):
+    """Immediately stop active SOS / emergency_override sharing (LOC-056)."""
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        return _service().stop_emergency_sos(owner_user_id=_user_id(token_data))
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.post("/location/emergency-test")
+def test_location_emergency_sos(
+    response: Response,
+    token_data: dict = Depends(require_vault_owner_token),
+):
+    """Dry-run SOS readiness check without sending location or alerting contacts (LOC-059)."""
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        return _service().run_sos_dry_run_test(owner_user_id=_user_id(token_data))
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
 @router.get("/location/geofences")
 def list_location_geofences(
     response: Response,
@@ -244,6 +276,7 @@ def create_location_geofence(
                 recipient_names=payload.recipient_names,
                 share_duration_hours=payload.share_duration_hours,
                 precision=payload.precision,
+                check_in_message=payload.check_in_message,
                 ttl_hours=payload.ttl_hours,
             )
         }
