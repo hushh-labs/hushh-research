@@ -27,6 +27,9 @@ from db.db_client import get_db
 from hushh_mcp.runtime_settings import get_app_runtime_settings, get_core_security_settings
 from hushh_mcp.services import oauth_redirect_policy
 from hushh_mcp.services.google_calendar_account_status import (
+    CALENDAR_ACCOUNT_LIMIT,
+)
+from hushh_mcp.services.google_calendar_account_status import (
     calendar_accounts_status as project_calendar_accounts_status,
 )
 from hushh_mcp.services.google_calendar_additional_store import (
@@ -937,7 +940,7 @@ class GoogleConnectionService:
                     AND provider_subject <> :subject"""),
                     {"user_id": user_id, "subject": subject},
                 ).scalar_one()
-                if count + int(bool(legacy and legacy_calendar)) >= 5 and not (
+                if count + int(bool(legacy and legacy_calendar)) >= CALENDAR_ACCOUNT_LIMIT and not (
                     current and current["status"] != "disconnected"
                 ):
                     raise GoogleConnectionError(
@@ -1174,7 +1177,7 @@ class GoogleConnectionService:
                             WHERE user_id = :user_id AND status IN ('connected', 'needs_reauth')"""),
                             {"user_id": user_id},
                         ).scalar_one()
-                        if additional_count >= 5:
+                        if additional_count >= CALENDAR_ACCOUNT_LIMIT:
                             raise GoogleConnectionError(
                                 "Calendar supports up to five connected accounts.", status_code=409
                             )

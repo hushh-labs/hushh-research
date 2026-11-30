@@ -10,6 +10,7 @@ from typing import Any, Literal, Protocol
 
 from sqlalchemy import text
 
+from hushh_mcp.services.google_calendar_account_status import CALENDAR_ACCOUNT_LIMIT
 from hushh_mcp.services.google_calendar_authorization import optional_scopes
 from hushh_mcp.services.google_connection_contract import (
     CALENDAR_GUEST_PHOTO_SCOPE,
@@ -100,7 +101,7 @@ def _include_guest_photos(
             + int(
                 bool(provider_row and provider_row["status"] != "disconnected" and default_calendar)
             )
-            >= 5
+            >= CALENDAR_ACCOUNT_LIMIT
         ):
             raise GoogleConnectionError(
                 "Calendar supports up to five connected accounts.", status_code=409

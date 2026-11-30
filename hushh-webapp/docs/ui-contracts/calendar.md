@@ -58,7 +58,7 @@ flowchart TD
 | First use | [Entry, onboarding and completion](#entry-onboarding-and-completion) |
 | Connection | [Google authorization, callback, disconnect and Mail recovery](#google-connection-callback-and-disconnect) |
 | Workspace | [Header, tabs and controls](#connected-header-tab-state-and-shared-controls) |
-| Current Board | [Three-account Board](#three-account-board-in-this-checkout), [presentation reconciliation](#mounted-presentation-reconciliation--24-october-2026-updated-29-october) |
+| Current Board | [Multi-account Board](#multi-account-board-in-this-checkout), [presentation reconciliation](#mounted-presentation-reconciliation--24-october-2026-updated-29-october) |
 | Conditional Schedule fallback | [Today/event rows](#schedule-today-selected-dates-and-every-event-control), [Free time](#schedule-free-time-and-slot-handoff), [settings](#calendar-settings-and-exclusion-confirmation), [attendance modal](#schedule-event-detail-attendance-and-checked-alternatives) |
 | Invitations | [Filters, rows and every response path](#invitations-tab-filters-dates-and-rows), [recipient page](#recipient-rescheduling-page) |
 | Insights | [Overview, library, detail and artifacts](#insights-selected-account-day-library-and-meeting-files) |
@@ -94,16 +94,20 @@ measurement of a live signed-in route or a physical phone. Browser zoom changes
 the CSS viewport. A screenshot at 50% zoom cannot establish a second product
 breakpoint or be used to halve these CSS values.
 
-## Three-account board in this checkout
+## Multi-account board in this checkout
 
-The default Google Calendar grant remains the legacy account. Up to two
+The default Google Calendar grant remains the legacy account. Up to four
 additional, distinct Google subjects use owner-bound OAuth attempts and
 encrypted account-specific credentials. Status returns the existing top-level
-default fields plus `accounts` and `account_limit:3`; the UI presents one to
-three accounts in independent columns on desktop and stacked cards on narrow
-screens. Add, targeted reconnect, permission upgrade and disconnect act on one
-account. A disconnected slot can be reused. Google Mail authority remains
-separate from Calendar authority.
+default fields plus `accounts` and `account_limit`. The shared runtime
+advertises `account_limit:5` (`CALENDAR_ACCOUNT_LIMIT`); a runtime that admits
+fewer, such as an owner-isolated private connection, advertises its own smaller
+limit and is never raised to the shared one. Board availability, opening
+selection, booking confirmation and both Board projections read that one
+contract. The UI presents one account per independent column on desktop and
+stacked cards on narrow screens. Add, targeted reconnect, permission upgrade
+and disconnect act on one account. A disconnected slot can be reused. Google
+Mail authority remains separate from Calendar authority.
 
 The web OAuth completion for an Add account attempt identifies the saved grant
 with `completed_account_id`, including `default` when the primary account is

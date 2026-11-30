@@ -13,9 +13,12 @@ from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 
+_ACCOUNT_NAMES = ("default", "second", "third", "fourth", "fifth", "sixth")
+
 
 class Owner:
-    def __init__(self, count: int) -> None:
+    def __init__(self, count: int, limit: int | None = None) -> None:
+        self.limit = limit
         self.accounts = [
             {
                 "account_id": name,
@@ -23,7 +26,7 @@ class Owner:
                 "status": "connected",
                 "connected": True,
             }
-            for name in ("default", "second", "third")[:count]
+            for name in _ACCOUNT_NAMES[:count]
         ]
         self.bindings = {
             item["account_id"]: ("owner", item["account_id"], "grant-1") for item in self.accounts
@@ -37,7 +40,10 @@ class Owner:
     async def calendar_accounts_status(self, *, user_id: str, include_pictures: bool = True):
         assert user_id == "owner"
         self.picture_requests.append(include_pictures)
-        return {"accounts": copy.deepcopy(self.accounts)}
+        status = {"accounts": copy.deepcopy(self.accounts)}
+        if self.limit is not None:
+            status["account_limit"] = self.limit
+        return status
 
 
 class BoundConnections:
@@ -120,8 +126,8 @@ class Store:
         return None
 
 
-def setup(monkeypatch, count: int, target: str):
-    owner, store = Owner(count), Store()
+def setup(monkeypatch, count: int, target: str, limit: int | None = None):
+    owner, store = Owner(count, limit), Store()
     monkeypatch.setattr(
         "hushh_mcp.services.calendar_account_board_service.account_schedule",
         lambda account_id, _owner: Schedule(owner, account_id),
@@ -169,7 +175,10 @@ def payload(
     }
 
 
-@pytest.mark.parametrize("count,target", [(1, "default"), (2, "second"), (3, "third")])
+@pytest.mark.parametrize(
+    "count,target",
+    [(1, "default"), (2, "second"), (3, "third"), (4, "fourth"), (5, "fifth")],
+)
 @pytest.mark.asyncio
 async def test_review_rechecks_every_account_and_writes_once_to_selected_account(
     monkeypatch, count, target
@@ -191,6 +200,27 @@ async def test_review_rechecks_every_account_and_writes_once_to_selected_account
     with pytest.raises(GoogleConnectionError, match="already used"):
         await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id=target)
     assert len(writes) == 1
+
+
+@pytest.mark.parametrize(
+    "count,limit",
+    [(6, None), (6, 5), (3, 2), (2, 1)],
+    ids=["sixth", "six-of-five", "private-2", "private-1"],
+)
+@pytest.mark.asyncio
+async def test_accounts_beyond_the_runtime_limit_refuse_review_before_any_read(
+    monkeypatch, count, limit
+):
+    owner, store, service, writes = setup(monkeypatch, count, _ACCOUNT_NAMES[count - 1], limit)
+    with pytest.raises(
+        GoogleConnectionError, match="Refresh Calendar accounts|Calendar accounts changed"
+    ):
+        await service.propose(
+            user_id="owner",
+            action="create",
+            payload=payload(owner, _ACCOUNT_NAMES[count - 1]),
+        )
+    assert not owner.reads and not writes and store.plan is None
 
 
 @pytest.mark.asyncio

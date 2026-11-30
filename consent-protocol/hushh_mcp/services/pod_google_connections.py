@@ -20,6 +20,10 @@ from datetime import UTC, datetime
 from typing import Any, Literal, Optional
 
 from hushh_mcp.services import pod_connector_credentials as credentials
+from hushh_mcp.services.google_calendar_account_status import (
+    CALENDAR_ACCOUNT_LIMIT,
+    calendar_account_capacity,
+)
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
     _SERVICE_SCOPES,
@@ -98,7 +102,7 @@ class PodGoogleConnections:
     ) -> dict[str, Any]:
         del include_pictures
         if not user_id or user_id != (self._owner or _pod_owner()):
-            return {"accounts": [], "account_limit": 5}
+            return {"accounts": [], "account_limit": CALENDAR_ACCOUNT_LIMIT}
         if not self._hosted_ace_brokered():
             st = await self.status(user_id=user_id, service="calendar")
             accounts = (
@@ -139,7 +143,7 @@ class PodGoogleConnections:
             "status": str((default_acc or {}).get("status") or "disconnected"),
             "google_email": (default_acc or {}).get("google_email"),
             "accounts": accounts,
-            "account_limit": int(body.get("accountLimit") or 5),
+            "account_limit": calendar_account_capacity({"account_limit": body.get("accountLimit")}),
         }
 
     def _brokered_additional_grant(self, service: str) -> credentials.ConnectorCredential | None:

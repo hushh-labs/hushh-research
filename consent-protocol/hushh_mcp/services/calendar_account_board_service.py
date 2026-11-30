@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from hushh_mcp.services.calendar_directory_portraits import calendar_directory_portraits
-from hushh_mcp.services.calendar_invitations import event_bounds, occurrence_key
-from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService, local_day_window
+from hushh_mcp.services.calendar_invitations import (
+    event_bounds,
+    invitation_snapshot,
+    occurrence_key,
+)
+from hushh_mcp.services.calendar_schedule_service import (
+    CalendarScheduleService,
+    day_window,
+    local_day_window,
+)
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
+from hushh_mcp.services.google_calendar_account_status import calendar_account_capacity
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
     GoogleConnectionError,
@@ -197,9 +207,185 @@ def _conflicts(accounts: list[dict[str, Any]], zone: str) -> list[dict[str, Any]
     return pairs
 
 
+def _union_busy(groups: list[list[tuple[datetime, datetime]]]) -> list[tuple[datetime, datetime]]:
+    merged: list[tuple[datetime, datetime]] = []
+    for left, right in sorted(interval for group in groups for interval in group):
+        if merged and left <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], right))
+        else:
+            merged.append((left, right))
+    return merged
+
+
+def _calendar_label(calendar: dict[str, Any]) -> dict[str, str]:
+    return {"id": str(calendar.get("id") or ""), "name": str(calendar.get("name") or "")}
+
+
 class CalendarAccountBoardService:
     def __init__(self, connections: GoogleConnectionService | None = None) -> None:
         self.connections = connections or get_google_connection_service()
+
+    async def invitation_coverage(
+        self,
+        *,
+        user_id: str,
+        focus: dict[str, Any],
+        invited_account_id: str,
+        time_zone: str,
+    ) -> dict[str, Any]:
+        """Name busy meetings overlapping one invitation on the owner's other accounts.
+
+        Reuses the invitation reader per account, never a second conflict engine. The
+        invitation and verified copies of the same occurrence do not conflict with
+        themselves. An account that cannot be fully read is reported, never assumed free.
+        """
+        start, end = event_bounds(focus, time_zone)
+        status = await self.connections.calendar_accounts_status(
+            user_id=user_id, include_pictures=False
+        )
+        identities = [item for item in status.get("accounts", []) if isinstance(item, dict)]
+        if len(identities) > calendar_account_capacity(status) or len(
+            {item.get("account_id") for item in identities}
+        ) != len(identities):
+            raise GoogleConnectionError("Calendar accounts changed", status_code=409)
+
+        async def check(identity: dict[str, Any]) -> dict[str, Any]:
+            account = {
+                "account_id": identity["account_id"],
+                "account_email": identity.get("google_email"),
+                "status": "unavailable",
+                "calendars": [],
+                "unchecked_calendars": [],
+                "conflicts": [],
+            }
+            if not identity.get("connected"):
+                return {**account, "reason_code": "calendar_reauthorization_required"}
+            schedule = account_schedule(identity["account_id"], self.connections)
+            try:
+                snapshot = await invitation_snapshot(
+                    schedule,
+                    user_id=user_id,
+                    start_at=start.isoformat(),
+                    end_at=end.isoformat(),
+                    time_zone=time_zone,
+                    include_window_events=True,
+                )
+            except GoogleConnectionError as exc:
+                return {**account, "reason_code": exc.reason_code or "calendar_unavailable"}
+            email = snapshot["account_email"]
+            conflicts = []
+            for event in snapshot["window_events"]:
+                if not _event_is_busy(event, email) or _same_meeting(focus, event, time_zone):
+                    continue
+                left, right = event_bounds(event, time_zone)
+                if left < end and right > start:
+                    conflicts.append(
+                        {
+                            **{
+                                key: event.get(key)
+                                for key in ("calendar_id", "id", "etag", "title", "start", "end")
+                            },
+                            "account_id": identity["account_id"],
+                            "account_email": email,
+                        }
+                    )
+            unreadable = {item["id"] for item in snapshot["unreadable_calendars"]}
+            return {
+                **account,
+                "status": "incomplete" if unreadable else "checked",
+                "calendars": [
+                    _calendar_label(item)
+                    for item in snapshot["calendars"]
+                    if item["id"] not in unreadable
+                ],
+                "unchecked_calendars": [
+                    _calendar_label(item) for item in snapshot["unreadable_calendars"]
+                ],
+                "conflicts": conflicts,
+            }
+
+        others = [item for item in identities if item["account_id"] != invited_account_id]
+        return {
+            "accounts": await asyncio.gather(*(check(item) for item in others)),
+            "connected_account_ids": [item["account_id"] for item in identities],
+        }
+
+    async def shared_openings(
+        self,
+        *,
+        user_id: str,
+        focus: dict[str, Any],
+        time_zone: str,
+        days: int = 7,
+        limit: int = 3,
+    ) -> list[dict[str, str]]:
+        """Earliest full-duration openings free on every connected account, else none."""
+        from hushh_mcp.services.calendar_opening_selection import opening_options
+
+        start, end = event_bounds(focus, time_zone)
+        minutes = int((end - start).total_seconds() // 60)
+        if not 1 <= minutes <= 1440:
+            return []
+        status = await self.connections.calendar_accounts_status(
+            user_id=user_id, include_pictures=False
+        )
+        identities = [item for item in status.get("accounts", []) if isinstance(item, dict)]
+        if (
+            not identities
+            or len(identities) > calendar_account_capacity(status)
+            or not all(item.get("connected") for item in identities)
+        ):
+            return []
+        floor = max(start, datetime.now(UTC) + timedelta(minutes=1))
+        first = floor.astimezone(ZoneInfo(time_zone)).date()
+        windows = []
+        for offset in range(days):
+            try:
+                day_start, day_end = day_window(
+                    (first + timedelta(days=offset)).isoformat(), time_zone, "09:00", "17:00"
+                )
+            except GoogleConnectionError:
+                continue
+            day_start = max(day_start, floor.replace(second=0, microsecond=0))
+            if day_end - day_start >= end - start:
+                windows.append((day_start, day_end))
+        if not windows:
+            return []
+
+        async def busy(identity: dict[str, Any]) -> list[tuple[datetime, datetime]]:
+            schedule = account_schedule(identity["account_id"], self.connections)
+            binding = await schedule._read_binding(user_id)
+            calendars, _ = schedule._availability_selection(
+                await schedule._included_calendars(user_id, binding=binding)
+            )
+            intervals = await schedule._busy_intervals(
+                user_id=user_id,
+                start=windows[0][0],
+                end=windows[-1][1],
+                calendar_ids=[item["id"] for item in calendars],
+                binding=binding,
+            )
+            await schedule.calendar._check_read_binding(user_id, binding)
+            return intervals
+
+        try:
+            union = _union_busy(await asyncio.gather(*(busy(item) for item in identities)))
+        except GoogleConnectionError:
+            return []
+        gaps = [
+            gap
+            for day_start, day_end in windows
+            for gap in CalendarScheduleService._free_gaps(
+                day_start,
+                day_end,
+                [
+                    (max(left, day_start), min(right, day_end))
+                    for left, right in union
+                    if left < day_end and right > day_start
+                ],
+            )
+        ]
+        return opening_options(gaps, minutes, limit)["openings"]
 
     async def availability(
         self, *, user_id: str, date: str, time_zone: str, duration_minutes: int = 30
@@ -225,9 +411,9 @@ class CalendarAccountBoardService:
             raise GoogleConnectionError(
                 "Connect Calendar first", status_code=403, reason_code="calendar_not_connected"
             )
-        if not 1 <= len(identities) <= 3 or len({x["account_id"] for x in identities}) != len(
-            identities
-        ):
+        if not 1 <= len(identities) <= calendar_account_capacity(status) or len(
+            {x["account_id"] for x in identities}
+        ) != len(identities):
             raise GoogleConnectionError("Calendar accounts changed", status_code=409)
 
         async def load(identity: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:

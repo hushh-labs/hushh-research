@@ -21,6 +21,10 @@ from hushh_mcp.services.calendar_opening_selection import (
     instant,
 )
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
+from hushh_mcp.services.google_calendar_account_status import (
+    CALENDAR_ACCOUNT_LIMIT,
+    calendar_account_capacity,
+)
 from hushh_mcp.services.google_connection_service import (
     CALENDAR_LIST_READ_SCOPE,
     GoogleConnectionError,
@@ -49,7 +53,7 @@ async def board_booking_state(
     checked = plan.get("checked_account_ids")
     if (
         not isinstance(accounts, list)
-        or not 1 <= len(accounts) <= 3
+        or not 1 <= len(accounts) <= calendar_account_capacity(status)
         or not isinstance(checked, list)
         or len(checked) != len(accounts)
         or len(set(checked)) != len(checked)
@@ -65,7 +69,7 @@ async def board_booking_state(
         raise GoogleConnectionError("Calendar selection changed", status_code=409)
     start = datetime.fromisoformat(plan["start_at"].replace("Z", "+00:00"))
     end = datetime.fromisoformat(plan["end_at"].replace("Z", "+00:00"))
-    # The board bounds the selection at three independently scoped accounts.
+    # The board bounds the selection at the runtime's independently scoped accounts.
     # Join all reads before verifying the complete snapshot or admitting a write.
     results = await asyncio.gather(
         *(
@@ -499,7 +503,11 @@ def validate_board_request(
     except (ValueError, ZoneInfoNotFoundError) as exc:
         raise GoogleConnectionError("Choose a valid date and time zone", status_code=422) from exc
     checked = payload.get("checked_account_ids")
-    if not isinstance(checked, list) or not 1 <= len(checked) <= 3 or account_id not in checked:
+    if (
+        not isinstance(checked, list)
+        or not 1 <= len(checked) <= CALENDAR_ACCOUNT_LIMIT
+        or account_id not in checked
+    ):
         raise GoogleConnectionError("Refresh Calendar accounts before reviewing", status_code=409)
 
 
