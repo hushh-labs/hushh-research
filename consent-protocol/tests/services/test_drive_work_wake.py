@@ -21,6 +21,7 @@ def _no_cached_credentials(monkeypatch):
     monkeypatch.setattr(wake, "_cached_credentials", None)
     monkeypatch.setattr(wake, "_wake_after", {})
     monkeypatch.setattr(wake, "_inflight_wakes", {})
+    monkeypatch.setattr(wake, "_retired_stages", set())
     monkeypatch.delenv("DRIVE_WORKER_V1_ONLY", raising=False)
     monkeypatch.delenv("DRIVE_AGENT_PACKAGES_ENABLED", raising=False)
 
@@ -415,3 +416,22 @@ async def test_reads_of_a_stalled_request_never_run_scheduler_jobs(monkeypatch):
     spawned = asyncio.all_tasks() - before - {asyncio.current_task()}
     await asyncio.wait_for(asyncio.gather(*spawned), timeout=5)
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_retired_scheduler_404_short_circuits_cleanly_without_warning(monkeypatch, caplog):
+    """After Phase 3 deletes drive-work-* schedulers, HTTP 404 is treated as retired."""
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda")
+    monkeypatch.setenv("DRIVE_WORK_DRAIN_ENABLED", "true")
+    monkeypatch.setattr(wake, "default_credentials", lambda **_: (_Credentials(), "hushh-pda"))
+    calls = _scheduler(monkeypatch, 404)
+
+    with caplog.at_level(logging.DEBUG, logger=wake.__name__):
+        assert not await wake.wake_drive_work("sharing")
+        assert not await wake.wake_drive_work("sharing")
+        assert not await wake.wake_drive_work("sharing")
+
+    assert len(calls) == 1
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("outcome=retired" in r.getMessage() for r in caplog.records)

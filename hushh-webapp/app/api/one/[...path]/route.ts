@@ -163,6 +163,7 @@ function resolveOneUpstreamTimeoutMs(
     return ONE_TURN_TIMEOUT_MS;
   }
   if (path === "files/analyze") return 130_000;
+  if (path === "information-exchange/prepare") return 95_000;
   if (path === "email/draft" || path === "email/draft/save")
     return ONE_EMAIL_DRAFT_TIMEOUT_MS;
   if (path === "email/information-requests/scan")
@@ -261,6 +262,8 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
                 ? readCircleChatBody(request, 16384)
                 : path.startsWith("finance/shares")
                   ? readCircleChatBody(request, 4_000_000)
+                : path === "information-exchange/envelopes/allow"
+                  ? readCircleChatBody(request, 6_000_000)
                 : /^files\/objects\/[a-f0-9]{64}\/[a-f0-9]{64}$/.test(path)
                   ? readCircleChatBody(request, 5_770_000)
                   : path === "files/analyze"

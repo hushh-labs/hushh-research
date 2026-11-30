@@ -1679,3 +1679,8 @@ tests/test_uat_paused_drive_maintenance.py
 tests/test_secret_metadata_inventory.py
 tests/test_managed_provider_collection.py
 tests/scripts/test_db_data_health.py
+
+# #9736 Unified Information Exchange and Core Postgres Secrets Authority
+tests/services/test_information_exchange_escrow_and_secrets.py
+tests/services/test_information_exchange_reader_and_assessor.py
+tests/test_information_exchange_routes.py

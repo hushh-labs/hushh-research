@@ -7,14 +7,14 @@ Regenerate it with `python3 scripts/licenses/generate_third_party_notices.py`.
 
 ## Python packages
 
-Package count: 219
+Package count: 218
 
 ### License summary
 
 - `3-Clause BSD License`: 1
 - `Apache 2.0 License`: 1
 - `Apache License 2.0`: 1
-- `Apache Software License`: 35
+- `Apache Software License`: 34
 - `Apache Software License; BSD License`: 1
 - `Apache Software License; MIT License`: 1
 - `Apache-2.0`: 29
@@ -202,7 +202,6 @@ Package count: 219
 - `pyluach` `2.3.0` — MIT License
 - `pyOpenSSL` `26.4.0` — Apache Software License
 - `pypdfium2` `5.11.0` — BSD-3-Clause, Apache-2.0, dependency licenses
-- `pytesseract` `0.3.13` — Apache Software License
 - `pytest` `9.0.3` — MIT
 - `pytest-asyncio` `1.3.0` — Apache-2.0
 - `pytest-cov` `7.1.0` — MIT

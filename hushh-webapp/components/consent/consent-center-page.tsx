@@ -66,6 +66,7 @@ import {
 import { HandshakeTimeline } from "@/components/consent/handshake-timeline";
 import { DocumentRequestReviewRouter } from "@/components/consent/calendar-meeting-review-card";
 import { DriveQueryRequestCard } from "@/components/consent/drive-query-request-card";
+import { ExchangeEnvelopeOpenPanel } from "@/components/consent/exchange-envelope-open-panel";
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
 import {
   answerRequestId,
@@ -2124,8 +2125,9 @@ export function ConsentCenterPage() {
   const activePage = tab === "active" ? page : activeLocalPage;
   const previousPage = tab === "history" ? page : previousLocalPage;
   const connectionsPage = tab === "connections" ? page : connectionsLocalPage;
+  const exchangeEnvelopeId = /^(?:ie_[a-f0-9]{16,48}|env_[a-f0-9]{16,48})$/.test(searchParams.get("exchange") || "") ? searchParams.get("exchange") : null;
   const selectedId =
-    searchParams.get("requestId") || searchParams.get("selected");
+    searchParams.get("requestId") || searchParams.get("selected") || exchangeEnvelopeId;
   // Bundle deep links (KYC/RIA emails and backend consent URLs carry bundleId
   // without a requestId). Used as a selection fallback below.
   const selectedBundleId = searchParams.get("bundleId");
@@ -3377,7 +3379,12 @@ export function ConsentCenterPage() {
       ? selectedEntry.id
       : selectedId,
   );
+  const isExchangeSelection = Boolean(
+    selectedId && /^(?:ie_[a-f0-9]{16,48}|env_[a-f0-9]{16,48})$/.test(selectedId),
+  );
+  const selectedExchangeId = isExchangeSelection ? selectedId : null;
   const isDocumentSelection =
+    !isExchangeSelection &&
     !isQuerySelection &&
     !isAnswerSelection &&
     (isDocumentShareSelection(selectedId) ||
@@ -4077,7 +4084,20 @@ export function ConsentCenterPage() {
                   : "Don’t allow was selected in the notification. Nothing changes until you decide below."}
             </div>
           ) : null}
-          {isAnswerSelection ? (
+          {isExchangeSelection ? (
+            selectedExchangeId ? (
+              <ExchangeEnvelopeOpenPanel
+                key={`${userId}:${selectedExchangeId}`}
+                envelopeId={selectedExchangeId}
+                onChanged={reconcileDocumentRequest}
+              />
+            ) : (
+              <SettingsRow
+                title="Invalid information exchange"
+                description="Open this exchange link again."
+              />
+            )
+          ) : isAnswerSelection ? (
             selectedAnswerRequestId ? (
               <AnswerRequestCard
                 key={`${userId}:${selectedAnswerRequestId}`}

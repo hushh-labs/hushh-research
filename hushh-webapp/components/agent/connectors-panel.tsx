@@ -2392,7 +2392,7 @@ function OwnerConnectorsPanel({
       ...(overview?.features.google_drive_live === true && (drive?.status !== "connected" || drive.profile !== "live") ? [overview.driveAgentPackagesEnabled === true ?
         "Agent One prepares packets from your Drive automatically." : "Full Drive access lets One find and share matching files for approved document requests. You can turn background access off anytime."] : []),
       ...(canConnectDrive && driveConnectionProfile === "selected" && !hasDriveGrant ? ["You can choose files after connecting. One cannot search your entire Drive with this access."] : []),
-      ...(drive?.profile === "live" && drive.status === "connected" ? ["Sharing a file needs your approval, document trust, or an accepted connection in your Trusted Circle while background Drive access is on. Google Drive confirms each file’s access before the requester can open it."] : []),
+      ...(drive?.profile === "live" && drive.status === "connected" ? ["Sharing a file requires your approval. One inspects matching Drive files on demand and delivers a sealed snapshot inside Hussh without changing your Google Drive sharing permissions."] : []),
       ...(statusChecked && !canConnectDrive && !hasDriveGrant ? ["Drive sign-in is not configured here. Try again later."] : []),
     ],
     actions: [
@@ -2827,7 +2827,7 @@ function OwnerConnectorsPanel({
                     <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
                   </summary>
                   <p className="px-4 pb-4 text-muted-foreground">
-                    Sharing a file needs your approval, document trust, or an accepted connection in your Trusted Circle while background Drive access is on. Google Drive confirms each file’s access before the requester can open it.
+                    Sharing a file requires your approval. One inspects matching Drive files on demand and delivers a sealed snapshot inside Hussh without changing your Google Drive sharing permissions.
                   </p>
                 </details>
               )}

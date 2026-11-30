@@ -249,6 +249,15 @@ class FundingReceipt(ProviderContext):
             balance_transaction_id=receipt.balance_transaction_id,
             livemode=receipt.livemode,
         )
+        from hushh_mcp.services.information_exchange.envelope_escrow import (
+            EnvelopeEscrowService,
+        )
+
+        await EnvelopeEscrowService().release_on_payment_settled(
+            funding_id=operation_id,
+            purchase_id=metadata.get("quote_id") if isinstance(metadata, dict) else None,
+            provider_event_id=event_id,
+        )
 
 
 class SourceRefundAccess(ProviderContext):

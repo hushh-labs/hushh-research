@@ -1,4 +1,11 @@
-"""Explicit per-request server-copy consent; never derived from Drive or trust."""
+"""Explicit per-request server-copy consent; never derived from Drive or trust.
+
+New server-readable background hosted copies are retired by default in favor of
+zero-knowledge sealed Information Exchange envelopes (Issue #9736). Historical
+reads and revocations remain intact.
+"""
+
+import os
 
 from sqlalchemy import text
 
@@ -8,6 +15,14 @@ VERSION = "one-server-copy-v2"
 ACTIVITY = "one-document-activity-v1"
 
 
+def legacy_server_readable_copies_enabled() -> bool:
+    return os.environ.get("ALLOW_LEGACY_SERVER_READABLE_COPIES", "false").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
 def requested(private):
     return private.get("one_copy", {}).get("version") == VERSION
 
@@ -15,6 +30,11 @@ def requested(private):
 def request_terms(wanted, accepted, disclosure):
     if type(wanted) is not bool or type(accepted) is not bool:
         raise DriveSharingError("invalid_argument")
+    if wanted and not legacy_server_readable_copies_enabled():
+        raise DriveSharingError(
+            "server_readable_copy_retired",
+            diagnostic_reason="zero_knowledge_information_exchange_required",
+        )
     if wanted and (accepted is not True or disclosure != ACTIVITY):
         raise DriveSharingError("invalid_argument")
     return {"one_copy": {"version": VERSION, "activity_disclosure": ACTIVITY}} if wanted else {}
@@ -27,6 +47,11 @@ def accept(store, connection, row, private, accepted):
                 "invalid_argument", diagnostic_reason="owner_copy_consent_unexpected"
             )
         return
+    if not legacy_server_readable_copies_enabled():
+        raise DriveSharingError(
+            "server_readable_copy_retired",
+            diagnostic_reason="zero_knowledge_information_exchange_required",
+        )
     if accepted is not True:
         raise DriveSharingError("invalid_argument", diagnostic_reason="owner_copy_consent_missing")
     if (
