@@ -8,6 +8,7 @@ import ast
 import hashlib
 import json
 import re
+import tomllib
 
 from qualify_image import run
 
@@ -15,6 +16,10 @@ BASELINE = "c2a56386064f101799669a8d27a8d6af8198edec"
 REVIEWED = "25759339d32e2b5b1f8f84c0d922db8abbf9f956"
 DARK_HOLD_SCHEMA_PATH = "db/contracts/prod_core_schema.json"
 DARK_HOLD_RUNTIME_SETTINGS_PATH = "hushh_mcp/runtime_settings.py"
+DARK_HOLD_PYPROJECT_PATH = "pyproject.toml"
+DARK_HOLD_UV_LOCK_PATH = "uv.lock"
+DARK_HOLD_REMOVABLE_LEAF_PACKAGES = frozenset({"pytesseract"})
+_REQ_NAME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)")
 _SHA_RE = re.compile(r"[0-9a-f]{40}")
 _SETTING_KEY_RE = re.compile(r"[a-z][a-z0-9_]{1,95}")
 _SETTING_ENV_RE = re.compile(r"[A-Z][A-Z0-9_]{1,95}")
@@ -324,6 +329,151 @@ def _dark_hold_additive_runtime_settings(
     return added_keys
 
 
+def _normalize_pkg_name(raw: str) -> str:
+    match = _REQ_NAME_RE.match(raw.strip())
+    if not match:
+        return ""
+    return re.sub(r"[-_.]+", "-", match.group(1)).lower()
+
+
+def _dark_hold_subtractive_pyproject(
+    previous: bytes, current: bytes, reviewed_main: bytes
+) -> list[str] | None:
+    """Permit strictly subtractive removal of allowlisted retired leaf packages."""
+    try:
+        prev_doc = tomllib.loads(previous.decode("utf-8"))
+        curr_doc = tomllib.loads(current.decode("utf-8"))
+        main_doc = tomllib.loads(reviewed_main.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    prev_proj = dict(prev_doc.get("project") or {})
+    curr_proj = dict(curr_doc.get("project") or {})
+    main_proj = dict(main_doc.get("project") or {})
+    prev_deps = prev_proj.pop("dependencies", None)
+    curr_deps = curr_proj.pop("dependencies", None)
+    main_deps = main_proj.pop("dependencies", None)
+    if (
+        not isinstance(prev_deps, list)
+        or not isinstance(curr_deps, list)
+        or not isinstance(main_deps, list)
+    ):
+        return None
+    prev_rest = {**prev_doc, "project": prev_proj}
+    curr_rest = {**curr_doc, "project": curr_proj}
+    if prev_rest != curr_rest:
+        return None
+    if len(set(prev_deps)) != len(prev_deps) or len(set(curr_deps)) != len(curr_deps):
+        return None
+    if not set(curr_deps).issubset(set(prev_deps)):
+        return None
+    removed_specs = sorted(set(prev_deps) - set(curr_deps))
+    if not removed_specs:
+        return None
+    main_names = {
+        _normalize_pkg_name(item) for item in main_deps if isinstance(item, str)
+    }
+    removed_names: list[str] = []
+    for spec in removed_specs:
+        if not isinstance(spec, str):
+            return None
+        pkg = _normalize_pkg_name(spec)
+        if pkg not in DARK_HOLD_REMOVABLE_LEAF_PACKAGES or pkg in main_names:
+            return None
+        removed_names.append(pkg)
+    return sorted(set(removed_names))
+
+
+def _strip_removable_refs(
+    items: list[dict], removable: frozenset[str]
+) -> tuple[list[dict], set[str]] | None:
+    kept: list[dict] = []
+    removed: set[str] = set()
+    for entry in items:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            return None
+        pkg = _normalize_pkg_name(entry["name"])
+        if pkg in removable:
+            removed.add(pkg)
+        else:
+            kept.append(entry)
+    return kept, removed
+
+
+def _dark_hold_subtractive_uv_lock(
+    previous: bytes, current: bytes, reviewed_main: bytes
+) -> list[str] | None:
+    """Permit uv.lock removal of allowlisted retired leaf packages when all kept packages match."""
+    try:
+        prev_doc = tomllib.loads(previous.decode("utf-8"))
+        curr_doc = tomllib.loads(current.decode("utf-8"))
+        main_doc = tomllib.loads(reviewed_main.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    prev_pkgs = prev_doc.get("package")
+    curr_pkgs = curr_doc.get("package")
+    main_pkgs = main_doc.get("package")
+    if (
+        not isinstance(prev_pkgs, list)
+        or not isinstance(curr_pkgs, list)
+        or not isinstance(main_pkgs, list)
+    ):
+        return None
+    if {k: v for k, v in prev_doc.items() if k != "package"} != {
+        k: v for k, v in curr_doc.items() if k != "package"
+    }:
+        return None
+    prev_by_key = {
+        (p.get("name"), p.get("version")): p for p in prev_pkgs if isinstance(p, dict)
+    }
+    curr_by_key = {
+        (p.get("name"), p.get("version")): p for p in curr_pkgs if isinstance(p, dict)
+    }
+    main_names = {
+        _normalize_pkg_name(str(p.get("name") or ""))
+        for p in main_pkgs
+        if isinstance(p, dict)
+    }
+    if len(prev_by_key) != len(prev_pkgs) or len(curr_by_key) != len(curr_pkgs):
+        return None
+    if not set(curr_by_key).issubset(set(prev_by_key)):
+        return None
+    removed_keys = set(prev_by_key) - set(curr_by_key)
+    if not removed_keys:
+        return None
+    removed_names: set[str] = set()
+    for name, _ver in removed_keys:
+        pkg = _normalize_pkg_name(str(name or ""))
+        if pkg not in DARK_HOLD_REMOVABLE_LEAF_PACKAGES or pkg in main_names:
+            return None
+        removed_names.add(pkg)
+    for key, curr_pkg in curr_by_key.items():
+        prev_pkg = prev_by_key[key]
+        if curr_pkg == prev_pkg:
+            continue
+        if curr_pkg.get("name") not in {
+            "consent-protocol",
+            "hushh-consent-protocol",
+        }:
+            return None
+        prev_copy = dict(prev_pkg)
+        curr_copy = dict(curr_pkg)
+        prev_deps = prev_copy.pop("dependencies", [])
+        curr_deps = curr_copy.pop("dependencies", [])
+        prev_meta = dict(prev_copy.pop("metadata", {}) or {})
+        curr_meta = dict(curr_copy.pop("metadata", {}) or {})
+        prev_req = prev_meta.pop("requires-dist", [])
+        curr_req = curr_meta.pop("requires-dist", [])
+        if prev_copy != curr_copy or prev_meta != curr_meta:
+            return None
+        stripped_deps = _strip_removable_refs(prev_deps, frozenset(removed_names))
+        stripped_req = _strip_removable_refs(prev_req, frozenset(removed_names))
+        if stripped_deps is None or stripped_req is None:
+            return None
+        if stripped_deps[0] != curr_deps or stripped_req[0] != curr_req:
+            return None
+    return sorted(removed_names)
+
+
 def qualify_consumers(
     fallback: str, primary: str, *, dark_hold_emergency: dict | None = None
 ) -> dict:
@@ -373,6 +523,24 @@ def qualify_consumers(
                         admitted = True
                         dark_hold_used = True
                         added_runtime_keys = added
+                elif path == DARK_HOLD_PYPROJECT_PATH:
+                    if (
+                        _dark_hold_subtractive_pyproject(
+                            previous, current, _source("origin/main", path)
+                        )
+                        is not None
+                    ):
+                        admitted = True
+                        dark_hold_used = True
+                elif path == DARK_HOLD_UV_LOCK_PATH:
+                    if (
+                        _dark_hold_subtractive_uv_lock(
+                            previous, current, _source("origin/main", path)
+                        )
+                        is not None
+                    ):
+                        admitted = True
+                        dark_hold_used = True
             if not admitted:
                 raise ValueError("phone_rollback_consumer_change_unqualified")
         checked[path] = hashlib.sha256(current).hexdigest()
