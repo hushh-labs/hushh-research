@@ -9975,8 +9975,202 @@ def test_list_eligible_location_recipients_filters_blocked_peers(monkeypatch):
     )
     result = service.list_eligible_location_recipients(owner_user_id="owner_1")
     assert result["peopleCount"] == 1
-    assert result["people"] == [{"name": "Ankit", "readyToReceive": True}]
+    assert result["people"] == [
+        {"name": "Ankit", "readyToReceive": True, "circles": [], "isTrusted": False}
+    ]
     assert result["circles"] == [{"name": "Family", "memberCount": 3, "kind": "family"}]
+
+
+def test_stop_emergency_sos_revokes_only_sos_and_emergency_grants(monkeypatch):
+    service = OneLocationAgentService()
+    sqls: list[str] = []
+
+    def _fake_many(sql, params=None):
+        text = str(sql)
+        sqls.append(text)
+        if "UPDATE one_location_share_grants" in text:
+            return [{"id": "g_sos_1", "recipient_user_id": "u_alka"}]
+        return []
+
+    monkeypatch.setattr(service, "_execute_many", _fake_many)
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: None)
+    res = service.stop_emergency_sos(owner_user_id="owner_1")
+    assert res["status"] == "sos_stopped"
+    assert res["revokedCount"] == 1
+    assert res["revokedGrantIds"] == ["g_sos_1"]
+    assert res["notifiedRecipients"] == 1
+    # Guard boundary: SQL restricts revocation strictly to SOS/emergency grants, never normal live shares.
+    assert any("share_kind', '') = 'sos'" in q and "'emergency_override'" in q for q in sqls)
+
+
+def test_run_sos_dry_run_test_sends_no_location_and_alerts_no_contacts(monkeypatch):
+    from hushh_mcp.services import one_location_account_settings_service as acct_mod
+
+    service = OneLocationAgentService()
+    recorded_events: list[str] = []
+
+    monkeypatch.setattr(
+        service,
+        "list_verified_recipients",
+        lambda *, owner_user_id: [
+            {
+                "userId": "u_alka",
+                "displayName": "Alka",
+                "keyId": "k1",
+                "canReceiveLocation": True,
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        service,
+        "list_sms_contact_ids",
+        lambda *, owner_user_id: ["u_alka"],
+    )
+    monkeypatch.setattr(
+        acct_mod.OneLocationAccountSettingsService,
+        "get",
+        lambda self, *, user_id: acct_mod.AccountSettings(
+            user_id=user_id,
+            sharing_state="on",
+            precision="precise",
+            os_permission_reported="granted",
+            sos_priority_user_ids=("u_alka",),
+        ),
+    )
+    monkeypatch.setattr(
+        service,
+        "_insert_event",
+        lambda **kwargs: recorded_events.append(str(kwargs.get("event_type"))),
+    )
+    res = service.run_sos_dry_run_test(owner_user_id="owner_1")
+    assert res["dryRun"] is True
+    assert res["locationSent"] is False
+    assert res["contactsAlerted"] is False
+    assert res["recipientCount"] == 1
+    assert res["orderedContacts"] == ["Alka"]
+    assert res["priorityConfigured"] is True
+    assert "location_sos_tested" in recorded_events
+
+
+def test_next44_read_summaries_expose_zero_coordinates_and_accurate_counts(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from hushh_mcp.services import one_location_account_settings_service as acct_mod
+
+    service = OneLocationAgentService()
+    now = datetime.now(timezone.utc)
+
+    monkeypatch.setattr(
+        service,
+        "_execute_many",
+        lambda sql, params=None: (
+            [
+                {
+                    "id": "g_chk_1",
+                    "recipient_label": "Alka",
+                    "created_at": now - timedelta(hours=2),
+                    "task_label": "Pune Airport",
+                    "metadata": {"share_kind": "check_in", "place_label": "Pune Airport"},
+                }
+            ]
+            if "share_kind', '') = 'check_in'" in str(sql)
+            else []
+        ),
+    )
+    checkins = service.get_owner_checkin_history_summary(owner_user_id="owner_1", days=30)
+    assert checkins["totalCount"] == 1
+    assert checkins["byPlace"] == {"Pune Airport": 1}
+    assert "latitude" not in str(checkins) and "longitude" not in str(checkins)
+
+    monkeypatch.setattr(
+        service,
+        "list_state",
+        lambda *, user_id: {
+            "publicInvites": [
+                {
+                    "id": "pub_1",
+                    "status": "active",
+                    "expiresAt": (now + timedelta(minutes=22)).isoformat(),
+                }
+            ],
+            "receivedGrants": [],
+        },
+    )
+    links = service.list_owner_public_links_summary(owner_user_id="owner_1")
+    assert links["activeCount"] == 1
+    assert "minute" in links["links"][0]["remainingLabel"]
+
+    monkeypatch.setattr(
+        acct_mod.OneLocationAccountSettingsService,
+        "get",
+        lambda self, *, user_id: acct_mod.AccountSettings(
+            user_id=user_id,
+            sharing_state="on",
+            sharing_consent_accepted_at=now.isoformat(),
+            precision="approximate",
+            os_permission_reported="denied",
+        ),
+    )
+    setup = service.get_location_setup_status(owner_user_id="owner_1")
+    assert setup["available"] is False
+    assert setup["unavailableReason"] == "device_permission_denied"
+
+
+def test_geofence_check_in_on_arrival_and_departure_contracts(monkeypatch):
+    from hushh_mcp.services.one_location_geofence_service import OneLocationGeofenceService
+
+    svc = OneLocationGeofenceService()
+    with pytest.raises(OneLocationAgentError, match="check_in_on_departure"):
+        svc.create_rule(
+            owner_user_id="owner_1",
+            trigger_type="invalid_trigger",
+            place_kind="public_place",
+            place_label="Pune Airport",
+            public_lat=18.58,
+            public_lng=73.91,
+        )
+
+    captured: dict[str, object] = {}
+
+    def _fake_one(sql, params=None):
+        captured["params"] = dict(params or {})
+        return {
+            "id": "geo_1",
+            "owner_user_id": "owner_1",
+            "trigger_type": captured["params"]["trigger_type"],
+            "place_kind": "public_place",
+            "place_label": "Office",
+            "public_place_id": "p1",
+            "public_lat": 18.52,
+            "public_lng": 73.85,
+            "radius_meters": 250,
+            "recipient_user_ids": ["u_alka"],
+            "recipient_names": ["Alka"],
+            "share_duration_hours": 0.25,
+            "precision": None,
+            "status": "armed",
+            "metadata": {"checkInMessage": "Left office"},
+            "triggered_at": None,
+            "expires_at": None,
+            "created_at": None,
+            "updated_at": None,
+        }
+
+    monkeypatch.setattr(svc, "_execute_one", _fake_one)
+    rule = svc.create_rule(
+        owner_user_id="owner_1",
+        trigger_type="check_in_on_departure",
+        place_kind="public_place",
+        place_label="Office",
+        public_lat=18.52,
+        public_lng=73.85,
+        recipient_user_ids=["u_alka"],
+        recipient_names=["Alka"],
+        check_in_message="Left office",
+    )
+    assert rule["triggerType"] == "check_in_on_departure"
+    assert rule["checkInMessage"] == "Left office"
+    assert rule["shareDurationHours"] == 0.25
 
 
 def test_set_never_share_location_history_persists_flag(monkeypatch):

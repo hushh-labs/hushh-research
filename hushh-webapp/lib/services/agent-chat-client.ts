@@ -767,6 +767,26 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking your location sharing history.",
     activity: "Checking location sharing history",
   },
+  get_location_checkin_history: {
+    label: "Check-in history",
+    message: "Checking your check-in history.",
+    activity: "Checking check-in history",
+  },
+  get_last_sos_summary: {
+    label: "SOS history",
+    message: "Checking your last SOS summary.",
+    activity: "Checking last SOS summary",
+  },
+  list_my_public_location_links: {
+    label: "Public location links",
+    message: "Checking your active public location links.",
+    activity: "Checking public location links",
+  },
+  get_location_setup_status: {
+    label: "Location setup",
+    message: "Checking your device location permission and setup.",
+    activity: "Checking location setup status",
+  },
   list_information_shared_with_me: {
     label: "Shared with you",
     message: "Checking information shared with you.",

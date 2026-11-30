@@ -1,7 +1,7 @@
 {
   "contract_name": "dev_minimum_schema",
-  "expected_migration_version": 471,
-  "expected_schema_head": 471,
+  "expected_migration_version": 472,
+  "expected_schema_head": 472,
   "migration_version_policy": "minimum",
   "required_functions": [
     "account_cleanup_effective_inventory",
