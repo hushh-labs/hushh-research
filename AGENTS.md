@@ -56,7 +56,26 @@ Start with [the development-system map](.agents/README.md), then the existing
 `./bin/hushh agents route-task <workflow-id>` command for the owning workflow.
 Route CI work through the existing `ci-watch-and-heal` or `release-readiness`
 workflow and the `repo-operations` skill; keep required checks and release
-authority intact.
+authority intact. Monitor active CI, merge queues, Cloud Builds, and deploys
+with a local event-driven shell watcher (`30-45s` shell poll, waking the model
+only on failure, conflict, queue ejection, or completion) rather than repeated
+model timers. During `./bin/hushh agents pre-pr`,
+route open GitHub security advisories through the `dependency-security-hygiene`
+skill to open deduplicated non-breaking companion PRs and track breaking
+upgrades on Project 79.
+
+Enforce two non-negotiable product bars across every surface: (1) **Frame-1
+`0ms` UI responsiveness and crash-isolated rendering** under the
+[render performance charter](docs/development/mobile/render-performance-charter.md)
+(immediate `pointerdown` feedback, zero artificial view-transition holds,
+1-commit warm-cache settlement, modular shared controls, and per-item error
+boundaries so a malformed record or stale chunk never crashes a workspace), and
+(2) **natural ADK intelligence with live tool-trace visibility** under the
+[semantic boundary](consent-protocol/docs/reference/backend-semantic-boundary.md)
+(lean root tool surface with progressive `SkillToolset` disclosure, immutable
+per-turn prompt/tool prefixes for context caching, deterministic enforcement at
+execution and untrusted-read provenance boundaries rather than verbatim/regex or
+history-blind proposal gates, and sanitized multi-connector tool traces).
 
 Before claiming a PR, review, merge, or deployment is blocked on missing access
 or another person, dynamically verify the authenticated operator's live identity

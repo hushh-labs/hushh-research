@@ -174,7 +174,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "e208b1422b973ca3469a4ae6659c556c137ce3b54ef2f22077de125fe2179994",
+      "system_instruction_sha256": "12592bfef59c28f185cb312928e410e2e3735d52dfb83372496188831dab5fbe",
       "telemetry_namespace": "agent.calendar",
       "tools": [
         {
@@ -5260,7 +5260,7 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "3101a96e54a261dd400b3a3fd717c9b95f9be4f87dd0619261447ad39880a1d2",
+      "system_instruction_sha256": "964a3b2779805a8841b0bfffea129480f63cadd64d203b784f109613540285c5",
       "telemetry_namespace": "agent.one",
       "tools": [
         {

@@ -7,7 +7,7 @@ import type { SpecialistCardProps } from "./specialist-directive-card";
 
 type Props = Pick<
   SpecialistCardProps,
-  "brand" | "confirmLabel" | "onConfirm" | "onCancel" | "busy" | "busyLabel" | "cancelWhileBusy"
+  "brand" | "confirmLabel" | "onConfirm" | "onCancel" | "busy" | "busyLabel" | "cancelWhileBusy" | "reviewPulse"
 >;
 
 export function SpecialistDirectiveActions({
@@ -18,6 +18,7 @@ export function SpecialistDirectiveActions({
   busy,
   busyLabel,
   cancelWhileBusy,
+  reviewPulse = false,
 }: Props) {
   return (
     <div className="mt-3.5 flex min-h-11 items-center gap-2">
@@ -26,6 +27,7 @@ export function SpecialistDirectiveActions({
           onClick={onConfirm}
           disabled={busy}
           data-testid="specialist-directive-confirm"
+          data-review-pulse={reviewPulse ? "true" : undefined}
         >
           {busy ? busyLabel ?? "Working…" : confirmLabel}
         </CalendarCompactAction>
@@ -37,6 +39,7 @@ export function SpecialistDirectiveActions({
           onClick={onConfirm}
           disabled={busy}
           data-testid="specialist-directive-confirm"
+          data-review-pulse={reviewPulse ? "true" : undefined}
         >
           {busy ? busyLabel ?? "Working…" : confirmLabel}
         </Button>

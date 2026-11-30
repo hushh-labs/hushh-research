@@ -39,11 +39,12 @@ Measured on a real phone with the gestures below, three runs, median.
 | Android floor phone, janky frames | `dumpsys gfxinfo` | < 5% | < 10% |
 | Threads web, same simulator, same gestures | reference session | meet or beat | |
 
-The web engine inside the iOS shell runs at 60 Hz today
-(`CADisableMinimumFrameDurationOnPhone` is absent and WebKit's 120 Hz support
-varies by model), so the working budget is 16.7 ms. The probe measures the
-real rate at boot and derives the budget from it; 120 Hz is an experiment
-with a measured result, not an assumption. The boot reading is the **median**
+Both native shells request the panel's peak refresh rate (`CADisableMinimumFrameDurationOnPhone`
+in iOS `Info.plist` for ProMotion-capable iPhones and `preferHighRefreshDisplayMode()` in Android
+`MainActivity.kt` locked to the active physical resolution), while WebKit's effective
+`requestAnimationFrame` cadence still varies by device model and Low Power Mode. The probe measures
+the real rate at boot and derives the budget from it (8.3 ms at 120 Hz, 16.7 ms at 60 Hz) rather
+than assuming 120 Hz blindly. The boot reading is the **median**
 frame interval over the first second, snapped to 30 / 60 / 80 / 90 / 120 Hz:
 boot is when frames drop, and an average over it read a 120 Hz Android panel
 as 102 Hz and judged it against a 90 Hz budget. The export keeps the mean as
@@ -87,6 +88,21 @@ cost on a phone is JavaScript and compositing:
    pays one layout per frame, and under a `backdrop-filter` it repaints the
    blur with it. The travel goes on a transform and the part that leaves the
    screen simply leaves it.
+9. **Delayed touch-feedback wrappers and pre-paint transition holds.** Web
+   components that hold touch ripples behind `100-150 ms` scroll-disambiguation
+   timers or attach per-button `MutationObserver`s, and route transitions that
+   hold `startViewTransition` behind multi-frame timeouts, add perceived lag to
+   every tap. Controls paint a `0 ms` `pointerdown` GPU ripple and press scale
+   on Frame 1; route pushes commit immediately without exit holds.
+10. **Capture-phase focus interception and whole-workspace composer state.**
+    When bottom chrome is scroll-compacted (`--bottom-chrome-progress > 0`),
+    tapping the composer must reveal chrome without capture-phase
+    `preventDefault` eating input focus; header presence compaction responds
+    directionally to upward/downward scroll deltas anywhere in a thread; and
+    keystroke state stays isolated in leaf composer components. Restored
+    transcript items, structured cards, and dynamic chunks render inside bounded
+    error boundaries with guarded `ChunkLoadError` recovery so no malformed
+    record or rollout skew wedges `GlobalError`.
 
 Load-bearing settings this program never touches: the Keyboard
 `resize: "none"` contract and `--kb-height`, `ios.scrollEnabled: false` and

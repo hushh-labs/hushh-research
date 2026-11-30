@@ -1736,18 +1736,22 @@ async def open_gmail_reply_draft(
 
 async def open_gmail_forward_draft(
     ordinal: int,
-    to: str,
     tool_context: ToolContext,
+    to: str = "",
     note: str = "",
     cc: str = "",
+    recipient_names: str = "",
+    cc_names: str = "",
+    recipient_choices: str = "",
 ) -> dict[str, Any]:
     """Open an editable forward draft for an email already shown in this chat.
 
     Fetches the verified original message server-side from ``STATE_MAIL_READ_OFFER``,
-    prepends the owner's optional ``note``, formats a standard ``Fwd:`` subject
-    and quoted original block, and opens the editable Mail draft card. Nothing
-    sends until the owner reviews and taps Send. Notes any original attachments
-    that cannot be re-attached automatically.
+    resolves named ``hussh`` connections in ``to``/``recipient_names``/``cc_names``
+    when needed, prepends the owner's optional ``note``, formats a standard
+    ``Fwd:`` subject and quoted original block, and opens the editable Mail draft
+    card. Nothing sends until the owner reviews and taps Send. Notes any original
+    attachments that cannot be re-attached automatically.
     """
     owner = await _admitted_owner(tool_context)
     if owner is None:
@@ -1759,11 +1763,29 @@ async def open_gmail_forward_draft(
             "status": "invalid_argument",
             "message": "Choose the email's position from the latest list shown in this chat.",
         }
-    recipient = str(to or "").strip()
-    if not recipient or "@" not in recipient:
+    if not any(str(val or "").strip() for val in (to, recipient_names, recipient_choices)):
         return {
             "status": "recipient_address_required",
-            "message": "Provide the recipient's email address to forward this email.",
+            "message": "Provide the recipient's name or email address to forward this email.",
+        }
+    from hushh_mcp.one_adk.email_draft_recipients import resolve_draft_recipients
+
+    resolved_recipients = await resolve_draft_recipients(
+        user_id,
+        to=str(to or ""),
+        cc=str(cc or ""),
+        recipient_names=str(recipient_names or ""),
+        cc_names=str(cc_names or ""),
+        recipient_choices=str(recipient_choices or ""),
+    )
+    if resolved_recipients.get("status") != "ok":
+        return resolved_recipients
+    recipient = str(resolved_recipients.get("to") or "").strip()
+    resolved_cc = str(resolved_recipients.get("cc") or "").strip()
+    if not recipient:
+        return {
+            "status": "recipient_address_required",
+            "message": "Provide the recipient's name or email address to forward this email.",
         }
     offer = current_mail_read_offer(
         tool_context.state.get(_STATE_MAIL_READ_OFFER),
@@ -1820,7 +1842,7 @@ async def open_gmail_forward_draft(
     full_body = f"{note.strip()}\n\n{fwd_block}".strip() if str(note or "").strip() else fwd_block
     envelope = {
         "to": recipient,
-        "cc": str(cc or "").strip(),
+        "cc": resolved_cc,
         "bcc": "",
         "subject": fwd_subject,
         "body": full_body[:12_000],

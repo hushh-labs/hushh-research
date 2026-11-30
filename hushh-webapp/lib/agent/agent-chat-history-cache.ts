@@ -252,16 +252,25 @@ export function upsertAgentChatHistoryConversation(input: {
   };
   const nowIso = new Date().toISOString();
   const prior = existing.conversations.find((item) => item.id === input.conversationId);
-  const firstUserTitle = input.messages
-    .find((msg) => msg.role === "user" && msg.content.trim().length > 0)
-    ?.content.trim()
-    .slice(0, 64);
+  const safeMessages = Array.isArray(input.messages) ? input.messages : [];
+  const firstUserMessage = safeMessages.find(
+    (msg) =>
+      msg?.role === "user" &&
+      typeof msg.content === "string" &&
+      msg.content.trim().length > 0,
+  );
+  const firstUserTitle =
+    typeof firstUserMessage?.content === "string"
+      ? firstUserMessage.content.trim().slice(0, 64)
+      : undefined;
+  const normalizedInputTitle =
+    typeof input.title === "string" ? input.title.trim() : "";
   const updated: AgentChatConversation = {
     id: input.conversationId,
-    title: input.title?.trim() || prior?.title || firstUserTitle || "Conversation",
+    title: normalizedInputTitle || prior?.title || firstUserTitle || "Conversation",
     status: prior?.status || "active",
     model: prior?.model ?? null,
-    message_count: input.messages.length,
+    message_count: safeMessages.length,
     created_at: prior?.created_at ?? nowIso,
     updated_at: nowIso,
     last_message_at: nowIso,
@@ -271,9 +280,9 @@ export function upsertAgentChatHistoryConversation(input: {
     ...existing.conversations.filter((item) => item.id !== input.conversationId),
   ];
   const nextMessagesByConversation = new Map(existing.messagesByConversation);
-  nextMessagesByConversation.set(input.conversationId, [...input.messages]);
+  nextMessagesByConversation.set(input.conversationId, [...safeMessages]);
   const locationRepliesByConversation = new Map(existing.locationRepliesByConversation);
-  const replies = collectLocationReplies(input.conversationId, locationRepliesByConversation.get(input.conversationId) ?? [], input.messages);
+  const replies = collectLocationReplies(input.conversationId, locationRepliesByConversation.get(input.conversationId) ?? [], safeMessages);
   if (replies.length) locationRepliesByConversation.set(input.conversationId, replies);
   const nextEntry: AgentChatHistoryCacheEntry = {
     conversations: nextConversations,
@@ -399,7 +408,11 @@ export function warmAgentChatHistoryCache(input: {
       // Force-refreshes (for example after a settled turn) must never fire
       // parallel GET /history storms against a single-worker personal pod.
       const primaryConversation =
-        conversations.find((item) => item.title.trim().toLowerCase() === "one") ??
+        conversations.find(
+          (item) =>
+            typeof item?.title === "string" &&
+            item.title.trim().toLowerCase() === "one",
+        ) ??
         conversations[0];
       if (primaryConversation && !messagesByConversation.has(primaryConversation.id)) {
         // The list is usable as soon as it arrives. Slow transcripts must not

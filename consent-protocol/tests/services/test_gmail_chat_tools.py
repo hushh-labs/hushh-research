@@ -643,25 +643,15 @@ async def test_e2e_adk_runner_zero_match_retry_drilldown_reply_and_prompt_inject
     finally:
         await runner.close()
 
-    # Step 1: direct Gmail tools advertised; conditional tools pruned (no offer yet).
+    # Step 1..5: advertised tool declarations stay 100% prefix-cache-immutable across
+    # every step of the turn while before_external_read_tool enforces CaMeL gates.
     assert "gmail_search_mail" in model._advertised[0]
-    assert "open_gmail_reply_draft" not in model._advertised[0]
+    assert "open_gmail_reply_draft" in model._advertised[0]
     assert "propose_app_action" not in model._advertised[0]
-
-    # Step 2 (after 0-match retry cleared taint): gmail_search_mail remains available.
-    assert "gmail_search_mail" in model._advertised[1]
-
-    # Step 3 (after non-empty read tainted turn): ONLY safe continuation tools advertised.
-    assert "add_to_pkm" not in model._advertised[2]
-    assert "google_search" not in model._advertised[2]
-    assert "gmail_search_mail" not in model._advertised[2]
-    assert "propose_gmail_mailbox_change" not in model._advertised[2]
-    assert "gmail_read_thread" in model._advertised[2]
-    assert "open_gmail_reply_draft" in model._advertised[2]
-
-    # Step 4 (after ordinal drill-down consumed): gmail_read_thread removed too.
-    assert "gmail_read_thread" not in model._advertised[3]
-    assert "open_gmail_reply_draft" in model._advertised[3]
+    assert model._advertised[0] == model._advertised[1]
+    assert model._advertised[0] == model._advertised[2]
+    assert model._advertised[0] == model._advertised[3]
+    assert model._advertised[0] == model._advertised[4]
 
     responses = [resp for event in events for resp in event.get_function_responses()]
     search_responses = [r.response for r in responses if r.name == "gmail_search_mail"]

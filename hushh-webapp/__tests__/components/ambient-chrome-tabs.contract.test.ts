@@ -46,8 +46,9 @@ describe("tabbed ambient chrome contract", () => {
     expect(topRule).toContain("color-mix(in srgb, var(--ambient-chrome-bg) 88%, transparent) 0%");
     expect(topRule).toContain("color-mix(in srgb, var(--ambient-chrome-bg) 50%, transparent) 52%");
     expect(topRule).not.toContain("#000 var(--ambient-chrome-top-solid-height)");
-    expect(styles).toContain(
-      '[data-app-scroll-root="true"]:not([data-app-scroll-mode="hidden-shell"])',
+    const uncommentedStyles = styles.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(uncommentedStyles).not.toMatch(
+      /\[data-app-scroll-root="true"\][^{]*\{[^}]*mask-image/,
     );
     expect(styles).toContain(
       "--ambient-chrome-wash: var(--ambient-chrome-fade-solid)",

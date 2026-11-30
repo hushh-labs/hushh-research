@@ -36,6 +36,343 @@ _PRIVATE_SOURCES = frozenset(
 _DYNAMIC_MCP_TOOL = re.compile(r"mcp_[0-9a-f]{40}\Z")
 _CONNECTOR_ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 _REVIEW_OUTCOMES = frozenset({"read_only", "no_credential", "approved"})
+_TRACE_TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{1,95}\Z")
+_ISO_DATE_PREFIX = re.compile(r"(\d{4}-\d{2}-\d{2})")
+_TRACE_PROVIDERS = frozenset(
+    {"gmail", "calendar", "drive", "memory", "consent", "location", "finance", "wallet"}
+)
+_TRACE_STATUSES = frozenset({"ok", "input_required", "proposal_ready", "blocked", "failed"})
+_TRACE_LIST_KEYS = (
+    "events",
+    "slots",
+    "openings",
+    "calendars",
+    "invitations",
+    "messages",
+    "threads",
+    "items",
+    "files",
+    "matches",
+    "results",
+    "connections",
+    "requests",
+    "grants",
+    "shares",
+    "circles",
+    "members",
+)
+_TRACE_COUNT_KEYS = (
+    "item_count",
+    "count",
+    "total",
+    "matched_count",
+    "thread_count",
+    "message_count",
+    "event_count",
+    "slot_count",
+)
+_recent_wire_tool_names: dict[str, str] = {}
+
+
+def _remember_wire_tool_name(call_id: str, tool_name: object) -> None:
+    if not call_id or not isinstance(tool_name, str) or not tool_name:
+        return
+    if len(_recent_wire_tool_names) >= 512 and call_id not in _recent_wire_tool_names:
+        _recent_wire_tool_names.pop(next(iter(_recent_wire_tool_names)), None)
+    _recent_wire_tool_names[call_id] = tool_name
+
+
+def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | None:
+    raw_provider = result.get("provider")
+    if tool_name in {"list_skills", "load_skill", "load_skill_resource"}:
+        skill_name = result.get("skill_name")
+        if isinstance(skill_name, str):
+            mapped = {
+                "calendar-scheduling": "calendar",
+                "consent-and-connections": "consent",
+                "drive-and-files": "drive",
+                "finance-and-wallet": "finance",
+                "gmail-correspondence": "gmail",
+                "location-and-safety": "location",
+            }.get(skill_name.strip())
+            if mapped is not None:
+                return mapped
+        if isinstance(raw_provider, str) and raw_provider in _TRACE_PROVIDERS:
+            return raw_provider
+        return "memory"
+    if tool_name in {"discover_workspace_tools", "read_workspace_tool", "manage_connector"}:
+        return (
+            raw_provider
+            if isinstance(raw_provider, str) and raw_provider in _TRACE_PROVIDERS
+            else None
+        )
+    if (
+        tool_name == "ask_email_agent"
+        or tool_name.startswith("gmail_")
+        or tool_name.startswith("open_gmail_")
+        or tool_name.startswith("propose_gmail_")
+    ):
+        return "gmail"
+    if (
+        tool_name.startswith("calendar_")
+        or tool_name == "open_calendar_invitation"
+        or tool_name.startswith("propose_calendar_")
+    ):
+        return "calendar"
+    if tool_name in {
+        DRIVE_READ_TOOL_NAME,
+        "ask_documents_agent",
+        "inspect_selected_drive_files",
+        "read_selected_drive_search_result",
+        "propose_drive_share",
+        "propose_drive_bulk_share",
+        "propose_drive_file_share",
+        "propose_drive_file_trash",
+        "create_drive_file",
+        "copy_drive_file",
+        "move_drive_file",
+        "comment_on_drive_file",
+    }:
+        return "drive"
+    if tool_name in {
+        "ask_memory_agent",
+        "read_my_pkm_domain_summary",
+        "add_to_pkm",
+        "search_wiki",
+        "read_wiki_page",
+        "trace_claim",
+        "optimize_personal_memory",
+        "files",
+        "search_files",
+        "read_file",
+        "write_file",
+        "create_folder",
+        "organize_file",
+        "propose_file_schedule",
+    }:
+        return "memory"
+    if tool_name in {
+        "ask_consent_agent",
+        "discover_person_information",
+        "propose_information_request",
+        "propose_document_request",
+        "list_active_grants",
+        "list_pending_information_requests",
+        "list_my_outgoing_information_requests",
+        "list_information_shared_with_me",
+        "list_my_connections",
+        "list_pending_connection_requests",
+        _CONTACTS_TOOL,
+    }:
+        return "consent"
+    if tool_name in {
+        "ask_location_agent",
+        "get_my_location",
+        "propose_location_action",
+        "list_my_location_circles",
+        "get_location_circle_members",
+        "list_my_location_shares",
+        "list_location_shared_with_me",
+        "list_pending_location_requests",
+        "list_my_outgoing_location_requests",
+    }:
+        return "location"
+    if tool_name in {
+        "finance",
+        "sync_plaid_connector",
+        "read_plaid_mirror",
+        "show_market_gainers",
+        "show_portfolio_card",
+        "show_portfolio_upload",
+        "show_stock_preview",
+        "read_my_portfolio_context",
+        "read_my_account_context",
+        "scan_receipts_for_period",
+        "summarize_receipt_merchants",
+        "list_receipt_records",
+    }:
+        return "finance"
+    if tool_name == "wallet":
+        return "wallet"
+    return (
+        raw_provider if isinstance(raw_provider, str) and raw_provider in _TRACE_PROVIDERS else None
+    )
+
+
+def _is_proposal_tool_name(tool_name: str) -> bool:
+    return (
+        tool_name.startswith("propose_")
+        or tool_name.startswith("open_gmail_")
+        or tool_name == "open_calendar_invitation"
+    )
+
+
+def _trace_status(tool_name: str, result: dict[str, Any]) -> str:
+    if tool_name in {"list_skills", "load_skill", "load_skill_resource"} and result.get("error"):
+        return "failed"
+    raw = str(result.get("status") or "").strip().lower()
+    if raw in {"input_required", "clarification_needed", "ambiguous", "needs_input"}:
+        return "input_required"
+    if raw in {
+        "blocked",
+        "permission_required",
+        "needs_location_permission",
+        "denied",
+        "forbidden",
+    }:
+        return "blocked"
+    if raw in {"failed", "error", "unavailable"}:
+        return "failed"
+    if raw in {"proposal_ready", "staged", "pending_confirmation", "review_required"}:
+        return "proposal_ready"
+    if _is_proposal_tool_name(tool_name) and (raw in {"", "ok", "ready"}):
+        return "proposal_ready"
+    return "ok"
+
+
+def _trace_item_count(result: dict[str, Any]) -> int | None:
+    if str(result.get("status") or "").strip().lower() == "no_match":
+        return 0
+    for key in _TRACE_COUNT_KEYS:
+        val = result.get(key)
+        if isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= 10_000:
+            return val
+    for key in _TRACE_LIST_KEYS:
+        val = result.get(key)
+        if isinstance(val, list):
+            return min(len(val), 10_000)
+    nested = result.get("result")
+    if isinstance(nested, dict):
+        for key in _TRACE_COUNT_KEYS:
+            val = nested.get(key)
+            if isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= 10_000:
+                return val
+        for key in _TRACE_LIST_KEYS:
+            val = nested.get(key)
+            if isinstance(val, list):
+                return min(len(val), 10_000)
+    mail_brief = result.get("mail_brief")
+    if isinstance(mail_brief, dict) and isinstance(mail_brief.get("items"), list):
+        return min(len(mail_brief["items"]), 10_000)
+    structured = result.get("structured")
+    if isinstance(structured, dict) and isinstance(structured.get("sources"), list):
+        return min(len(structured["sources"]), 10_000)
+    return None
+
+
+def _iso_date_only(value: object) -> str | None:
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    match = _ISO_DATE_PREFIX.match(value.strip())
+    return match.group(1) if match else None
+
+
+def _trace_window(result: dict[str, Any]) -> dict[str, Any] | None:
+    candidates = [result]
+    for key in ("window", "time_window", "period"):
+        sub = result.get(key)
+        if isinstance(sub, dict):
+            candidates.append(sub)
+    window: dict[str, Any] = {}
+    for source in candidates:
+        if "start_date" not in window:
+            for key in ("start_date", "period_start", "start_at", "time_min", "start"):
+                parsed = _iso_date_only(source.get(key))
+                if parsed:
+                    window["start_date"] = parsed
+                    break
+        if "end_date" not in window:
+            for key in ("end_date", "period_end", "end_at", "time_max", "end"):
+                parsed = _iso_date_only(source.get(key))
+                if parsed:
+                    window["end_date"] = parsed
+                    break
+        if "days" not in window:
+            days = source.get("days")
+            if isinstance(days, int) and not isinstance(days, bool) and 1 <= days <= 3660:
+                window["days"] = days
+    return window or None
+
+
+def extract_safe_adk_trace(tool_name: str | None, raw_result: object) -> dict[str, Any] | None:
+    """Build a bounded, content-free operational ADK trace receipt."""
+    if (
+        not isinstance(tool_name, str)
+        or not _TRACE_TOOL_NAME.fullmatch(tool_name)
+        or _DYNAMIC_MCP_TOOL.fullmatch(tool_name) is not None
+        or tool_name in {"adk_request_confirmation", "suggest_follow_ups", "react_to_message"}
+    ):
+        return None
+    parsed = raw_result
+    if isinstance(parsed, str):
+        if len(parsed.encode("utf-8", errors="ignore")) > 512_000:
+            parsed = None
+        else:
+            try:
+                parsed = json.loads(parsed)
+            except ValueError:
+                parsed = None
+    result = parsed if isinstance(parsed, dict) else {}
+    provider = _trace_provider_for_tool(tool_name, result)
+    if provider is None:
+        return None
+    trace: dict[str, Any] = {
+        "tool": tool_name,
+        "provider": provider,
+        "status": _trace_status(tool_name, result),
+    }
+    item_count = _trace_item_count(result)
+    if item_count is None and tool_name == "list_skills" and isinstance(raw_result, str):
+        skill_tags = raw_result.count("<skill>")
+        if 0 <= skill_tags <= 10_000:
+            item_count = skill_tags
+    if item_count is not None:
+        trace["item_count"] = item_count
+    window = _trace_window(result)
+    if window is not None:
+        trace["window"] = window
+    return trace
+
+
+def _validated_adk_trace(metadata: object) -> dict[str, Any] | None:
+    if not isinstance(metadata, dict):
+        return None
+    raw = metadata.get("adk_trace")
+    if not isinstance(raw, dict):
+        return None
+    tool = raw.get("tool")
+    provider = raw.get("provider")
+    status = raw.get("status")
+    if (
+        not isinstance(tool, str)
+        or not _TRACE_TOOL_NAME.fullmatch(tool)
+        or _DYNAMIC_MCP_TOOL.fullmatch(tool) is not None
+        or provider not in _TRACE_PROVIDERS
+        or status not in _TRACE_STATUSES
+    ):
+        return None
+    expected_provider = _trace_provider_for_tool(tool, {"provider": provider})
+    if expected_provider != provider:
+        return None
+    clean: dict[str, Any] = {"tool": tool, "provider": provider, "status": status}
+    count = raw.get("item_count")
+    if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 10_000:
+        clean["item_count"] = count
+    raw_window = raw.get("window")
+    if isinstance(raw_window, dict):
+        win: dict[str, Any] = {}
+        start_date = _iso_date_only(raw_window.get("start_date"))
+        end_date = _iso_date_only(raw_window.get("end_date"))
+        days = raw_window.get("days")
+        if start_date and raw_window.get("start_date") == start_date:
+            win["start_date"] = start_date
+        if end_date and raw_window.get("end_date") == end_date:
+            win["end_date"] = end_date
+        if isinstance(days, int) and not isinstance(days, bool) and 1 <= days <= 3660:
+            win["days"] = days
+        if win:
+            clean["window"] = win
+    return clean
 
 
 def _private_tool_name(name: object) -> bool:
@@ -102,6 +439,7 @@ class ConfirmationWireProjection:
 
     def __init__(self):
         self._pending: dict[str, tuple[BaseEvent, list[str], int]] = {}
+        self._call_names: dict[str, str] = {}
         self._private_confirmations: set[str] = set()
         self._private_followups: set[str] = set()
         self._external_content = False
@@ -112,10 +450,19 @@ class ConfirmationWireProjection:
         if name != _CONTACTS_TOOL and _private_tool_name(name):
             self._external_content = True
         call_id = str(getattr(event, "tool_call_id", ""))
+        if event.type == EventType.TOOL_CALL_START and call_id and isinstance(name, str) and name:
+            if len(self._call_names) >= 512 and call_id not in self._call_names:
+                self._call_names.pop(next(iter(self._call_names)), None)
+            self._call_names[call_id] = name
+            _remember_wire_tool_name(call_id, name)
         if event.type == EventType.MESSAGES_SNAPSHOT:
             for message in getattr(event, "messages", []):
                 if getattr(message, "role", None) == "user":
                     self._external_content = False
+                for call in getattr(message, "tool_calls", None) or []:
+                    call_fn_name = getattr(getattr(call, "function", None), "name", None)
+                    if isinstance(getattr(call, "id", None), str) and isinstance(call_fn_name, str):
+                        _remember_wire_tool_name(call.id, call_fn_name)
                 if any(
                     call.function.name != _CONTACTS_TOOL and _private_tool_name(call.function.name)
                     for call in (getattr(message, "tool_calls", None) or [])
@@ -137,14 +484,14 @@ class ConfirmationWireProjection:
             if event.type in {EventType.TOOL_CALL_ARGS, EventType.TOOL_CALL_CHUNK}:
                 return []
             if event.type == EventType.TOOL_CALL_RESULT:
+                raw_content = getattr(event, "content", None)
+                trace = extract_safe_adk_trace(self._call_names.get(call_id), raw_content)
                 return [
                     event.model_copy(
                         update={
-                            "content": json.dumps(
-                                _safe_result(getattr(event, "content", None), live_receipt=True)
-                            ),
+                            "content": json.dumps(_safe_result(raw_content, live_receipt=True)),
                             "raw_event": None,
-                            "metadata": None,
+                            "metadata": {"adk_trace": trace} if trace else None,
                         }
                     )
                 ]
@@ -152,14 +499,14 @@ class ConfirmationWireProjection:
         if event.type == EventType.RUN_FINISHED and self._pending:
             raise ValueError("Connector confirmation was incomplete.")
         if event.type == EventType.TOOL_CALL_RESULT and call_id in self._private_confirmations:
+            raw_content = getattr(event, "content", None)
+            trace = extract_safe_adk_trace(self._call_names.get(call_id), raw_content)
             return [
                 event.model_copy(
                     update={
-                        "content": json.dumps(
-                            _safe_result(getattr(event, "content", None), live_receipt=True)
-                        ),
+                        "content": json.dumps(_safe_result(raw_content, live_receipt=True)),
                         "raw_event": None,
-                        "metadata": None,
+                        "metadata": {"adk_trace": trace} if trace else None,
                     }
                 )
             ]
@@ -408,8 +755,11 @@ def redact_drive_wire_event(event: BaseEvent, private_call_ids: set[str]) -> Bas
     """Project a safe AG-UI event while preserving model-visible tool output."""
     event_type = getattr(event, "type", None)
     if event_type == EventType.TOOL_CALL_START:
-        if _private_tool_name(getattr(event, "tool_call_name", None)):
-            private_call_ids.add(str(getattr(event, "tool_call_id", "")))
+        call_id = str(getattr(event, "tool_call_id", ""))
+        tool_name = getattr(event, "tool_call_name", None)
+        _remember_wire_tool_name(call_id, tool_name)
+        if _private_tool_name(tool_name):
+            private_call_ids.add(call_id)
             return event.model_copy(update={"raw_event": None, "metadata": None})
         return event
     if event_type == EventType.TOOL_CALL_CHUNK:
@@ -426,18 +776,25 @@ def redact_drive_wire_event(event: BaseEvent, private_call_ids: set[str]) -> Bas
             return None
         return event
     if event_type == EventType.TOOL_CALL_RESULT:
-        if str(getattr(event, "tool_call_id", "")) in private_call_ids or _is_private_result(
-            getattr(event, "content", None)
-        ):
+        call_id = str(getattr(event, "tool_call_id", ""))
+        raw_content = getattr(event, "content", None)
+        existing_trace = _validated_adk_trace(getattr(event, "metadata", None))
+        trace = existing_trace or extract_safe_adk_trace(
+            _recent_wire_tool_names.get(call_id), raw_content
+        )
+        if call_id in private_call_ids or _is_private_result(raw_content):
             return event.model_copy(
                 update={
-                    "content": json.dumps(
-                        _safe_result(getattr(event, "content", None), live_receipt=True)
-                    ),
+                    "content": json.dumps(_safe_result(raw_content, live_receipt=True)),
                     "raw_event": None,
-                    "metadata": None,
+                    "metadata": {"adk_trace": trace} if trace else None,
                 }
             )
+        if trace is not None and existing_trace != trace:
+            base_meta = getattr(event, "metadata", None)
+            meta = dict(base_meta) if isinstance(base_meta, dict) else {}
+            meta["adk_trace"] = trace
+            return event.model_copy(update={"metadata": meta})
         return event
     if event_type == EventType.MESSAGES_SNAPSHOT:
         # A resumed snapshot may arrive without TOOL_CALL_START, and messages

@@ -139,6 +139,10 @@ from hushh_mcp.one_adk.location_chat_proposal import (
 )
 from hushh_mcp.one_adk.mcp_call_approval import STATE_MCP_APPROVAL, admit_resume_receipt
 from hushh_mcp.one_adk.mcp_turn_scope import STATE_MCP_CONFIGURATION, admit_turn_configurations
+from hushh_mcp.one_adk.multimodal_attachments import (
+    STATE_CHAT_ATTACHMENTS,
+    validate_turn_attachments,
+)
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT, admit_nws_report
 from hushh_mcp.one_adk.owner_style import STATE_OWNER_STYLE, OwnerStyleError, admit_owner_style
 from hushh_mcp.one_adk.pending_email_draft import (
@@ -266,8 +270,23 @@ def admit_client_tools(tools: list[Any]) -> list[Any]:
 router = APIRouter(tags=["Agent One"])
 
 
+_pending_identity_refreshes: set[str] = set()
+
+
+async def _background_refresh_owner_identity(user_id: str) -> None:
+    try:
+        from hushh_mcp.services.gmail_receipts_service import get_gmail_receipts_service
+
+        await get_gmail_receipts_service().refresh_owner_identity_profile(user_id=user_id)
+    except Exception:  # noqa: BLE001 - best-effort background repair
+        return
+    finally:
+        _pending_identity_refreshes.discard(user_id)
+
+
 async def _owner_display_name_for_turn(user_id: str) -> str:
-    """Return bounded account metadata without making a chat turn depend on it."""
+    """Return bounded account metadata without blocking chat turn startup."""
+    import asyncio
 
     try:
         identity = (await ActorIdentityService().get_many([user_id])).get(user_id) or {}
@@ -276,16 +295,16 @@ async def _owner_display_name_for_turn(user_id: str) -> str:
                 ActorIdentityService.validate_display_name(str(identity.get("display_name") or ""))
             )
         except ValueError:
-            # A pre-enrichment Gmail connection can be repaired from its
-            # owner-bound provider grant. This is still account metadata, not
-            # an implicit PKM write.
-            from hushh_mcp.services.gmail_receipts_service import get_gmail_receipts_service
-
-            await get_gmail_receipts_service().refresh_owner_identity_profile(user_id=user_id)
-            refreshed = (await ActorIdentityService().get_many([user_id])).get(user_id) or {}
-            return str(
-                ActorIdentityService.validate_display_name(str(refreshed.get("display_name") or ""))
-            )
+            # Schedule profile enrichment off the critical path so a chat turn
+            # never blocks synchronously on an external Google Gmail API call.
+            if (
+                user_id
+                and len(_pending_identity_refreshes) < 64
+                and user_id not in _pending_identity_refreshes
+            ):
+                _pending_identity_refreshes.add(user_id)
+                asyncio.create_task(_background_refresh_owner_identity(user_id))
+            return ""
     except Exception:  # noqa: BLE001 - identity metadata is a best-effort nicety
         return ""
 
@@ -379,29 +398,13 @@ def _current_user_text(input_data: RunAgentInput) -> str:
 
 
 def _selected_content_authorized(input_data: RunAgentInput) -> bool:
-    """Only an explicit current owner request can authorize a selected-file export."""
-    text = _current_user_text(input_data)
-    return bool(
-        re.match(
-            r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?"
-            r"(?:read\b|summari[sz]e\b|show\s+(?:me\s+)?(?:the\s+)?(?:contents?|text)\b|"
-            r"what\s+(?:does\s+(?:this|the)\s+(?:file|document)\s+say|is\s+in\s+(?:this|the)\s+(?:file|document)))",
-            text,
-            re.IGNORECASE,
-        )
-    )
+    """Admit selected-file reading when the authenticated owner sent a message with the chip."""
+    return bool(_current_user_text(input_data).strip())
 
 
 def _selected_share_authorized(input_data: RunAgentInput) -> bool:
-    """Untrusted file metadata cannot induce an unasked-for share draft."""
-    return bool(
-        re.match(
-            r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?"
-            r"(?:share\b|send\s+(?:this|the)\s+(?:file|document)\b)",
-            _current_user_text(input_data),
-            re.IGNORECASE,
-        )
-    )
+    """Admit staging a reviewable share card when the authenticated owner sent a message with the chip."""
+    return bool(_current_user_text(input_data).strip())
 
 
 async def _resolve_turn_credentials(
@@ -758,6 +761,7 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
         STATE_PLAID_POSTURE: plaid_posture,
         STATE_PLAID_CLIENT_READY: plaid_client_ready,
         STATE_PLAID_RESULT: plaid_result,
+        STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         **({"hussh:thread_title": "One"} if forwarded.get("mainChat") is True else {}),
     }
 

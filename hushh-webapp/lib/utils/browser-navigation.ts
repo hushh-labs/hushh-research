@@ -21,8 +21,8 @@ export type InternalAppNavigationRequest = {
 // it contains route metadata, never credentials or decrypted information.
 let pendingInternalNavigation: InternalAppNavigationRequest | null = null;
 
-/** The packaged iOS app serves static route segments. A full server prefetch
- * can cache the HTML shell as route data before the first tab is pressed. */
+/** Packaged iOS warms static exported segment files directly while HushhPackagedRouteData
+ * also serves <route>/index.txt for full RSC fetches; Android and web warm full Flight payloads. */
 export function prefetchInternalRoute(router: Pick<ReturnType<typeof useRouter>, "prefetch">, href: string): void {
   if (isIOS()) {
     router.prefetch(href);

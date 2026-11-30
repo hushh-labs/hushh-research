@@ -123,8 +123,8 @@ class HostClockReceipt(BaseModel):
         except (ZoneInfoNotFoundError, ValueError) as error:
             raise ValueError("clock requires a valid IANA timezone") from error
         if self.time_zone_source == "request":
-            if self.user_time_zone_quote != self.time_zone:
-                raise ValueError("requested clock requires exact timezone evidence")
+            if not self.user_time_zone_quote or not self.user_time_zone_quote.strip():
+                raise ValueError("requested clock requires timezone evidence")
         elif self.user_time_zone_quote is not None:
             raise ValueError("only a requested timezone may carry request evidence")
         return self
@@ -254,8 +254,8 @@ def locate_period_assessment(
             raise ValueError("assessment quote has no admitted source")
         text = texts[reference.message_index]
         start = text.find(reference.quote)
-        if start < 0 or text.find(reference.quote, start + 1) >= 0:
-            raise ValueError("assessment quote is absent or ambiguous in its source")
+        if start < 0:
+            raise ValueError("assessment quote is absent in its source")
         spans.append(
             PeriodSourceSpan(
                 source=reference.source,

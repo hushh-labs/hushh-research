@@ -47,10 +47,22 @@ const TOOL_ACTIVITY_ICONS: Readonly<Record<string, AgentActivityIcon>> = {
   probe_private_connector: "connectors",
   discover_workspace_tools: "connectors",
   read_workspace_tool: "connectors",
+  manage_connector: "connectors",
   ask_connected_systems_agent: "connectors",
   ask_memory_agent: "memory",
   read_my_pkm_domain_summary: "memory",
   add_to_pkm: "memory",
+  search_wiki: "memory",
+  read_wiki_page: "memory",
+  trace_claim: "memory",
+  optimize_personal_memory: "memory",
+  files: "memory",
+  search_files: "memory",
+  read_file: "memory",
+  write_file: "memory",
+  create_folder: "memory",
+  organize_file: "memory",
+  propose_file_schedule: "memory",
   ask_consent_agent: "consent",
   discover_person_information: "consent",
   propose_information_request: "consent",
@@ -60,8 +72,17 @@ const TOOL_ACTIVITY_ICONS: Readonly<Record<string, AgentActivityIcon>> = {
   list_my_outgoing_information_requests: "consent",
   list_information_shared_with_me: "consent",
   finance: "finance",
+  sync_plaid_connector: "finance",
+  read_plaid_mirror: "finance",
+  show_market_gainers: "finance",
+  show_portfolio_card: "finance",
+  show_portfolio_upload: "finance",
+  show_stock_preview: "finance",
+  read_my_portfolio_context: "finance",
+  read_my_account_context: "finance",
   wallet: "wallet",
   ask_location_agent: "location",
+  propose_location_action: "location",
   get_my_location: "location",
   list_my_location_circles: "location",
   get_location_circle_members: "location",
@@ -72,6 +93,7 @@ const TOOL_ACTIVITY_ICONS: Readonly<Record<string, AgentActivityIcon>> = {
   read_my_profile_status: "profile",
   list_my_connections: "profile",
   list_pending_connection_requests: "profile",
+  search_my_contacts: "profile",
   google_search: "web",
 };
 
@@ -99,6 +121,8 @@ export type AgentVisibleStreamEvent = {
   status: AgentVisibleStreamStatus;
   /** App-authored, e.g. "Read" or "Needs review". Never provider text. */
   tag?: string;
+  /** Canonical server ADK tool name badge (never opaque hashes or internal ids). */
+  toolBadge?: string;
   /** First-party product whose official mark labels this step. */
   brand?: ConnectorBrand;
   icon?: AgentActivityIcon;
@@ -130,11 +154,18 @@ export function connectorBrandForTool(toolName: unknown, provider?: unknown): Co
 const GMAIL_TOOLS: ReadonlySet<string> = new Set([
   "ask_email_agent",
   "gmail_search_mail",
+  "gmail_scan_receipts",
   "gmail_read_thread",
+  "gmail_read_attachment",
   "gmail_list_needs_reply",
+  "gmail_mailbox_insights",
+  "gmail_manage_labels",
+  "gmail_manage_drafts",
+  "gmail_manage_settings",
   "open_gmail_email_draft",
   "open_gmail_information_request_reply",
   "open_gmail_reply_draft",
+  "open_gmail_forward_draft",
   "propose_gmail_mailbox_change",
   "propose_gmail_todo",
 ]);
@@ -152,6 +183,8 @@ const DRIVE_TOOLS: ReadonlySet<string> = new Set([
   "comment_on_drive_file",
 ]);
 const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
+  "calendar_invitations",
+  "open_calendar_invitation",
   "calendar_summary",
   "calendar_events",
   "calendar_calendars",
@@ -164,6 +197,38 @@ const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
   "propose_calendar_reschedule",
   "propose_calendar_cancellation",
 ]);
+
+const HIDDEN_BADGE_TOOLS: ReadonlySet<string> = new Set([
+  "adk_request_confirmation",
+  "suggest_follow_ups",
+  "react_to_message",
+  "connected_tool",
+]);
+
+/** Return canonical server ADK tool badge name, excluding opaque hashes and client action ids. */
+export function canonicalAdkToolBadge(toolName: unknown): string | undefined {
+  if (typeof toolName !== "string") return undefined;
+  if (HIDDEN_BADGE_TOOLS.has(toolName)) return undefined;
+  if (/^mcp_[0-9a-f]{40}$/.test(toolName)) return undefined;
+  if (toolName.startsWith("hussh_action_") || toolName.includes(".")) return undefined;
+  if (
+    GMAIL_TOOLS.has(toolName) ||
+    DRIVE_TOOLS.has(toolName) ||
+    CALENDAR_TOOLS.has(toolName) ||
+    Object.hasOwn(TOOL_ACTIVITY_ICONS, toolName) ||
+    ROUTINE_READINESS_TOOLS.has(toolName) ||
+    /^(open|run|propose|list|start|continue)_app_(screen|action|actions|goal)$/.test(toolName) ||
+    toolName === "open_screen" ||
+    toolName === "propose_goal_plan" ||
+    toolName === "propose_style_settings" ||
+    toolName === "list_available_models" ||
+    toolName === "set_preferred_model" ||
+    toolName === "start_browser_task"
+  ) {
+    return toolName;
+  }
+  return undefined;
+}
 
 export const PRIVATE_MEMORY_PREPARATION_EVENT_ID = "private-memory-preparation";
 
@@ -318,19 +383,22 @@ export function agentToolEventToVisibleStreamEvent(
         : status === "blocked"
           ? "That step needs attention."
           : "Step complete.";
+  const rawToolName = toolEvent.adkTrace?.tool ?? toolEvent.raw?.toolName;
   const brand = connectorBrandForTool(
-    toolEvent.raw?.toolName,
-    toolEvent.raw?.provider ?? toolEvent.slots?.provider,
+    rawToolName,
+    toolEvent.adkTrace?.provider ?? toolEvent.raw?.provider ?? toolEvent.slots?.provider,
   );
+  const toolBadge = canonicalAdkToolBadge(rawToolName);
   return {
     id: visibleToolEventId(toolEvent, nowMs),
     label: normalizeToolLabel(toolEvent),
     message: cleanVisibleText(toolEvent.message, fallback),
     status,
     ...(toolEvent.tag ? { tag: toolEvent.tag } : {}),
+    ...(toolBadge ? { toolBadge } : {}),
     ...(brand ? { brand } : {}),
-    icon: agentActivityIconForTool(toolEvent.raw?.toolName),
-    ...(isRoutineReadinessTool(toolEvent.raw?.toolName) ? { routine: true as const } : {}),
+    icon: agentActivityIconForTool(rawToolName),
+    ...(isRoutineReadinessTool(rawToolName) ? { routine: true as const } : {}),
     createdAtMs: nowMs,
   };
 }
@@ -439,11 +507,7 @@ export function AgentTurnStreamPanel({
     return () => window.clearInterval(timer);
   }, [isStreaming, timingPhase]);
   const visibleEvents = useMemo(
-    () => streamEvents.filter((event) =>
-      // Successful Mail reads are evidence for the answer, not an Activity log.
-      // Keep blocked/error/review steps visible and retain all diagnostics in telemetry.
-      !(event.brand === "gmail" && (event.status === "running" || event.status === "done")) &&
-      isInformativeActivityEvent(event, clockMs)),
+    () => streamEvents.filter((event) => isInformativeActivityEvent(event, clockMs)),
     [streamEvents, clockMs],
   );
   const progressItems = useMemo<AppStreamProgressItem[]>(
@@ -454,13 +518,14 @@ export function AgentTurnStreamPanel({
         message: event.message,
         status: event.status,
         tag: event.tag,
+        toolBadge: event.toolBadge,
         mark: <AgentActivityMark brand={event.brand} icon={event.icon ?? (event.id === PRIVATE_MEMORY_PREPARATION_EVENT_ID ? "memory" : "action")} />,
         durationMs: event.durationMs,
       })),
     [visibleEvents]
   );
   const specialistItems = useMemo(
-    () => normalizeSpecialistSources(sources.filter((source) => source.agentId !== "agent_email")),
+    () => normalizeSpecialistSources(sources),
     [sources],
   );
   const checkingMail = isStreaming && streamEvents.some((event) =>
@@ -528,7 +593,7 @@ export function AgentTurnStreamPanel({
                 key={id}
                 experience={experience}
                 conversationId={conversationId}
-                  allowPortfolioChanges={!isStreaming && !isError}
+                allowPortfolioChanges={!isStreaming && !isError}
                 allowFinancePreviewStart={allowFinancePreviewStart && !isStreaming && !isError}
                 onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
                 onOpenConnections={onOpenConnections}

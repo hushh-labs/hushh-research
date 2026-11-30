@@ -115,6 +115,9 @@ def scope_email_workspace_tools(callback_context: Any, llm_request: Any) -> None
         "run_app_action",
         "list_app_actions",
         "propose_app_action",
+        "list_skills",
+        "load_skill",
+        "load_skill_resource",
         *RECEIPT_TOOL_NAMES,
     }
     admitted = {name: tool for name, tool in llm_request.tools_dict.items() if name in allowed}

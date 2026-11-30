@@ -39,6 +39,53 @@ class ProductActivityPlugin(BasePlugin):
         super().__init__(name="product_activity_observations")
         self.owner_agent_id = owner_agent_id
         self._runs: dict[tuple[str, str], tuple[float, str | None]] = {}
+        self._pending_tasks: set[asyncio.Task[None]] = set()
+
+    async def flush(self, *, timeout: float = 0.5) -> None:
+        """Drain bounded background observation tasks without raising."""
+        if not self._pending_tasks:
+            return
+        try:
+            await asyncio.wait(tuple(self._pending_tasks), timeout=timeout)
+        except Exception:  # noqa: BLE001 - telemetry drain never affects callers
+            return
+
+    def _observe_adk_event_async(
+        self,
+        *,
+        uid: str,
+        generation: str,
+        descriptor_id: str,
+        phase: str,
+        operation: str,
+    ) -> None:
+        if len(self._pending_tasks) >= 64:
+            return
+
+        def persist() -> None:
+            if not _capacity.acquire(blocking=False):
+                return
+            try:
+                sink.observe(
+                    uid,
+                    generation,
+                    descriptor_id,
+                    phase,
+                    "execution_observed",
+                    operation,
+                )
+            finally:
+                _capacity.release()
+
+        async def _runner() -> None:
+            try:
+                await asyncio.wait_for(asyncio.to_thread(persist), timeout=0.3)
+            except Exception:  # noqa: BLE001 - best-effort metadata never changes execution
+                return
+
+        task = asyncio.create_task(_runner())
+        self._pending_tasks.add(task)
+        task.add_done_callback(self._pending_tasks.discard)
 
     async def before_run_callback(self, *, invocation_context):
         # Pin once before execution. Sibling callback tasks and late callbacks
@@ -94,26 +141,16 @@ class ProductActivityPlugin(BasePlugin):
             captured = self._runs.get((uid, context.invocation_id))
             if captured is None or captured[1] is None:
                 return
-
-            def persist():
-                if not _capacity.acquire(blocking=False):
-                    return
-                try:
-                    operation = (
-                        context.function_call_id if tool_name is not None else context.invocation_id
-                    )
-                    sink.observe(
-                        uid,
-                        captured[1],
-                        descriptor["id"],
-                        phase,
-                        "execution_observed",
-                        str(operation),
-                    )
-                finally:
-                    _capacity.release()
-
-            await asyncio.wait_for(asyncio.to_thread(persist), timeout=0.3)
+            operation = str(
+                context.function_call_id if tool_name is not None else context.invocation_id
+            )
+            self._observe_adk_event_async(
+                uid=uid,
+                generation=captured[1],
+                descriptor_id=descriptor["id"],
+                phase=phase,
+                operation=operation,
+            )
         except Exception:  # noqa: BLE001 - best-effort metadata never changes product execution
             return
 

@@ -20,6 +20,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 
 import { ProfilePage } from "@/components/profile/profile-workspace-page";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   PROFILE_PANE_SHOWN_EVENT,
@@ -93,10 +94,25 @@ function markProfilePane(name: string): void {
  *
  * Reduced motion has no slide to protect, so the page mounts at once.
  */
-function useProfilePaneFirstFramePainted(active: boolean): boolean {
-  const [painted, setPainted] = useState(prefersReducedMotion);
+function isProfileOwnerCacheWarm(owner?: string | null): boolean {
+  if (!owner) return false;
+  const cache = CacheService.getInstance();
+  return Boolean(
+    cache.peek(CACHE_KEYS.ACCOUNT_IDENTITY(owner)) ||
+      cache.peek(CACHE_KEYS.PERSONA_STATE(owner)) ||
+      cache.peek(CACHE_KEYS.PKM_METADATA(owner)),
+  );
+}
+
+function useProfilePaneFirstFramePainted(active: boolean, warm = false): boolean {
+  const [painted, setPainted] = useState(() => warm || prefersReducedMotion());
   useEffect(() => {
-    if (painted || !active) return;
+    if (painted) return;
+    if (warm) {
+      setPainted(true);
+      return;
+    }
+    if (!active) return;
     let first = 0;
     let second = 0;
     let completed = false;
@@ -128,7 +144,7 @@ function useProfilePaneFirstFramePainted(active: boolean): boolean {
       window.cancelAnimationFrame(second);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [active, painted]);
+  }, [active, painted, warm]);
   return painted;
 }
 
@@ -164,18 +180,21 @@ function ProfilePaneShell() {
  * after each close: every open starts from the shell, and a close (or a move
  * between panels while open) never shows it again.
  */
-function ProfilePaneBody({ active, location, nativeControlsEligible }: {
-  active: boolean; location: ProfilePaneLocation; nativeControlsEligible: boolean;
+function ProfilePaneBody({ active, warm, onWarmed, location, nativeControlsEligible }: {
+  active: boolean; warm: boolean; onWarmed: () => void; location: ProfilePaneLocation; nativeControlsEligible: boolean;
 }) {
-  const firstFramePainted = useProfilePaneFirstFramePainted(active);
+  const firstFramePainted = useProfilePaneFirstFramePainted(active, warm);
   // Mounted once per open, inside the committed sheet content: the evidence a
   // requested open is actually showing (voice settles on this, not the ask).
   useEffect(() => {
     window.dispatchEvent(new CustomEvent(PROFILE_PANE_SHOWN_EVENT));
   }, []);
   useEffect(() => {
-    if (firstFramePainted) markProfilePane("hushh:profile-pane-content");
-  }, [firstFramePainted]);
+    if (firstFramePainted) {
+      onWarmed();
+      markProfilePane("hushh:profile-pane-content");
+    }
+  }, [firstFramePainted, onWarmed]);
   if (!firstFramePainted) return <ProfilePaneShell />;
   return <ProfilePage presentation="pane" paneLocation={location} nativeControlsEligible={nativeControlsEligible} />;
 }
@@ -234,6 +253,16 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
   const backRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const { isVaultUnlocked } = useVault();
+  const ownerScopeKey = owner ?? "__default__";
+  const warmedOwnerRef = useRef<string | null>(null);
+  if (!isVaultUnlocked) {
+    warmedOwnerRef.current = null;
+  }
+  const markPaneWarmed = useCallback(() => {
+    warmedOwnerRef.current = ownerScopeKey;
+  }, [ownerScopeKey]);
+  const isWarmOpen =
+    warmedOwnerRef.current === ownerScopeKey || isProfileOwnerCacheWarm(owner);
   const [previewing, setPreviewing] = useState(false);
   useNativeNavigationBlocked(open && isVaultUnlocked, "profile-pane");
   useNativeNavigationBlocked(previewing && !open && isVaultUnlocked, "profile-drag");
@@ -499,7 +528,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
           className="profile-pane-scroll-root min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))] [-webkit-overflow-scrolling:touch]"
           data-profile-pane-scroll-root="true"
         >
-          <ProfilePaneBody active={open} location={location} nativeControlsEligible={false} />
+          <ProfilePaneBody active={open} warm={isWarmOpen} onWarmed={markPaneWarmed} location={location} nativeControlsEligible={false} />
         </div>
       </SheetContent>
     </Sheet>

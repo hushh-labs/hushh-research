@@ -12,17 +12,18 @@ describe("route transition intent ownership", () => {
     delete document.documentElement.dataset.routeTransition;
   });
 
-  it("emits one authored cue for an accepted commit, not for cancelled, repeated or programmatic changes", () => {
+  it("emits one authored cue on Frame 1 for an accepted commit, not for cancelled, repeated or programmatic changes", () => {
     vi.useFakeTimers();
     const previousHref = window.location.href;
     window.history.replaceState(null, "", "/one");
-    const discarded = vi.fn(); const accepted = vi.fn();
+    const discarded = vi.fn();
+    const accepted = vi.fn();
     beginRouteTransition("/one/memory", discarded, "tap", "full", "selection");
     beginRouteTransition("/one/profile", accepted, "tap", "full", "light");
     beginRouteTransition("/one/profile", accepted, "tap", "full", "light");
-    expect(feedback).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(60);
-    expect(discarded).not.toHaveBeenCalled(); expect(accepted).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(0);
+    expect(discarded).not.toHaveBeenCalled();
+    expect(accepted).toHaveBeenCalledOnce();
     expect(feedback).toHaveBeenCalledExactlyOnceWith("light", expect.any(String));
     beginRouteTransition("/one", () => undefined, "tap", "contextual", "selection");
     beginRouteTransition("/one/mail", () => undefined, "programmatic", "contextual", "selection");
@@ -33,24 +34,17 @@ describe("route transition intent ownership", () => {
     window.history.replaceState(null, "", previousHref);
   });
 
-  it("commits only the latest target when taps arrive during the exit beat", () => {
+  it("commits on Frame 1 at 0ms without a 60ms exit delay while superseding same-tick intermediate taps", () => {
     vi.useFakeTimers();
     const first = vi.fn();
     const second = vi.fn();
     const third = vi.fn();
 
     beginRouteTransition("/one", first, "tap");
-    vi.advanceTimersByTime(40);
     beginRouteTransition("/one/kai", second, "tap");
-    vi.advanceTimersByTime(40);
     beginRouteTransition("/one/profile", third, "tap");
 
-    vi.advanceTimersByTime(59);
-    expect(first).not.toHaveBeenCalled();
-    expect(second).not.toHaveBeenCalled();
-    expect(third).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(0);
     expect(first).not.toHaveBeenCalled();
     expect(second).not.toHaveBeenCalled();
     expect(third).toHaveBeenCalledTimes(1);
@@ -152,6 +146,9 @@ describe("route transition intent ownership", () => {
     };
     const originalStart = doc.startViewTransition;
     doc.startViewTransition = startViewTransition;
+    const content = document.createElement("main");
+    content.dataset.appShellContent = "true";
+    document.body.append(content);
 
     try {
       const navigate = vi.fn();
@@ -183,6 +180,7 @@ describe("route transition intent ownership", () => {
       resolveFinished();
       await Promise.resolve();
     } finally {
+      content.remove();
       doc.startViewTransition = originalStart;
       delete document.documentElement.dataset.routeDirection;
       delete document.documentElement.dataset.viewTransitionActive;
