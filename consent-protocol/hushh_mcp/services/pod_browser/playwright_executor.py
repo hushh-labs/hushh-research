@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import time
 from typing import TYPE_CHECKING, Protocol, cast
 
 if TYPE_CHECKING:
@@ -385,11 +386,25 @@ class PlaywrightExecutor:
         if binder is not None:
             binder(check)
 
+    async def _refresh_main_frame_id(self) -> str | None:
+        if self._cdp is None:
+            return self._main_frame_id
+        try:
+            tree = await self._cdp.send("Page.getFrameTree")
+            if isinstance(tree, dict):
+                frame_id = tree.get("frameTree", {}).get("frame", {}).get("id")
+                if isinstance(frame_id, str) and frame_id:
+                    self._main_frame_id = frame_id
+        except Exception:
+            pass
+        return self._main_frame_id
+
     async def require_clear_secret_inputs(self) -> None:
         from .playwright_credentials import require_clear_inputs
 
         if self._page is None or self._page.is_closed():
             raise BrowserRefused("BROWSER_NOT_INITIALIZED")
+        await self._refresh_main_frame_id()
         await require_clear_inputs(self._page, cdp=self._cdp, frame_id=self._main_frame_id)
 
     async def fill_credentials(self, request, lease, *, scope, check) -> dict:
@@ -421,9 +436,23 @@ class PlaywrightExecutor:
             await targets.verify()
             self._redirects.begin_action()
             await targets.fill_submit(lease, check=check)
+            if targets.navigation_cleanup is not None:
+                await targets.navigation_cleanup.require_receipt()
+                targets.original_cleared = True
+            submit_deadline = time.monotonic() + min(5.0, scope.remaining())
+            while (
+                not self._credential_requests
+                and not self._requests
+                and not self._uncertain
+                and time.monotonic() < submit_deadline
+            ):
+                await asyncio.sleep(0.02)
             await self._settle_requests()
             await self._redirects.wait_for_document(page, scope.remaining() * 1000)
             await self._settle_requests()
+            refreshed_frame = await self._refresh_main_frame_id()
+            if refreshed_frame is not None and targets.navigation_cleanup is not None:
+                targets.navigation_cleanup.frame_id = refreshed_frame
             if self._uncertain:
                 raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN")
             await check()

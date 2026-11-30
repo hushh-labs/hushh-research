@@ -45,18 +45,39 @@ _TARGETS = """
 async def trusted_value(cdp, frame_id, script, arguments):
     if cdp is None or frame_id is None:
         raise BrowserRefused("BROWSER_SECRET_CLEANUP_UNCONFIRMED")
-    world = await cdp.send(
-        "Page.createIsolatedWorld", {"frameId": frame_id, "worldName": "hussh-credential-guard"}
-    )
-    result = await cdp.send(
-        "Runtime.evaluate",
-        {
-            "contextId": world["executionContextId"],
-            "expression": "(" + script + ")(" + json.dumps(arguments) + ")",
-            "returnByValue": True,
-        },
-    )
-    return None if result.get("exceptionDetails") else result.get("result", {}).get("value")
+    expression = "(" + script + ")(" + json.dumps(arguments) + ")"
+    current_frame = frame_id
+    for attempt in range(2):
+        try:
+            world = await cdp.send(
+                "Page.createIsolatedWorld",
+                {"frameId": current_frame, "worldName": "hussh-credential-guard"},
+            )
+            result = await cdp.send(
+                "Runtime.evaluate",
+                {
+                    "contextId": world["executionContextId"],
+                    "expression": expression,
+                    "returnByValue": True,
+                },
+            )
+            if not result.get("exceptionDetails"):
+                return result.get("result", {}).get("value")
+            if attempt == 1:
+                return None
+        except Exception:
+            if attempt == 1:
+                raise
+        await asyncio.sleep(0.05)
+        try:
+            tree = await cdp.send("Page.getFrameTree")
+            if isinstance(tree, dict):
+                refreshed = tree.get("frameTree", {}).get("frame", {}).get("id")
+                if isinstance(refreshed, str) and refreshed:
+                    current_frame = refreshed
+        except Exception:
+            pass
+    return None
 
 
 async def trusted_boolean(cdp, frame_id, script, arguments):
