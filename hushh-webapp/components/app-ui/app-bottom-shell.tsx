@@ -19,7 +19,11 @@ import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import { useOptionalLocationCommand } from "@/components/agent/location-command-provider";
 import { useSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppression";
 import { Navbar } from "@/components/navbar";
-import { bottomChromeScrollTravel, snapKaiBottomChromeVisible } from "@/lib/navigation/kai-bottom-chrome-visibility";
+import {
+  bottomChromeScrollTravel,
+  setKaiBottomChromePointerLock,
+  snapKaiBottomChromeVisible,
+} from "@/lib/navigation/kai-bottom-chrome-visibility";
 import { useNativeNavigationBottomInset } from "@/lib/capacitor/native-navigation";
 import { useNativePresentationRegions } from "@/lib/capacitor/native-presentation-regions";
 
@@ -42,6 +46,15 @@ export type BottomShellModel = {
 // over the spot the chat composer was rising into. It fades where it stands.
 const BOTTOM_SCROLL_TRANSFORM =
   "translate3d(0, calc(var(--bottom-chrome-progress, 0) * var(--bottom-nav-travel, 0px)), 0)";
+
+function isComposerOrEditableShellTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      '[data-agent-dock-surface="text"], [data-agent-dock-composer], [data-agent-chat-composer-form], textarea, input, select, [contenteditable="true"], [contenteditable=""]',
+    ),
+  );
+}
 
 /** Shared persistent bottom chrome: separate voice and navigation bars. */
 export const AppBottomShell = memo(function AppBottomShell({ model }: { model: BottomShellModel }) {
@@ -120,7 +133,45 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
     const observer = new ResizeObserver(publishHeight);
     observer.observe(shell);
     if (navigationSlotRef.current) observer.observe(navigationSlotRef.current);
-    return () => observer.disconnect();
+
+    let cleanupActivePointer: (() => void) | null = null;
+    const onNativePointerDownCapture = () => {
+      cleanupActivePointer?.();
+      const progress = getComputedStyle(shell).getPropertyValue("--bottom-chrome-progress");
+      shell.style.setProperty("--bottom-shell-pressed-progress", progress.trim() || "0");
+      shell.dataset.shellPointerPressed = "true";
+      setKaiBottomChromePointerLock(true);
+      const release = () => {
+        cleanupActivePointer = null;
+        delete shell.dataset.shellPointerPressed;
+        setKaiBottomChromePointerLock(false);
+        window.removeEventListener("pointerup", release, true);
+        window.removeEventListener("pointercancel", release, true);
+        window.removeEventListener("blur", release);
+      };
+      cleanupActivePointer = release;
+      window.addEventListener("pointerup", release, true);
+      window.addEventListener("pointercancel", release, true);
+      window.addEventListener("blur", release);
+    };
+    shell.addEventListener("pointerdown", onNativePointerDownCapture, {
+      capture: true,
+      passive: true,
+    });
+    const onNativeClickCapture = (event: MouseEvent) => {
+      if (model.navigationHidden || isComposerOrEditableShellTarget(event.target)) {
+        return;
+      }
+      snapKaiBottomChromeVisible();
+    };
+    shell.addEventListener("click", onNativeClickCapture, true);
+
+    return () => {
+      observer.disconnect();
+      shell.removeEventListener("pointerdown", onNativePointerDownCapture, true);
+      shell.removeEventListener("click", onNativeClickCapture, true);
+      cleanupActivePointer?.();
+    };
   }, [hidden, model.agentBarHidden, model.includeComposerHeight, model.navigationHidden, suppressVoiceSlot]);
 
   return (
@@ -132,6 +183,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
           controls opt back into pointer events in Navbar. */}
       {!hidden && <div
         ref={shellRef}
+        onPointerDownCapture={() => setKaiBottomChromePointerLock(true)}
         style={nativeBottomInset === null ? undefined : { paddingBottom: nativeBottomInset }}
         data-app-bottom-shell
         data-agent-dock-chat={(model.agentBarHidden && !model.includeComposerHeight) || undefined}
@@ -144,18 +196,12 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         }
         data-ambient-chrome-ignore
         data-bottom-chrome-progress-consumer=""
-        onPointerDownCapture={(event) => {
-          const shell = event.currentTarget;
-          const progress = getComputedStyle(shell).getPropertyValue("--bottom-chrome-progress");
-          shell.style.setProperty("--bottom-shell-pressed-progress", progress.trim() || "0");
-        }}
-        onClickCapture={model.navigationHidden ? undefined : snapKaiBottomChromeVisible}
         className={`pointer-events-none fixed inset-x-0 bottom-0 z-[118] ${BOTTOM_CHROME_INSET_CLASSNAME} pb-[max(0.75rem,var(--app-safe-area-bottom-effective))]`}
       >
         {/* The one column both bars fill. Neither bar sets its own width. */}
         <div
           data-bottom-shell-motion-stack
-          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1.5 transform-gpu active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
+          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1.5 transform-gpu active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
           style={{
             transform: model.navigationHidden
               ? undefined

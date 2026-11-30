@@ -141,8 +141,8 @@ export function resolveConversationCategory(
   return "Personal";
 }
 
-export function normalizeTitle(title: string): string {
-  return title.trim().replace(/\s+/g, " ");
+export function normalizeTitle(title: string | null | undefined): string {
+  return (typeof title === "string" ? title : "").trim().replace(/\s+/g, " ");
 }
 
 export function isPinnedOneStreamConversation(

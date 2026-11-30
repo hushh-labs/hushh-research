@@ -128,6 +128,12 @@ export const SegmentedPill = React.forwardRef<
     const isStacked = layout === "stacked";
     const [activePulseKey, setActivePulseKey] = React.useState(0);
     const previousValueRef = React.useRef(value);
+    const pressedSegmentRef = React.useRef<HTMLButtonElement | null>(null);
+    const clearPressedSegment = React.useCallback(() => {
+      if (!pressedSegmentRef.current) return;
+      pressedSegmentRef.current.removeAttribute("data-segment-pressed");
+      pressedSegmentRef.current = null;
+    }, []);
     const containerRef = React.useRef<HTMLDivElement | null>(null);
     const indicatorRef = React.useRef<HTMLDivElement | null>(null);
     const springRef = React.useRef<SpringDriverHandle | null>(null);
@@ -262,6 +268,7 @@ export const SegmentedPill = React.forwardRef<
           return;
         }
         scrub.scrubbing = true;
+        clearPressedSegment();
         springRef.current?.cancel();
         try {
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -404,13 +411,24 @@ export const SegmentedPill = React.forwardRef<
               aria-disabled={isDisabled}
               data-tour-id={option.dataTourId}
               disabled={isDisabled}
+              onPointerDown={(event) => {
+                if (isDisabled || event.isPrimary === false) return;
+                if (event.pointerType === "mouse" && event.button > 0) return;
+                clearPressedSegment();
+                event.currentTarget.setAttribute("data-segment-pressed", "true");
+                pressedSegmentRef.current = event.currentTarget;
+              }}
+              onPointerUp={clearPressedSegment}
+              onPointerCancel={clearPressedSegment}
+              onPointerLeave={clearPressedSegment}
               onClick={() => {
+                clearPressedSegment();
                 if (isDisabled) return;
                 onValueChange(option.value);
                 if (hapticFeedback && !isActive) appHaptic("selection");
               }}
               className={cn(
-                "relative z-10 flex min-w-0 items-center justify-center overflow-hidden rounded-full text-center transition-[color,opacity] duration-100 ease-[cubic-bezier(0.2,0,0,1)] disabled:cursor-not-allowed",
+                "relative z-10 flex min-w-0 items-center justify-center overflow-hidden rounded-full text-center transition-[color,background-color,opacity] duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)] active:enabled:duration-0 active:enabled:opacity-[0.86] data-[segment-pressed=true]:duration-0 data-[segment-pressed=true]:bg-foreground/[0.06] dark:data-[segment-pressed=true]:bg-white/[0.08] data-[segment-pressed=true]:opacity-[0.88] disabled:cursor-not-allowed",
                 "pointer-events-auto",
                 hitArea === "content"
                   ? "w-fit flex-none self-center"

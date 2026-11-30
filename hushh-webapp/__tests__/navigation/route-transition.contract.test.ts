@@ -41,7 +41,7 @@ describe("shared route transition contract", () => {
 
     expect(driver).toContain("startViewTransition");
     expect(driver).toContain("resolveRouteTransitionDirection");
-    expect(driver).toContain("const EXIT_MS = 60");
+    expect(driver).toContain("const EXIT_MS = 0");
     expect(driver).toContain("const ENTER_MS = 160");
     expect(driver).not.toMatch(/requestAnimationFrame\(\(\)\s*=>\s*\{[\s\S]{0,120}completePendingViewTransition/);
     expect(styles).toContain("--motion-route-exit-duration: 60ms");

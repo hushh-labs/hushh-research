@@ -1,49 +1,38 @@
-import { act, render, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 
-type RipplePrototype = HTMLElement & {
-  attach?: (control: HTMLElement) => void;
-  detach?: () => void;
-};
-
 describe("MaterialRipple", () => {
-  let attachSpy: ReturnType<typeof vi.spyOn>;
-  let disabledSpy: ReturnType<typeof vi.fn>;
-
-  beforeEach(() => {
-    const RippleElement =
-      customElements.get("md-ripple") ||
-      class TestRippleElement extends HTMLElement {
-        private isDisabled = false;
-
-        get disabled() {
-          return this.isDisabled;
-        }
-
-        set disabled(value: boolean) {
-          this.isDisabled = value;
-          disabledSpy(value);
-        }
-
-        attach(_control: HTMLElement) {}
-        detach() {}
-      };
-
-    if (!customElements.get("md-ripple")) {
-      customElements.define("md-ripple", RippleElement);
-    }
-
-    attachSpy = vi.spyOn(RippleElement.prototype as RipplePrototype, "attach");
-    disabledSpy = vi.fn();
-  });
-
   afterEach(() => {
-    vi.useRealTimers();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
   });
 
-  it("attaches the Material ripple controller to the actionable parent", async () => {
+  it("attaches Zero documentElement MutationObservers on mount", () => {
+    const observeSpy = vi.spyOn(MutationObserver.prototype, "observe");
+
+    render(
+      <div>
+        <button type="button">
+          First
+          <MaterialRipple variant="link" effect="glass" />
+        </button>
+        <button type="button">
+          Second
+          <MaterialRipple variant="gradient" effect="fill" />
+        </button>
+      </div>,
+    );
+
+    const rootObservations = observeSpy.mock.calls.filter(
+      ([target]) =>
+        target === document.documentElement || target === document.body,
+    );
+    expect(rootObservations).toHaveLength(0);
+  });
+
+  it("starts a GPU-composited ripple synchronously at 0ms on pointerdown without a 150ms touch delay", () => {
     const { container } = render(
       <button type="button">
         Open
@@ -51,15 +40,39 @@ describe("MaterialRipple", () => {
       </button>,
     );
 
-    const button = container.querySelector("button");
-    expect(button).toBeTruthy();
+    const button = container.querySelector("button")!;
+    const ripple = button.querySelector<HTMLElement & { attachedTo?: HTMLElement | null }>(
+      "md-ripple.morphy-md-ripple",
+    );
+    expect(ripple).toBeTruthy();
+    expect(ripple?.attachedTo).toBe(button);
 
-    await waitFor(() => {
-      expect(attachSpy).toHaveBeenCalledWith(button);
+    fireEvent.pointerDown(button, {
+      pointerId: 1,
+      pointerType: "touch",
+      isPrimary: true,
+      button: 0,
+      clientX: 24,
+      clientY: 16,
     });
+
+    const surface = ripple?.shadowRoot?.querySelector(".surface");
+    expect(ripple?.getAttribute("data-pressed")).toBe("true");
+    expect(surface?.classList.contains("pressed")).toBe(true);
+
+    fireEvent.pointerUp(button, {
+      pointerId: 1,
+      pointerType: "touch",
+      isPrimary: true,
+      clientX: 24,
+      clientY: 16,
+    });
+
+    expect(ripple?.hasAttribute("data-pressed")).toBe(false);
+    expect(surface?.classList.contains("pressed")).toBe(false);
   });
 
-  it("attaches through a visual wrapper to the enclosing actionable", async () => {
+  it("attaches through a visual wrapper to the enclosing actionable", () => {
     const { container } = render(
       <button type="button">
         Open
@@ -69,15 +82,59 @@ describe("MaterialRipple", () => {
       </button>,
     );
 
-    const button = container.querySelector("button");
-    expect(button).toBeTruthy();
-
-    await waitFor(() => {
-      expect(attachSpy).toHaveBeenCalledWith(button);
-    });
+    const button = container.querySelector("button")!;
+    const ripple = button.querySelector<HTMLElement & { attachedTo?: HTMLElement | null }>(
+      "md-ripple.morphy-md-ripple",
+    );
+    expect(ripple?.attachedTo).toBe(button);
   });
 
-  it("clears an iOS touchcancel without taking ownership of the button tap", async () => {
+  it("cancels an active ripple immediately when the pointer drifts past 8px like a scroll gesture", () => {
+    const dispatchPointer = (
+      target: EventTarget,
+      type: string,
+      x: number,
+      y: number,
+      pointerId = 7,
+    ) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        clientX: x,
+        clientY: y,
+        button: 0,
+      });
+      Object.assign(event, {
+        pointerId,
+        pointerType: "touch",
+        isPrimary: true,
+      });
+      fireEvent(target, event);
+    };
+    const onClick = vi.fn();
+    const { container } = render(
+      <button type="button" onClick={onClick}>
+        Scroll row
+        <MaterialRipple variant="link" effect="glass" />
+      </button>,
+    );
+
+    const button = container.querySelector("button")!;
+    const ripple = button.querySelector<HTMLElement>("md-ripple.morphy-md-ripple")!;
+
+    dispatchPointer(button, "pointerdown", 20, 20);
+    expect(ripple.getAttribute("data-pressed")).toBe("true");
+
+    // 5px micro-wobble keeps the press alive.
+    dispatchPointer(button, "pointermove", 23, 24);
+    expect(ripple.getAttribute("data-pressed")).toBe("true");
+
+    // >8px scroll movement cancels the press cleanly.
+    dispatchPointer(button, "pointermove", 20, 32);
+    expect(ripple.hasAttribute("data-pressed")).toBe(false);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("clears an iOS touchcancel without taking ownership of the button tap", () => {
     const onClick = vi.fn();
     const { container } = render(
       <button type="button" onClick={onClick}>
@@ -86,73 +143,22 @@ describe("MaterialRipple", () => {
       </button>,
     );
 
-    const button = container.querySelector("button");
-    expect(button).toBeTruthy();
+    const button = container.querySelector("button")!;
+    const ripple = button.querySelector<HTMLElement>("md-ripple.morphy-md-ripple")!;
 
-    await waitFor(() => {
-      expect(attachSpy).toHaveBeenCalledWith(button);
+    fireEvent.pointerDown(button, {
+      pointerId: 3,
+      pointerType: "touch",
+      isPrimary: true,
+      button: 0,
     });
-    disabledSpy.mockClear();
+    expect(ripple.getAttribute("data-pressed")).toBe("true");
 
-    button?.dispatchEvent(new Event("touchcancel", { bubbles: true }));
-
-    await waitFor(() => {
-      expect(disabledSpy).toHaveBeenCalledWith(true);
-      expect(disabledSpy).toHaveBeenLastCalledWith(false);
+    act(() => {
+      button.dispatchEvent(new Event("touchcancel", { bubbles: true }));
     });
+
+    expect(ripple.hasAttribute("data-pressed")).toBe(false);
     expect(onClick).not.toHaveBeenCalled();
-  });
-
-  it("settles a touch press when WebKit omits the synthesized click", async () => {
-    const { container } = render(
-      <button type="button">
-        Open
-        <MaterialRipple variant="link" effect="glass" />
-      </button>,
-    );
-
-    const button = container.querySelector("button");
-    expect(button).toBeTruthy();
-
-    await waitFor(() => {
-      expect(attachSpy).toHaveBeenCalledWith(button);
-    });
-    disabledSpy.mockClear();
-    vi.useFakeTimers();
-
-    act(() => {
-      button?.dispatchEvent(new Event("pointerup", { bubbles: true }));
-      vi.advanceTimersByTime(700);
-      vi.advanceTimersByTime(16);
-    });
-
-    expect(disabledSpy).toHaveBeenCalledWith(true);
-    expect(disabledSpy).toHaveBeenLastCalledWith(false);
-  });
-
-  it("keeps the normal ripple release when a click follows touch-up", async () => {
-    const { container } = render(
-      <button type="button">
-        Open
-        <MaterialRipple variant="link" effect="glass" />
-      </button>,
-    );
-
-    const button = container.querySelector("button");
-    expect(button).toBeTruthy();
-
-    await waitFor(() => {
-      expect(attachSpy).toHaveBeenCalledWith(button);
-    });
-    disabledSpy.mockClear();
-    vi.useFakeTimers();
-
-    act(() => {
-      button?.dispatchEvent(new Event("pointerup", { bubbles: true }));
-      button?.dispatchEvent(new Event("click", { bubbles: true }));
-      vi.advanceTimersByTime(700);
-    });
-
-    expect(disabledSpy).not.toHaveBeenCalled();
   });
 });

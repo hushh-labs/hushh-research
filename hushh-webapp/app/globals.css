@@ -6277,6 +6277,14 @@ md-ripple.morphy-md-ripple {
   isolation: isolate;
   border-radius: inherit;
   contain: paint;
+  --morphy-ripple-hover-ink: var(--md-ripple-hover-color, currentColor);
+  --morphy-ripple-pressed-ink: var(--md-ripple-pressed-color, currentColor);
+}
+
+.dark .morphy-ripple-host[data-ripple-effect="glass"],
+.dark .morphy-ripple-host[data-ripple-effect="fade"] {
+  --morphy-ripple-hover-ink: #c0c0c0;
+  --morphy-ripple-pressed-ink: #e8e8e8;
 }
 
 /* Ambient chrome owns the persistent top/bottom edges: a solid top surface
@@ -6390,33 +6398,9 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 .ambient-chrome-mask--top-with-tabs {
 }
 
-/* Paired scroll-root top-edge dissolve matching Agent Chat's dual-layer mask
- * ([data-one-transcript-viewport]): feathers scrolled content as it passes
- * through the frosted top veil on every signed-in layout with a visible top
- * bar, eliminating sharp text collisions while staying 100% opaque below
- * --top-shell-mask-visible-height. */
-[data-app-shell-root="true"]:not([data-app-shell-offset-mode="hidden-shell"]):has(
-  > [data-app-top-bar]
-) [data-app-scroll-root="true"]:not([data-app-scroll-mode="hidden-shell"]) {
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0.04) 0px,
-    rgba(0, 0, 0, 0.16) calc(var(--top-shell-mask-solid-height) * 0.40),
-    rgba(0, 0, 0, 0.48) calc(var(--top-shell-mask-solid-height) * 0.72),
-    rgba(0, 0, 0, 0.88) var(--top-shell-mask-solid-height),
-    #000 var(--top-shell-mask-visible-height),
-    #000 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0.04) 0px,
-    rgba(0, 0, 0, 0.16) calc(var(--top-shell-mask-solid-height) * 0.40),
-    rgba(0, 0, 0, 0.48) calc(var(--top-shell-mask-solid-height) * 0.72),
-    rgba(0, 0, 0, 0.88) var(--top-shell-mask-solid-height),
-    #000 var(--top-shell-mask-visible-height),
-    #000 100%
-  );
-}
+/* Top and bottom .ambient-chrome-mask elements own edge dissolve directly; keep
+ * [data-app-scroll-root="true"] unmasked so scrolling never forces full-viewport
+ * offscreen alpha mask compositing on every pixel of the page. */
 
 .ambient-chrome-mask--bottom {
   --ambient-chrome-bg: var(--ambient-chrome-material-bg);
@@ -8934,10 +8918,14 @@ html.native-android [data-app-pane-material="profile"] {
 
 :root[data-route-transition="pending"]:not([data-view-transition-active="true"])
   [data-app-shell-content="true"] {
-  opacity: 0;
+  opacity: 0.98;
   transition: opacity var(--motion-route-exit-duration)
     var(--motion-route-exit-ease) 0ms;
-  will-change: opacity;
+}
+
+[data-review-pulse="true"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--app-accent) 45%, transparent);
+  transition: box-shadow 180ms ease-out;
 }
 
 :root[data-route-transition="entering"] [data-app-shell-content="true"] {

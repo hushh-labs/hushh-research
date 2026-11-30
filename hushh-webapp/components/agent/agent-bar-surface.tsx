@@ -61,6 +61,24 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
   return (
     <div
       {...props}
+      onClick={(event) => {
+        props.onClick?.(event);
+        if (event.defaultPrevented) return;
+        if (!(composerVisible || embedded)) return;
+        const target = event.target;
+        if (
+          target instanceof Element &&
+          target.closest(
+            'button, a, input, select, textarea, [role="button"], [role="menuitem"], [data-slot="popover-trigger"], [data-slot="dialog-trigger"]',
+          )
+        ) {
+          return;
+        }
+        const textarea = event.currentTarget.querySelector<HTMLTextAreaElement>(
+          "textarea:not(:disabled)",
+        );
+        textarea?.focus({ preventScroll: true });
+      }}
       data-agent-dock-surface={dock ? (composerVisible ? "text" : "voice") : undefined}
       data-native-dock-owned={nativeOwned || undefined}
       data-agent-dock-embedded={embedded || undefined}

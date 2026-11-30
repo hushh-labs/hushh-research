@@ -45,6 +45,11 @@ const USER_SCROLL_INPUT_WINDOW_MS = 2500;
 const USER_SCROLL_INPUT_EVENTS = ["touchmove", "wheel", "keydown", "pointermove"] as const;
 let lastUserScrollInputAt = Number.NEGATIVE_INFINITY;
 let userInputListenersAttached = false;
+let pointerPressLocked = false;
+
+export function setKaiBottomChromePointerLock(locked: boolean): void {
+  pointerPressLocked = locked;
+}
 const markUserScrollInput = (event: Event) => {
   // A pointer counts only while dragging (a desktop scrollbar, a trackpad).
   if (event.type === "pointermove" && (event as PointerEvent).buttons === 0) return;
@@ -175,6 +180,12 @@ export function onScroll(y: number): void {
     state.lastY = nextY;
     state.progress = 0;
     state.targetProgress = 0;
+    return;
+  }
+
+  if (pointerPressLocked) {
+    state.lastY = nextY;
+    state.directionalDistance = 0;
     return;
   }
 
@@ -309,6 +320,7 @@ function detachScrollListener() {
 
 export function resetKaiBottomChromeVisibility(): void {
   cancelAnimation();
+  pointerPressLocked = false;
   state.progress = 0;
   state.targetProgress = 0;
   state.initialized = false;
@@ -491,10 +503,14 @@ export function useKaiBottomChromeProgressCssVar(enabled: boolean): void {
         element.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, next);
       }
       window.clearTimeout(rootWriteTimer);
-      rootWriteTimer = window.setTimeout(() => {
-        rootWriteTimer = 0;
-        root.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, lastWritten);
-      }, ROOT_SETTLE_MS);
+      if (!consumers.some((element) => element.isConnected)) {
+        rootWriteTimer = window.setTimeout(() => {
+          rootWriteTimer = 0;
+          if (!consumers.some((element) => element.isConnected)) {
+            root.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, lastWritten);
+          }
+        }, ROOT_SETTLE_MS);
+      }
     };
 
     listenerRefCount += 1;

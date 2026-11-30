@@ -18,6 +18,7 @@ import { LiveActivityBridge } from "@/components/profile/live-activity-bridge";
 import {
   CSSProperties,
   Fragment,
+  memo,
   ReactNode,
   Suspense,
   useCallback,
@@ -154,10 +155,95 @@ interface ProvidersProps {
   children: ReactNode;
 }
 
+const ProvidersRootNavigationEffects = memo(
+  function ProvidersRootNavigationEffects() {
+    useDeepLinkReturn();
+    useAndroidBack();
+    return null;
+  },
+);
+
+const MemoizedRouteContent = memo(function MemoizedRouteContent({
+  children,
+}: ProvidersProps) {
+  return <>{children}</>;
+});
+
 function readCustomVar(style: CSSProperties, key: string): string {
   const value = (style as Record<string, string | number | undefined>)[key];
   return value === undefined || value === null ? "" : String(value).trim();
 }
+
+const AppDomainProviders = memo(function AppDomainProviders({
+  children,
+}: ProvidersProps) {
+  return (
+    <CacheProvider>
+      <PersonaProvider>
+        <RiaSurfaceScopeSync />
+        <VaultProvider>
+          <OneLocationInteractionSurfaceProvider>
+            <AgentRuntimeStateProvider>
+              <OneVoiceReadinessProvider>
+                <AgentOwnerGate>
+                  <AgentDockProvider>
+                    <SiriOneVoiceHandoff />
+                    <SiriOneRequestHandoff />
+                    <SiriOneActionHandoff />
+                    <SiriOneEntityIndexPublisher />
+                    {/* Proof for the boot surface that the route tree has
+                        committed: after it, an empty set of guard claims means
+                        there is nothing left to wait for. */}
+                    <BootRouteCommitted />
+                    <NativeTestRouter />
+                    <NativeTestBootstrap />
+                    <NativeTestRouteStatus />
+                    <InteractionRuntime />
+                    {/* One turns outlive the screen that started them: reattach,
+                        and say "One replied" when the person is elsewhere. */}
+                    {/* A request sent from chat continues once it is answered. */}
+                    <AgentAppNotifiers />
+                    <RenderPerfProbe />
+                    <FoundationPublicAmbient />
+                    <PersonProfilePreview />
+                    {/* This bridge owns one post-unlock reconciliation for the whole
+                        app. Keeping it outside the route Suspense boundary prevents
+                        fallback/resolved remounts from launching the same sync twice. */}
+                    <PostAuthOnboardingSyncBridge />
+                    <FinanceSharePublisher />
+                    <InitialContactsBridge />
+                    <ReceiptDeviceSyncBridge />
+                    <MailFollowupsVaultBridge />
+                    <WalletProfileBootstrap />
+                    <LocationBusAccountBridge />
+                    {children}
+                  </AgentDockProvider>
+                </AgentOwnerGate>
+              </OneVoiceReadinessProvider>
+              {/*
+                Inside VaultProvider, not beside GlobalVoiceActionHandlers.
+                Signing out needs only the session, so that one sits above the
+                vault. Asking someone for information needs the vault key to mint
+                the connector the request is encrypted to, so mounting it in the
+                same place threw "useVault must be used within a VaultProvider"
+                and took the whole app down with it.
+              */}
+              <GlobalConsentActionHandlers />
+              {/* hussh careers from chat: needs the vault for the saved resume. */}
+              <GlobalCareerActionHandlers />
+              {/* A voice-armed account reset or deletion runs its device half
+                  here: it needs the vault-owner token this provider holds and
+                  must work from Home, not only with Profile mounted. */}
+              <AccountLifecycleStepBridge />
+              <NativePrivateGoogleConnectorHandoff />
+              <LiveActivityBridge />
+            </AgentRuntimeStateProvider>
+          </OneLocationInteractionSurfaceProvider>
+        </VaultProvider>
+      </PersonaProvider>
+    </CacheProvider>
+  );
+});
 
 function AppShellFrame({ children }: ProvidersProps) {
   const interfaceRevision = useInterfaceRevision();
@@ -714,244 +800,171 @@ function AppShellFrame({ children }: ProvidersProps) {
   }, []);
 
   return (
-    <CacheProvider>
-      <PersonaProvider>
-        <RiaSurfaceScopeSync />
-        <VaultProvider>
-          <OneLocationInteractionSurfaceProvider>
-            <AgentRuntimeStateProvider>
-              <OneVoiceReadinessProvider>
-                <AgentOwnerGate>
-                  <AgentDockProvider>
-                    <SiriOneVoiceHandoff />
-                    <SiriOneRequestHandoff />
-                    <SiriOneActionHandoff />
-                    <SiriOneEntityIndexPublisher />
-                    {/* Proof for the boot surface that the route tree has
-                      committed: after it, an empty set of guard claims means
-                      there is nothing left to wait for. */}
-                    <BootRouteCommitted />
-                    <NativeTestRouter />
-                    <NativeTestBootstrap />
-                    <NativeTestRouteStatus />
-                    <InteractionRuntime />
-                    {/* One turns outlive the screen that started them: reattach,
-                      and say "One replied" when the person is elsewhere. */}
-                  {/* A request sent from chat continues once it is answered. */}
-                  <AgentAppNotifiers />
-                  <RenderPerfProbe />
-                  <FoundationPublicAmbient />
-                  {!hidesPersistentChrome ? (
-                    <AmbientChromeController enabled={ambientChromeEnabled} />
-                  ) : null}
-                  {/* Voice chrome is hoisted ABOVE the page Suspense boundary so it
-                mounts exactly once and survives client-side route transitions.
-                Inside the boundary it would remount whenever a navigation
-                suspends (fallback tree <-> resolved tree swap), cancelling an
-                active command capture during a route switch. Both are fixed
-                overlays, so position is unaffected. */}
-                  {!hidesPersistentChrome ? <AgentVoiceEdgeGlow /> : null}
-                  {!hidesPersistentChrome ? <AppEdgeBackGesture /> : null}
-                  <AppProfileEdgeGesture enabled={profilePaneEnabled} />
-                  <Fragment key={interfaceRevision}>
-                    <AppBottomShell model={bottomShellModel} />
-                    <ProfilePane
-                      owner={userId}
-                      open={profilePaneOpen}
-                      onOpenChange={handleProfilePaneOpenChange}
-                      returnFocusRef={profileReturnFocus}
-                    />
-                  </Fragment>
-                  <PersonProfilePreview />
-                  {/* This bridge owns one post-unlock reconciliation for the whole
-                app. Keeping it outside the route Suspense boundary prevents
-                fallback/resolved remounts from launching the same sync twice. */}
-                    <PostAuthOnboardingSyncBridge />
-                    <FinanceSharePublisher />
-                    <InitialContactsBridge />
-                    <ReceiptDeviceSyncBridge />
-                    <MailFollowupsVaultBridge />
-                    <WalletProfileBootstrap />
-                    <LocationBusAccountBridge />
-                    <WorldModelProvider>
-                      <ContactInvitationSessionProvider>
-                        {/* Keep persistent top chrome outside the route Suspense
-                        boundary. Route data may suspend during a transition,
-                        but the Profile affordance and its measured animation
-                        state must not remount with the fallback tree. */}
-                        <div
-                          className="flex flex-col flex-1 min-h-0"
-                          style={topShellRouteStyle}
-                          data-top-shell-profile={topShellRouteProfile.id}
-                          data-app-shell-root="true"
-                          data-app-shell-offset-mode={
-                            signedInShellContentOffset.mode
-                          }
-                        >
-                          {interfaceRevision < 0 && <div role="status" className="fixed inset-0 z-[9999] grid place-items-center bg-background">Applying interface…</div>}
-                          <NativeWorkspaceSeat />
-                          {!hidesPersistentChrome && !isCanonicalChatRoute ? (
-                            <AppTopShell key={interfaceRevision} model={topShellModel} />
-                          ) : null}
-                          <Suspense
-                            fallback={
-                              <>
-                                {/* Flex container for proper scroll behavior */}
-                                <div className="flex flex-col flex-1 min-h-0">
-                                  <div
-                                    data-app-scroll-root="true"
-                                    data-app-scroll-mode={
-                                      isCanonicalChatRoute
-                                        ? "fullscreen-flow"
-                                        : hideGlobalChrome
-                                          ? "hidden-shell"
-                                          : shouldLockFullscreenRoot
-                                            ? "fullscreen-flow"
-                                            : "standard"
-                                    }
-                                    className={
-                                      isCanonicalChatRoute
-                                        ? "flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
-                                        : hideGlobalChrome
-                                          ? "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance))] relative z-10 min-h-0"
-                                          : shouldLockFullscreenRoot
-                                            ? "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y relative z-10 min-h-0"
-                                            : "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
-                                    }
-                                  >
-                                    {!hideGlobalChrome &&
-                                    !shouldLockFullscreenRoot &&
-                                    !isCanonicalChatRoute ? (
-                                      <div
-                                        data-app-shell-top-spacer="true"
-                                        aria-hidden
-                                      />
-                                    ) : null}
-                                    <div
-                                      data-app-shell-content="true"
-                                      className={
-                                        isCanonicalChatRoute ||
-                                        shouldLockFullscreenRoot
-                                          ? "min-h-0 h-full flex-1 flex flex-col"
-                                          : "min-h-0"
-                                      }
-                                    >
-                                      <RiaAwareTopShellRouteSwipe
-                                        tabSet={routeSwipeTabSet}
-                                      >
-                                        <OnboardingJourneyGuard>
-                                          {children}
-                                        </OnboardingJourneyGuard>
-                                      </RiaAwareTopShellRouteSwipe>
-                                    </div>
-                                  </div>
-                                </div>
-                              </>
-                            }
-                          >
-                            <ConsentNotificationProvider>
-                              <ConsentSheetProvider>
-                                {/* Flex container for proper scroll behavior */}
-                                <div className="flex flex-col flex-1 min-h-0">
-                                  {/* Main scroll container: extends under fixed bar so content can scroll behind it; padding clears bar height */}
-                                  <div
-                                    data-app-scroll-root="true"
-                                    data-app-scroll-mode={
-                                      isCanonicalChatRoute
-                                        ? "fullscreen-flow"
-                                        : hideGlobalChrome
-                                          ? "hidden-shell"
-                                          : shouldLockFullscreenRoot
-                                            ? "fullscreen-flow"
-                                            : "standard"
-                                    }
-                                    className={
-                                      isCanonicalChatRoute
-                                        ? "flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
-                                        : hideGlobalChrome
-                                          ? // Landing/onboarding flows retain a scroll tail for the fixed Agent Bar.
-                                            "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance))] relative z-10 min-h-0"
-                                          : shouldLockFullscreenRoot
-                                            ? // Fullscreen flows keep chrome contract, but permit y-scroll for small devices.
-                                              "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y relative z-10 min-h-0"
-                                            : "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
-                                    }
-                                  >
-                                    {!hideGlobalChrome &&
-                                    !shouldLockFullscreenRoot &&
-                                    !isCanonicalChatRoute ? (
-                                      <div
-                                        data-app-shell-top-spacer="true"
-                                        aria-hidden
-                                      />
-                                    ) : null}
-                                    <div
-                                      data-app-shell-content="true"
-                                      className={
-                                        isCanonicalChatRoute ||
-                                        shouldLockFullscreenRoot
-                                          ? "min-h-0 h-full flex-1 flex flex-col"
-                                          : "min-h-0"
-                                      }
-                                    >
-                                      <RiaAwareTopShellRouteSwipe
-                                        tabSet={routeSwipeTabSet}
-                                      >
-                                        <OnboardingJourneyGuard>
-                                          <OneAppNotificationBanner
-                                            enabled={showShellNotificationBanner}
-                                            dialogEnabled={showNotificationPermissionDialog}
-                                            pathname={normalizedShellPathname}
-                                          />
-                                          {children}
-                                        </OnboardingJourneyGuard>
-                                      </RiaAwareTopShellRouteSwipe>
-                                    </div>
-                                  </div>
-                                </div>
-                              </ConsentSheetProvider>
-                            </ConsentNotificationProvider>
-                          </Suspense>
-                        </div>
-                      </ContactInvitationSessionProvider>
-                    </WorldModelProvider>
-                  </AgentDockProvider>
-                </AgentOwnerGate>
-              </OneVoiceReadinessProvider>
-              {/*
-                Inside VaultProvider, not beside GlobalVoiceActionHandlers.
-                Signing out needs only the session, so that one sits above the
-                vault. Asking someone for information needs the vault key to mint
-                the connector the request is encrypted to, so mounting it in the
-                same place threw "useVault must be used within a VaultProvider"
-                and took the whole app down with it.
-              */}
-              <GlobalConsentActionHandlers />
-              {/* hussh careers from chat: needs the vault for the saved resume. */}
-              <GlobalCareerActionHandlers />
-              {/* A voice-armed account reset or deletion runs its device half
-                  here: it needs the vault-owner token this provider holds and
-                  must work from Home, not only with Profile mounted. */}
-              <AccountLifecycleStepBridge />
-              <NativePrivateGoogleConnectorHandoff />
-              <LiveActivityBridge />
-            </AgentRuntimeStateProvider>
-          </OneLocationInteractionSurfaceProvider>
-        </VaultProvider>
-      </PersonaProvider>
-    </CacheProvider>
+    <>
+      {!hidesPersistentChrome ? (
+        <AmbientChromeController enabled={ambientChromeEnabled} />
+      ) : null}
+      {/* Voice chrome is hoisted ABOVE the page Suspense boundary so it
+          mounts exactly once and survives client-side route transitions.
+          Inside the boundary it would remount whenever a navigation
+          suspends (fallback tree <-> resolved tree swap), cancelling an
+          active command capture during a route switch. Both are fixed
+          overlays, so position is unaffected. */}
+      {!hidesPersistentChrome ? <AgentVoiceEdgeGlow /> : null}
+      {!hidesPersistentChrome ? <AppEdgeBackGesture /> : null}
+      <AppProfileEdgeGesture enabled={profilePaneEnabled} />
+      <Fragment key={interfaceRevision}>
+        <AppBottomShell model={bottomShellModel} />
+        <ProfilePane
+          owner={userId}
+          open={profilePaneOpen}
+          onOpenChange={handleProfilePaneOpenChange}
+          returnFocusRef={profileReturnFocus}
+        />
+      </Fragment>
+      <WorldModelProvider>
+        <ContactInvitationSessionProvider>
+          {/* Keep persistent top chrome outside the route Suspense
+              boundary. Route data may suspend during a transition,
+              but the Profile affordance and its measured animation
+              state must not remount with the fallback tree. */}
+          <div
+            className="flex flex-col flex-1 min-h-0"
+            style={topShellRouteStyle}
+            data-top-shell-profile={topShellRouteProfile.id}
+            data-app-shell-root="true"
+            data-app-shell-offset-mode={signedInShellContentOffset.mode}
+          >
+            {interfaceRevision < 0 && (
+              <div
+                role="status"
+                className="fixed inset-0 z-[9999] grid place-items-center bg-background"
+              >
+                Applying interface…
+              </div>
+            )}
+            <NativeWorkspaceSeat />
+            {!hidesPersistentChrome && !isCanonicalChatRoute ? (
+              <AppTopShell key={interfaceRevision} model={topShellModel} />
+            ) : null}
+            <Suspense
+              fallback={
+                <>
+                  {/* Flex container for proper scroll behavior */}
+                  <div className="flex flex-col flex-1 min-h-0">
+                    <div
+                      data-app-scroll-root="true"
+                      data-app-scroll-mode={
+                        isCanonicalChatRoute
+                          ? "fullscreen-flow"
+                          : hideGlobalChrome
+                            ? "hidden-shell"
+                            : shouldLockFullscreenRoot
+                              ? "fullscreen-flow"
+                              : "standard"
+                      }
+                      className={
+                        isCanonicalChatRoute
+                          ? "flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
+                          : hideGlobalChrome
+                            ? "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance))] relative z-10 min-h-0"
+                            : shouldLockFullscreenRoot
+                              ? "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y relative z-10 min-h-0"
+                              : "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
+                      }
+                    >
+                      {!hideGlobalChrome &&
+                      !shouldLockFullscreenRoot &&
+                      !isCanonicalChatRoute ? (
+                        <div data-app-shell-top-spacer="true" aria-hidden />
+                      ) : null}
+                      <div
+                        data-app-shell-content="true"
+                        className={
+                          isCanonicalChatRoute || shouldLockFullscreenRoot
+                            ? "min-h-0 h-full flex-1 flex flex-col"
+                            : "min-h-0"
+                        }
+                      >
+                        <RiaAwareTopShellRouteSwipe tabSet={routeSwipeTabSet}>
+                          <OnboardingJourneyGuard>
+                            <MemoizedRouteContent>{children}</MemoizedRouteContent>
+                          </OnboardingJourneyGuard>
+                        </RiaAwareTopShellRouteSwipe>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              }
+            >
+              <ConsentNotificationProvider>
+                <ConsentSheetProvider>
+                  {/* Flex container for proper scroll behavior */}
+                  <div className="flex flex-col flex-1 min-h-0">
+                    {/* Main scroll container: extends under fixed bar so content can scroll behind it; padding clears bar height */}
+                    <div
+                      data-app-scroll-root="true"
+                      data-app-scroll-mode={
+                        isCanonicalChatRoute
+                          ? "fullscreen-flow"
+                          : hideGlobalChrome
+                            ? "hidden-shell"
+                            : shouldLockFullscreenRoot
+                              ? "fullscreen-flow"
+                              : "standard"
+                      }
+                      className={
+                        isCanonicalChatRoute
+                          ? "flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
+                          : hideGlobalChrome
+                            ? // Landing/onboarding flows retain a scroll tail for the fixed Agent Bar.
+                              "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance))] relative z-10 min-h-0"
+                            : shouldLockFullscreenRoot
+                              ? // Fullscreen flows keep chrome contract, but permit y-scroll for small devices.
+                                "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y relative z-10 min-h-0"
+                              : "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
+                      }
+                    >
+                      {!hideGlobalChrome &&
+                      !shouldLockFullscreenRoot &&
+                      !isCanonicalChatRoute ? (
+                        <div data-app-shell-top-spacer="true" aria-hidden />
+                      ) : null}
+                      <div
+                        data-app-shell-content="true"
+                        className={
+                          isCanonicalChatRoute || shouldLockFullscreenRoot
+                            ? "min-h-0 h-full flex-1 flex flex-col"
+                            : "min-h-0"
+                        }
+                      >
+                        <RiaAwareTopShellRouteSwipe tabSet={routeSwipeTabSet}>
+                          <OnboardingJourneyGuard>
+                            <OneAppNotificationBanner
+                              enabled={showShellNotificationBanner}
+                              dialogEnabled={showNotificationPermissionDialog}
+                              pathname={normalizedShellPathname}
+                            />
+                            <MemoizedRouteContent>{children}</MemoizedRouteContent>
+                          </OnboardingJourneyGuard>
+                        </RiaAwareTopShellRouteSwipe>
+                      </div>
+                    </div>
+                  </div>
+                </ConsentSheetProvider>
+              </ConsentNotificationProvider>
+            </Suspense>
+          </div>
+        </ContactInvitationSessionProvider>
+      </WorldModelProvider>
+    </>
   );
 }
 
 export function Providers({ children }: ProvidersProps) {
-  // A Universal Link the OS hands back arrives as an event, not as navigation.
-  // Mounted here, above the shell, so an OAuth return lands wherever the person
-  // is rather than depending on which screen happened to be open.
-  useDeepLinkReturn();
-  useAndroidBack();
-
   return (
     <>
+      <ProvidersRootNavigationEffects />
       <StepProgressProvider>
         <StatusBarManager />
         <KeyboardInsetManager />
@@ -973,14 +986,13 @@ export function Providers({ children }: ProvidersProps) {
               this refreshes the identity cache and Firebase user so the
               header and Account agree without the name editor mounted. */}
           <ProfileIdentityVoiceRefresh />
-          {/* AppShellFrame resolves route-backed tab state through
-              useSearchParams(). This boundary must be above that shared shell
-              so static/native builds can pre-render every route, including
-              the root Chat workspace and /one. Route-local boundaries cannot catch a hook in
-              the provider that owns them. */}
+          {/* Keep the outer Suspense boundary above the route-aware shell frame
+              so static and native builds can pre-render every route cleanly. */}
           <Suspense fallback={null}>
             <RenderPerfProfiler>
-              <AppShellFrame>{children}</AppShellFrame>
+              <AppDomainProviders>
+                <AppShellFrame>{children}</AppShellFrame>
+              </AppDomainProviders>
             </RenderPerfProfiler>
           </Suspense>
         </AuthProvider>

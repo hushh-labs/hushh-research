@@ -54,11 +54,10 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
     expect(overCount.rejected[0]?.reason).toMatch(/10 files/i);
   });
 
-  it("renders leading + trigger, quick mobile Camera when empty, and all 5 attach sources in sheet", async () => {
+  it("renders a single leading + trigger with no outside quick-camera icon and all 5 attach sources in the menu", async () => {
     const onDrive = vi.fn();
-    const { rerender } = render(
+    render(
       <AgentAttachmentLeadingControls
-        showQuickCamera={true}
         vaultUnlocked={true}
         attachmentCount={0}
         onSelectLocalFiles={vi.fn()}
@@ -68,7 +67,7 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
     );
 
     expect(screen.getByTestId("agent-chat-attach-trigger")).toBeInTheDocument();
-    expect(screen.getByTestId("agent-chat-quick-camera")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-chat-quick-camera")).not.toBeInTheDocument();
 
     screen.getByTestId("agent-chat-attach-trigger").focus();
     fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
@@ -78,20 +77,10 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
     expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-google-drive")).toBeInTheDocument();
 
-    // Quick camera collapses as soon as typing begins.
-    rerender(
-      <AgentAttachmentLeadingControls
-        showQuickCamera={false}
-        vaultUnlocked={true}
-        attachmentCount={0}
-        onSelectLocalFiles={vi.fn()}
-        onSelectOneFile={vi.fn()}
-        onOpenGoogleDrive={onDrive}
-      />,
-    );
-    expect(screen.queryByTestId("agent-chat-quick-camera")).not.toBeInTheDocument();
     fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("agent-chat-attach-sheet")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.queryByTestId("agent-chat-attach-popover")).not.toBeInTheDocument(),
+    );
     await waitFor(() => expect(screen.getByTestId("agent-chat-attach-trigger")).toHaveFocus());
   });
 

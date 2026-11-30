@@ -52,6 +52,21 @@ type UseStaleResourceResult<T> = {
   refresh: (options?: { force?: boolean }) => Promise<T | null>;
 };
 
+function areSnapshotsEquivalent<T>(
+  left: CacheSnapshot<T> | null,
+  right: CacheSnapshot<T> | null,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    Object.is(left.data, right.data) &&
+    left.timestamp === right.timestamp &&
+    left.ttl === right.ttl &&
+    left.isFresh === right.isFresh &&
+    left.isStale === right.isStale
+  );
+}
+
 export function useStaleResource<T>({
   cacheKey,
   enabled = true,
@@ -84,8 +99,24 @@ export function useStaleResource<T>({
   const [renderedRequestKey, setRenderedRequestKey] = useState(requestKey);
   const [data, setData] = useState<T | null>(initialSnapshot?.data ?? null);
   const dataRef = useRef<T | null>(initialSnapshot?.data ?? null);
+  const committedDataRef = useRef<T | null>(initialSnapshot?.data ?? null);
+  committedDataRef.current = data;
   const [snapshot, setSnapshot] = useState<CacheSnapshot<T> | null>(
     initialSnapshot,
+  );
+  const commitSnapshotAndData = useCallback(
+    (nextSnapshot: CacheSnapshot<T> | null, nextData: T | null) => {
+      dataRef.current = nextData;
+      setSnapshot((prev) =>
+        areSnapshotsEquivalent(prev, nextSnapshot) ? prev : nextSnapshot,
+      );
+      if (!Object.is(committedDataRef.current, nextData)) {
+        startTransition(() => {
+          setData((prev) => (Object.is(prev, nextData) ? prev : nextData));
+        });
+      }
+    },
+    [],
   );
   const [loading, setLoading] = useState(enabled && !initialSnapshot);
   const [refreshing, setRefreshing] = useState(false);
@@ -130,21 +161,17 @@ export function useStaleResource<T>({
       }
       if (event.type === "set" && event.key === cacheKey) {
         const nextSnapshot = cache.peek<T>(cacheKey);
-        dataRef.current = nextSnapshot?.data ?? null;
-        setSnapshot(nextSnapshot);
-        startTransition(() => {
-          setData(nextSnapshot?.data ?? null);
-        });
+        commitSnapshotAndData(nextSnapshot, nextSnapshot?.data ?? null);
         if (activeRefreshIdRef.current === null) {
-          setLoading(false);
-          setRefreshing(false);
+          setLoading((prev) => (prev ? false : prev));
+          setRefreshing((prev) => (prev ? false : prev));
         }
-        setInvalidated(false);
+        setInvalidated((prev) => (prev ? false : prev));
         // A fresh value landed in the cache (e.g. a background refresh that
         // resolved through another hook instance). Clear any stale error so the
         // UI doesn't keep showing "Failed to refresh" on top of good data.
         if (nextSnapshot?.data != null) {
-          setError(null);
+          setError((prev) => (prev === null ? prev : null));
         }
         return;
       }
@@ -158,7 +185,7 @@ export function useStaleResource<T>({
         // can safely stay visible during a mutation reconciliation. The cache
         // entry itself is gone, so the next forced refresh still fetches the
         // authoritative state; only the rendered stale snapshot is retained.
-        setInvalidated(true);
+        setInvalidated((prev) => (prev ? prev : true));
         return;
       }
 
@@ -167,30 +194,23 @@ export function useStaleResource<T>({
         (event.type === "invalidate_user" && event.keys.includes(cacheKey)) ||
         event.type === "clear"
       ) {
-        dataRef.current = null;
-        setInvalidated(true);
-        setSnapshot(null);
-        startTransition(() => {
-          setData(null);
-        });
+        setInvalidated((prev) => (prev ? prev : true));
+        commitSnapshotAndData(null, null);
       }
     });
-  }, [cache, cacheKey, resourceGeneration, retainOnInvalidate]);
+  }, [cache, cacheKey, commitSnapshotAndData, resourceGeneration, retainOnInvalidate]);
 
   useEffect(() => {
     const nextSnapshot = cache.peek<T>(cacheKey);
     activeRefreshIdRef.current = null;
-    dataRef.current = nextSnapshot?.data ?? null;
-    setRenderedRequestKey(requestKey);
-    setSnapshot(nextSnapshot);
-    startTransition(() => {
-      setData(nextSnapshot?.data ?? null);
-    });
-    setLoading(enabled && !nextSnapshot);
-    setRefreshing(false);
-    setInvalidated(false);
-    setError(null);
-  }, [cache, cacheKey, enabled, requestScope, requestKey]);
+    setRenderedRequestKey((prev) => (prev === requestKey ? prev : requestKey));
+    commitSnapshotAndData(nextSnapshot, nextSnapshot?.data ?? null);
+    const nextLoading = enabled && !nextSnapshot;
+    setLoading((prev) => (prev === nextLoading ? prev : nextLoading));
+    setRefreshing((prev) => (prev ? false : prev));
+    setInvalidated((prev) => (prev ? false : prev));
+    setError((prev) => (prev === null ? prev : null));
+  }, [cache, cacheKey, commitSnapshotAndData, enabled, requestScope, requestKey]);
 
   const refresh = useCallback(
     async (options?: { force?: boolean }) => {
@@ -211,10 +231,7 @@ export function useStaleResource<T>({
             cacheKey,
           },
         );
-        setSnapshot(cachedSnapshot);
-        startTransition(() => {
-          setData(cachedSnapshot.data);
-        });
+        commitSnapshotAndData(cachedSnapshot, cachedSnapshot.data);
       } else {
         logRequestAudit(label, "cache_miss", {
           cacheKey,
@@ -222,10 +239,10 @@ export function useStaleResource<T>({
       }
 
       if (!options?.force && cachedSnapshot?.isFresh) {
-        setLoading(false);
-        setRefreshing(false);
-        setError(null);
-        setInvalidated(false);
+        setLoading((prev) => (prev ? false : prev));
+        setRefreshing((prev) => (prev ? false : prev));
+        setError((prev) => (prev === null ? prev : null));
+        setInvalidated((prev) => (prev ? false : prev));
         return cachedSnapshot.data;
       }
 
@@ -359,7 +376,7 @@ export function useStaleResource<T>({
         }
       }
     },
-    [cache, cacheKey, enabled, label, resourceGeneration, requestKey, requestScope, cacheTtlMs, requestBudgetMs],
+    [cache, cacheKey, commitSnapshotAndData, enabled, label, resourceGeneration, requestKey, requestScope, cacheTtlMs, requestBudgetMs],
   );
 
   // Keep the latest refresh in a ref so the auto-load effect below can run it

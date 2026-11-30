@@ -2,7 +2,7 @@
 
 import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 
-import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { isValidElement, memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
@@ -43,6 +43,7 @@ import {
   OneChatBubble,
   OneChatTimeSeparator,
 } from "@/components/agent/chat-message-styles";
+import { safeIsoTimestamp } from "@/lib/agent/chat-time-separators";
 import {
   AgentTurnStreamPanel,
   AgentActivityMark,
@@ -214,48 +215,7 @@ export function GmailInformationRequestAttachment({
   );
 }
 
-export const AgentBubble = memo(function AgentBubble({
-  message,
-  animateEntrance = true,
-  onOpenConnections,
-  onInformationRequestSubmitted,
-  onCompileDriveNotes,
-  onDownloadDriveNotes,
-  onRetry,
-  retryDisabled = false,
-  busyConsentItemId = null,
-  turnPanelOpportunities,
-  onConsentRevoke,
-  onConsentDetails,
-  onPendingConsentApprove,
-  onPendingConsentDeny,
-  onPendingConsentDetails,
-  onOneStreamAccept,
-  onOneStreamDecline,
-  onOneStreamOpen,
-  rating = null,
-  onRate,
-  reported = false,
-  onReport,
-  gmailInformationRequestAttachment,
-  driveMemoryReview,
-  onResendAttachment,
-  onConfirmMemoryNeedsOwner,
-  onRetryMemorySave,
-  pendingMemoryCards,
-  canConfirmMemoryNeedsOwner,
-  onUnlockVault,
-  ephemeralCard,
-  businessProfileCard,
-  pendingPhase = "thinking",
-  pendingLabel = null,
-  conversationId,
-  nativeSurfaces,
-  allowNativeFinanceActions,
-  allowFinancePreviewStart = false,
-  onConfirmFinanceAnalysis,
-  onMailQuickAction,
-}: {
+type AgentBubbleProps = {
   message: AgentMessage;
   animateEntrance?: boolean;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
@@ -306,7 +266,124 @@ export const AgentBubble = memo(function AgentBubble({
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
   onMailQuickAction?: (prompt: string) => void;
-}) {
+};
+
+function areSlotNodesEqual(prevNode: ReactNode, nextNode: ReactNode): boolean {
+  if (Object.is(prevNode, nextNode)) return true;
+  if (
+    isValidElement(prevNode) &&
+    isValidElement(nextNode) &&
+    prevNode.type === nextNode.type &&
+    prevNode.key !== null &&
+    prevNode.key === nextNode.key
+  ) {
+    const prevProps = (prevNode.props ?? {}) as Record<string, unknown>;
+    const nextProps = (nextNode.props ?? {}) as Record<string, unknown>;
+    const keys = new Set([...Object.keys(prevProps), ...Object.keys(nextProps)]);
+    for (const key of keys) {
+      const a = prevProps[key];
+      const b = nextProps[key];
+      if (typeof a === "function" && typeof b === "function") continue;
+      if (!Object.is(a, b)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+export function areAgentBubblePropsEqual(
+  prev: AgentBubbleProps,
+  next: AgentBubbleProps,
+): boolean {
+  return (
+    Object.is(prev.message, next.message) &&
+    Boolean(prev.animateEntrance ?? true) === Boolean(next.animateEntrance ?? true) &&
+    Boolean(prev.retryDisabled) === Boolean(next.retryDisabled) &&
+    (prev.busyConsentItemId ?? null) === (next.busyConsentItemId ?? null) &&
+    areSlotNodesEqual(prev.turnPanelOpportunities, next.turnPanelOpportunities) &&
+    (prev.rating ?? null) === (next.rating ?? null) &&
+    Boolean(prev.reported) === Boolean(next.reported) &&
+    areSlotNodesEqual(
+      prev.gmailInformationRequestAttachment,
+      next.gmailInformationRequestAttachment,
+    ) &&
+    areSlotNodesEqual(prev.driveMemoryReview, next.driveMemoryReview) &&
+    Object.is(prev.pendingMemoryCards, next.pendingMemoryCards) &&
+    Boolean(prev.canConfirmMemoryNeedsOwner) === Boolean(next.canConfirmMemoryNeedsOwner) &&
+    areSlotNodesEqual(prev.ephemeralCard, next.ephemeralCard) &&
+    areSlotNodesEqual(prev.businessProfileCard, next.businessProfileCard) &&
+    (prev.pendingPhase ?? "thinking") === (next.pendingPhase ?? "thinking") &&
+    (prev.pendingLabel ?? null) === (next.pendingLabel ?? null) &&
+    (prev.conversationId ?? null) === (next.conversationId ?? null) &&
+    Object.is(prev.nativeSurfaces, next.nativeSurfaces) &&
+    Boolean(prev.allowNativeFinanceActions) === Boolean(next.allowNativeFinanceActions) &&
+    Boolean(prev.allowFinancePreviewStart) === Boolean(next.allowFinancePreviewStart) &&
+    Boolean(prev.onOpenConnections) === Boolean(next.onOpenConnections) &&
+    Boolean(prev.onInformationRequestSubmitted) === Boolean(next.onInformationRequestSubmitted) &&
+    Boolean(prev.onCompileDriveNotes) === Boolean(next.onCompileDriveNotes) &&
+    Boolean(prev.onDownloadDriveNotes) === Boolean(next.onDownloadDriveNotes) &&
+    Boolean(prev.onRetry) === Boolean(next.onRetry) &&
+    Boolean(prev.onConsentRevoke) === Boolean(next.onConsentRevoke) &&
+    Boolean(prev.onConsentDetails) === Boolean(next.onConsentDetails) &&
+    Boolean(prev.onPendingConsentApprove) === Boolean(next.onPendingConsentApprove) &&
+    Boolean(prev.onPendingConsentDeny) === Boolean(next.onPendingConsentDeny) &&
+    Boolean(prev.onPendingConsentDetails) === Boolean(next.onPendingConsentDetails) &&
+    Boolean(prev.onOneStreamAccept) === Boolean(next.onOneStreamAccept) &&
+    Boolean(prev.onOneStreamDecline) === Boolean(next.onOneStreamDecline) &&
+    Boolean(prev.onOneStreamOpen) === Boolean(next.onOneStreamOpen) &&
+    Boolean(prev.onRate) === Boolean(next.onRate) &&
+    Boolean(prev.onReport) === Boolean(next.onReport) &&
+    Boolean(prev.onResendAttachment) === Boolean(next.onResendAttachment) &&
+    Boolean(prev.onConfirmMemoryNeedsOwner) === Boolean(next.onConfirmMemoryNeedsOwner) &&
+    Boolean(prev.onRetryMemorySave) === Boolean(next.onRetryMemorySave) &&
+    Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
+    Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
+    Boolean(prev.onMailQuickAction) === Boolean(next.onMailQuickAction)
+  );
+}
+
+export const AgentBubble = memo(function AgentBubble({
+  message,
+  animateEntrance = true,
+  onOpenConnections,
+  onInformationRequestSubmitted,
+  onCompileDriveNotes,
+  onDownloadDriveNotes,
+  onRetry,
+  retryDisabled = false,
+  busyConsentItemId = null,
+  turnPanelOpportunities,
+  onConsentRevoke,
+  onConsentDetails,
+  onPendingConsentApprove,
+  onPendingConsentDeny,
+  onPendingConsentDetails,
+  onOneStreamAccept,
+  onOneStreamDecline,
+  onOneStreamOpen,
+  rating = null,
+  onRate,
+  reported = false,
+  onReport,
+  gmailInformationRequestAttachment,
+  driveMemoryReview,
+  onResendAttachment,
+  onConfirmMemoryNeedsOwner,
+  onRetryMemorySave,
+  pendingMemoryCards,
+  canConfirmMemoryNeedsOwner,
+  onUnlockVault,
+  ephemeralCard,
+  businessProfileCard,
+  pendingPhase = "thinking",
+  pendingLabel = null,
+  conversationId,
+  nativeSurfaces,
+  allowNativeFinanceActions,
+  allowFinancePreviewStart = false,
+  onConfirmFinanceAnalysis,
+  onMailQuickAction,
+}: AgentBubbleProps) {
   const backgroundCard = ephemeralCard ?? businessProfileCard;
   const [copied, setCopied] = useState(false);
   const [thoughtOpen, setThoughtOpen] = useState(false);
@@ -558,7 +635,7 @@ export const AgentBubble = memo(function AgentBubble({
       data-agent-settled-row={!isStreaming ? "true" : undefined}
       // The time is kept on the row for tooling; the transcript shows it in
       // the centered separator above each group instead of under every bubble.
-      data-message-sent-at={message.sentAtMs ? new Date(message.sentAtMs).toISOString() : undefined}
+      data-message-sent-at={safeIsoTimestamp(message.sentAtMs)}
       className={cn(
         "flex w-full items-start gap-2",
         animateEntrance && !message.restoredFromHistory && "motion-step-enter",
@@ -828,7 +905,7 @@ export const AgentBubble = memo(function AgentBubble({
       </div>
     </div>
   );
-});
+}, areAgentBubblePropsEqual);
 
 /** The centered date/time line that opens a group of messages. */
 export function ChatTimeSeparatorRow({ separator }: { separator: ChatTimeSeparator }) {
