@@ -116,6 +116,7 @@ async def invitation_snapshot(
     binding=None,
     selected_calendar_id=None,
     selected_event_id=None,
+    include_window_events=False,
 ):
     """Read every page in a bounded upcoming window across the subscribed inventory.
 
@@ -253,4 +254,6 @@ async def invitation_snapshot(
         "unreadable_calendars": unreadable,
         "calendars": calendars,
         "complete": not unreadable,
+        # Internal only: every readable event in the window, for cross-account checks.
+        **({"window_events": events} if include_window_events else {}),
     }

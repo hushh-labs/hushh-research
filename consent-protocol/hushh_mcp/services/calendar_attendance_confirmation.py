@@ -79,15 +79,17 @@ async def preflight_direct_attendance_grant(
 async def recheck_accepted_invitation(
     service: CalendarScheduleService, *, user_id: str, plan: dict[str, Any], event: dict[str, Any]
 ) -> None:
-    conflicts, unchecked = await service._invitation_conflicts(
+    current = await service._invitation_availability(
         user_id=user_id,
         event=event,
         calendar_id=plan.get("calendar_id", "primary"),
         time_zone=plan.get("time_zone", "UTC"),
         binding=tuple(plan["binding"]),
     )
-    service.calendar._reject_new_conflicts(planned=plan.get("conflicts", []), current=conflicts)
-    if set(unchecked) - set(plan.get("unchecked_calendars", [])):
+    service.calendar._reject_new_conflicts(
+        planned=plan.get("conflicts", []), current=current["conflicts"]
+    )
+    if set(current["unchecked"]) - set(plan.get("unchecked_calendars", [])):
         raise GoogleConnectionError(
             "Calendar access changed. Review conflicts again before accepting.", status_code=409
         )

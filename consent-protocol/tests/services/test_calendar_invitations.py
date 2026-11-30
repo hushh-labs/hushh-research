@@ -145,6 +145,17 @@ def test_binding_change_during_inventory_closes_read():
         )
 
 
+def _availability(conflicts=(), unchecked=()):
+    async def stub(**_):
+        return {
+            "conflicts": copy.deepcopy(list(conflicts)),
+            "unchecked": list(unchecked),
+            "availability": None,
+        }
+
+    return stub
+
+
 @pytest.mark.parametrize("calendar_id", ["primary", "work/id"])
 @pytest.mark.parametrize("response", ["accepted", "declined", "tentative"])
 def test_rsvp_updates_only_connected_owners_attendee_on_selected_calendar(
@@ -157,11 +168,8 @@ def test_rsvp_updates_only_connected_owners_attendee_on_selected_calendar(
     async def inventory(*args, **kwargs):
         return [{"id": calendar_id, "access_role": "owner"}]
 
-    async def conflicts(**kwargs):
-        return [], []
-
     service._included_calendars = inventory
-    service._invitation_conflicts = conflicts
+    service._invitation_availability = _availability()
     calendar._reject_new_conflicts = GoogleCalendarService._reject_new_conflicts
     original = calendar._request
 
@@ -213,9 +221,9 @@ def test_accept_rechecks_conflicts_and_never_replaces_overlapping_meeting(monkey
     ]
 
     async def overlaps(**_):
-        return copy.deepcopy(conflicts), []
+        return {"conflicts": copy.deepcopy(conflicts), "unchecked": [], "availability": None}
 
-    service._invitation_conflicts = overlaps
+    service._invitation_availability = overlaps
     review = asyncio.run(
         service.review(user_id="owner", event_id="event/id", response_status="accepted")
     )
@@ -293,3 +301,118 @@ def test_explicit_selected_copy_survives_deduplication_without_promoting_calenda
     assert (selected["calendar_id"], selected["id"]) == ("work", "copy")
     assert selected["can_respond"] is False
     assert result["pending_count"] == 2
+
+
+def _second_account(monkeypatch, service, calendar, *, clashes=(), unavailable=False):
+    """Account `default` holds the invitation; `second` is read by the shared board service."""
+    from hushh_mcp.services import calendar_account_board_service as board
+
+    async def inventory(*args, **kwargs):
+        return [{"id": "primary", "primary": True, "access_role": "owner", "name": "Personal"}]
+
+    async def own_snapshot(**kwargs):
+        return {
+            "events": [{"id": "event/id", "calendar_id": "primary", "conflicts": []}],
+            "account_email": "owner@example.com",
+            "unreadable_calendars": [],
+            "calendars": await inventory(),
+        }
+
+    async def accounts(*, user_id, include_pictures=True):
+        return {
+            "accounts": [
+                {"account_id": "default", "google_email": "owner@example.com", "connected": True},
+                {"account_id": "second", "google_email": "second@example.com", "connected": True},
+            ]
+        }
+
+    async def second_snapshot(schedule, **kwargs):
+        if unavailable:
+            raise GoogleConnectionError("Provider unavailable", status_code=503)
+        return {
+            "account_email": "second@example.com",
+            "calendars": await inventory(),
+            "unreadable_calendars": [],
+            "window_events": [
+                {
+                    "id": identifier,
+                    "etag": f'"{identifier}"',
+                    "title": "Board meeting",
+                    "calendar_id": "primary",
+                    "ical_uid": identifier,
+                    "start": {"dateTime": "2030-10-14T10:30:00Z"},
+                    "end": {"dateTime": "2030-10-14T11:30:00Z"},
+                    "source_time_zone": "UTC",
+                    "status": "confirmed",
+                    "attendees": [],
+                }
+                for identifier in clashes
+            ],
+        }
+
+    async def openings(self, **kwargs):
+        return [{"start_at": "2030-10-14T12:00:00Z", "end_at": "2030-10-14T13:00:00Z"}]
+
+    service._included_calendars = inventory
+    service.invitations = own_snapshot
+    calendar._event_summary = GoogleCalendarService._event_summary
+    calendar._reject_new_conflicts = GoogleCalendarService._reject_new_conflicts
+    calendar.connections.owner = SimpleNamespace(calendar_accounts_status=accounts)
+    monkeypatch.setattr(board, "account_schedule", lambda account_id, _owner: account_id)
+    monkeypatch.setattr(board, "invitation_snapshot", second_snapshot)
+    monkeypatch.setattr(board.CalendarAccountBoardService, "shared_openings", openings)
+
+
+def _accept(service):
+    return asyncio.run(
+        service.review(user_id="owner", event_id="event/id", response_status="accepted")
+    )
+
+
+def test_accept_review_names_the_other_accounts_conflict_and_still_writes_only_the_invited_one(
+    monkeypatch,
+):
+    service, calendar, _, mail = _service(monkeypatch)
+    calendar.event["attendees"][1]["responseStatus"] = "needsAction"
+    _second_account(monkeypatch, service, calendar, clashes=["board"])
+    review = _accept(service)
+    assert [(c["id"], c["account_id"]) for c in review["conflicts"]] == [("board", "second")]
+    availability = review["availability"]
+    assert availability["state"] == "busy" and availability["complete"] is True
+    assert [a["account_id"] for a in availability["accounts"]] == ["default", "second"]
+    assert availability["suggested_openings"][0]["start_at"] == "2030-10-14T12:00:00Z"
+    assert not [r for r in calendar.requests if r["method"] == "PATCH"]  # review writes nothing
+    result = _confirm(service, review)
+    assert result["calendar"] == "accepted" and not mail.sends
+    patches = [r for r in calendar.requests if r["method"] == "PATCH"]
+    assert len(patches) == 1 and patches[0]["path"].endswith("/events/event%2Fid")
+
+
+def test_accept_review_is_free_only_when_every_account_was_read(monkeypatch):
+    service, calendar, _, _ = _service(monkeypatch)
+    _second_account(monkeypatch, service, calendar)
+    free = _accept(service)
+    assert free["availability"]["state"] == "free" and free["conflicts"] == []
+    assert free["availability"]["suggested_openings"] == []
+
+    service, calendar, _, _ = _service(monkeypatch)
+    _second_account(monkeypatch, service, calendar, unavailable=True)
+    unknown = _accept(service)
+    assert unknown["availability"]["state"] == "unknown"
+    assert unknown["availability"]["complete"] is False
+    assert unknown["unchecked_calendars"] == ["second:*"]
+    assert unknown["availability"]["suggested_openings"] == []
+
+
+def test_new_conflict_on_another_account_invalidates_the_approved_accept(monkeypatch):
+    service, calendar, _, mail = _service(monkeypatch)
+    calendar.event["attendees"][1]["responseStatus"] = "needsAction"
+    _second_account(monkeypatch, service, calendar)
+    review = _accept(service)
+    assert review["availability"]["state"] == "free"
+    # A meeting lands on the other account between review and confirmation.
+    _second_account(monkeypatch, service, calendar, clashes=["board"])
+    result = _confirm(service, review)
+    assert result["calendar"] == "failed" and "availability changed" in result["calendar_error"]
+    assert not [r for r in calendar.requests if r["method"] == "PATCH"]
+    assert not mail.sends

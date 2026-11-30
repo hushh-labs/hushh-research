@@ -803,7 +803,14 @@ class CalendarScheduleService:
             raise _error("The invitation could not be checked. Try again.", 502)
         return event, patch, email
 
-    async def _invitation_conflicts(self, *, user_id, event, calendar_id, time_zone, binding):
+    async def _invitation_availability(
+        self, *, user_id, event, calendar_id, time_zone, binding, suggest=False
+    ):
+        """Conflicts for the invitation's whole interval on every connected account.
+
+        Coverage is explicit: an account or calendar that could not be read leaves the
+        state unknown, never free. Only the invited account is ever written to.
+        """
         from hushh_mcp.services.calendar_invitations import event_bounds, occurrence_key
 
         calendars = await self._included_calendars(user_id, binding=binding)
@@ -839,7 +846,80 @@ class CalendarScheduleService:
         )
         if selected is None:
             raise _error("This invitation changed. Load it again before responding.", 409)
-        return selected["conflicts"], [c["id"] for c in snapshot["unreadable_calendars"]]
+        invited_id = getattr(self.calendar.connections, "account_id", "default")
+        unreadable = {c["id"] for c in snapshot["unreadable_calendars"]}
+        label = lambda c: {"id": c["id"], "name": c.get("name") or ""}  # noqa: E731
+        conflicts = [
+            {**c, "account_id": invited_id, "account_email": snapshot["account_email"]}
+            for c in selected["conflicts"]
+        ]
+        unchecked = [c["id"] for c in snapshot["unreadable_calendars"]]
+        accounts = [
+            {
+                "account_id": invited_id,
+                "account_email": snapshot["account_email"],
+                "invited": True,
+                "status": "incomplete" if unreadable else "checked",
+                "calendars": [label(c) for c in snapshot["calendars"] if c["id"] not in unreadable],
+                "unchecked_calendars": [label(c) for c in snapshot["unreadable_calendars"]],
+            }
+        ]
+        owner = getattr(self.calendar.connections, "owner", self.calendar.connections)
+        board = None
+        if callable(getattr(owner, "calendar_accounts_status", None)):
+            from hushh_mcp.services.calendar_account_board_service import (
+                CalendarAccountBoardService,
+            )
+
+            board = CalendarAccountBoardService(owner)
+            try:
+                coverage = await board.invitation_coverage(
+                    user_id=user_id, focus=focus, invited_account_id=invited_id, time_zone=time_zone
+                )
+            except GoogleConnectionError as exc:
+                # Without the account inventory the other calendars are unknown, not free.
+                coverage = {"accounts": []}
+                accounts.append(
+                    {
+                        "account_id": "*",
+                        "account_email": None,
+                        "invited": False,
+                        "status": "unavailable",
+                        "reason_code": exc.reason_code or "calendar_accounts_unavailable",
+                        "calendars": [],
+                        "unchecked_calendars": [],
+                    }
+                )
+                unchecked.append("*:*")
+            for other in coverage["accounts"]:
+                conflicts.extend(other.pop("conflicts"))
+                accounts.append({**other, "invited": False})
+                unchecked.extend(
+                    f"{other['account_id']}:{c['id']}" for c in other["unchecked_calendars"]
+                )
+                if other["status"] == "unavailable":
+                    unchecked.append(f"{other['account_id']}:*")
+        complete = all(item["status"] == "checked" for item in accounts)
+        state = "busy" if conflicts else "free" if complete else "unknown"
+        openings: list[dict[str, str]] = []
+        if suggest and state == "busy" and board is not None and complete:
+            try:
+                openings = await board.shared_openings(
+                    user_id=user_id, focus=focus, time_zone=time_zone
+                )
+            except GoogleConnectionError:
+                openings = []
+        return {
+            "conflicts": conflicts,
+            "unchecked": unchecked,
+            "availability": {
+                "state": state,
+                "complete": complete,
+                "checked_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "accounts": accounts,
+                "suggested_openings": openings,
+            },
+        }
 
     async def _proposed_time(self, *, user_id, date, time_zone, start_time, end_time):
         """An exact proposal, never represented as a free opening when busy."""
@@ -921,15 +1001,18 @@ class CalendarScheduleService:
                 "This invitation is no longer declined. Review it again before sending Mail.",
                 409,
             )
-        conflicts, unchecked = [], []
+        conflicts, unchecked, availability = [], [], None
         if response_status == "accepted":
-            conflicts, unchecked = await self._invitation_conflicts(
+            checked = await self._invitation_availability(
                 user_id=user_id,
                 event=event,
                 calendar_id=calendar_id,
                 time_zone=time_zone,
                 binding=binding,
+                suggest=True,
             )
+            conflicts, unchecked = checked["conflicts"], checked["unchecked"]
+            availability = checked["availability"]
         review_id = secrets.token_urlsafe(24)
         await self.calendar._check_read_binding(user_id, binding)
         plan = {
@@ -1106,6 +1189,7 @@ class CalendarScheduleService:
             "response_status": response_status,
             "conflicts": conflicts,
             "unchecked_calendars": unchecked,
+            "availability": availability,
             "openings": alternatives,
             "exact_time": exact_time,
             "review_token": review_token,

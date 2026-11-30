@@ -110,6 +110,21 @@ describe("three-account Calendar board", () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it("admits accounts up to the runtime's advertised limit instead of a fixed three", async () => {
+    const extra = (account_id: string) => ({ ...status.accounts[0], account_id, google_email: `${account_id}@example.com`, google_email_verified: false });
+    const five = [...status.accounts, extra("fourth"), extra("fifth")];
+    const addAccount = () => screen.getByRole("button", { name: "Add account" }) as HTMLButtonElement;
+    const view = render(page({ ...status, accounts: five.slice(0, 4) }));
+    expect(await screen.findByText("4 of 5 Google accounts added")).toBeTruthy();
+    expect(addAccount().disabled).toBe(false);
+    view.rerender(page({ ...status, accounts: five }));
+    expect(await screen.findByText("5 of 5 Google accounts added")).toBeTruthy();
+    expect(addAccount().disabled).toBe(true);
+    view.rerender(page({ ...status, accounts: status.accounts.slice(0, 1), account_limit: 1 }));
+    expect(await screen.findByText("1 of 1 Google accounts added")).toBeTruthy();
+    expect(addAccount().disabled).toBe(true);
+  });
+
   it("shows all three accounts, shared free time, and resolves a cross-account overlap inline", async () => {
     render(page());
     await screen.findByText("Planning review");

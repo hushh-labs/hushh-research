@@ -9,6 +9,7 @@ from typing import Literal, Self, TypedDict
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
+from hushh_mcp.services.google_calendar_account_status import CALENDAR_ACCOUNT_LIMIT
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
 
@@ -157,7 +158,9 @@ class CalendarAvailabilityAccount(BaseModel):
 
 
 class CalendarSharedOpeningWindow(CalendarOpeningRange):
-    board_accounts: list[CalendarAvailabilityAccount] = Field(min_length=1, max_length=3)
+    board_accounts: list[CalendarAvailabilityAccount] = Field(
+        min_length=1, max_length=CALENDAR_ACCOUNT_LIMIT
+    )
 
     @model_validator(mode="after")
     def unique_accounts(self) -> Self:
