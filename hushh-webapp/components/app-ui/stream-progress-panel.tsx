@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import {
   Activity,
   AlertCircle,
@@ -23,6 +23,31 @@ import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { StreamingCursor } from "@/lib/morphy-ux/streaming-cursor";
 import { cn } from "@/lib/utils";
 
+export const ADK_TRACE_ALWAYS_OPEN_STORAGE_KEY = "hussh:adk-trace-always-open" as const;
+
+function readAdkTraceAlwaysOpen(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = window.localStorage?.getItem(ADK_TRACE_ALWAYS_OPEN_STORAGE_KEY);
+    return raw === "true" || raw === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeAdkTraceAlwaysOpen(next: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (next) {
+      window.localStorage?.setItem(ADK_TRACE_ALWAYS_OPEN_STORAGE_KEY, "true");
+    } else {
+      window.localStorage?.removeItem(ADK_TRACE_ALWAYS_OPEN_STORAGE_KEY);
+    }
+  } catch {
+    // Storage restrictions in private contexts must not affect rendering.
+  }
+}
+
 /** `waiting` is paused on the person (e.g. a review), neither running nor done. */
 export type AppStreamProgressStatus = "running" | "waiting" | "done" | "blocked" | "error";
 
@@ -35,6 +60,8 @@ export type AppStreamProgressItem = {
   badge?: string;
   /** Shown beside the label while keeping the status icon. */
   tag?: string;
+  /** Canonical server ADK tool name badge (never raw arguments or opaque ids). */
+  toolBadge?: string;
   /** Optional decorative mark before the label (e.g. an official connector logo). */
   mark?: ReactNode;
   durationMs?: number;
@@ -93,10 +120,18 @@ export const AppStreamEventList = memo(function AppStreamEventList({
               </span>
             )}
             <div className="min-w-0" data-status={status}>
-              {item.label || item.tag ? (
+              {item.label || item.tag || item.toolBadge ? (
                 <p className="flex flex-wrap items-center gap-x-1.5 font-medium text-foreground">
                   {item.mark ? <span className="inline-flex shrink-0" aria-hidden="true">{item.mark}</span> : null}
                   {item.label ? <span className="min-w-0 break-words">{item.label}</span> : null}
+                  {item.toolBadge ? (
+                    <span
+                      data-adk-tool-badge={item.toolBadge}
+                      className="rounded bg-foreground/[0.06] px-1.5 py-px font-mono text-[0.6875rem] font-normal text-muted-foreground dark:bg-white/[0.08]"
+                    >
+                      {item.toolBadge}
+                    </span>
+                  ) : null}
                   {item.tag ? (
                     <span className="rounded-full bg-accent-surface px-1.5 py-px text-[0.6875rem] font-semibold text-accent-strong">
                       {item.tag}
@@ -120,6 +155,10 @@ export const AppStreamEventList = memo(function AppStreamEventList({
 
 export type AppStreamSectionProps = {
   title: string;
+  /** Compact visible summary pill (e.g. "Used 3 tools · 1.2s") while preserving `title` for a11y. */
+  summaryTitle?: string;
+  /** Optional sibling action beside the collapsible trigger (e.g. "Always expand" pin). */
+  headerTrailing?: ReactNode;
   items: AppStreamProgressItem[];
   content?: ReactNode;
   icon?: LucideIcon;
@@ -136,6 +175,8 @@ export type AppStreamSectionProps = {
 
 export function AppStreamSection({
   title,
+  summaryTitle,
+  headerTrailing,
   items,
   icon: Icon = Activity,
   count,
@@ -149,32 +190,56 @@ export function AppStreamSection({
   content,
   appearance = "surface",
 }: AppStreamSectionProps) {
+  const trigger = (
+    <CollapsibleTrigger asChild>
+      <button
+        type="button"
+        className={cn(
+          "ui-text-section-label group relative flex items-center justify-between gap-3 rounded-[inherit] px-[6px] py-2 text-left transition-[color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70",
+          headerTrailing ? "min-w-0 flex-1" : "w-full",
+          appearance === "plain" && "min-h-11",
+        )}
+      >
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">
+            {summaryTitle ? (
+              <>
+                <span className="sr-only">{title} · </span>
+                <span data-adk-summary-pill="true">{summaryTitle}</span>
+              </>
+            ) : (
+              title
+            )}
+          </span>
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-2">
+          {typeof count === "number" && !summaryTitle ? (
+            <span className="rounded-full bg-accent-surface px-2 py-0.5 text-[12px] font-semibold leading-4 text-accent-strong">
+              {count}
+            </span>
+          ) : null}
+          <ChevronDown
+            className="h-3.5 w-3.5 transition-transform duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none group-data-[state=open]:rotate-180"
+            aria-hidden="true"
+          />
+        </span>
+        <MaterialRipple variant="none" effect="glass" />
+      </button>
+    </CollapsibleTrigger>
+  );
+
   return (
     <Collapsible open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
       <div className={cn("rounded-[16px]", appearance === "plain" ? "bg-transparent" : "bg-foreground/[0.035] dark:bg-white/[0.045]", className)}>
-        <CollapsibleTrigger asChild>
-          <button
-            type="button"
-            className={cn("ui-text-section-label group relative flex w-full items-center justify-between gap-3 rounded-[inherit] px-[6px] py-2 text-left transition-[color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70", appearance === "plain" && "min-h-11")}
-          >
-            <span className="inline-flex min-w-0 items-center gap-2">
-              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{title}</span>
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-2">
-              {typeof count === "number" ? (
-                <span className="rounded-full bg-accent-surface px-2 py-0.5 text-[12px] font-semibold leading-4 text-accent-strong">
-                  {count}
-                </span>
-              ) : null}
-              <ChevronDown
-                className="h-3.5 w-3.5 transition-transform duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none group-data-[state=open]:rotate-180"
-                aria-hidden="true"
-              />
-            </span>
-            <MaterialRipple variant="none" effect="glass" />
-          </button>
-        </CollapsibleTrigger>
+        {headerTrailing ? (
+          <div className="flex items-center gap-1 pr-1">
+            {trigger}
+            {headerTrailing}
+          </div>
+        ) : (
+          trigger
+        )}
         <CollapsibleContent key={settledClosed ? "settled-closed" : "live"}>
           <div className={cn("px-3 pb-3 pt-1", bodyClassName)}>
             {content ?? (
@@ -263,14 +328,47 @@ export function AppStreamPanel({
   // away, collapsed, unless a step still waits on the person or failed. A
   // restored turn mounts finished, so it reads exactly like the live one did
   // after it completed.
+  const [alwaysOpen, setAlwaysOpen] = useState<boolean>(() => readAdkTraceAlwaysOpen());
+  useEffect(() => {
+    const syncPreference = () => setAlwaysOpen(readAdkTraceAlwaysOpen());
+    window.addEventListener("storage", syncPreference);
+    window.addEventListener("hussh:adk-trace-always-open-change", syncPreference);
+    return () => {
+      window.removeEventListener("storage", syncPreference);
+      window.removeEventListener("hussh:adk-trace-always-open-change", syncPreference);
+    };
+  }, []);
   const activityNeedsAttention = progressItems.some((item) =>
     item.status === "waiting" || item.status === "blocked" || item.status === "error");
-  const activityOpen = isStreaming || activityNeedsAttention;
+  const activityOpen = isStreaming || activityNeedsAttention || alwaysOpen;
   const autoThinkingOpen = isStreaming && !hasResponse;
   const [activityToggle, setActivityToggle] = useState<{ basis: boolean; open: boolean } | null>(null);
   const [thinkingToggle, setThinkingToggle] = useState<{ basis: boolean; open: boolean } | null>(null);
   const resolvedActivityOpen = activityToggle?.basis === activityOpen ? activityToggle.open : activityOpen;
   const resolvedThinkingOpen = thinkingToggle?.basis === autoThinkingOpen ? thinkingToggle.open : autoThinkingOpen;
+  const totalToolDurationMs = progressItems.reduce(
+    (sum, item) =>
+      sum +
+      (typeof item.durationMs === "number" && Number.isFinite(item.durationMs) && item.durationMs > 0
+        ? item.durationMs
+        : 0),
+    0,
+  );
+  const finishedSummaryTitle =
+    !isStreaming && progressItems.length > 0
+      ? `Used ${progressItems.length} ${progressItems.length === 1 ? "tool" : "tools"}${
+          totalToolDurationMs > 0 ? ` · ${(totalToolDurationMs / 1000).toFixed(1)}s` : ""
+        }`
+      : undefined;
+  const handleAlwaysOpenToggle = () => {
+    const next = !alwaysOpen;
+    writeAdkTraceAlwaysOpen(next);
+    setAlwaysOpen(next);
+    setActivityToggle(null);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("hussh:adk-trace-always-open-change"));
+    }
+  };
 
   return (
     <section
@@ -301,6 +399,25 @@ export function AppStreamPanel({
             {progressItems.length > 0 ? (
               <AppStreamSection
                 title="Activity"
+                summaryTitle={finishedSummaryTitle}
+                headerTrailing={
+                  <button
+                    type="button"
+                    aria-pressed={alwaysOpen}
+                    aria-label="Always expand tool trace"
+                    data-adk-always-expand={alwaysOpen ? "true" : "false"}
+                    onClick={handleAlwaysOpenToggle}
+                    className={cn(
+                      "relative shrink-0 rounded-full px-2 py-1 text-[11px] font-medium transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70",
+                      alwaysOpen
+                        ? "bg-accent-surface text-accent-strong"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    Always expand
+                    <MaterialRipple variant="none" effect="glass" />
+                  </button>
+                }
                 appearance={activityAppearance}
                 items={progressItems}
                 count={progressItems.length}

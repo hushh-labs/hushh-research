@@ -202,6 +202,37 @@ export type AgentChatConversation = {
   last_message_at?: string | number | null;
 };
 
+export type AdkToolTraceProvider =
+  | "gmail"
+  | "calendar"
+  | "drive"
+  | "memory"
+  | "consent"
+  | "location"
+  | "finance"
+  | "wallet";
+
+export type AdkToolTraceStatus =
+  | "ok"
+  | "input_required"
+  | "proposal_ready"
+  | "blocked"
+  | "failed";
+
+export type AdkToolTraceWindow = {
+  start_date?: string;
+  end_date?: string;
+  days?: number;
+};
+
+export type AdkToolTrace = {
+  tool: string;
+  provider: AdkToolTraceProvider;
+  status: AdkToolTraceStatus;
+  item_count?: number;
+  window?: AdkToolTraceWindow;
+};
+
 export type AgentChatToolEvent = {
   callId: string;
   directiveId: string | null;
@@ -219,6 +250,8 @@ export type AgentChatToolEvent = {
   status?: string;
   /** App-authored step tag such as "Read" or "Needs review". */
   tag?: string;
+  /** Sanitized wire operational receipt (tool, provider, status, count, window). */
+  adkTrace?: AdkToolTrace;
   requiresConfirmation: boolean;
   trustedActivationRequired: boolean;
   raw: Record<string, unknown>;
@@ -273,6 +306,8 @@ export type AgentChatStreamHandlers = {
   onToken?: (token: string) => void;
   /** Provider-authored thought summary only; never raw thoughts or continuation signatures. */
   onThinkingSummary?: (chunk: string) => void;
+  /** Alias for bounded thought summaries across AG-UI and Native ADK transports. */
+  onThought?: (chunk: string) => void;
   onComplete?: (payload: { conversationId: string; model?: string }) => void;
   /** Numerical full-request accounting; no prompt or memory text. */
   onContextUsage?: (usage: { modelCallId: string; inputTokens: number; tokenCountMethod: string }) => void;
@@ -1120,6 +1155,167 @@ function workspaceToolPresentation(
   return null;
 }
 
+const ADK_TRACE_PROVIDERS = new Set<AdkToolTraceProvider>([
+  "gmail",
+  "calendar",
+  "drive",
+  "memory",
+  "consent",
+  "location",
+  "finance",
+  "wallet",
+]);
+
+const ADK_TRACE_STATUSES = new Set<AdkToolTraceStatus>([
+  "ok",
+  "input_required",
+  "proposal_ready",
+  "blocked",
+  "failed",
+]);
+
+export function parseSafeAdkTrace(source: unknown): AdkToolTrace | null {
+  const outer = asRecord(source);
+  const candidate = asRecord(outer?.adk_trace ?? outer);
+  if (!candidate) return null;
+  const tool = typeof candidate.tool === "string" ? candidate.tool.trim() : "";
+  const provider = candidate.provider as AdkToolTraceProvider;
+  const status = candidate.status as AdkToolTraceStatus;
+  if (
+    !/^[a-z][a-z0-9_]{1,95}$/.test(tool) ||
+    /^mcp_[0-9a-f]{40}$/.test(tool) ||
+    !ADK_TRACE_PROVIDERS.has(provider) ||
+    !ADK_TRACE_STATUSES.has(status)
+  ) {
+    return null;
+  }
+  const trace: AdkToolTrace = { tool, provider, status };
+  if (
+    typeof candidate.item_count === "number" &&
+    Number.isInteger(candidate.item_count) &&
+    candidate.item_count >= 0 &&
+    candidate.item_count <= 10_000
+  ) {
+    trace.item_count = candidate.item_count;
+  }
+  const rawWindow = asRecord(candidate.window);
+  if (rawWindow) {
+    const window: AdkToolTraceWindow = {};
+    if (typeof rawWindow.start_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawWindow.start_date)) {
+      window.start_date = rawWindow.start_date;
+    }
+    if (typeof rawWindow.end_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawWindow.end_date)) {
+      window.end_date = rawWindow.end_date;
+    }
+    if (
+      typeof rawWindow.days === "number" &&
+      Number.isInteger(rawWindow.days) &&
+      rawWindow.days >= 1 &&
+      rawWindow.days <= 3660
+    ) {
+      window.days = rawWindow.days;
+    }
+    if (window.start_date || window.end_date || window.days !== undefined) {
+      trace.window = window;
+    }
+  }
+  return trace;
+}
+
+export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
+  if (trace.status === "blocked") return "Step needs permission or review.";
+  if (trace.status === "failed") return "Step could not complete.";
+  if (trace.status === "input_required") return "Waiting for more detail.";
+  if (trace.status === "proposal_ready" && trace.item_count === undefined) {
+    return "Ready for your confirmation.";
+  }
+  if (typeof trace.item_count !== "number") return null;
+  const count = trace.item_count;
+  const windowNote = trace.window?.days
+    ? ` (${trace.window.days}d)`
+    : trace.window?.start_date && trace.window?.end_date
+      ? ` (${trace.window.start_date} to ${trace.window.end_date})`
+      : "";
+  if (trace.tool === "calendar_free_slots" || trace.tool === "calendar_shared_free_slots") {
+    return `${count} ${count === 1 ? "slot" : "slots"} found${windowNote}.`;
+  }
+  if (trace.tool === "calendar_events" || trace.tool === "calendar_summary") {
+    return `${count} ${count === 1 ? "event" : "events"} found${windowNote}.`;
+  }
+  if (trace.tool === "calendar_calendars") {
+    return `${count} ${count === 1 ? "calendar" : "calendars"} found.`;
+  }
+  if (trace.tool === "calendar_invitations") {
+    return `${count} ${count === 1 ? "invitation" : "invitations"} found.`;
+  }
+  if (
+    trace.tool === "gmail_search_mail" ||
+    trace.tool === "gmail_list_needs_reply" ||
+    trace.tool === "ask_email_agent"
+  ) {
+    return `${count} ${count === 1 ? "thread" : "threads"} found${windowNote}.`;
+  }
+  if (trace.tool === "gmail_read_thread") {
+    return `${count} ${count === 1 ? "message" : "messages"} read.`;
+  }
+  if (trace.provider === "drive") {
+    return `${count} ${count === 1 ? "file" : "files"} checked${windowNote}.`;
+  }
+  if (trace.tool === "list_my_connections" || trace.tool === "search_my_contacts") {
+    return `${count} ${count === 1 ? "connection" : "connections"} found.`;
+  }
+  return `${count} ${count === 1 ? "item" : "items"} found${windowNote}.`;
+}
+
+export function buildNativeAdkToolEvent(
+  phase: "start" | "result",
+  input: {
+    callId: string;
+    toolName: string;
+    conversationId: string;
+    adkTrace?: AdkToolTrace | null;
+  },
+): AgentChatToolEvent | null {
+  const { callId, toolName, conversationId } = input;
+  if (!callId || !toolName || toolName === FOLLOW_UP_TOOL_NAME || toolName === REACTION_TOOL_NAME) {
+    return null;
+  }
+  const trace = input.adkTrace ?? null;
+  const mcpTool = toolName === "connected_tool" || /^mcp_[0-9a-f]{40}$/.test(toolName);
+  const presentation =
+    workspaceToolPresentation(toolName, trace?.provider) ?? SERVER_TOOL_PRESENTATION[toolName];
+  if (!mcpTool && !presentation) return null;
+  const label = presentation?.label ?? "Connected tool";
+  const activity = presentation?.activity ?? "Using a connected tool";
+  const traceSummary = phase === "result" && trace ? formatAdkTraceSummary(trace) : null;
+  const baseMessage =
+    presentation?.message ??
+    (phase === "result" ? "Connector call finished." : "Using a connected tool.");
+  const blocked = trace?.status === "blocked" || trace?.status === "failed";
+  return {
+    callId,
+    directiveId: null,
+    conversationId,
+    contextRevision: null,
+    expiresAt: null,
+    actionId: null,
+    label,
+    activity,
+    execution: blocked ? "blocked" : "server",
+    slots: trace?.provider ? { provider: trace.provider } : {},
+    message: traceSummary ?? baseMessage,
+    ...(blocked ? { status: "blocked" } : {}),
+    ...(trace ? { adkTrace: trace } : {}),
+    requiresConfirmation: false,
+    trustedActivationRequired: false,
+    raw: {
+      protocol: "native-adk",
+      toolName,
+      ...(trace?.provider ? { provider: trace.provider } : {}),
+    },
+  };
+}
+
 export const TURN_ACTIVITY_TYPE = "one.turn_activity.v1" as const;
 
 /** A restored Activity row: the same app-authored fields the live panel renders. */
@@ -1338,6 +1534,41 @@ export type AgentChatConsentContinuation = {
 
 export type { PendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
 
+const _warmTurnCooldownByKey = new Map<string, number>();
+
+/**
+ * Warm non-blocking turn prerequisites (connector configurations and optional
+ * local memory/session caches) off the critical send path so first-turn latency
+ * avoids cold pre-stream waterfalls.
+ */
+export function warmAgentChatTurnPrerequisites(input: {
+  userId?: string | null;
+  loadConnectorConfigurations?: () => Promise<CustomConnectorConfiguration[]>;
+  warmMemory?: () => Promise<unknown>;
+  signal?: AbortSignal;
+}): void {
+  const userId = typeof input.userId === "string" ? input.userId.trim() : "";
+  if (!userId || input.signal?.aborted) return;
+  const owner = snapshotValidatedAuthSessionOwner();
+  if (!owner || owner.userId !== userId || !isValidatedAuthSessionOwnerCurrent(owner)) return;
+  const vaultEpoch = snapshotVaultSessionEpoch();
+  const key = `${userId}:${String(vaultEpoch)}`;
+  const now = Date.now();
+  const lastWarmedAt = _warmTurnCooldownByKey.get(key) ?? 0;
+  if (now - lastWarmedAt < 30_000) return;
+  if (_warmTurnCooldownByKey.size >= 32 && !_warmTurnCooldownByKey.has(key)) {
+    const oldest = _warmTurnCooldownByKey.keys().next().value;
+    if (oldest !== undefined) _warmTurnCooldownByKey.delete(oldest);
+  }
+  _warmTurnCooldownByKey.set(key, now);
+  if (input.loadConnectorConfigurations) {
+    void input.loadConnectorConfigurations().catch(() => undefined);
+  }
+  if (input.warmMemory) {
+    void input.warmMemory().catch(() => undefined);
+  }
+}
+
 /** Start the first catalog read beside memory preparation, without adding a cache. */
 export function prepareAgentChatConnectorConfigurations(input: {
   userId: string;
@@ -1346,6 +1577,9 @@ export function prepareAgentChatConnectorConfigurations(input: {
 }): () => Promise<CustomConnectorConfiguration[]> {
   const owner = snapshotValidatedAuthSessionOwner();
   const vaultEpoch = snapshotVaultSessionEpoch();
+  if (owner && owner.userId === input.userId && isValidatedAuthSessionOwnerCurrent(owner)) {
+    _warmTurnCooldownByKey.set(`${input.userId}:${String(vaultEpoch)}`, Date.now());
+  }
   const assertCurrent = () => {
     input.signal?.throwIfAborted();
     if (!owner || owner.userId !== input.userId ||
@@ -2365,7 +2599,9 @@ async function streamAgentChatAttempt(input: {
         const metadata = (event as { metadata?: unknown }).metadata;
         if (asRecord(metadata)?.husshThoughtSummary === true &&
             typeof delta === "string" && delta.length > 0) {
-          handlers.onThinkingSummary?.(delta.slice(0, 2048));
+          const summary = delta.slice(0, 2048);
+          handlers.onThinkingSummary?.(summary);
+          handlers.onThought?.(summary);
         }
       }
       return String(event.type).startsWith("REASONING_")
@@ -2510,38 +2746,49 @@ async function streamAgentChatAttempt(input: {
     },
     onToolCallResultEvent: ({ event }) => {
       const toolName = toolNames.get(event.toolCallId) || "";
+      const wireAdkTrace = parseSafeAdkTrace((event as { metadata?: unknown }).metadata);
+      const emitToolResult = (payload: AgentChatToolEvent) => {
+        if (wireAdkTrace) {
+          payload.adkTrace = wireAdkTrace;
+          const summary = formatAdkTraceSummary(wireAdkTrace);
+          if (summary && typeof wireAdkTrace.item_count === "number") {
+            payload.message = summary;
+          }
+        }
+        handlers.onToolResult?.(payload);
+      };
       if (toolName === "propose_location_action") {
         if (input.locationChatReview && turnSessionCurrent()) {
           const proposal = parseMainLocationProposal(event.content);
           if (proposal) handlers.onLocationProposal?.(proposal);
         }
-        handlers.onToolResult?.(toolPayload(event.toolCallId, toolName));
+        emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }
       if (toolName === "propose_goal_plan") {
         const proposal = readGoalPlanProposal(event.content);
         if (proposal) handlers.onGoalPlanProposal?.(proposal);
-        handlers.onToolResult?.(toolPayload(event.toolCallId, toolName));
+        emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }
       if (toolName === "start_browser_task") {
         const result = browserTaskProgress(event.content, input.userId);
         if (result.accepted) handlers.onBrowserTaskCreated?.();
-        handlers.onToolResult?.({ ...toolPayload(event.toolCallId, toolName, {}), ...result.event });
+        emitToolResult({ ...toolPayload(event.toolCallId, toolName, {}), ...result.event });
         return;
       }
       if (toolName === ACCOUNT_CONTEXT_TOOL || toolName === PORTFOLIO_CONTEXT_TOOL || RECEIPT_FUNCTIONS.includes(toolName as ReceiptFunction)) {
         const payload = toolPayload(event.toolCallId, toolName);
         payload.raw = { protocol: "ag-ui", toolName };
         payload.message = toolName === ACCOUNT_CONTEXT_TOOL ? "Private account read finished." : toolName === PORTFOLIO_CONTEXT_TOOL ? "Private portfolio read finished." : "Receipt function finished for this turn.";
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         return;
       }
       if (WIKI_TOOL_NAMES.includes(toolName as WikiToolName)) {
         const payload = toolPayload(event.toolCallId, toolName);
         payload.raw = { protocol: "ag-ui", toolName };
         payload.message = "Personal note checked for this turn.";
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         return;
       }
       if (PLAID_TOOL_NAMES.includes(toolName as PlaidToolName)) {
@@ -2551,7 +2798,7 @@ async function streamAgentChatAttempt(input: {
           toolName === "sync_plaid_connector"
             ? "Live Plaid balances synced for this turn."
             : "Connected financial accounts checked for this turn.";
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         return;
       }
       if (toolName === REACTION_TOOL_NAME) {
@@ -2597,7 +2844,7 @@ async function streamAgentChatAttempt(input: {
             ? "Waiting for your review."
             : "Connector call needs attention.";
         payload.raw = { protocol: "ag-ui", toolName };
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         return;
       }
       const workspaceConnectorTool =
@@ -2613,7 +2860,7 @@ async function streamAgentChatAttempt(input: {
           : result?.status === "input_required" ? "Choose the file again."
             : "Drive file could not be checked.";
         payload.raw = { protocol: "ag-ui", toolName };
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         return;
       }
       if (toolName === "probe_private_connector") {
@@ -2625,7 +2872,7 @@ async function streamAgentChatAttempt(input: {
         payload.message = experience?.type === "one.custom_connector_probe.v1" && experience.status !== "failed"
           ? "One checked that server." : "That server could not be checked.";
         payload.raw = { protocol: "ag-ui", toolName };
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         if (experience) handlers.onStructuredExperience?.(experience, event.toolCallId);
         return;
       }
@@ -2646,7 +2893,7 @@ async function streamAgentChatAttempt(input: {
           ? parseRecord(event.content)?.status === "ok" ? "Drive status checked." : "Drive status could not be checked."
           : specialistReadMessage(toolName, statusForMessage, own?.metadata_only === true);
         payload.raw = { protocol: "ag-ui", toolName };
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         if (experience && unwrapped?.status !== "no_match") {
           if (experience.type === "one.workspace_connector_setup.v1") {
             sawConnectorSetupCard = true;
@@ -2676,7 +2923,7 @@ async function streamAgentChatAttempt(input: {
           toolName,
           ...(toolName === "inspect_private_connectors" ? {} : { provider: safeArgs.provider }),
         };
-        handlers.onToolResult?.(payload);
+        emitToolResult(payload);
         if (experience) {
           if (experience.type === "one.workspace_connector_setup.v1") {
             sawConnectorSetupCard = true;
@@ -2710,7 +2957,7 @@ async function streamAgentChatAttempt(input: {
           invalidateFilesMutationCache(input.userId);
         }
       }
-      handlers.onToolResult?.(payload);
+      emitToolResult(payload);
       const pendingIds = parsePendingConsentRequestIds(toolName, event.content);
       if (pendingIds.length > 0) {
         handlers.onPendingConsentRequests?.(pendingIds);

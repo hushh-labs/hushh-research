@@ -2678,6 +2678,107 @@ describe("stream health for the slow-reply notice", () => {
       }),
     ).rejects.toMatchObject({ status: 404 });
   });
+
+  it("projects sanitized adk_trace counts on AG-UI tool results and rejects malformed trace payloads", async () => {
+    const { parseSafeAdkTrace } = await import("@/lib/services/agent-chat-client");
+    expect(parseSafeAdkTrace({ adk_trace: { tool: "https://evil.test", provider: "gmail", status: "ok" } })).toBeNull();
+    expect(parseSafeAdkTrace({ adk_trace: { tool: "gmail_search_mail", provider: "evil", status: "ok" } })).toBeNull();
+    expect(parseSafeAdkTrace({
+      adk_trace: {
+        tool: "calendar_free_slots",
+        provider: "calendar",
+        status: "ok",
+        item_count: 3,
+        window: { start_date: "2026-12-01", end_date: "2026-12-02", query: "PRIVATE_QUERY" },
+      },
+    })).toEqual({
+      tool: "calendar_free_slots",
+      provider: "calendar",
+      status: "ok",
+      item_count: 3,
+      window: { start_date: "2026-12-01", end_date: "2026-12-02" },
+    });
+
+    const onToolResult = vi.fn();
+    mockTransport.emitEvents = (subscriber) => {
+      subscriber.onToolCallStartEvent({ event: { toolCallId: "slots-1", toolCallName: "calendar_free_slots" } });
+      subscriber.onToolCallResultEvent({
+        event: {
+          toolCallId: "slots-1",
+          content: '{"status":"ok"}',
+          metadata: {
+            adk_trace: { tool: "calendar_free_slots", provider: "calendar", status: "ok", item_count: 3 },
+          },
+        },
+      });
+    };
+    await streamAgentChat({
+      vaultKey: TEST_VAULT_KEY,
+      userId: "user-1",
+      message: "Find time tomorrow",
+      vaultOwnerToken: "fixture",
+      handlers: { onToolResult },
+    });
+    expect(onToolResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        label: "Google Calendar",
+        message: "3 slots found.",
+        adkTrace: { tool: "calendar_free_slots", provider: "calendar", status: "ok", item_count: 3 },
+      }),
+    );
+    mockTransport.emitEvents = null;
+  });
+
+  it("streams Native ADK activity tool starts, tool results, and thought summaries in parity with AG-UI", async () => {
+    const { streamNativeCloudChat } = await import("@/lib/services/native-cloud-chat");
+    const encoder = new TextEncoder();
+    const sse = [
+      'event: start\ndata: {"sessionId":"native-thread-1"}\n\n',
+      'event: activity\ndata: {"label":"reasoning","phase":"thought","summary":"Checking your calendar slots."}\n\n',
+      'event: activity\ndata: {"label":"calendar_free_slots","phase":"start","callId":"call-native-1","tool":"calendar_free_slots"}\n\n',
+      'event: activity\ndata: {"label":"calendar_free_slots","phase":"result","callId":"call-native-1","tool":"calendar_free_slots","adk_trace":{"tool":"calendar_free_slots","provider":"calendar","status":"ok","item_count":3}}\n\n',
+      'data: {"id":"msg-1","author":"one","partial":false,"content":{"parts":[{"text":"Found 3 slots."}]}}\n\n',
+      'event: done\ndata: {}\n\n',
+    ].join("");
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (_path, _init, _stream, onPod) => {
+      onPod?.("pod-1");
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(sse));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    });
+    const onToolStart = vi.fn();
+    const onToolResult = vi.fn();
+    const onThought = vi.fn();
+    const output = await streamNativeCloudChat({
+      request: { method: "POST" },
+      conversationId: "native-thread-1",
+      ownerId: "user-1",
+      isCurrent: () => true,
+      handlers: { onToolStart, onToolResult, onThought },
+    });
+    expect(output.settledText).toBe("Found 3 slots.");
+    expect(onThought).toHaveBeenCalledWith("Checking your calendar slots.");
+    expect(onToolStart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callId: "call-native-1",
+        label: "Google Calendar",
+      }),
+    );
+    expect(onToolResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callId: "call-native-1",
+        label: "Google Calendar",
+        message: "3 slots found.",
+        adkTrace: { tool: "calendar_free_slots", provider: "calendar", status: "ok", item_count: 3 },
+      }),
+    );
+  });
 });
 
 

@@ -388,9 +388,17 @@ async def test_multiple_contact_names_require_one_choice_per_guest(agent):
         tools_dict={proposal_tool.name: proposal_tool, contact_tool.name: contact_tool},
         config=types.GenerateContentConfig(),
     )
+    from hushh_mcp.one_adk.action_tools import add_to_pkm
+
     before_external_read_model(context, request)
-    assert set(request.tools_dict) == {proposal_tool.name}
+    # Tool declarations stay immutable across steps for prefix caching while
+    # before_external_read_tool gates continuation calls at execution time.
+    assert set(request.tools_dict) == {proposal_tool.name, contact_tool.name}
     assert before_external_read_tool(proposal_tool, proposal_args, context) is None
+    assert (
+        before_external_read_tool(FunctionTool(add_to_pkm), {"text": "injected"}, context)["status"]
+        == "blocked"
+    )
     rejected = await calendar_tools.propose_calendar_event(
         context, title="Plan", contact_ordinals=[1, 2], **window
     )

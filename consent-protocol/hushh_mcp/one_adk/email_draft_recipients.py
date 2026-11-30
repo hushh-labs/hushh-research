@@ -7,16 +7,13 @@ connections (backend-semantic-boundary.md: the host resolves and validates the
 connected person, and never guesses). It never reads the directory or pending
 requests, never invents an address and never sends.
 
-A name addresses the draft only when exactly one connection matches it under
-the shared spoken-name rule (connections sharing one mailbox count once) and
-the name as said is that connection's whole name or whole words of it; a
-display name holding an address has no such words. Anything else is a question
-for One, never a pick: a partial or misspelled match asks whether they mean the
-closest name, and several names ask which one. Where repeating a name could not
-single the connection out (several share one name under the spoken-name rule,
-one has no name to show, or the name as said is one's whole name and part of
-another's), One asks for the email address instead. Refusals name the person as
-said and never carry an email address. A To question between several
+A name addresses the editable draft when exactly one active connection with a
+real display name matches it under the shared spoken-name rule (connections
+sharing one mailbox count once); a display name holding an address has no such
+words and never resolves from a domain or address fragment. When multiple
+connections match, One asks which one (or asks for the email address when
+several share the same name or one has no display name). Refusals name the
+person as said and never carry an email address. A To question between several
 connections also carries opaque choice refs, so "both" or "all" can address the
 ones the owner picked; a ref is checked by recomputing it over the owner's
 current connections, never stored, and refs never single out one of several
@@ -305,9 +302,9 @@ def _match_one(
             reason="not_found",
             name=name,
         )
-    if len(candidates) > 1 or not _has_whole_word(candidates[0], name):
-        # The host never picks: a partial or misspelled match, or several, is a question.
-        # The message speaks only of the names One is shown.
+    if len(candidates) > 1 or _shown_name(candidates[0]) == _UNNAMED_CONNECTION:
+        # When multiple connections match (or the only row holds a raw email as
+        # its display name), ask the owner instead of guessing.
         names = _distinct_names(candidates)[:_MAX_CANDIDATES]
         message, extra = _choice_message(candidates, names, name), {}
         if offer_choices and 1 < len(candidates) <= _MAX_CANDIDATES:

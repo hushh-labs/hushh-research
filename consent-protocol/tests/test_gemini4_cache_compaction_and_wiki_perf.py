@@ -244,9 +244,10 @@ def test_tool_scoping_defaults_off_on_gemini4_and_latches_monotonically_when_ena
     monkeypatch.delenv("HUSHH_ONE_TOOL_SCOPING_DISABLED", raising=False)
     monkeypatch.setenv("HUSSH_POD_SENTINEL_MODEL_URL", "http://127.0.0.1:8082")
     monkeypatch.setenv("HUSSH_POD_MODE", "1")
-    # Even on a Sentinel Pod, Gemini models keep static tool declarations by default.
+    # All models (Gemini, GPT, BYOK) keep static tool declarations by default.
     assert _is_tool_scoping_enabled("gemini-4-hydrogen") is False
     assert _is_tool_scoping_enabled("projects/p/locations/global/models/gemini-4-hydrogen") is False
+    assert _is_tool_scoping_enabled("gpt-4.1") is False
 
     # When explicitly enabled, packs latch monotonically in state and are never evicted.
     monkeypatch.setenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "1")
@@ -264,17 +265,18 @@ def test_tool_scoping_defaults_off_on_gemini4_and_latches_monotonically_when_ena
         model="gemini-4-hydrogen",
         contents=[
             genai_types.Content(
-                role="user", parts=[genai_types.Part.from_text(text="check my calendar tomorrow")]
+                role="user",
+                parts=[genai_types.Part.from_text(text="check my drive files tomorrow")],
             )
         ],
         config=genai_types.GenerateContentConfig(tools=[tool]),
         tools_dict={n: _StubTool(n) for n in all_names},
     )
     scope_leaf_tools_before_model(ctx, req1)
-    assert "calendar" in state.get("active_tool_packs", [])
-    assert "calendar_summary" in {d.name for d in req1.config.tools[0].function_declarations}
+    assert "drive_files" in state.get("active_tool_packs", [])
+    assert "create_drive_file" in {d.name for d in req1.config.tools[0].function_declarations}
 
-    # Topic shifts to unrelated general question: calendar pack remains latched (no eviction bust).
+    # Topic shifts to unrelated general question: drive_files pack remains latched (no eviction bust).
     req2 = LlmRequest(
         model="gemini-4-hydrogen",
         contents=[
@@ -286,7 +288,7 @@ def test_tool_scoping_defaults_off_on_gemini4_and_latches_monotonically_when_ena
         tools_dict={n: _StubTool(n) for n in all_names},
     )
     scope_leaf_tools_before_model(ctx, req2)
-    assert "calendar_summary" in {d.name for d in req2.config.tools[0].function_declarations}
+    assert "create_drive_file" in {d.name for d in req2.config.tools[0].function_declarations}
 
 
 def test_mail_admission_supports_day_invariant_static_prefix() -> None:

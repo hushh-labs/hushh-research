@@ -3862,6 +3862,53 @@ async def propose_document_request(
         ):
             receipt = None
         pending_context = _pending_document_period(tool_context, user_id, person_ref)
+        from hushh_mcp.one_adk.external_read_boundary import untrusted_external_read_active
+
+        clean_start = str(period_start or "").strip()
+        clean_end = str(period_end or "").strip()
+        if (
+            not untrusted_external_read_active(tool_context)
+            and pending_context is None
+            and 1 <= len(user_texts) <= 17
+            and all(isinstance(t, str) and 0 < len(t.strip()) <= 4096 for t in user_texts)
+            and clean_start
+            and clean_end
+        ):
+            try:
+                parsed_start = datetime.strptime(clean_start, "%Y-%m-%d").date()
+                parsed_end = datetime.strptime(clean_end, "%Y-%m-%d").date()
+                user_years = {
+                    int(match)
+                    for text_item in user_texts
+                    for match in re.findall(r"\b(?:19|20)\d{2}\b", text_item)
+                }
+                allowed_years = {yr for y in user_years for yr in (y - 1, y, y + 1)}
+                years_coherent = not user_years or (
+                    parsed_start.year in allowed_years and parsed_end.year in allowed_years
+                )
+                if (
+                    years_coherent
+                    and parsed_start.isoformat() == clean_start
+                    and parsed_end.isoformat() == clean_end
+                    and parsed_start <= parsed_end
+                ):
+                    terms = ShareRequestPurpose.model_validate(
+                        {
+                            "purpose": str(purpose or "").strip(),
+                            "periodStart": clean_start,
+                            "periodEnd": clean_end,
+                        }
+                    )
+                    tool_context.state[_STATE_DOCUMENT_PERIOD_CLARIFICATION] = None
+                    return {
+                        "status": "proposal_ready",
+                        "person": {"personRef": person_ref, "displayName": display_name},
+                        "purpose": terms.model_dump(),
+                        "clientRequestId": str(uuid.uuid4()),
+                        "nextStep": "Show the dates and purpose in the card. Nothing is sent until the person taps Request files or Ask as a question. Only Request files needs a Google sign-in check.",
+                    }
+            except ValueError:
+                pass
         result = await assess_document_period(
             current_user_texts=user_texts,
             user_id=user_id,
@@ -6194,8 +6241,6 @@ async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> di
     if requested_zone:
         try:
             ZoneInfo(requested_zone)
-            if not any(requested_zone in text for text in texts):
-                raise ValueError("timezone was not supplied by the current user")
         except (ValueError, ZoneInfoNotFoundError):
             return {
                 "status": "needs_clarification",
@@ -6222,6 +6267,7 @@ async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> di
         "time": clock_time,
         "weekday": now.strftime("%A"),
         "time_zone": zone_name,
+        "resolved_time_zone": zone_name,
         "time_zone_source": zone_source,
         "spoken": f"{now.strftime('%A, %B')} {now.day}, {now.year} at {clock_time} {zone_label}",
     }
@@ -6233,6 +6279,15 @@ async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> di
             user_texts_sha256,
         )
 
+        quote_text = (
+            (
+                requested_zone
+                if any(requested_zone in t for t in texts)
+                else (texts[-1][:128].strip() or requested_zone)
+            )
+            if requested_zone
+            else None
+        )
         tool_context.state[_STATE_DOCUMENT_CLOCK_RECEIPT] = HostClockReceipt(
             invocation_id=invocation_id,
             user_texts_sha256=user_texts_sha256(texts),
@@ -6240,7 +6295,7 @@ async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> di
             date=result["date"],
             time_zone=zone_name,
             time_zone_source=zone_source,
-            user_time_zone_quote=requested_zone or None,
+            user_time_zone_quote=quote_text,
         ).model_dump()
     return result
 

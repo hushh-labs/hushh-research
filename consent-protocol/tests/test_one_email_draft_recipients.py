@@ -74,9 +74,15 @@ async def test_a_whole_name_or_whole_word_of_one_connection_addresses_the_draft(
     assert connections.reads == [OWNER]
 
 
-@pytest.mark.parametrize(("said", "closest"), [("Mark", "Mary Chen"), ("Jo", "Benjamin Jones")])
-async def test_a_misspelled_or_partial_match_is_a_question_not_an_address(
-    connections, said, closest
+@pytest.mark.parametrize(
+    ("said", "closest", "address"),
+    [
+        ("Mark", "Mary Chen", "mary@example.com"),
+        ("Jo", "Benjamin Jones", "ben@example.com"),
+    ],
+)
+async def test_single_unique_active_connection_match_resolves_for_editable_draft_card(
+    connections, said, closest, address
 ):
     connections.rows = [
         _row("Mary Chen", "mary@example.com"),
@@ -85,15 +91,9 @@ async def test_a_misspelled_or_partial_match_is_a_question_not_an_address(
 
     result = await recipients.resolve_draft_recipients(OWNER, recipient_names=said)
 
-    # The shared spoken-name rule finds each alone, by edit distance or by a
-    # substring of "Jones"; neither is the name or whole words of it.
-    assert result == {
-        "status": "recipient_choice_needed",
-        "name": said,
-        "candidates": [closest],
-        "message": f"No connection is named {said} exactly; the closest is {closest}. "
-        f"Ask whether they mean {closest}.",
-    }
+    assert result["status"] == "ok"
+    assert result["to"] == address
+    assert result["recipients"] == [{"name": closest, "role": "to"}]
 
 
 async def test_two_matching_connections_need_a_choice_without_any_email(connections):
