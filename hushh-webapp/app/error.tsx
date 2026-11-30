@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { clearAgentChatHistoryCacheAsync } from "@/lib/agent/agent-chat-history-cache";
+import { clearAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache";
 import { clearInAppChatSelection } from "@/lib/agent/in-app-chat-selection";
 import {
   isChunkLoadError,
@@ -12,6 +12,7 @@ import {
   safeReactErrorCode,
   tryOneShotChunkReload,
 } from "@/lib/errors/chunk-load-recovery";
+import { deleteEncryptedOwnerUiRecords } from "@/lib/storage/encrypted-owner-ui-cache";
 import { reloadWindow } from "@/lib/utils/browser-navigation";
 
 type RouteErrorProps = {
@@ -48,8 +49,13 @@ async function clearCachedChatViewState(): Promise<void> {
     }
   }
   try {
+    clearAgentChatHistoryCache(undefined, { includeDevice: false });
+  } catch {
+    // Ignore synchronous in-memory cache reset errors.
+  }
+  try {
     await Promise.race([
-      clearAgentChatHistoryCacheAsync(undefined, { includeDevice: true }),
+      deleteEncryptedOwnerUiRecords(undefined, "chat-history:"),
       new Promise<void>((resolve) => {
         setTimeout(resolve, CACHE_CLEANUP_TIMEOUT_MS);
       }),
