@@ -1077,14 +1077,18 @@ subagents:
       no greeting line, no new facts, dates or amounts); return null when unsure.
 
       updates. At most five. A change since an earlier message in the same
-      thread. approval: someone accepts or approves what the owner sent, so
-      before is the owner's sent message and after is their received reply that
-      states the approval. confirmation: someone confirms a thing in a later
-      received message. change: a stated term, date or amount is now different;
-      quote both messages. received: something the owner was waiting for has
-      arrived. line is one short factual sentence (120 characters at most) that
-      uses only facts in the quotes. Do not return an update for a thread that is
-      already an attention item. action is thank only for approval or
+      thread, or a received message that states its own change. approval:
+      someone accepts or approves what the owner sent, so before is the owner's
+      sent message and after is their received reply that states the approval.
+      confirmation: someone confirms a thing in a later received message.
+      change: a stated term, date or amount is now different; quote both
+      messages. When one received message itself says what it replaces (for
+      example "moved from 9:00 to 10:30"), omit before and quote that one
+      sentence, which must hold both the earlier and the new value. received:
+      something the owner was waiting for has arrived. line is one short
+      factual sentence (120 characters at most) that uses only facts in the
+      quotes. Do not return an update for a thread that is already an attention
+      item. action is thank only for approval or
       confirmation, otherwise none. Never call something approved unless a
       received message says so in its own words.
 

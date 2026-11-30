@@ -505,7 +505,10 @@ def _verify_update(
         # An approval answers something the owner put forward. Without the owner's
         # message there is nothing that was approved.
         raise Reject("approval_without_owner_message")
-    if kind == "change" and before is None:
+    if kind == "change" and before is None and len(_numbers(after_quote)) < 2:
+        # A received message may state its own change ("moved from 12 Dec to 14 Dec"). Its one
+        # quote must then carry both the earlier and the new value, so two different numbers.
+        # With one number, or none, there is nothing to compare the message with.
         raise Reject("change_without_before")
     pairs.append((after, after_quote))
     title = _plain_clip(raw.get("title"), 50)
