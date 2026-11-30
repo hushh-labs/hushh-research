@@ -1201,7 +1201,11 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   pinnedOneConversationIdRef.current = pinnedOneConversationId;
   const inlineOneStreamEventIdsRef = useRef<Set<string>>(new Set());
   const reconcileOneStreamRef = useRef<(() => void) | null>(null);
-  const historyListOwner = useRef<{ auth: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>>; epoch: number } | null>(null);
+  const historyListOwner = useRef<{
+    auth: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>>;
+    epoch: number;
+    initialSnapshot?: AgentChatHistorySnapshot;
+  } | null>(null);
   const puppyHistory = usePuppyConversations(
     applicationOwnerId ?? null,
     isPuppySurface && puppyLiveOnBuild,
@@ -1218,6 +1222,15 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
           ? initialHistorySnapshot.latestMessages
           : peekAgentChatConversationMessages(applicationOwnerId, initialSelectedConversationId);
       if (cachedMessages && cachedMessages.length > 0) {
+        // This snapshot already supplies the first render. Acknowledge it so
+        // the mount effect does not remap the transcript and restart bottom pinning.
+        const auth = snapshotValidatedAuthSessionOwner();
+        if (initialHistorySnapshot && initialSelectedConversationId === initialHistorySnapshot.latestConversationId &&
+            auth?.userId === applicationOwnerId && isValidatedAuthSessionOwnerCurrent(auth) &&
+            isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+            isAgentChatHistorySnapshotCurrent(applicationOwnerId, initialHistorySnapshot)) {
+          historyListOwner.current = { auth, epoch: vaultSessionEpoch, initialSnapshot: initialHistorySnapshot };
+        }
         return storedMessagesToAgentMessages(cachedMessages).map((message) => ({
           ...message,
           restoredFromHistory: true,
@@ -1274,7 +1287,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   const [isChatLoading, setIsChatLoading] = useState(() => Boolean(initialActiveSession?.isChatLoading));
   const [activeToolCalls, setActiveToolCalls] = useState<ActiveToolCall[]>([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
-  const [historyReadyForSlot, setHistoryReadyForSlot] = useState(false);
+  const [historyReadyForSlot, setHistoryReadyForSlot] = useState(() => historyListOwner.current !== null);
   const [slotHistoryFailed, setSlotHistoryFailed] = useState(false);
   const [slotHistoryRetry, setSlotHistoryRetry] = useState(0);
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
@@ -4481,8 +4494,17 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         ? peekAgentChatHistoryCache(applicationOwnerId)
         : null;
     if (existingSnap) {
+      const initial = historyListOwner.current?.initialSnapshot;
+      const initialChanged = initial && (
+        !isAgentChatHistorySnapshotCurrent(applicationOwnerId, initial) ||
+        initial.conversations.length !== existingSnap.conversations.length ||
+        initial.conversations.some((item, index) => item !== existingSnap.conversations[index]) ||
+        initial.latestMessages.length !== existingSnap.latestMessages.length ||
+        initial.latestMessages.some((item, index) => item !== existingSnap.latestMessages[index])
+      );
       if (
         !historyListOwner.current ||
+        initialChanged ||
         !isValidatedAuthSessionOwnerCurrent(historyListOwner.current.auth) ||
         !isVaultSessionEpochCurrent(historyListOwner.current.epoch)
       ) {
