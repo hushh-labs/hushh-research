@@ -132,6 +132,144 @@ struct HushhNativeRouter: Router {
     }
 }
 
+enum HushhPackagedRouteData {
+    static let mimeType = "text/x-component"
+    static let responseHeaders: [String: String] = [
+        "Content-Type": mimeType,
+        "Cache-Control": "no-store",
+        "Vary": "RSC, Next-Router-State-Tree",
+    ]
+
+    private static let canonicalRoutePattern = try! NSRegularExpression(
+        pattern: "^/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+/?$"
+    )
+    private static let nativeStaticPersonProfileRef = "00000000-0000-4000-8000-000000000001"
+    private static let personProfileRoutePrefix = "/people/"
+
+    static func assetPath(
+        encodedPath: String?,
+        method: String?,
+        isMainFrame: Bool,
+        headers: [String: String]
+    ) -> String? {
+        guard method?.uppercased() == "GET", !isMainFrame, let encodedPath else { return nil }
+        guard headers.contains(where: { $0.key.caseInsensitiveCompare("RSC") == .orderedSame && $0.value == "1" }) else {
+            return nil
+        }
+        guard headers.keys.contains(where: { $0.caseInsensitiveCompare("Next-Router-State-Tree") == .orderedSame }) else {
+            return nil
+        }
+        if headers.keys.contains(where: {
+            $0.caseInsensitiveCompare("Next-Router-Segment-Prefetch") == .orderedSame ||
+                $0.caseInsensitiveCompare("Next-Router-Prefetch") == .orderedSame
+        }) {
+            return nil
+        }
+
+        if encodedPath == "/" { return "/index.txt" }
+        let range = NSRange(encodedPath.startIndex..<encodedPath.endIndex, in: encodedPath)
+        guard canonicalRoutePattern.firstMatch(in: encodedPath, options: [], range: range) != nil else {
+            return nil
+        }
+
+        // Next's full route fetch/prefetch requests the extensionless route URL, while
+        // Capacitor serves /index.html for extensionless URLs. Map canonical RSC route
+        // requests to the static export's <route>/index.txt Flight payload.
+        let trimmed = encodedPath.hasSuffix("/") ? String(encodedPath.dropLast()) : encodedPath
+        return "\(trimmed)/index.txt"
+    }
+
+    static func loadPayload(
+        basePath: String,
+        encodedPath: String?,
+        method: String?,
+        isMainFrame: Bool,
+        headers: [String: String]
+    ) -> Data? {
+        guard !basePath.isEmpty,
+              let relativePath = assetPath(
+                  encodedPath: encodedPath,
+                  method: method,
+                  isMainFrame: isMainFrame,
+                  headers: headers
+              ) else {
+            return nil
+        }
+
+        if let encodedPath, encodedPath.hasPrefix(personProfileRoutePrefix) {
+            let remainder = encodedPath.dropFirst(personProfileRoutePrefix.count)
+            let trimmedRef = remainder.hasSuffix("/") ? String(remainder.dropLast()) : String(remainder)
+            if !trimmedRef.isEmpty, !trimmedRef.contains("/") {
+                let templatePath = "\(basePath)\(personProfileRoutePrefix)\(nativeStaticPersonProfileRef)/index.txt"
+                guard let source = try? Data(contentsOf: URL(fileURLWithPath: templatePath)),
+                      let text = String(data: source, encoding: .utf8) else {
+                    return nil
+                }
+                return Data(text.replacingOccurrences(of: nativeStaticPersonProfileRef, with: trimmedRef).utf8)
+            }
+        }
+
+        let fullPath = basePath + relativePath
+        guard FileManager.default.fileExists(atPath: fullPath) else { return nil }
+        return try? Data(contentsOf: URL(fileURLWithPath: fullPath))
+    }
+}
+
+final class HushhPackagedRouteDataSchemeHandler: NSObject, WKURLSchemeHandler {
+    private let fallback: WKURLSchemeHandler
+    private let basePathProvider: () -> String
+    private let serverUrlProvider: () -> URL?
+
+    init(
+        fallback: WKURLSchemeHandler,
+        basePathProvider: @escaping () -> String,
+        serverUrlProvider: @escaping () -> URL?
+    ) {
+        self.fallback = fallback
+        self.basePathProvider = basePathProvider
+        self.serverUrlProvider = serverUrlProvider
+        super.init()
+    }
+
+    private func isUsingLiveReload(_ localUrl: URL) -> Bool {
+        guard let serverUrl = serverUrlProvider(), let serverScheme = serverUrl.scheme else { return false }
+        return serverScheme.caseInsensitiveCompare(localUrl.scheme ?? "") != .orderedSame
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        if let url = urlSchemeTask.request.url, !isUsingLiveReload(url) {
+            let headers = urlSchemeTask.request.allHTTPHeaderFields ?? [:]
+            let fetchDest = headers.first { $0.key.caseInsensitiveCompare("Sec-Fetch-Dest") == .orderedSame }?.value.lowercased()
+            let fetchMode = headers.first { $0.key.caseInsensitiveCompare("Sec-Fetch-Mode") == .orderedSame }?.value.lowercased()
+            let isMainFrame = fetchDest == "document" || fetchMode == "navigate"
+            let encodedPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath
+            if let data = HushhPackagedRouteData.loadPayload(
+                basePath: basePathProvider(),
+                encodedPath: encodedPath,
+                method: urlSchemeTask.request.httpMethod,
+                isMainFrame: isMainFrame,
+                headers: headers
+            ),
+            let response = HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: HushhPackagedRouteData.responseHeaders
+            ) {
+                urlSchemeTask.didReceive(response)
+                urlSchemeTask.didReceive(data)
+                urlSchemeTask.didFinish()
+                return
+            }
+        }
+        fallback.webView(webView, start: urlSchemeTask)
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
+        fallback.webView(webView, stop: urlSchemeTask)
+    }
+}
+
 /**
  * MyViewController - Custom Capacitor Bridge View Controller
  * 
@@ -168,9 +306,60 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
     private var committedDocumentReadGeneration: UInt64 = 0
     private(set) var committedNativeDocumentId: String?
     private(set) var documentAuthorityState: HushhNativeDocumentAuthorityState = .pending
+    private var localScheme: String?
+    private var initialAssetBasePath: String = ""
+    private var configuredServerURL: URL?
 
     override open func router() -> Router {
         HushhNativeRouter()
+    }
+
+    override open func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
+        localScheme = instanceConfiguration.localURL.scheme ?? "capacitor"
+        initialAssetBasePath = instanceConfiguration.appLocation.path
+        configuredServerURL = instanceConfiguration.serverURL
+        return super.webViewConfiguration(for: instanceConfiguration)
+    }
+
+    private func currentAssetBasePath() -> String {
+        let bridged = getServerBasePath()
+        return bridged.isEmpty ? initialAssetBasePath : bridged
+    }
+
+    static func wrapSchemeHandler(
+        in configuration: WKWebViewConfiguration,
+        scheme: String,
+        wrapper: (WKURLSchemeHandler) -> WKURLSchemeHandler
+    ) -> WKWebViewConfiguration {
+        let resolvedScheme: String
+        let existing: WKURLSchemeHandler
+        if let direct = configuration.urlSchemeHandler(forURLScheme: scheme) {
+            resolvedScheme = scheme
+            existing = direct
+        } else if let lower = configuration.urlSchemeHandler(forURLScheme: scheme.lowercased()) {
+            resolvedScheme = scheme.lowercased()
+            existing = lower
+        } else {
+            return configuration
+        }
+        let next = WKWebViewConfiguration()
+        next.processPool = configuration.processPool
+        next.preferences = configuration.preferences
+        next.userContentController = configuration.userContentController
+        next.websiteDataStore = configuration.websiteDataStore
+        next.suppressesIncrementalRendering = configuration.suppressesIncrementalRendering
+        next.applicationNameForUserAgent = configuration.applicationNameForUserAgent
+        next.allowsAirPlayForMediaPlayback = configuration.allowsAirPlayForMediaPlayback
+        next.mediaTypesRequiringUserActionForPlayback = configuration.mediaTypesRequiringUserActionForPlayback
+        next.defaultWebpagePreferences = configuration.defaultWebpagePreferences
+        next.limitsNavigationsToAppBoundDomains = configuration.limitsNavigationsToAppBoundDomains
+        next.allowsInlineMediaPlayback = configuration.allowsInlineMediaPlayback
+        next.selectionGranularity = configuration.selectionGranularity
+        next.allowsPictureInPictureMediaPlayback = configuration.allowsPictureInPictureMediaPlayback
+        next.dataDetectorTypes = configuration.dataDetectorTypes
+        next.ignoresViewportScaleLimits = configuration.ignoresViewportScaleLimits
+        next.setURLSchemeHandler(wrapper(existing), forURLScheme: resolvedScheme)
+        return next
     }
 
     override open func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
@@ -190,7 +379,19 @@ class MyViewController: CAPBridgeViewController, WKScriptMessageHandler {
         let script = rendererBootstrap()
         rendererScript = script
         configuration.userContentController.addUserScript(script)
-        return super.webView(with: frame, configuration: configuration)
+        let effectiveConfiguration: WKWebViewConfiguration
+        if let scheme = localScheme {
+            effectiveConfiguration = Self.wrapSchemeHandler(in: configuration, scheme: scheme) { [weak self] fallback in
+                HushhPackagedRouteDataSchemeHandler(
+                    fallback: fallback,
+                    basePathProvider: { [weak self] in self?.currentAssetBasePath() ?? "" },
+                    serverUrlProvider: { [weak self] in self?.configuredServerURL }
+                )
+            }
+        } else {
+            effectiveConfiguration = configuration
+        }
+        return super.webView(with: frame, configuration: effectiveConfiguration)
     }
 
     private func rendererBootstrap() -> WKUserScript {

@@ -59,7 +59,7 @@ describe("pending internal app navigation", () => {
 });
 
 describe("internal route prefetch", () => {
-  it("requests full route prefetch across packaged iOS, Android, and web hosts", () => {
+  it("requests exported segments on iOS and full route prefetch on Android and web hosts", () => {
     const platform = vi.spyOn(Capacitor, "getPlatform");
     const router = { prefetch: vi.fn() };
     try {
@@ -70,7 +70,7 @@ describe("internal route prefetch", () => {
       platform.mockReturnValue("web");
       prefetchInternalRoute(router, "/one/feed");
       expect(router.prefetch.mock.calls).toEqual([
-        ["/one", { kind: "full" }],
+        ["/one"],
         ["/one/connect", { kind: "full" }],
         ["/one/feed", { kind: "full" }],
       ]);

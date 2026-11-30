@@ -5406,6 +5406,97 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertEqual(router.route(for: "/one/email"), root.path + "/index.html")
     }
 
+    func testPackagedRouteDataMapsCanonicalFullRscRequestsToExportedFlightPayload() throws {
+        let fullRouteHeaders = ["rSc": "1", "next-router-state-tree": "[]"]
+        XCTAssertEqual(
+            HushhPackagedRouteData.assetPath(
+                encodedPath: "/one/pkm/",
+                method: "GET",
+                isMainFrame: false,
+                headers: fullRouteHeaders
+            ),
+            "/one/pkm/index.txt"
+        )
+        XCTAssertEqual(
+            HushhPackagedRouteData.assetPath(
+                encodedPath: "/one/wallet",
+                method: "GET",
+                isMainFrame: false,
+                headers: fullRouteHeaders
+            ),
+            "/one/wallet/index.txt"
+        )
+        XCTAssertEqual(
+            HushhPackagedRouteData.assetPath(
+                encodedPath: "/",
+                method: "GET",
+                isMainFrame: false,
+                headers: fullRouteHeaders
+            ),
+            "/index.txt"
+        )
+
+        XCTAssertNil(HushhPackagedRouteData.assetPath(encodedPath: "/one/pkm/", method: "HEAD", isMainFrame: false, headers: fullRouteHeaders))
+        XCTAssertNil(HushhPackagedRouteData.assetPath(encodedPath: "/one/pkm/", method: "GET", isMainFrame: true, headers: fullRouteHeaders))
+        XCTAssertNil(HushhPackagedRouteData.assetPath(encodedPath: "/one/pkm/", method: "GET", isMainFrame: false, headers: [:]))
+        XCTAssertNil(HushhPackagedRouteData.assetPath(encodedPath: "/one/pkm/", method: "GET", isMainFrame: false, headers: ["RSC": "1"]))
+        XCTAssertNil(
+            HushhPackagedRouteData.assetPath(
+                encodedPath: "/one/pkm/",
+                method: "GET",
+                isMainFrame: false,
+                headers: fullRouteHeaders.merging(["Next-Router-Segment-Prefetch": "/_tree"]) { $1 }
+            )
+        )
+        XCTAssertNil(
+            HushhPackagedRouteData.assetPath(
+                encodedPath: "/one/pkm/",
+                method: "GET",
+                isMainFrame: false,
+                headers: fullRouteHeaders.merging(["Next-Router-Prefetch": "1"]) { $1 }
+            )
+        )
+        for rejected in [nil, "//one/pkm", "/one/../wallet", "/one/%2e%2e/wallet", "/one%2fpkg", "/one/pkm/__next._tree.txt"] {
+            XCTAssertNil(
+                HushhPackagedRouteData.assetPath(
+                    encodedPath: rejected,
+                    method: "GET",
+                    isMainFrame: false,
+                    headers: fullRouteHeaders
+                )
+            )
+        }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hushh-packaged-route-data-\(UUID().uuidString)", isDirectory: true)
+        let walletDir = root.appendingPathComponent("one/wallet", isDirectory: true)
+        let personDir = root.appendingPathComponent("people/00000000-0000-4000-8000-000000000001", isDirectory: true)
+        try FileManager.default.createDirectory(at: walletDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: personDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try Data("0:[\"wallet\"]\n".utf8).write(to: walletDir.appendingPathComponent("index.txt"))
+        try Data("0:[\"00000000-0000-4000-8000-000000000001\"]\n".utf8).write(to: personDir.appendingPathComponent("index.txt"))
+
+        let walletPayload = HushhPackagedRouteData.loadPayload(
+            basePath: root.path,
+            encodedPath: "/one/wallet",
+            method: "GET",
+            isMainFrame: false,
+            headers: fullRouteHeaders
+        )
+        XCTAssertEqual(walletPayload.flatMap { String(data: $0, encoding: .utf8) }, "0:[\"wallet\"]\n")
+
+        let personPayload = HushhPackagedRouteData.loadPayload(
+            basePath: root.path,
+            encodedPath: "/people/person-ref-42/",
+            method: "GET",
+            isMainFrame: false,
+            headers: fullRouteHeaders
+        )
+        XCTAssertEqual(personPayload.flatMap { String(data: $0, encoding: .utf8) }, "0:[\"person-ref-42\"]\n")
+    }
+
     func testNormalizeBackendUrlRewritesLocalhost() {
         XCTAssertEqual(
             HushhProxyClient.normalizeBackendUrl("http://localhost:8000/"),
