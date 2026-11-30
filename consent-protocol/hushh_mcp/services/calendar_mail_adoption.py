@@ -72,6 +72,29 @@ def _text(value: object | None) -> str:
     return str(value or "").strip()
 
 
+async def mail_access_already_held(
+    gmail: Any, *, user_id: str, subject: str, email: str, same_client: bool
+) -> bool:
+    """True when this owner's Mail already holds read and send for the identified account.
+
+    Only the same verified Google identity counts: its subject, else the address it was
+    connected with. Another account, an expired connection, a different OAuth client or a
+    read-only Mail grant is not reusable, so Calendar asks for Mail again. This only ever
+    lets Calendar request less; it never grants, copies or widens a permission.
+    """
+    if not same_client or not gmail.is_configured() or not (subject or email):
+        return False
+    row = await asyncio.to_thread(gmail._fetch_connection_row, user_id=user_id)
+    if not row or gmail._derive_connection_state(row) != "connected":
+        return False
+    if not {CALENDAR_MAIL_READ_SCOPE, CALENDAR_MAIL_SEND_SCOPE} <= gmail._granted_scopes(row):
+        return False
+    held_subject = _text(row.get("google_sub"))
+    if subject and held_subject:
+        return held_subject == subject
+    return bool(email) and _text(row.get("google_email")).casefold() == email.casefold()
+
+
 async def adopt_primary_mail_grant(
     gmail: Any,
     *,
