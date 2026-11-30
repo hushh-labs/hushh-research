@@ -433,6 +433,8 @@ async def test_private_entry_bridge_scrubs_worker_buffers_and_rechecks_before_ne
         await host.initialize()
         with pytest.raises(BrowserRefused, match="CREDENTIAL_TARGET_REFUSED"):
             await host.verify_credential_targets(request)
+        with pytest.raises(BrowserRefused, match="CREDENTIAL_TARGET_REFUSED"):
+            await host.prepare_credential_lease(request)
         assert "close" not in driver.calls  # pre-effect refusal preserves manual fallback
         driver.refuse_target = False
         await host.verify_credential_targets(request)
