@@ -2584,7 +2584,7 @@ jobs:
 
       - name: Deploy and attest private production Drive worker
         id: deploy-drive-worker
-        if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && ((steps.drive-mode.outputs.active == 'true' || (steps.predeploy-db-gate.outputs.maintenance_required || steps.document-mode.outputs.configured) == 'true') && steps.scope.outputs.deploy_backend == 'true' && steps.verify-parity.outcome == 'success' && steps.verify-connected-systems.outcome == 'success')
+        if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (steps.drive-mode.outputs.active == 'true' && steps.scope.outputs.deploy_backend == 'true' && steps.verify-parity.outcome == 'success' && steps.verify-connected-systems.outcome == 'success')
         continue-on-error: true
         shell: bash
         env:
@@ -2647,7 +2647,7 @@ jobs:
 
       - name: Promote deployed revisions to production traffic
         id: promote-traffic
-        if: env.PHONE_DEPLOY_PHASE != 'cold' && (steps.verify-parity.outcome == 'success' && (steps.scope.outputs.deploy_backend != 'true' || (steps.phone-rollback-qualified.outcome == 'success' && steps.verify-connected-systems.outcome == 'success')) && (env.TRAFFIC_POSTURE == 'stage_dark' || steps.scope.outputs.deploy_backend != 'true' || (steps.drive-mode.outputs.active != 'true' && (steps.predeploy-db-gate.outputs.maintenance_required || steps.document-mode.outputs.configured) != 'true') || steps.deploy-drive-worker.outcome == 'success')) && (inputs.restoration_validation_run != '' || steps.dispatch-authority.outputs.mode == 'manual-emergency' || steps.main-source-recheck.outcome == 'success')
+        if: env.PHONE_DEPLOY_PHASE != 'cold' && (steps.verify-parity.outcome == 'success' && (steps.scope.outputs.deploy_backend != 'true' || (steps.phone-rollback-qualified.outcome == 'success' && steps.verify-connected-systems.outcome == 'success')) && (env.TRAFFIC_POSTURE == 'stage_dark' || steps.scope.outputs.deploy_backend != 'true' || steps.drive-mode.outputs.active != 'true' || steps.deploy-drive-worker.outcome == 'success')) && (inputs.restoration_validation_run != '' || steps.dispatch-authority.outputs.mode == 'manual-emergency' || steps.main-source-recheck.outcome == 'success')
         continue-on-error: true
         shell: bash
         run: |
@@ -2687,7 +2687,7 @@ jobs:
 
       - name: Quarantine production Drive jobs after disabling live Drive
         id: pause-drive-worker
-        if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (steps.drive-mode.outputs.active != 'true' && (steps.predeploy-db-gate.outputs.maintenance_required || steps.document-mode.outputs.configured) != 'true' && steps.scope.outputs.deploy_backend == 'true' && steps.promote-traffic.outcome == 'success')
+        if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (steps.drive-mode.outputs.active != 'true' && steps.scope.outputs.deploy_backend == 'true' && steps.promote-traffic.outcome == 'success')
         continue-on-error: true
         shell: bash
         run: |
@@ -2881,10 +2881,10 @@ jobs:
           fi
           if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "$DEPLOY_BACKEND" = "true" ] && [ "$PARITY_OUTCOME" = "success" ] \
              && [ "$CONNECTED_SYSTEMS_OUTCOME" = "success" ] && [ "$PROMOTE_OUTCOME" = "success" ]; then
-            if { [ "$DRIVE_ENABLED" = "true" ] || [ "$DOCUMENT_DELIVERY_CONFIGURED" = "true" ]; } && [ "$DRIVE_WORKER_OUTCOME" != "success" ]; then
+            if [ "$DRIVE_ENABLED" = "true" ] && [ "$DRIVE_WORKER_OUTCOME" != "success" ]; then
               drive_worker_failed=true
             fi
-            if [ "$DRIVE_ENABLED" != "true" ] && [ "$DOCUMENT_DELIVERY_CONFIGURED" != "true" ] && [ "$DRIVE_PAUSE_OUTCOME" != "success" ]; then
+            if [ "$DRIVE_ENABLED" != "true" ] && [ "$DRIVE_PAUSE_OUTCOME" != "success" ]; then
               drive_pause_failed=true
               backend_failure=true
             fi
