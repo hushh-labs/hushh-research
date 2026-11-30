@@ -4,6 +4,7 @@ import type { TodoItem } from "@/lib/todos/todo-list-model";
 import {
   mailboxTasks,
   type FollowupMailbox,
+  type FollowupSend,
   type MailFollowup,
 } from "@/lib/mail/mail-followup-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
@@ -17,7 +18,10 @@ const emptyCopy = {
 } as const;
 
 /** One action per card: what the owner does next. The reason lives behind "Why this?". */
-function nextAction(task: TodoItem, item: MailFollowup) {
+function nextAction(task: TodoItem, item: MailFollowup, send?: FollowupSend) {
+  // Once the owner approved a send, the card says where it is; a failed send goes back to the draft.
+  if (task.status !== "done" && (send?.kind === "sending" || send?.kind === "sent"))
+    return { label: send.kind === "sending" ? "View send" : "View sent", kind: "plan" as const };
   if (task.status === "done")
     return item.received?.filename
       ? { label: "Review document", kind: "plan" as const }
@@ -29,8 +33,11 @@ function nextAction(task: TodoItem, item: MailFollowup) {
   return { label: "Follow up", kind: "plan" as const };
 }
 
-function meta(task: TodoItem, item: MailFollowup) {
+function meta(task: TodoItem, item: MailFollowup, send?: FollowupSend) {
   if (task.status === "done") return item.promised_wording ? `Promised ${item.promised_wording}` : "";
+  if (send?.kind === "sending") return `Sends ${formatLocalDateTime(send.at * 1000) ?? "soon"}`;
+  if (send?.kind === "sent") return `Sent ${formatLocalDateTime(send.at * 1000) ?? ""}`.trim();
+  if (send?.kind === "failed") return "Send did not go through";
   if (item.draftPlan) return `Draft ${formatLocalDateTime(item.draftPlan.dueAt)}`;
   if (task.personalReminder?.state === "pending") return `Reminder ${formatLocalDateTime(task.personalReminder.dueAt)}`;
   return item.promised_wording ? `Promised ${item.promised_wording}` : "";
@@ -43,15 +50,18 @@ export function MailFollowupsBoard({
   onEvidence,
   onAction,
   onDraft,
+  sends,
 }: {
   tasks: readonly TodoItem[];
   mailboxes: readonly FollowupMailbox[];
+  /** The scheduled sends the owner approved, by schedule id. */
+  sends?: ReadonlyMap<string, FollowupSend>;
   onTrack: () => void;
   onEvidence: (item: MailFollowup, explain?: boolean) => void;
   onAction: (task: TodoItem) => void;
   onDraft?: (task: TodoItem) => void;
 }) {
-  const cards = mailboxTasks(tasks, mailboxes);
+  const cards = mailboxTasks(tasks, mailboxes, sends);
   const conversations = new Set(
     cards.map(({ item }) => JSON.stringify([item.connection, item.thread])),
   ).size;
@@ -85,9 +95,9 @@ export function MailFollowupsBoard({
             <div className={styles.stack}>
               {cards
                 .filter((card) => card.column === column)
-                .map(({ task, item }) => {
-                  const action = nextAction(task, item);
-                  const when = meta(task, item);
+                .map(({ task, item, send }) => {
+                  const action = nextAction(task, item, send);
+                  const when = meta(task, item, send);
                   return (
                     <article key={task.id} className={styles.card}>
                       <small className={styles.eyebrow}>

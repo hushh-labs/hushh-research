@@ -13,11 +13,11 @@ import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn() }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: todos }));
 // Whether the pod can send later, and what it was asked to send.
-const pod = vi.hoisted(() => ({ canSend: false, send: vi.fn() }));
+const pod = vi.hoisted(() => ({ canSend: false, send: vi.fn(), tasks: [] as unknown[] }));
 vi.mock("@/lib/services/pod-scheduled-tasks", () => ({
   MAIL_FOLLOWUP_TEMPLATE: "agent_email.send_followup.v1",
   PodScheduledTasksClient: class {
-    status = async () => ({ available: pod.canSend, code: null, templates: pod.canSend ? ["agent_email.send_followup.v1"] : [], tasks: [], authorization_limit_at: null });
+    status = async () => ({ available: pod.canSend, code: null, templates: pod.canSend ? ["agent_email.send_followup.v1"] : [], tasks: pod.tasks, authorization_limit_at: null });
     sendMailFollowup = (...args: unknown[]) => pod.send(...args);
   },
 }));
@@ -54,6 +54,7 @@ function mount(mail = services(), draftRequest: MailDraftRequest | null = reques
 
 beforeEach(() => {
   pod.canSend = false;
+  pod.tasks = [];
   pod.send.mockReset().mockResolvedValue({ id: "schedule-1" });
   todos.load.mockReset().mockResolvedValue({ tasks: [] });
   todos.trackMail.mockReset().mockResolvedValue({ success: true });
@@ -237,5 +238,53 @@ describe("when the owner owes the answer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
     expect(await screen.findByLabelText("Message")).toBeVisible();
     expect(mail.draft).toHaveBeenCalledWith(box, finding.source, "Reply to this message: A payment term", expect.anything());
+  });
+});
+
+describe("the board after the owner approved a send", () => {
+  const scheduleId = `schedule_${"a".repeat(32)}`;
+  const approved = {
+    id: `gmail_mail_thread:${KEY}`, title: "Get the signed NDA", status: "pending", sourceAgent: "gmail", revision: 4,
+    mailFollowup: { ...finding, waiting_on: "participant", scheduleId, watching: true,
+      draft: { to: "morgan@example.test", subject: "Re: NDA", body: "Could you send the signed NDA?" } },
+  };
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  function board() {
+    pod.canSend = true;
+    todos.load.mockResolvedValue({ tasks: [approved] });
+    return render(<MailFollowupsScreen mail={services() as never} session={session} account={box.account} connection={box.connection}
+      verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [approved] }) as never} />);
+  }
+  const column = (name: string) => screen.getByRole("region", { name });
+
+  it("shows a send that is waiting for its time as waiting, not as a draft to review", async () => {
+    pod.tasks = [{ id: scheduleId, state: "scheduled", next_run_at: nowSeconds + 90, last_run: null }];
+    board();
+    await waitFor(() => expect(column("In Progress")).toHaveTextContent("Get the signed NDA"));
+    expect(column("In Progress")).toHaveTextContent(/Sends /);
+    expect(screen.getByRole("button", { name: "View send" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Review draft" })).toBeNull();
+  });
+
+  it("shows a send that went out as sent", async () => {
+    pod.tasks = [{ id: scheduleId, state: "completed", next_run_at: nowSeconds - 60, last_run: { started_at: nowSeconds - 60, finished_at: nowSeconds - 55, sent_source: "ms1.sent" } }];
+    board();
+    await waitFor(() => expect(column("In Progress")).toHaveTextContent(/Sent /));
+    expect(screen.getByRole("button", { name: "View sent" })).toBeVisible();
+  });
+
+  it("says a send did not go through, keeps the draft to review, and lets the owner send it again", async () => {
+    pod.tasks = [{ id: scheduleId, state: "needs_review", next_run_at: nowSeconds - 60, last_run: { state: "outcome_uncertain", started_at: nowSeconds - 60, finished_at: nowSeconds - 59 } }];
+    board();
+    await waitFor(() => expect(column("To Do")).toHaveTextContent("Send did not go through"));
+    fireEvent.click(screen.getByRole("button", { name: "Review draft" }));
+    expect(await screen.findByRole("button", { name: "Send now" })).toBeVisible();
+  });
+
+  it("does not offer a second send while the first is waiting", async () => {
+    pod.tasks = [{ id: scheduleId, state: "scheduled", next_run_at: nowSeconds + 90, last_run: null }];
+    board();
+    await waitFor(() => expect(column("In Progress")).toHaveTextContent("Get the signed NDA"));
+    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
   });
 });
