@@ -474,8 +474,11 @@ export async function deleteEncryptedOwnerUiRecords(
           cursorReq.onsuccess = () => {
             const cursor = cursorReq.result;
             if (!cursor) return;
-            const val = cursor.value as StoredEncryptedUiRecord;
-            if (!cleanPrefix || val.namespace.startsWith(cleanPrefix)) {
+            const val = cursor.value as StoredEncryptedUiRecord | null | undefined;
+            if (
+              !cleanPrefix ||
+              (typeof val?.namespace === "string" && val.namespace.startsWith(cleanPrefix))
+            ) {
               cursor.delete();
             }
             cursor.continue();
@@ -485,8 +488,8 @@ export async function deleteEncryptedOwnerUiRecords(
           cursorReq.onsuccess = () => {
             const cursor = cursorReq.result;
             if (!cursor) return;
-            const val = cursor.value as StoredEncryptedUiRecord;
-            if (val.namespace.startsWith(cleanPrefix)) {
+            const val = cursor.value as StoredEncryptedUiRecord | null | undefined;
+            if (typeof val?.namespace === "string" && val.namespace.startsWith(cleanPrefix)) {
               cursor.delete();
             }
             cursor.continue();

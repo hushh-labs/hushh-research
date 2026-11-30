@@ -543,7 +543,13 @@ export function AgentHistorySidebar({
               {timeLabel ? (
                 <time
                   data-agent-history-row-description
-                  dateTime={new Date(conversationTimestamp(conversation)).toISOString()}
+                  dateTime={(() => {
+                    const ts = conversationTimestamp(conversation);
+                    const parsed = ts ? new Date(ts) : null;
+                    return parsed && Number.isFinite(parsed.getTime())
+                      ? parsed.toISOString()
+                      : undefined;
+                  })()}
                   className={cn(
                     "shrink-0 whitespace-nowrap align-baseline text-[11px] tabular-nums font-normal text-[color:var(--one-chat-meta)]",
                     // Opacity preserves inline geometry on hover and focus.

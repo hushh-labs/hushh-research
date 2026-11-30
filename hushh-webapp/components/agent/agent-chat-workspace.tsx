@@ -607,7 +607,10 @@ import {
   IDLE_AGENT_SUBTITLE,
   chatHeaderSubtitle,
 } from "./workspace/agent-bubble";
-import { ChatTranscriptRowErrorBoundary } from "@/components/agent/chat-render-error-boundary";
+import {
+  ChatAuxiliarySectionErrorBoundary,
+  ChatTranscriptRowErrorBoundary,
+} from "@/components/agent/chat-render-error-boundary";
 
 export {
   type AgentMessage,
@@ -9415,7 +9418,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     const live = bundleId ? liveBundleOutcomes[bundleId] : null;
     return {
       personName: access?.personName || card?.personName || "",
-      labels: access?.labels.length ? access.labels : card?.labels ?? [],
+      labels: Array.isArray(access?.labels) && access.labels.length ? access.labels : card?.labels ?? [],
       reason: access?.outcome ?? (live === "expired" ? "expired" as const : "revoked" as const),
     };
   };
@@ -10018,7 +10021,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         pendingSpecialistDirective &&
         message.id !== calendarConnectAnchorId &&
         message.role === "assistant" &&
-        !message.text.trim() &&
+        !(typeof message.text === "string" ? message.text : "").trim() &&
         // An ended answer arrives with empty text and renders "Access ended".
         !message.consentAccessEnded && !message.locationChatProposal
       ) {
@@ -10065,7 +10068,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
           message.id !== "agent-greeting" &&
           message.id !== calendarConnectAnchorId &&
           message.role === "assistant" &&
-          !message.text.trim(),
+          !(typeof message.text === "string" ? message.text : "").trim(),
       )
     : [];
   // One timeline in the order the transcript renders it (onboarding turns sit
@@ -10638,6 +10641,10 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     collapsed = false,
     mode: "desktop" | "mobile" = "desktop",
   ) => (
+    <ChatAuxiliarySectionErrorBoundary
+      section="history-sidebar"
+      resetKey={`${agentSurface}:${conversations.length}:${conversationId ?? "draft"}`}
+    >
     <AgentHistorySidebar
       conversations={isPuppySurface ? puppyConversations : conversations}
       search={isPuppySurface ? undefined : historySearch}
@@ -10673,6 +10680,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       onCategorizeConversation={!isPuppySurface ? handleCategorizeConversation : undefined}
       onDeleteConversation={isPuppySurface ? handleDeletePuppyConversation : handleDeleteConversation}
     />
+    </ChatAuxiliarySectionErrorBoundary>
   );
   const nativeHistoryPort: HistoryPort = {
     owner: renderedWorkspaceOwnerId, vaultEpoch: vaultSessionEpoch,
@@ -11510,7 +11518,9 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   prompts feed the text composer, which voice has already
                   replaced and disabled. */}
               {chatOnboarding.turns.length ? (
-                renderChatOnboarding({ kind: "top" })
+                <ChatAuxiliarySectionErrorBoundary section="chat-onboarding-top" resetKey={conversationId}>
+                  {renderChatOnboarding({ kind: "top" })}
+                </ChatAuxiliarySectionErrorBoundary>
               ) : !hasStartedConversation && !voiceActive ? (
                 !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed) ? (
                   <>
@@ -11520,16 +11530,22 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                       disabled={recoveryInspectionPending || isVoiceConnecting || isChatLoading || isStreaming}
                       onPromptSelect={handleWelcomePromptSelect}
                     />
-                    {!isPuppySurface ? <MailAttentionStack onAskOne={handleWelcomePromptSelect}
-                      briefDisabled={recoveryInspectionPending || isVoiceConnecting || isChatLoading || isStreaming}
-                      onEmpty={() => composerTextareaRef.current?.focus()}
-                      onOpenItem={(item) => router.push(buildGmailWorkspaceRoute(item.source === "receipt" ? "receipts" : "kyc"))} /> : null}
+                    {!isPuppySurface ? (
+                      <ChatAuxiliarySectionErrorBoundary section="mail-attention" resetKey={applicationOwnerId}>
+                        <MailAttentionStack onAskOne={handleWelcomePromptSelect}
+                          briefDisabled={recoveryInspectionPending || isVoiceConnecting || isChatLoading || isStreaming}
+                          onEmpty={() => composerTextareaRef.current?.focus()}
+                          onOpenItem={(item) => router.push(buildGmailWorkspaceRoute(item.source === "receipt" ? "receipts" : "kyc"))} />
+                      </ChatAuxiliarySectionErrorBoundary>
+                    ) : null}
                     {chatOnboarding.dailyTip ? (
-                      <ChatOnboardingDailyTip
-                        tip={chatOnboarding.dailyTip}
-                        onUse={handlePromptDraftSelect}
-                        onDismiss={chatOnboarding.dismissDailyTip}
-                      />
+                      <ChatAuxiliarySectionErrorBoundary section="daily-tip" resetKey={chatOnboarding.dailyTip}>
+                        <ChatOnboardingDailyTip
+                          tip={chatOnboarding.dailyTip}
+                          onUse={handlePromptDraftSelect}
+                          onDismiss={chatOnboarding.dismissDailyTip}
+                        />
+                      </ChatAuxiliarySectionErrorBoundary>
                     ) : null}
                   </>
                 ) : null
@@ -11539,11 +11555,13 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
               !voiceActive &&
               !chatOnboarding.turns.length &&
               !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed) ? (
-                <OpenEndedArrivalStack
-                  enabled={Boolean(hasChatAccess && isVaultUnlocked)}
-                  onLaunchBrowserPrompt={handleWelcomePromptSelect}
-                  onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
-                />
+                <ChatAuxiliarySectionErrorBoundary section="open-ended-arrival" resetKey={applicationOwnerId}>
+                  <OpenEndedArrivalStack
+                    enabled={Boolean(hasChatAccess && isVaultUnlocked)}
+                    onLaunchBrowserPrompt={handleWelcomePromptSelect}
+                    onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+                  />
+                </ChatAuxiliarySectionErrorBoundary>
               ) : null}
 
               {loadingOlderHistory ? (
@@ -12076,6 +12094,10 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                 </ChatTranscriptRowErrorBoundary>
                 );
               })}
+              <ChatAuxiliarySectionErrorBoundary
+                section="post-transcript-panels"
+                resetKey={`${applicationOwnerId ?? "anon"}:${conversationId ?? "draft"}`}
+              >
               {renderChatOnboarding({ kind: "end", visibleMessageIds })}
               {(handoff?.calendarSlot || handoff?.calendarInvitation || handoff?.calendarRequest || handoff?.calendarAttendance)?.ownerId === applicationOwnerId && slotHistoryFailed ? <div role="alert" className="space-y-2 text-sm">
                 <p>Your conversation could not be restored. Your Calendar selection is retained.</p>
@@ -13118,6 +13140,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   checkingStatus={checkingEmailActionId === item.actionId}
                 />
               ))}
+              </ChatAuxiliarySectionErrorBoundary>
               <div ref={messagesEndRef} />
             </div>
           </div>

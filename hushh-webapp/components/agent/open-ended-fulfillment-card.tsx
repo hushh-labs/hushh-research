@@ -1048,6 +1048,24 @@ export function OpenEndedArrivalStack({
     return () => window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
   }, [enabled, loadInbox]);
 
+  const onLaunchBrowserPromptRef = useRef(onLaunchBrowserPrompt);
+  useEffect(() => {
+    onLaunchBrowserPromptRef.current = onLaunchBrowserPrompt;
+  }, [onLaunchBrowserPrompt]);
+
+  const handleCardEngaged = useCallback((engagedId: string) => {
+    activeIdsRef.current.add(engagedId);
+  }, []);
+
+  const handleCardCompleted = useCallback((completedId: string) => {
+    activeIdsRef.current.delete(completedId);
+  }, []);
+
+  const handleCardLaunchBrowser = useCallback((requestId: string, prompt: string) => {
+    activeIdsRef.current.add(requestId);
+    onLaunchBrowserPromptRef.current?.(prompt);
+  }, []);
+
   if (!enabled || requests.length === 0) return null;
 
   return (
@@ -1056,17 +1074,12 @@ export function OpenEndedArrivalStack({
         <OpenEndedOwnerFulfillmentCard
           key={request.requestId}
           request={request}
-          onEngaged={(engagedId) => {
-            activeIdsRef.current.add(engagedId);
-          }}
-          onLaunchBrowserPrompt={(prompt) => {
-            activeIdsRef.current.add(request.requestId);
-            onLaunchBrowserPrompt?.(prompt);
-          }}
+          onEngaged={handleCardEngaged}
+          onLaunchBrowserPrompt={(prompt) =>
+            handleCardLaunchBrowser(request.requestId, prompt)
+          }
           onAddMonthlyTaskPrompt={onAddMonthlyTaskPrompt}
-          onCompleted={(completedId) => {
-            activeIdsRef.current.delete(completedId);
-          }}
+          onCompleted={handleCardCompleted}
         />
       ))}
     </div>

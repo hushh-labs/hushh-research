@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import React, { useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const reloadWindowMock = vi.fn();
@@ -221,6 +221,174 @@ describe("Private Pod chat history and chunk-skew crash resilience", () => {
 
     fireEvent.click(retryBtn);
     expect(reloadWindowMock).toHaveBeenCalledTimes(3);
+    consoleSpy.mockRestore();
+  });
+
+  it("never enters a Maximum update depth exceeded loop when A2uiSurfaceView renders under useActiveA2uiMorphySummary with inline callbacks", async () => {
+    const { A2uiSurfaceView } = await import("@/components/a2ui/a2ui-surface-view");
+    const { useActiveA2uiMorphySummary } = await import("@/lib/a2ui/active-bridge-registry");
+    const { ONE_A2UI_CATALOG, applyA2uiMessage } = await import("@/lib/a2ui/surface-store");
+
+    const map = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "incoming_test_req",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Request from Advisor",
+            capabilityAccent: "consent",
+            children: ["actions"],
+          },
+          {
+            id: "actions",
+            component: "ActionRow",
+            align: "end",
+            actions: [
+              {
+                label: "Check with One",
+                intent: "check_fulfillment_with_one",
+                variant: "primary",
+                semanticRole: "action",
+                density: "default",
+              },
+            ],
+          },
+        ],
+        dataModel: { requestId: "req-1" },
+      },
+    });
+    const entry = map.entries().next().value!;
+    const onRenderEffect = vi.fn();
+    const actionIntents: string[] = [];
+
+    function RuntimeSubscribedParent() {
+      const summary = useActiveA2uiMorphySummary();
+      const [counter, setCounter] = useState(0);
+      React.useEffect(() => {
+        onRenderEffect();
+      });
+      return (
+        <div>
+          <span data-testid="active-surface-count">
+            {summary?.surface_ids.length ?? 0}:{counter}
+          </span>
+          <A2uiSurfaceView
+            surfaceId={entry[0]}
+            surface={entry[1]}
+            onSurfaceAction={(_sid, intent) => {
+              actionIntents.push(`${intent}:${counter}`);
+              setCounter((value) => value + 1);
+            }}
+          />
+        </div>
+      );
+    }
+
+    render(<RuntimeSubscribedParent />);
+    expect(screen.getByTestId("active-surface-count").textContent).toBe("1:0");
+    expect(onRenderEffect.mock.calls.length).toBeLessThan(6);
+
+    fireEvent.click(screen.getByRole("button", { name: "Check with One" }));
+    expect(actionIntents).toEqual(["check_fulfillment_with_one:0"]);
+    expect(screen.getByTestId("active-surface-count").textContent).toBe("1:1");
+  });
+
+  it("isolates auxiliary chat panels and guards malformed outgoing consent cards, CSS chunk errors, and React error codes", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { ChatAuxiliarySectionErrorBoundary } = await import(
+      "@/components/agent/chat-render-error-boundary"
+    );
+    const { collectOutgoingRequestCards, foldSubmittedRequestReceipts } = await import(
+      "@/lib/agent/consent-continuation"
+    );
+    const { isChunkLoadError, safeReactErrorCode } = await import(
+      "@/lib/errors/chunk-load-recovery"
+    );
+    const { default: RouteError } = await import("@/app/error");
+
+    function ThrowingAuxPanel() {
+      throw new Error("Auxiliary inbox widget failed");
+    }
+
+    render(
+      <div>
+        <ChatAuxiliarySectionErrorBoundary section="open-ended-arrival" resetKey="u1">
+          <ThrowingAuxPanel />
+        </ChatAuxiliarySectionErrorBoundary>
+        <div data-testid="chat-composer-alive">Message One</div>
+      </div>,
+    );
+    expect(screen.getByTestId("chat-composer-alive")).toBeTruthy();
+
+    expect(
+      collectOutgoingRequestCards([
+        {
+          id: "msg-1",
+          role: "assistant",
+          text: "",
+          structuredExperiences: [
+            {
+              experience: {
+                type: "one.information_request_review.v1",
+                direction: "outgoing",
+                phase: "submitted",
+                bundleId: "bundle-abc",
+                subjectRef: "person-1",
+                personName: "Alex",
+                fields: undefined as never,
+              } as never,
+            },
+          ],
+        },
+      ]),
+    ).toEqual([
+      {
+        messageId: "msg-1",
+        bundleId: "bundle-abc",
+        subjectRef: "person-1",
+        personName: "Alex",
+        labels: [],
+      },
+    ]);
+
+    expect(() =>
+      foldSubmittedRequestReceipts([
+        {
+          id: "msg-receipt",
+          role: "assistant",
+          text: null as never,
+          structuredExperiences: [],
+        },
+      ]),
+    ).not.toThrow();
+
+    expect(
+      isChunkLoadError(new Error("Loading CSS chunk 912 failed.")),
+    ).toBe(true);
+    expect(
+      isChunkLoadError(new TypeError("Cannot read properties of undefined (reading 'call')")),
+    ).toBe(true);
+    expect(
+      safeReactErrorCode(new Error("Minified React error #185; visit https://react.dev/errors/185")),
+    ).toBe("react-185");
+
+    const resetSpy = vi.fn();
+    render(
+      <RouteError
+        error={new Error("Minified React error #185; visit https://react.dev/errors/185")}
+        reset={resetSpy}
+      />,
+    );
+    const mainEl = document.querySelector("[data-route-error]");
+    expect(mainEl?.getAttribute("data-route-error-code")).toBe("react-185");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+    });
+
     consoleSpy.mockRestore();
   });
 });

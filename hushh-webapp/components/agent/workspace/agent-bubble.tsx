@@ -2,7 +2,7 @@
 
 import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 
-import { isValidElement, memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { isValidElement, memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
@@ -627,6 +627,39 @@ export const AgentBubble = memo(function AgentBubble({
     );
   };
 
+  const handleA2uiSurfaceAction = useCallback(
+    async (surfaceId: string, intent: string) => {
+      const parsed = parseDeliverableA2uiIntent(intent);
+      if (!parsed) return;
+      const surface = nativeSurfaces?.get(surfaceId);
+      const rawName = surface?.dataModel?.fileName;
+      const fileName = typeof rawName === "string" && rawName ? rawName : "deliverable";
+      if (parsed.action === "save_to_files") {
+        try {
+          await promoteChatAttachmentToFiles({
+            fileId: parsed.fileId,
+            threadId: conversationId ?? "",
+            messageId: message.id,
+          });
+          toast.success(`Saved "${fileName}" to One Files.`);
+        } catch {
+          toast.error("Could not save deliverable to One Files.");
+        }
+        return;
+      }
+      try {
+        await downloadChatAttachment({
+          fileId: parsed.fileId,
+          fileName,
+          download: parsed.action === "download",
+        });
+      } catch {
+        toast.error("Could not open this encrypted deliverable.");
+      }
+    },
+    [conversationId, message.id, nativeSurfaces],
+  );
+
   return (
     <div
       data-message-role={message.role}
@@ -691,35 +724,7 @@ export const AgentBubble = memo(function AgentBubble({
               nativeFinanceActionMessageId={allowNativeFinanceActions ? message.id : undefined}
               allowFinancePreviewStart={allowFinancePreviewStart}
               onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
-              onA2uiSurfaceAction={async (surfaceId, intent) => {
-                const parsed = parseDeliverableA2uiIntent(intent);
-                if (!parsed) return;
-                const surface = nativeSurfaces?.get(surfaceId);
-                const rawName = surface?.dataModel?.fileName;
-                const fileName = typeof rawName === "string" && rawName ? rawName : "deliverable";
-                if (parsed.action === "save_to_files") {
-                  try {
-                    await promoteChatAttachmentToFiles({
-                      fileId: parsed.fileId,
-                      threadId: conversationId ?? "",
-                      messageId: message.id,
-                    });
-                    toast.success(`Saved "${fileName}" to One Files.`);
-                  } catch {
-                    toast.error("Could not save deliverable to One Files.");
-                  }
-                  return;
-                }
-                try {
-                  await downloadChatAttachment({
-                    fileId: parsed.fileId,
-                    fileName,
-                    download: parsed.action === "download",
-                  });
-                } catch {
-                  toast.error("Could not open this encrypted deliverable.");
-                }
-              }}
+              onA2uiSurfaceAction={handleA2uiSurfaceAction}
               onMailQuickAction={onMailQuickAction}
               streamEvents={streamEvents}
               sources={message.sources}
