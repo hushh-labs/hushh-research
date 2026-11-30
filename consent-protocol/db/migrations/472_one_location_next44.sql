@@ -35,6 +35,9 @@ END
 $geofence_check$;
 
 ALTER TABLE public.one_location_geofence_rules
+  DROP CONSTRAINT IF EXISTS one_location_geofence_rules_trigger_type_check;
+
+ALTER TABLE public.one_location_geofence_rules
   ADD CONSTRAINT one_location_geofence_rules_trigger_type_check
   CHECK (
     trigger_type IN (
