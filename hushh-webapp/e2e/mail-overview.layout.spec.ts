@@ -173,7 +173,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
   }
 }
 
-/** `tools: true` (the default) opens "Recent mail", where the list, Search and Open live. */
+/** `tools: true` (the default) opens "Browse mail", where Recent mail, Search and Open live. */
 async function openOverview(page: import("@playwright/test").Page, input: { width: number; height: number; scenario?: string; zoom?: number; tools?: boolean; attrs?: string; theme?: "light" | "dark"; shell?: boolean }) {
   await page.setViewportSize({ width: input.width, height: input.height });
   await page.emulateMedia({ colorScheme: input.theme ?? "light", reducedMotion: "reduce" });
@@ -400,6 +400,41 @@ for (const width of [1440, 393]) {
     for (const name of ["Needs your attention", "Recent updates", "Recently completed"]) await expect(overview.getByRole("heading", { name })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath(`reference-compare-${width}-dark.png`) });
+  });
+}
+
+for (const width of [1280, 393]) {
+  test(`Mail Overview at ${width}px: every attention card lines up its date, people and Why this? the same way`, async ({ page }, testInfo) => {
+    const overview = await openBrief(page, { width });
+    const cards = overview.getByTestId("attention-card");
+    const count = await cards.count();
+    expect(count).toBeGreaterThan(1);
+    const rows = [];
+    for (let index = 0; index < count; index += 1) {
+      rows.push(await cards.nth(index).evaluate((card) => {
+        const box = card.getBoundingClientRect();
+        const rect = (selector: string) => card.querySelector(selector)?.getBoundingClientRect() ?? null;
+        const why = rect('[data-testid="why-this"]')!;
+        const people = rect('[data-testid="attention-people"]')!;
+        const icon = card.querySelector('[data-testid="attention-due"] svg, [data-testid="attention-term"] svg')?.getBoundingClientRect();
+        return {
+          whyFromBottom: Math.round(box.bottom - why.bottom),
+          peopleFromBottom: Math.round(box.bottom - people.bottom),
+          whyMid: Math.round(why.top + why.height / 2),
+          peopleMid: Math.round(people.top + people.height / 2),
+          iconLeft: icon ? Math.round(icon.left - box.left) : null,
+          peopleLeft: Math.round(people.left - box.left),
+        };
+      }));
+    }
+    for (const row of rows) expect(Math.abs(row.whyMid - row.peopleMid)).toBeLessThanOrEqual(1);
+    for (const row of rows) {
+      expect(Math.abs(row.whyFromBottom - rows[0]!.whyFromBottom)).toBeLessThanOrEqual(1);
+      expect(row.peopleLeft).toBe(rows[0]!.peopleLeft);
+    }
+    const icons = rows.flatMap((row) => (row.iconLeft === null ? [] : [row.iconLeft]));
+    for (const left of icons) expect(left).toBe(icons[0]);
+    await page.screenshot({ path: testInfo.outputPath(`attention-cards-${width}.png`) });
   });
 }
 

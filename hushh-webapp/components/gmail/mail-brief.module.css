@@ -292,32 +292,36 @@
   overflow: hidden;
 }
 .rule { height: 1px; margin: 0; border: 0; background: var(--app-separator); }
-.meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; }
-.people { display: flex; flex: none; align-items: center; padding-top: 2px; }
+/* Every card has the same two rows: what it is waiting on, then who and Why this? */
+.meta { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.metaFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.people { display: flex; flex: none; align-items: center; }
 .person {
   display: grid;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   place-items: center;
   border: 2px solid var(--app-card-surface-default-solid);
   border-radius: 999px;
   background: var(--app-accent-tint);
   color: var(--app-accent);
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 1;
   font-weight: 700;
+  letter-spacing: 0;
 }
-.person + .person { margin-left: -9px; background: var(--app-neutral-fill); color: var(--app-secondary-label); }
-.facts { display: flex; min-width: 0; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.person + .person { margin-left: -5px; background: var(--app-neutral-fill); color: var(--app-secondary-label); }
+.facts { display: flex; min-width: 0; min-height: 20px; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
 .fact {
-  display: inline-flex;
+  display: flex;
   max-width: 100%;
-  align-items: center;
-  justify-content: flex-end;
+  align-items: flex-start;
   gap: 6px;
   color: var(--app-secondary-label);
   font-size: 14px;
   line-height: 20px;
 }
+.fact > svg { margin-top: 2px; }
 .fact > span { min-width: 0; overflow-wrap: anywhere; }
 .cardOpen {
   position: absolute;
@@ -352,7 +356,6 @@
   cursor: pointer;
 }
 .card .rule { margin-top: auto; }
-.card .meta { align-items: center; }
 .card .pill { min-height: 44px; padding-inline: 15px; }
 
 .card .link, .card .pill { position: relative; z-index: 1; }

@@ -612,6 +612,26 @@ it("reuses each mail obligation and stops only the fulfilled document watch", as
   expect(rows.find(r=>r.mailFollowup?.key===second.key)?.status).toBe("pending");
 });
 
+it("tracking an email that is already tracked writes nothing, so the second save is never refused", async () => {
+  vi.clearAllMocks();
+  const save = mockSuccessfulWrite();
+  const source = "ms1." + "y".repeat(32);
+  const finding = { key: "c".repeat(64), source_kind: "mail_thread" as const, account: "mail-d", connection: "slot-d", thread: source, source,
+    title: "Get the signed NDA", participant: "Sharukhan", debtor: "sharukhan@example.test", waiting_on: "participant" as const,
+    fulfilment: "Signed NDA", quote: "I will email the signed NDA as a PDF attachment by December 5.", document: "Signed NDA",
+    promised_wording: "by December 5", due_date: "2026-12-05" };
+  await TodoListPkmService.trackMail(persistence, finding);
+  const created = await save.mock.calls.at(-1)![0].build({ ...coordinatorContext, currentDomainData: {} });
+  expect(created.unchanged).toBeUndefined();
+  expect(readTodoListState(created.domainData).tasks).toHaveLength(1);
+
+  // The same email again, with a draft this time: the stored Task is the answer, nothing is committed.
+  await TodoListPkmService.trackMail(persistence, { ...finding, draft: { to: "sharukhan@example.test", subject: "Re: NDA", body: "Could you send it?" } });
+  const again = await save.mock.calls.at(-1)![0].build({ ...coordinatorContext, currentDomainData: created.domainData });
+  expect(again.unchanged).toBe(true);
+  expect(again.domainData).toBe(created.domainData);
+});
+
 describe("personal Task reminders", () => {
   const at = (offset: number) => new Date(Date.now() + offset).toISOString();
   function store(initial: TodoItem[]) {

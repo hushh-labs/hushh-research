@@ -18,6 +18,7 @@ import {
   type TodoWriteParams,
 } from "@/lib/services/todo-list-pkm-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import styles from "./mail-track-dialog.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
@@ -184,7 +185,7 @@ export function MailTrackDialog({
       title="Track a conversation"
       mobilePresentation="sheet"
       desktopMaxWidthClassName="sm:!max-w-[560px]"
-      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
+      surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
       bodyClassName={styles.body}
     >
       <div className={styles.mailbox} data-testid="track-mailbox">

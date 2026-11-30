@@ -122,6 +122,44 @@ it("opens a completed text reply directly and drafts against the received messag
   expect(mail.draft).toHaveBeenCalledWith(box, received.source, expect.stringContaining("acknowledgement"), expect.anything());
 });
 
+describe("a draft for an email that is already tracked, or about to be", () => {
+  const open = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", revision: 3, mailFollowup: finding };
+  function mountWith(tasks: unknown[], mail = services()) {
+    render(<MailFollowupsScreen session={session} account={box.account} connection={box.connection} verifiedAddress={box.address}
+      savedTasks={Promise.resolve({ tasks }) as never} draftRequest={request} mail={mail as never} onDraftSaved={vi.fn()} />);
+    return mail;
+  }
+
+  it("attaches the draft to the open Task: no model call, no second create", async () => {
+    todos.load.mockResolvedValue({ tasks: [open] });
+    const mail = mountWith([open]);
+    await screen.findByLabelText("Message");
+    fireEvent.click(screen.getByRole("button", { name: "Save for review" }));
+    await waitFor(() => expect(screen.getByText("Draft saved for review.")).toBeVisible());
+    expect(mail.track).not.toHaveBeenCalled();
+    expect(todos.trackMail).not.toHaveBeenCalled();
+    expect(todos.updateMail).toHaveBeenCalledWith(session, open, { draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." } });
+  });
+
+  it("shows the draft already saved on that Task at once, without asking the model", async () => {
+    const stored = { to: "morgan@example.test", subject: "Re: Payment terms", body: "Saved earlier." };
+    mountWith([{ ...open, mailFollowup: { ...finding, draft: stored } }]);
+    expect(await screen.findByLabelText("Message")).toHaveValue("Saved earlier.");
+  });
+
+  it("works out the promise while the draft is read, so saving only writes the Task", async () => {
+    const mail = services();
+    mountWith([], mail);
+    await screen.findByLabelText("Message");
+    await waitFor(() => expect(mail.track).toHaveBeenCalledTimes(1));
+    todos.load.mockResolvedValue({ tasks: [open] });
+    fireEvent.click(screen.getByRole("button", { name: "Save for review" }));
+    await waitFor(() => expect(screen.getByText("Draft saved for review.")).toBeVisible());
+    expect(mail.track).toHaveBeenCalledTimes(1);
+    expect(todos.trackMail).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("when the owner owes the answer", () => {
   const owed = { id: KEY, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
   async function openDraftDialog() {

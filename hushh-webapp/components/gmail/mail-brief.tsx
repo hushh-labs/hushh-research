@@ -92,10 +92,6 @@ export function AttentionCard({
         </h3>
         <hr className={styles.rule} />
         <div className={styles.meta}>
-          <div className={styles.people} aria-hidden="true">
-            <span className={styles.person}>{initials(item.person)}</span>
-            <span className={styles.person}>{ownerInitial}</span>
-          </div>
           <div className={styles.facts}>
             {item.due ? (
               <span className={styles.fact} data-testid="attention-due">
@@ -109,6 +105,12 @@ export function AttentionCard({
                 <span>{item.term}</span>
               </span>
             ) : null}
+          </div>
+          <div className={styles.metaFoot}>
+            <div className={styles.people} aria-hidden="true" data-testid="attention-people">
+              <span className={styles.person}>{initials(item.person)}</span>
+              <span className={styles.person}>{ownerInitial}</span>
+            </div>
             <button type="button" className={styles.link} onClick={why} data-testid="why-this">
               <Workflow aria-hidden="true" className="size-4" />
               Why this?
@@ -347,7 +349,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             </button>
           ) : null}
         </div>
-        {brief.data?.scanInProgress && !briefFailure ? <p className={styles.state} role="status">Checked {brief.data.coverage.messages} messages · Scan in progress</p> : null}
+        {brief.data?.scanInProgress && !briefFailure && !attention.length ? <p className={styles.state} role="status">Checking…</p> : null}
         {briefLoading ? (
           <p className={styles.state} role="status" aria-label="Checking recent mail">Checking recent mail…</p>
         ) : null}
