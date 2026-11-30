@@ -146,3 +146,56 @@ export class StructuredExperienceErrorBoundary extends Component<
     );
   }
 }
+
+type ChatAuxiliarySectionErrorBoundaryProps = {
+  children: ReactNode;
+  section: string;
+  resetKey?: string | number | null;
+  fallback?: ReactNode;
+};
+
+/**
+ * Isolates auxiliary non-transcript panels inside the chat workspace (arrival
+ * stacks, mail attention nudges, active browser tasks, wallet widgets, review
+ * cards, and history sidebars) so an unexpected failure degrades only that
+ * auxiliary panel instead of unmounting the conversation into RouteError.
+ */
+export class ChatAuxiliarySectionErrorBoundary extends Component<
+  ChatAuxiliarySectionErrorBoundaryProps,
+  BoundaryState
+> {
+  state: BoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): BoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown, _errorInfo: ErrorInfo): void {
+    const isChunkError = isChunkLoadError(error);
+    console.error("[ChatAuxiliarySectionErrorBoundary]", {
+      section: String(this.props.section || "").slice(0, 64),
+      errorClass: safeErrorClass(error),
+      isChunkError,
+    });
+    if (isChunkError) {
+      tryOneShotChunkReload(`chat-aux-${String(this.props.section || "panel").slice(0, 32)}`);
+    }
+  }
+
+  componentDidUpdate(prevProps: ChatAuxiliarySectionErrorBoundaryProps): void {
+    if (
+      this.state.hasError &&
+      (prevProps.resetKey !== this.props.resetKey ||
+        prevProps.section !== this.props.section)
+    ) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render(): ReactNode {
+    if (!this.state.hasError) {
+      return this.props.children;
+    }
+    return this.props.fallback ?? null;
+  }
+}

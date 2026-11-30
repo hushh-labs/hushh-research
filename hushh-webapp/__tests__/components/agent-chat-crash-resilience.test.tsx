@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import React, { useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const reloadWindowMock = vi.fn();
@@ -221,6 +221,102 @@ describe("Private Pod chat history and chunk-skew crash resilience", () => {
 
     fireEvent.click(retryBtn);
     expect(reloadWindowMock).toHaveBeenCalledTimes(3);
+    consoleSpy.mockRestore();
+  });
+
+  it("isolates auxiliary chat panels and guards malformed outgoing consent cards, CSS chunk errors, and React error codes", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { ChatAuxiliarySectionErrorBoundary } = await import(
+      "@/components/agent/chat-render-error-boundary"
+    );
+    const { collectOutgoingRequestCards, foldSubmittedRequestReceipts } = await import(
+      "@/lib/agent/consent-continuation"
+    );
+    const { isChunkLoadError, safeReactErrorCode } = await import(
+      "@/lib/errors/chunk-load-recovery"
+    );
+    const { default: RouteError } = await import("@/app/error");
+
+    function ThrowingAuxPanel() {
+      throw new Error("Auxiliary inbox widget failed");
+    }
+
+    render(
+      <div>
+        <ChatAuxiliarySectionErrorBoundary section="open-ended-arrival" resetKey="u1">
+          <ThrowingAuxPanel />
+        </ChatAuxiliarySectionErrorBoundary>
+        <div data-testid="chat-composer-alive">Message One</div>
+      </div>,
+    );
+    expect(screen.getByTestId("chat-composer-alive")).toBeTruthy();
+
+    expect(
+      collectOutgoingRequestCards([
+        {
+          id: "msg-1",
+          role: "assistant",
+          text: "",
+          structuredExperiences: [
+            {
+              experience: {
+                type: "one.information_request_review.v1",
+                direction: "outgoing",
+                phase: "submitted",
+                bundleId: "bundle-abc",
+                subjectRef: "person-1",
+                personName: "Alex",
+                fields: undefined as never,
+              } as never,
+            },
+          ],
+        },
+      ]),
+    ).toEqual([
+      {
+        messageId: "msg-1",
+        bundleId: "bundle-abc",
+        subjectRef: "person-1",
+        personName: "Alex",
+        labels: [],
+      },
+    ]);
+
+    expect(() =>
+      foldSubmittedRequestReceipts([
+        {
+          id: "msg-receipt",
+          role: "assistant",
+          text: null as never,
+          structuredExperiences: [],
+        },
+      ]),
+    ).not.toThrow();
+
+    expect(
+      isChunkLoadError(new Error("Loading CSS chunk 912 failed.")),
+    ).toBe(true);
+    expect(
+      isChunkLoadError(new TypeError("Cannot read properties of undefined (reading 'call')")),
+    ).toBe(true);
+    expect(
+      safeReactErrorCode(new Error("Minified React error #185; visit https://react.dev/errors/185")),
+    ).toBe("react-185");
+
+    const resetSpy = vi.fn();
+    render(
+      <RouteError
+        error={new Error("Minified React error #185; visit https://react.dev/errors/185")}
+        reset={resetSpy}
+      />,
+    );
+    const mainEl = document.querySelector("[data-route-error]");
+    expect(mainEl?.getAttribute("data-route-error-code")).toBe("react-185");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+    });
+
     consoleSpy.mockRestore();
   });
 });

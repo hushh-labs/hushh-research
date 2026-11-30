@@ -435,8 +435,10 @@ export async function deleteEncryptedOwnerUiRecords(
   const cleanOwner = typeof ownerId === "string" ? ownerId.trim() : "";
   const cleanPrefix = typeof namespacePrefix === "string" ? namespacePrefix : "";
 
-  const matchesNamespace = (namespace: string) =>
-    namespace.startsWith(cleanPrefix) && !retainNamespaces?.has(namespace);
+  const matchesNamespace = (namespace: unknown) =>
+    typeof namespace === "string" &&
+    namespace.startsWith(cleanPrefix) &&
+    !retainNamespaces?.has(namespace);
   // Allowlist reconciliation always belongs to one owner and one resource type.
   if (retainNamespaces && (!cleanOwner || !cleanPrefix)) return;
 
@@ -480,8 +482,8 @@ export async function deleteEncryptedOwnerUiRecords(
           cursorReq.onsuccess = () => {
             const cursor = cursorReq.result;
             if (!cursor) return;
-            const val = cursor.value as StoredEncryptedUiRecord;
-            if (matchesNamespace(val.namespace)) {
+            const val = cursor.value as StoredEncryptedUiRecord | null | undefined;
+            if (!cleanPrefix || matchesNamespace(val?.namespace)) {
               cursor.delete();
             }
             cursor.continue();
@@ -491,8 +493,8 @@ export async function deleteEncryptedOwnerUiRecords(
           cursorReq.onsuccess = () => {
             const cursor = cursorReq.result;
             if (!cursor) return;
-            const val = cursor.value as StoredEncryptedUiRecord;
-            if (matchesNamespace(val.namespace)) {
+            const val = cursor.value as StoredEncryptedUiRecord | null | undefined;
+            if (matchesNamespace(val?.namespace)) {
               cursor.delete();
             }
             cursor.continue();
