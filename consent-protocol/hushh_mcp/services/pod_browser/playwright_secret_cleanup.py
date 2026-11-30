@@ -16,8 +16,12 @@ from .contracts import BrowserRefused
 
 _TARGETS = """
   if (location.origin !== options.origin) throw new Error('refused');
+  const resolveTarget = (name, point) => {
+    const hit = document.elementFromPoint(point.x, point.y);
+    return name === 'submit' && hit ? (hit.closest('button, input') || hit) : hit;
+  };
   const selected = Object.fromEntries(Object.entries(options.points).map(([name, point]) =>
-    [name, document.elementFromPoint(point.x, point.y)]));
+    [name, resolveTarget(name, point)]));
   const form = selected.password?.form;
   if (new Set(Object.values(selected)).size !== Object.keys(selected).length || !form ||
       selected.password.type !== 'password' || form !== selected.submit?.form ||
