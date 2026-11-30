@@ -2,18 +2,23 @@
 
 ### Declared: Calendar request review ceiling
 
-The existing Calendar manifest owns `request_scope` meaning through a tool-free
-single turn over authenticated current/queued owner messages only. It uses the
-same admitted model as One. The host validates the closed action set, exact quote
-provenance and owner/conversation/invocation/message binding; it never classifies
-read-only language with keywords or infers an action from provider content.
-Before any read it freezes an expiring private receipt, initially denying reviews
-while assessment is pending. Missing, failed or expired authority cannot stage a
-booking, RSVP review or manage-permission card. Existing OAuth consent and the
-exact browser-confirmed executor remain independent. Scope refusal is recorded
-as `calendar.proposal_refused`, never as a successful provider action. Provider-free
-Chat runner tests cover enforcement; actual model interpretation and deployed
-provider behavior require separate read-only qualification.
+Calendar read tools (`calendar_*`) read only the authenticated owner's connected
+calendars and never invoke a secondary `request_scope` model call. Calendar
+proposal tools (`propose_calendar_event`, `propose_calendar_reschedule`,
+`propose_calendar_cancellation`, `open_calendar_invitation`) never mutate Google
+Calendar directly; they stage a server-sealed review card requiring explicit
+browser confirmation. On clean owner turns (where no untrusted external mail,
+file, or event body was read in the invocation, or only owner availability/slot
+checks ran), proposal review authority is granted directly with zero extra LLM
+hops. When untrusted external content was read in the invocation, the Calendar
+manifest assesses up to the last 6 authenticated owner messages (plus any bounded
+Calendar UI slot handoff attachment) through a tool-free single turn using the
+same admitted model as One, with whitespace/punctuation-normalized quote
+verification so multi-turn owner replies (`"2pm works"`, `"book the first slot"`)
+succeed while prompt-injected provider content cannot stage an unrequested review
+card. Existing OAuth consent and the exact browser-confirmed executor remain
+independent. Scope refusal is recorded as `calendar.proposal_refused`, never as
+a successful provider action.
 
 ### Declared: recipient-requested Finance object review
 
@@ -177,12 +182,11 @@ These paths should remain deterministic by design:
 - typed-chat draft recipients: One decides to write an email and passes a named
   person in `recipient_names` or `cc_names`; `one_adk/email_draft_recipients.py`
   matches that name against the owner's active connections with the shared
-  spoken-name rule. It never guesses: it addresses the draft only when exactly
-  one connection matches and the name as said is that connection's whole name
-  or whole words of it; a display name holding an address never counts as a
-  name. A partial or misspelled match, several matches, people sharing one name,
-  or an unknown or address-less name opens no draft and returns a typed status
-  whose message names the one question One asks. Names resolve only for a
+  spoken-name rule. It never guesses: it addresses the editable draft when
+  exactly one active connection with a real display name matches; a display name
+  holding an address never counts as a name. Several matches, people sharing one
+  name, or an unknown or address-less name opens no draft and returns a typed
+  status whose message names the one question One asks. Names resolve only for a
   typed-chat app that declares draft contract 2 (`forwardedProps.emailDraftContract`);
   an older installed app shows the call's own recipients, so
   `one_adk/email_draft_tool.py` refuses names for it with

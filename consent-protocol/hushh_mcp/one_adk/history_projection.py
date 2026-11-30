@@ -321,6 +321,9 @@ _ACTIVITY_TOOLS = frozenset(
         "get_my_location",
         "sync_plaid_connector",
         "read_plaid_mirror",
+        "list_skills",
+        "load_skill",
+        "load_skill_resource",
     }
 )
 _MCP_ACTIVITY_TOOL = re.compile(r"^mcp_[0-9a-f]{40}$")

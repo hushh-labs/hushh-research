@@ -459,16 +459,12 @@ async def _run_calendar_read(
             if display_time_zone is not None
             else tool_context.state.get("hussh:timezone")
         )
-        from hushh_mcp.agents.calendar.request_scope import request_scope, require_action
-
-        # Freeze the request's review ceiling before any provider content arrives.
-        # A failed assessment cannot authorize a review, but does not prevent reads.
         if required_action is not None:
+            from hushh_mcp.agents.calendar.request_scope import require_action
+
             refused = await require_action(tool_context, required_action)
             if refused is not None:
                 return refused
-        else:
-            await request_scope(tool_context)
         async with asyncio.timeout(25):
             expected_email = None
             if account_id is not None:
@@ -1276,6 +1272,63 @@ async def calendar_free_slots(
     )
 
 
+async def _resolve_calendar_connection_attendees(
+    tool_context: ToolContext,
+    raw_attendees: list[str] | None,
+    attendee_names: list[str] | None = None,
+) -> tuple[list[str], dict[str, Any] | None]:
+    """Resolve non-email attendee names via the owner's active hussh connections."""
+    literal_emails: list[str] = []
+    spoken_names: list[str] = []
+    for item in raw_attendees or ():
+        if not isinstance(item, str):
+            literal_emails.append(item)
+            continue
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        if "@" in cleaned:
+            literal_emails.append(cleaned)
+        else:
+            spoken_names.append(cleaned)
+    for name in attendee_names or ():
+        if isinstance(name, str) and name.strip():
+            cleaned_name = name.strip()
+            if "@" in cleaned_name:
+                literal_emails.append(cleaned_name)
+            else:
+                spoken_names.append(cleaned_name)
+    if not spoken_names:
+        return literal_emails, None
+    try:
+        user_id = _user_id(tool_context)
+    except GoogleConnectionError as exc:
+        return [], {
+            "status": "input_required",
+            "reason_code": exc.reason_code or "google_not_connected",
+            "message": str(exc),
+        }
+    from hushh_mcp.one_adk.email_draft_recipients import resolve_draft_recipients
+
+    resolved = await resolve_draft_recipients(user_id, recipient_names=", ".join(spoken_names))
+    if resolved.get("status") != "ok":
+        extra = {k: resolved[k] for k in ("name", "candidates", "choices") if k in resolved}
+        return [], {
+            "status": "input_required",
+            "reason_code": str(resolved.get("status") or "recipient_address_required"),
+            "message": str(
+                resolved.get("message")
+                or "Provide the attendee's email address to prepare this meeting."
+            ),
+            **extra,
+        }
+    resolved_to = [
+        addr.strip() for addr in str(resolved.get("to") or "").split(",") if addr.strip()
+    ]
+    merged = list(dict.fromkeys([*literal_emails, *resolved_to]))
+    return merged, None
+
+
 async def propose_calendar_event(
     tool_context: ToolContext,
     title: str,
@@ -1301,6 +1354,7 @@ async def propose_calendar_event(
     repeat_count: int | None = None,
     repeat_until: str | None = None,
     reminder_minutes: list[int] | None = None,
+    attendee_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """Prepare a meeting for review. It is not created until the owner confirms.
 
@@ -1392,6 +1446,11 @@ async def propose_calendar_event(
                 "reason_code": "contact_selection_unavailable",
                 "message": "The contact choice is no longer available. Look up the guest again.",
             }
+    resolved_attendees, attendee_error = await _resolve_calendar_connection_attendees(
+        tool_context, attendees, attendee_names
+    )
+    if attendee_error is not None:
+        return attendee_error
     return await _propose(
         action="create",
         payload={
@@ -1403,7 +1462,7 @@ async def propose_calendar_event(
             "time_zone": time_zone
             if time_zone is not None
             else ((tool_context.state.get(_STATE_TIMEZONE) or "UTC") if tool_context else "UTC"),
-            "attendees": [*(attendees or ()), *calendar_guests],
+            "attendees": [*resolved_attendees, *calendar_guests],
             "description": description or "",
             "location": location or "",
             "send_updates": send_updates,
@@ -1452,6 +1511,7 @@ async def propose_calendar_reschedule(
     contact_ordinals: list[int] | None = None,
     reminder_minutes: list[int] | None = None,
     add_reminder_minutes: list[int] | None = None,
+    attendee_names: list[str] | None = None,
     add_meet_link: bool | None = None,
 ) -> dict[str, Any]:
     """Prepare a reschedule for a real event id. It is not changed until confirmed.
@@ -1481,6 +1541,20 @@ async def propose_calendar_reschedule(
         "time_zone": _timezone(tool_context) if tool_context else "UTC",
         "send_updates": send_updates,
     }
+    if attendees is not None:
+        resolved_replace, replace_error = await _resolve_calendar_connection_attendees(
+            tool_context, attendees, None
+        )
+        if replace_error is not None:
+            return replace_error
+        attendees = resolved_replace
+    if add_attendees is not None or attendee_names is not None:
+        resolved_add, add_error = await _resolve_calendar_connection_attendees(
+            tool_context, add_attendees, attendee_names
+        )
+        if add_error is not None:
+            return add_error
+        add_attendees = resolved_add
     changes = {
         "title": title,
         "attendees": attendees,

@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import time
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
 from pathlib import Path
@@ -915,6 +916,19 @@ def _strip_dynamic_turn_context(parts: list[Any]) -> list[Any]:
 _STEP_DYNAMIC_CONTEXT: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar(
     "one_step_dynamic_context", default=None
 )
+_INVOCATION_INSTRUCTION_CACHE: OrderedDict[tuple[int, str], str] = OrderedDict()
+_MAX_PINNED_INVOCATIONS = 64
+
+
+def _cache_invocation_instruction(cache_key: tuple[int, str] | None, rendered: str) -> str:
+    if cache_key is None:
+        return rendered
+    if cache_key not in _INVOCATION_INSTRUCTION_CACHE and (
+        len(_INVOCATION_INSTRUCTION_CACHE) >= _MAX_PINNED_INVOCATIONS
+    ):
+        _INVOCATION_INSTRUCTION_CACHE.popitem(last=False)
+    _INVOCATION_INSTRUCTION_CACHE[cache_key] = rendered
+    return rendered
 
 
 def _one_dynamic_turn_context(context: Any) -> str:
@@ -988,24 +1002,37 @@ def _one_runtime_instruction(context: Any) -> str:
     try:
         from hushh_mcp.agents.calendar.read_projection import turn_clock
 
+        invocation_ctx = getattr(context, "_invocation_context", None)
+        invocation_id = str(getattr(context, "invocation_id", "") or "").strip()
+        cache_key = (
+            (id(invocation_ctx), invocation_id)
+            if invocation_ctx is not None and invocation_id
+            else None
+        )
         state_getter = getattr(getattr(context, "state", None), "get", None)
         if callable(state_getter) and state_getter("temp:hussh:split_dynamic_context") is True:
             static_prefix, legacy_draft_instruction, dynamic_tail = _compose_one_instruction_parts(
                 context, split_clock=True
             )
             _STEP_DYNAMIC_CONTEXT.set((legacy_draft_instruction, dynamic_tail))
-            return (
+            if cache_key is not None and cache_key in _INVOCATION_INSTRUCTION_CACHE:
+                return _INVOCATION_INSTRUCTION_CACHE[cache_key]
+            rendered = (
                 static_prefix
                 + follow_up_instruction(state_getter)
                 + reaction_instruction(state_getter)
             )
+            return _cache_invocation_instruction(cache_key, rendered)
         _STEP_DYNAMIC_CONTEXT.set(None)
-        return (
+        if cache_key is not None and cache_key in _INVOCATION_INSTRUCTION_CACHE:
+            return _INVOCATION_INSTRUCTION_CACHE[cache_key]
+        rendered = (
             _compose_one_runtime_instruction(context)
             + str(turn_clock(context))
             + follow_up_instruction(state_getter)
             + reaction_instruction(state_getter)
         )
+        return _cache_invocation_instruction(cache_key, rendered)
     finally:
         record_instruction_build((time.perf_counter() - started_at) * 1000)
 
@@ -1129,13 +1156,17 @@ def _compose_one_instruction_parts(
         and state_getter(STATE_EXECUTION_SURFACE) == "typed_chat"
         and connector_feature_enabled("gmail_chat_reads", str(state_getter(STATE_USER_ID) or ""))
     )
+    from hushh_mcp.agents.calendar.read_projection import turn_instant
+
     timezone_val = state_getter(STATE_TIMEZONE) if callable(state_getter) else None
+    pinned_instant = turn_instant(context)
     mail_core_instruction = mail_admission_instruction(
         admitted=mail_admitted,
         mailbox_changes=mail_admitted
         and (not pod_mode() or owner_cloud_agent() or hosted_ace_runtime()),
         timezone=timezone_val,
         include_clock=not split_clock,
+        now=pinned_instant,
     )
     if (
         callable(state_getter)
@@ -1169,7 +1200,11 @@ def _compose_one_instruction_parts(
             "reference to the meeting just booked here, or the latest Calendar event position "
             "for a reschedule or cancellation of a listed meeting."
         )
-    split_mail_clock = owner_clock_line(timezone_val) if (split_clock and mail_admitted) else ""
+    split_mail_clock = (
+        owner_clock_line(timezone_val, now=pinned_instant)
+        if (split_clock and mail_admitted)
+        else ""
+    )
     legacy_draft_instruction = legacy_draft_addressing(state_getter)
     drive_admitted = (
         callable(state_getter)
@@ -3257,6 +3292,10 @@ def _one_roster_tools(
             tools.append(start_browser_task)
         if terminal_hand_available():
             tools.extend([terminal_start, terminal_poll, terminal_write, terminal_stop])
+    from hushh_mcp.one_adk.skill_toolset import OneSkillToolset
+    from hushh_mcp.one_adk.tool_scoping import deduplicate_root_roster_tools
+
+    tools.append(OneSkillToolset())
     if allow_receipt_tools:
         from ag_ui_adk import AGUIToolset
 
@@ -3272,7 +3311,7 @@ def _one_roster_tools(
         # The typed hub advertises this separate contract only to compatible,
         # owner-authorized browsers. Offline receipt evaluations omit it.
         tools.append(AGUIToolset(tool_filter=[PORTFOLIO_CONTEXT_TOOL]))
-    return tools
+    return deduplicate_root_roster_tools(tools)
 
 
 def build_one_root_agent(
@@ -3437,7 +3476,10 @@ def build_one_text_agent(
     from hushh_mcp.one_adk.plaid_connector_tools import plaid_after_model, plaid_before_model
     from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
     from hushh_mcp.one_adk.rolling_horizon import compact_horizon_before_model
-    from hushh_mcp.one_adk.tool_scoping import scope_leaf_tools_before_model
+    from hushh_mcp.one_adk.tool_scoping import (
+        deduplicate_llm_request_tools,
+        scope_leaf_tools_before_model,
+    )
     from hushh_mcp.one_adk.wiki_recall_tools import wiki_after_model, wiki_before_model
 
     track_current_consent, finance_before_model, finance_after_model = finance_model_callbacks(
@@ -3488,6 +3530,7 @@ def build_one_text_agent(
             guest_before_model,
             _scope_location_chat_review,
             scope_leaf_tools_before_model,
+            deduplicate_llm_request_tools,
             compact_horizon_before_model,
             timed_one_before_model,
             inject_dynamic_turn_context_before_model,
@@ -3610,3 +3653,6 @@ def build_one_live_runner(
 def get_one_runner() -> Runner:
     """The shared hub runner remains retired; pods use connection-local runners."""
     raise RuntimeError("ONE_LIVE_RETIRED: use command proposals or Agent Chat.")
+
+
+build_one_agent = build_one_text_agent

@@ -2,9 +2,15 @@ import { readNativeAdkTurn } from "@/lib/a2ui/native-adk-visual-stream";
 import { sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
 import { browserTaskProgress } from "@/lib/computer-use/chat-progress";
 import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/kai/portfolio-chat-context";
+import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { ApiService } from "./api-service";
+import { boundedAgentEvents } from "./agent-event-boundary";
 import { createAgentStreamLiveness } from "./agent-chat-liveness";
-import type { AgentChatStreamHandlers } from "./agent-chat-client";
+import {
+  buildNativeAdkToolEvent,
+  parseSafeAdkTrace,
+  type AgentChatStreamHandlers,
+} from "./agent-chat-client";
 
 export const NATIVE_CLOUD_CHAT_TRANSPORT = "native-adk-v1" as const;
 export const DEV_FINANCE_VISUAL_MODE = "finance-dev" as const;
@@ -72,7 +78,96 @@ export async function streamNativeCloudChat(input: {
       const code = typeof value === "string" && /^[A-Z_]{1,64}$/.test(value) ? value : "AGENT_ERROR";
       throw Object.assign(new Error(code), { code, status: response.status });
     }
-    const result = await readNativeAdkTurn(response, output => {
+    let visualResponse = response;
+    let activityObserver: Promise<void> | null = null;
+    if (typeof response.body?.tee === "function") {
+      const [visualBody, activityBody] = response.body.tee();
+      visualResponse = new Response(visualBody, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+      activityObserver = (async () => {
+        const reader = activityBody.pipeThrough(boundedAgentEvents()).getReader();
+        const decoder = new TextDecoder("utf-8", { fatal: true });
+        let remainder = "";
+        let sawStart = false;
+        try {
+          while (active()) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            const parsed = parseSSEBlocks(decoder.decode(value, { stream: true }), remainder, "message");
+            remainder = parsed.remainder;
+            for (const block of parsed.events) {
+              if (!active()) break;
+              if (block.event === "done" || block.event === "review" || block.event === "error") {
+                return;
+              }
+              if (block.event === "start") {
+                try {
+                  const startPayload = JSON.parse(block.data) as { sessionId?: unknown } | null;
+                  if (startPayload?.sessionId === conversationId) {
+                    sawStart = true;
+                    if (!started) {
+                      started = true;
+                      handlers.onStart?.({ conversationId });
+                    }
+                  }
+                } catch {
+                  // Visual stream enforces start integrity.
+                }
+                continue;
+              }
+              if (block.event !== "activity" || !sawStart) continue;
+              let payload: Record<string, unknown> | null = null;
+              try {
+                const candidate = JSON.parse(block.data);
+                payload = candidate && typeof candidate === "object" && !Array.isArray(candidate)
+                  ? (candidate as Record<string, unknown>)
+                  : null;
+              } catch {
+                continue;
+              }
+              if (!payload) continue;
+              handlers.onStreamHealth?.({ kind: "activity" });
+              if (payload.phase === "thought" && typeof payload.summary === "string" && payload.summary.length > 0) {
+                const summary = payload.summary.slice(0, 2048);
+                handlers.onThinkingSummary?.(summary);
+                handlers.onThought?.(summary);
+                continue;
+              }
+              if (
+                (payload.phase === "start" || payload.phase === "result") &&
+                typeof payload.callId === "string" &&
+                /^[A-Za-z0-9_.:-]{1,200}$/.test(payload.callId) &&
+                typeof payload.tool === "string" &&
+                /^[A-Za-z0-9_.-]{1,64}$/.test(payload.tool)
+              ) {
+                const trace = payload.phase === "result" ? parseSafeAdkTrace(payload.adk_trace) : null;
+                const toolEvent = buildNativeAdkToolEvent(payload.phase, {
+                  callId: payload.callId,
+                  toolName: payload.tool,
+                  conversationId,
+                  adkTrace: trace,
+                });
+                if (!toolEvent) continue;
+                if (payload.phase === "start") {
+                  handlers.onToolStart?.(toolEvent);
+                } else {
+                  handlers.onToolResult?.(toolEvent);
+                }
+              }
+            }
+          }
+        } catch {
+          // Primary visual stream reader surfaces terminal transport errors.
+        } finally {
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
+        }
+      })();
+    }
+    const result = await readNativeAdkTurn(visualResponse, output => {
       if (!active()) return;
       if (output.sessionId && output.sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
       if (!started && output.sessionId) {
@@ -126,6 +221,7 @@ export async function streamNativeCloudChat(input: {
       browserReceipts.add(key);
       handlers.onBrowserTaskCreated?.();
     }, input.locationChatReview);
+    await activityObserver?.catch(() => undefined);
     if (!active()) throw new DOMException("Agent turn cancelled", "AbortError");
     return result;
   } catch (error) {
