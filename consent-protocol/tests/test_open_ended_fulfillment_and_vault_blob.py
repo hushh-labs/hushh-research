@@ -205,3 +205,91 @@ def test_migration_469_registered_in_release_manifest():
         manifest["rollback_migrations"]["469_open_ended_fulfillment_and_vault_blob.sql"]
         == "rollback/469_open_ended_fulfillment_and_vault_blob.rollback.sql"
     )
+
+
+async def test_propose_document_request_succeeds_in_private_pod_mode_and_ask_surface_has_monthly_switch(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from google.genai import types
+
+    from hushh_mcp.one_adk import action_tools, document_period_assessment
+    from hushh_mcp.one_adk.morphy_a2ui import build_open_ended_ask_surface
+    from hushh_mcp.services import pod_information_discovery
+
+    # 1. Verify build_open_ended_ask_surface includes remindMonthly SwitchRow
+    ask_msg = build_open_ended_ask_surface(
+        recipient_name="Manish Kumar",
+        question="Latest Charles Schwab brokerage statement PDF",
+        purpose="Quarterly portfolio review",
+        institution_name="Charles Schwab",
+    )
+    validate_surface_message(ask_msg)
+    comp_ids = {c["id"] for c in ask_msg["createSurface"]["components"]}
+    assert "remind_monthly" in comp_ids
+
+    # 2. Verify propose_document_request works inside Private Pod mode (pod_mode() == True)
+    prompt = "Request 2025 brokerage and tax statement PDFs from Manish Kumar's Google Drive from 2025-01-01 to 2025-12-31"
+
+    async def _fake_info_user_id(_ctx):
+        return "chris_pod_uid", None
+
+    class _FakePrivateDiscovery:
+        def list_connections(self, **_kwargs):
+            return [
+                {
+                    "displayName": "Manish Kumar",
+                    "publicPersonRef": "manish_ref_001",
+                    "status": "active",
+                }
+            ]
+
+        def search_directory(self, **_kwargs):
+            return {"people": [], "hasMore": False}
+
+    async def _fake_assess(**_kwargs):
+        return document_period_assessment.DocumentPeriodResult(
+            status="supported",
+            assessment=document_period_assessment.DocumentPeriodAssessment(
+                decision="supported",
+                basis="absolute",
+                period_start="2025-01-01",
+                period_end="2025-12-31",
+                missing_dimension=None,
+                source_spans=[
+                    document_period_assessment.PeriodSourceSpan(
+                        source="current",
+                        message_index=0,
+                        start=0,
+                        end=10,
+                        quote=prompt[:10],
+                    )
+                ],
+            ),
+        )
+
+    monkeypatch.setattr(action_tools, "_information_read_user_id", _fake_info_user_id)
+    monkeypatch.setattr(
+        pod_information_discovery,
+        "private_information_discovery",
+        lambda _uid: _FakePrivateDiscovery(),
+    )
+    monkeypatch.setattr(document_period_assessment, "assess_document_period", _fake_assess)
+
+    ctx = SimpleNamespace(
+        invocation_id="inv_pod_doc_1",
+        state={},
+        user_content=types.Content(role="user", parts=[types.Part(text=prompt)]),
+        session=SimpleNamespace(id="sess_pod_1", events=[]),
+    )
+
+    res = await action_tools.propose_document_request(
+        person="Manish Kumar",
+        purpose="Annual financial review",
+        tool_context=ctx,
+    )
+    assert res["status"] == "proposal_ready"
+    assert res["person"] == {"personRef": "manish_ref_001", "displayName": "Manish Kumar"}
+    assert res["purpose"]["periodStart"] == "2025-01-01"
+    assert res["purpose"]["periodEnd"] == "2025-12-31"

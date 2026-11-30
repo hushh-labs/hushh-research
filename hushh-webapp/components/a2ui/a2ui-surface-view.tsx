@@ -638,9 +638,18 @@ export function A2uiSurfaceView({
     ],
   );
 
-  if (!surface.components.has("root")) return null;
+  const rootNode = surface.components.get("root");
+  if (!rootNode) return null;
+  const rootCapability =
+    rootNode.component === "SurfaceCard" && rootNode.capabilityAccent
+      ? rootNode.capabilityAccent
+      : "neutral";
   return (
-    <div data-a2ui-surface={surfaceId} className="min-w-0 space-y-2">
+    <div
+      data-a2ui-surface={surfaceId}
+      data-capability-accent={rootCapability}
+      className="min-w-0 space-y-2"
+    >
       <SurfaceNode
         surfaceId={surfaceId}
         surface={surface}

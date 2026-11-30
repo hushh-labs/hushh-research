@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { Activity, Code2, Globe, Lock, X } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { isComputerUseActivelyStreaming, type ComputerUseSnapshot } from "@/lib/computer-use/contracts";
@@ -232,11 +233,21 @@ export function WorkspaceSplitPaneSurface({
         <div role="tabpanel" aria-label="Browser view" className="flex min-h-0 flex-col gap-3">
           {domain ? (
             <div
-              className="flex min-w-0 items-center gap-2 rounded-full border border-[color:var(--app-separator)] bg-foreground/[0.03] px-3 py-1.5 text-xs text-muted-foreground"
+              className="flex min-w-0 items-center justify-between gap-2 rounded-full border border-[color:var(--app-separator)] bg-foreground/[0.03] px-3 py-1.5 text-xs text-muted-foreground"
               aria-label="Verified website"
             >
-              <Lock className="size-3.5 shrink-0" aria-hidden />
-              <span className="truncate font-mono">{`https://${domain}`}</span>
+              <div className="flex min-w-0 items-center gap-2">
+                <Lock className="size-3.5 shrink-0" aria-hidden />
+                <span className="truncate font-mono">{`https://${domain}`}</span>
+              </div>
+              <Link
+                href="/one/pkm"
+                onClick={() => onClose()}
+                data-testid="browser-saved-logins-shortcut"
+                className="shrink-0 font-sans font-medium text-primary underline-offset-4 hover:underline"
+              >
+                Saved logins
+              </Link>
             </div>
           ) : null}
           {canPreview ? (

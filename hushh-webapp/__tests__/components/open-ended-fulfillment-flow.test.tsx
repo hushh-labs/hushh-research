@@ -31,6 +31,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
 }));
 
 import {
+  DocumentRequestA2uiBridgeCard,
   OpenEndedAskA2uiView,
   OpenEndedOwnerFulfillmentCard,
   buildCompactActivityReceiptRecord,
@@ -503,6 +504,49 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     });
     expect(new TextEncoder().encode(JSON.stringify(compact)).byteLength).toBeLessThanOrEqual(256);
 
+    view.unmount();
+  });
+
+  it("renders DocumentRequestA2uiBridgeCard with data-capability-accent=consent and sends Vault PDF fallback", async () => {
+    authState.userId = "chris_uid";
+    vi.spyOn(keyBootstrap, "bootstrapCurrentUserMarketplaceRecipientKey").mockResolvedValue({
+      keyId: "chris-key-drive-1",
+      publicKeyJwk: { kty: "EC", crv: "P-256", x: "AQ", y: "AQ" },
+      algorithm: "ECDH-P256-AES256-GCM",
+    });
+    const createSpy = vi
+      .spyOn(AnswerRequestService, "create")
+      .mockResolvedValue({ requestId: "44444444-4444-4444-8444-444444444444" });
+
+    const view = render(
+      <DocumentRequestA2uiBridgeCard
+        personRef="manish_public_ref_123456"
+        personName="Manish Kumar"
+        clientRequestId="doc-req-client-1234"
+        purpose="2025 brokerage and tax statement PDFs"
+        periodStart="2025-01-01"
+        periodEnd="2025-12-31"
+      />,
+    );
+
+    const surfaceEl = view.container.querySelector("[data-a2ui-surface]");
+    expect(surfaceEl?.getAttribute("data-capability-accent")).toBe("consent");
+    expect(view.getByText("Request monthly updates")).toBeTruthy();
+
+    fireEvent.click(view.getByRole("button", { name: "Send to Manish Kumar's One Chat" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledWith(
+      "mock-firebase-token",
+      "manish_public_ref_123456",
+      expect.objectContaining({
+        question: "2025 brokerage and tax statement PDFs",
+        periodStart: "2025-01-01",
+        periodEnd: "2025-12-31",
+        engagementMode: "owner_deferred",
+        formatPreference: "pdf",
+      }),
+    );
+    await waitFor(() => expect(view.getByTestId("compact-activity-receipt")).toBeTruthy());
     view.unmount();
   });
 });

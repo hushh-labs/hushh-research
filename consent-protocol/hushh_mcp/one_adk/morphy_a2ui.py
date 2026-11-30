@@ -97,6 +97,7 @@ def build_open_ended_ask_surface(
                 "format_choice",
                 "period_range",
                 "bounty_offer",
+                "remind_monthly",
                 "actions",
             ],
         },
@@ -147,6 +148,14 @@ def build_open_ended_ask_surface(
             "defaultAmount": round(max(0, offered_amount_cents) / 100, 2),
             "min": 0,
             "max": 10000,
+        },
+        {
+            "id": "remind_monthly",
+            "component": "SwitchRow",
+            "fieldName": "remindMonthly",
+            "label": "Request monthly updates",
+            "description": "Suggest a recurring monthly statement reminder once approved.",
+            "defaultChecked": False,
         },
         {
             "id": "actions",
