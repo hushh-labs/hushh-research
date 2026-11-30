@@ -253,7 +253,13 @@ class FundingReceipt(ProviderContext):
             EnvelopeEscrowService,
         )
 
-        await EnvelopeEscrowService().release_on_payment_settled(
+        store_pool = getattr(self.store, "pool", None)
+        escrow_service = (
+            EnvelopeEscrowService(pool_getter=lambda: store_pool)
+            if store_pool is not None
+            else EnvelopeEscrowService()
+        )
+        await escrow_service.release_on_payment_settled(
             funding_id=operation_id,
             purchase_id=metadata.get("quote_id") if isinstance(metadata, dict) else None,
             provider_event_id=event_id,

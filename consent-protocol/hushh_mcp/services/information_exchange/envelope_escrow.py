@@ -244,8 +244,13 @@ class EnvelopeEscrowService:
         if conn is not None:
             return await _op(conn)
         pool = await self._get_pool()
-        async with pool.acquire() as acquired, acquired.transaction():
-            return await _op(acquired)
+        if pool.__class__.__module__.startswith("db.offline"):
+            return []
+        async with pool.acquire() as acquired:
+            if not hasattr(acquired, "transaction"):
+                return []
+            async with acquired.transaction():
+                return await _op(acquired)
 
     async def get_status(
         self, *, envelope_id: str, actor_user_id: str, conn: Any = None

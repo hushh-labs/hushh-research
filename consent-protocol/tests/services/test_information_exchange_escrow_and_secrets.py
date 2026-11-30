@@ -454,7 +454,8 @@ def test_provider_funding_settlement_wires_information_exchange_escrow_release()
         / "scope_commerce"
         / "provider_funding.py"
     ).read_text(encoding="utf-8")
-    assert "EnvelopeEscrowService().release_on_payment_settled" in source
+    assert "EnvelopeEscrowService" in source
+    assert "release_on_payment_settled(" in source
 
 
 def test_server_readable_background_copy_intake_retired_by_default(monkeypatch):
@@ -537,3 +538,83 @@ def test_read_queries_serialize_migration_470_rows_without_ciphertext():
     )
     assert share_summary["status"] == "active"
     assert "ciphertext_b64" not in share_summary
+
+
+@pytest.mark.asyncio
+async def test_release_on_payment_settled_handles_non_transactional_offline_pool_and_scoped_pool():
+    class _OfflineAcquired:
+        pass
+
+    class _OfflinePoolCtx:
+        async def __aenter__(self):
+            return _OfflineAcquired()
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _OfflinePool:
+        def acquire(self):
+            return _OfflinePoolCtx()
+
+    offline_svc = EnvelopeEscrowService(pool_getter=lambda: _OfflinePool())
+    assert (
+        await offline_svc.release_on_payment_settled(
+            funding_id="fund_offline", provider_event_id="evt_offline"
+        )
+        == []
+    )
+
+    scoped_conn = _FakeConn()
+
+    class _Tx:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _ScopedAcquired:
+        def transaction(self):
+            return _Tx()
+
+        async def fetchval(self, sql, *args):
+            return await scoped_conn.fetchval(sql, *args)
+
+        async def fetch(self, sql, *args):
+            return await scoped_conn.fetch(sql, *args)
+
+    class _ScopedPoolCtx:
+        async def __aenter__(self):
+            return _ScopedAcquired()
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _ScopedPool:
+        def acquire(self):
+            return _ScopedPoolCtx()
+
+    import base64
+
+    wrapped = base64.b64encode(b"scoped-pool-wrap").decode()
+    await EnvelopeEscrowService().allow_and_seal(
+        owner_user_id="manish",
+        payload=EnvelopeAllowRequest(
+            request_id="req_scoped_pool",
+            recipient_user_id="chris",
+            exchange_kind="document_copy",
+            scope="attr.drive.statements.2025",
+            amount_cents=1500,
+            recipient_key_id="key_chris_1",
+            recipient_key_fingerprint="c" * 64,
+            wrapped_key_b64=wrapped,
+            artifacts=[_sample_artifact()],
+            funding_id="fund_scoped_pool",
+        ),
+        conn=scoped_conn,
+    )
+    released = await EnvelopeEscrowService(
+        pool_getter=lambda: _ScopedPool()
+    ).release_on_payment_settled(funding_id="fund_scoped_pool", provider_event_id="evt_scoped_1")
+    assert len(released) == 1
+    assert released[0]["status"] == "released"
