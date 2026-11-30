@@ -59,6 +59,11 @@ from hushh_mcp.one_adk.consent_continuation import (
     ConsentContinuationError,
     continued_outcomes,
 )
+from hushh_mcp.one_adk.conversation_search import (
+    ConversationSearchRequest,
+    InvalidSearchCursor,
+    search_conversations,
+)
 from hushh_mcp.one_adk.conversation_titles import ensure_conversation_titles
 from hushh_mcp.one_adk.email_memory_turn import admit_email_memory
 from hushh_mcp.one_adk.encrypted_session_service import EncryptedAdkSessionService
@@ -1047,6 +1052,31 @@ async def export_migration_sessions(
         },
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.post("/api/one/agent-chat/search", dependencies=HUB_CHAT_GUARD)
+async def search_chat_history(
+    input: ConversationSearchRequest,
+    request: Request,
+    token: dict = Depends(require_vault_owner_chat_key),
+):
+    owner = str(token["user_id"])
+
+    async def admitted():
+        return None  # Existing dependency binds this request to its owner's chat key.
+
+    try:
+        result = await search_conversations(
+            input,
+            owner=owner,
+            sessions=_shared_sessions(),
+            consent=lambda session: _consent_access_for_history(owner, session.state),
+            check_access=admitted,
+            disconnected=request.is_disconnected,
+        )
+    except InvalidSearchCursor:
+        raise HTTPException(400, detail="Invalid search continuation") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/one/agent-chat/conversations/{user_id}", dependencies=HUB_CHAT_GUARD)

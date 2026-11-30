@@ -54,6 +54,7 @@ vi.mock("@/lib/capacitor", () => ({ HushhNotifications: { requestEmergencySmsAla
 
 import {
   FeedPushPrompt,
+  isOneNotificationBannerSuppressedRoute,
   OneAppNotificationBanner,
   resetOneAppNotificationBannerDismissal,
 } from "@/components/feed/feed-push-prompt";
@@ -92,8 +93,9 @@ describe("FeedPushPrompt", () => {
     const requestPermission = setPermission("default");
     render(<FeedPushPrompt />);
 
-    expect(await screen.findByText("Turn on One notifications")).toBeTruthy();
-    expect(screen.getByText(/alerts for messages, requests, and updates across One/i)).toBeTruthy();
+    expect(
+      await screen.findByText(/Turn on One notifications for messages, requests, and updates\./i),
+    ).toBeTruthy();
     expect(screen.queryByText(/Save My Soul|location shares/i)).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
@@ -196,11 +198,11 @@ describe("OneAppNotificationBanner", () => {
     resetOneAppNotificationBannerDismissal();
   });
 
-  it("renders globally across One routes, exposes Location voice recovery on /one/location, and syncs session dismissal", async () => {
+  it("renders compactly on eligible One routes, exposes Location voice recovery on /one/location, and syncs session dismissal", async () => {
     setPermission("default");
-    const { rerender } = render(<OneAppNotificationBanner pathname="/one" />);
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one/feed" />);
     expect(await screen.findByTestId("one-app-notification-banner")).toBeTruthy();
-    expect(screen.getByText("Turn on One notifications")).toBeTruthy();
+    expect(screen.getByText(/Turn on One notifications for messages, requests, and updates\./i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Turn on" }).getAttribute("data-voice-control-id")).toBeNull();
 
     rerender(<OneAppNotificationBanner pathname="/one/location" />);
@@ -208,22 +210,36 @@ describe("OneAppNotificationBanner", () => {
       "one-location-notification-recovery",
     );
 
-    const dismissButtons = screen.getAllByRole("button", { name: "Dismiss notification prompt" });
-    fireEvent.click(dismissButtons[0]!);
+    const dismissButton = screen.getByRole("button", { name: "Dismiss notification prompt" });
+    fireEvent.click(dismissButton);
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
 
-    rerender(<OneAppNotificationBanner pathname="/one/connect" />);
+    rerender(<OneAppNotificationBanner pathname="/one/messages" />);
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+  });
+
+  it("stays hidden on Chat, /one home, and Connect routes", () => {
+    setPermission("default");
+    for (const suppressedPath of ["/", "/agent", "/one", "/one/connect", "/one/connect/settings", "/connect"]) {
+      expect(isOneNotificationBannerSuppressedRoute(suppressedPath)).toBe(true);
+      const { unmount } = render(<OneAppNotificationBanner pathname={suppressedPath} />);
+      expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+      unmount();
+    }
+
+    for (const allowedPath of ["/one/feed", "/one/location", "/one/messages", "/one/calendar"]) {
+      expect(isOneNotificationBannerSuppressedRoute(allowedPath)).toBe(false);
+    }
   });
 
   it("stays hidden while the vault is locked or when explicitly disabled", () => {
     setPermission("default");
     state.isVaultUnlocked = false;
-    const { rerender } = render(<OneAppNotificationBanner pathname="/one" />);
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one/feed" />);
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
 
     state.isVaultUnlocked = true;
-    rerender(<OneAppNotificationBanner enabled={false} pathname="/one" />);
+    rerender(<OneAppNotificationBanner enabled={false} pathname="/one/feed" />);
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
   });
 });

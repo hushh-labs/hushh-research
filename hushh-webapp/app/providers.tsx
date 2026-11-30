@@ -315,6 +315,17 @@ function AppShellFrame({ children }: ProvidersProps) {
   const isPublicStandaloneRoute = isFoundationRoute && pathname !== ROUTES.HOME;
   const isCanonicalChatRoute = shellPathname === "/" && isAuthenticated;
   const normalizedShellPathname = normalizeStaticExportPathname(shellPathname || "/");
+  const isChatSurfaceRoute =
+    isCanonicalChatRoute ||
+    normalizedShellPathname === ROUTES.HOME ||
+    normalizedShellPathname === ROUTES.AGENT ||
+    normalizedShellPathname.startsWith(`${ROUTES.AGENT}/`);
+  const isOneHomeSurfaceRoute = normalizedShellPathname === ROUTES.ONE_HOME;
+  const isConnectSurfaceRoute =
+    normalizedShellPathname === ROUTES.CONNECT ||
+    normalizedShellPathname.startsWith(`${ROUTES.CONNECT}/`) ||
+    normalizedShellPathname === "/connect" ||
+    normalizedShellPathname.startsWith("/connect/");
   const isProfileSurfaceRoute =
     normalizedShellPathname === ROUTES.PROFILE ||
     normalizedShellPathname.startsWith(`${ROUTES.PROFILE}/`) ||
@@ -329,7 +340,9 @@ function AppShellFrame({ children }: ProvidersProps) {
     !sessionVerificationRequired &&
     !hideGlobalChrome &&
     !shouldLockFullscreenRoot &&
-    !isCanonicalChatRoute &&
+    !isChatSurfaceRoute &&
+    !isOneHomeSurfaceRoute &&
+    !isConnectSurfaceRoute &&
     !chromeState.useOnboardingChrome &&
     !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&

@@ -431,6 +431,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/agent-chat/conversations/{conversation_id}",
         "/api/one/pod/agent-chat/conversations/{user_id}",
         "/api/one/pod/agent-chat/history/{conversation_id}",
+        "/api/one/pod/agent-chat/search",
         "/api/one/pod/commands/transcriptions",
         "/api/one/pod/commands/assess",
         "/api/one/pod/memory/proposals",

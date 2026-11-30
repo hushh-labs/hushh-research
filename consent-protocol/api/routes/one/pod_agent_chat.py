@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 
 from ag_ui.core import RunAgentInput
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -39,6 +40,11 @@ from hushh_mcp.one_adk.account_context_contract import (
 )
 from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
 from hushh_mcp.one_adk.agui_factory import _authenticated_capabilities
+from hushh_mcp.one_adk.conversation_search import (
+    ConversationSearchRequest,
+    InvalidSearchCursor,
+    search_conversations,
+)
 from hushh_mcp.one_adk.finance_a2ui import (
     STATE_DEV_FINANCE_VISUALS,
     dev_finance_presentation_enabled,
@@ -617,6 +623,34 @@ async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSour
     # Never merge client state or forward credentials into SDK/session state.
     admitted = input.model_copy(update={"state": state, "forwarded_props": {}})
     return _stream_response(pod_chat_events(agent, admitted, owner_id=owner.owner))
+
+
+@router.post("/search")
+async def search_chat_history(
+    input: ConversationSearchRequest,
+    request: Request,
+    owner: PodChatContext = Depends(context),
+):
+    from hushh_mcp.one_adk.consent_chat_admission import consent_history_access
+    from hushh_mcp.services.pod_consent_read import PodConsentReadPort
+
+    async def consent(session):
+        return await consent_history_access(
+            owner.owner, session.state, lookup=PodConsentReadPort(owner).lookup
+        )
+
+    try:
+        result = await search_conversations(
+            input,
+            owner=owner.owner,
+            sessions=owner.sessions,
+            consent=consent,
+            check_access=owner.require_access,
+            disconnected=request.is_disconnected,
+        )
+    except InvalidSearchCursor:
+        raise HTTPException(400, detail="Invalid search continuation") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/conversations/{user_id}")
