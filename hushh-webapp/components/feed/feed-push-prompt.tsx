@@ -161,16 +161,16 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
           : "Turn on One notifications";
 
   const message = alarmPermissionNeeded
-    ? "Allow urgent alarms to hear critical One alerts on your Lock Screen until you dismiss them."
+    ? "Allow urgent alarms to hear critical One alerts on your Lock Screen."
     : quietNative
-      ? "Device alerts or sounds are off. Enable them in notification settings to hear One alerts."
+      ? "Device alerts or sounds are off. Turn them on in notification settings."
       : permission === "denied"
         ? Capacitor.isNativePlatform()
-          ? "Allow notifications in device settings to get alerts, messages, and updates across One."
-          : "Notifications are blocked for One in this browser. Allow them in site settings to get alerts."
+          ? "Notifications are off. Allow them in device settings for One alerts."
+          : "Notifications are blocked for One. Allow them in browser site settings."
         : permission === "granted"
-          ? "Reconnect notifications to receive alerts, messages, and updates from One."
-          : "Get alerts for messages, requests, and updates across One, even when the app is closed.";
+          ? "Reconnect One notifications for alerts, messages, and updates."
+          : "Turn on One notifications for messages, requests, and updates.";
 
   const actionLabel =
     permission === "denied"
@@ -213,7 +213,7 @@ export function FeedPushPromptView({
   className?: string;
 }) {
   if (!model) return null;
-  const { permission, quietNative, enable, isRetryingPushRegistration, context, title, message, actionLabel } = model;
+  const { permission, quietNative, enable, isRetryingPushRegistration, context, message, actionLabel } = model;
   const canAct =
     permission === "default" ||
     permission === "granted" ||
@@ -229,47 +229,32 @@ export function FeedPushPromptView({
       data-testid="feed-push-prompt"
       data-notification-prompt-variant={variant}
       className={cn(
-        "relative flex w-full flex-col gap-2.5 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-3 shadow-[0_1px_3px_rgba(0,0,0,0.04)] sm:flex-row sm:items-center sm:justify-between sm:gap-3.5",
-        variant === "inline" && "mb-3",
+        "relative flex w-full flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-nowrap sm:gap-x-2.5 sm:px-3",
+        variant === "inline" && "mb-2.5",
         className,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-3">
+      <div className="flex min-w-[165px] flex-1 items-center gap-2">
         <span
           aria-hidden="true"
           className={cn(
-            "mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full",
+            "flex size-6 shrink-0 items-center justify-center rounded-full",
             muted
               ? "bg-muted text-[color:var(--app-secondary-label)]"
               : "bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]",
           )}
         >
-          <Icon className="size-4" />
+          <Icon className="size-3.5" />
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-semibold leading-[18px] tracking-[-0.01em] text-[color:var(--app-primary-label)]">
-            {title}
-          </p>
-          <p
-            data-profile-role="description"
-            className="mt-0.5 text-[12.5px] leading-[17px] text-[color:var(--app-secondary-label)]"
-          >
-            {message}
-          </p>
-        </div>
-        {onDismiss ? (
-          <button
-            type="button"
-            aria-label="Dismiss notification prompt"
-            onClick={onDismiss}
-            className="-me-2 -mt-2 inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
-          >
-            <X aria-hidden="true" className="size-4" />
-          </button>
-        ) : null}
+        <p
+          data-profile-role="description"
+          className="min-w-0 flex-1 text-[12px] leading-[16px] text-[color:var(--app-primary-label)] sm:text-[12.5px] sm:leading-[17px]"
+        >
+          {message}
+        </p>
       </div>
       {canAct || onDismiss ? (
-        <div className="flex shrink-0 items-center gap-1.5 sm:ms-1">
+        <div className="ms-auto flex shrink-0 items-center gap-1">
           {canAct ? (
             <Button
               data-profile-role="action"
@@ -277,8 +262,8 @@ export function FeedPushPromptView({
               data-voice-control-id={resolvedVoiceControlId}
               variant="none"
               effect="fade"
-              size="compact"
-              className="min-h-11 w-full shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-4 text-[13px] font-semibold text-[color:var(--app-accent)] hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] sm:w-auto"
+              size="sm"
+              className="h-7 min-h-7 shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-2.5 py-0 text-[12px] font-medium leading-[16px] text-[color:var(--app-accent)] hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)]"
               disabled={isRetryingPushRegistration}
               onClick={() => void enable()}
             >
@@ -290,9 +275,9 @@ export function FeedPushPromptView({
               type="button"
               aria-label="Dismiss notification prompt"
               onClick={onDismiss}
-              className="hidden size-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex"
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <X aria-hidden="true" className="size-4" />
+              <X aria-hidden="true" className="size-3.5" />
             </button>
           ) : null}
         </div>
@@ -301,11 +286,28 @@ export function FeedPushPromptView({
   );
 }
 
+/** Routes where the global top notification banner is intentionally suppressed. */
+export function isOneNotificationBannerSuppressedRoute(
+  pathname: string | null | undefined,
+): boolean {
+  const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
+  return (
+    normalizedPath === ROUTES.HOME ||
+    normalizedPath === ROUTES.AGENT ||
+    normalizedPath.startsWith(`${ROUTES.AGENT}/`) ||
+    normalizedPath === ROUTES.ONE_HOME ||
+    normalizedPath === ROUTES.CONNECT ||
+    normalizedPath.startsWith(`${ROUTES.CONNECT}/`) ||
+    normalizedPath === "/connect" ||
+    normalizedPath.startsWith("/connect/")
+  );
+}
+
 /** Global One-wide notification banner mounted across signed-in app surfaces. */
 export function OneAppNotificationBanner({
   enabled = true,
   pathname,
-  maxWidthClassName = "max-w-[54rem]",
+  maxWidthClassName = "max-w-[720px]",
   className,
 }: {
   enabled?: boolean;
@@ -313,7 +315,7 @@ export function OneAppNotificationBanner({
   maxWidthClassName?: string;
   className?: string;
 }) {
-  if (!enabled) return null;
+  if (!enabled || isOneNotificationBannerSuppressedRoute(pathname)) return null;
   return (
     <OneAppNotificationBannerContent
       pathname={pathname}
@@ -362,7 +364,7 @@ function OneAppNotificationBannerContent({
     <div
       data-testid="one-app-notification-banner"
       className={cn(
-        "mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-2 pb-1",
+        "mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-1 pb-0.5",
         maxWidthClassName,
         className,
       )}
