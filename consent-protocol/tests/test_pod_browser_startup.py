@@ -354,6 +354,7 @@ async def test_playwright_hardening_and_sentinel_connect_open_public_web(monkeyp
     )
     try:
         assert isinstance(broker._pool, httpcore.AsyncHTTPProxy)
+        assert broker._pool._retries == 2
         for forbidden_url in (
             "http://example.com/",
             "https://127.0.0.1/",

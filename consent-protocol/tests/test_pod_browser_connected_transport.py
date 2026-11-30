@@ -710,3 +710,34 @@ async def test_credential_fill_skips_hub_recheck_on_static_subresources_and_pass
     finally:
         lease.clear()
     assert click_kwargs == [{"no_wait_after": True}]
+
+
+async def test_trusted_value_retries_once_with_refreshed_main_frame_id_after_navigation():
+    from hushh_mcp.services.pod_browser.playwright_secret_cleanup import trusted_value
+
+    worlds: list[str] = []
+
+    class SwappingCdp:
+        def __init__(self, *, fail_twice: bool = False) -> None:
+            self.fail_twice = fail_twice
+            self.attempts = 0
+
+        async def send(self, method: str, params: dict | None = None):
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": {"id": "frame-after-redirect"}}}
+            if method == "Page.createIsolatedWorld":
+                assert params is not None
+                worlds.append(params["frameId"])
+                self.attempts += 1
+                if self.attempts == 1 or self.fail_twice:
+                    raise RuntimeError("Execution context was destroyed")
+                return {"executionContextId": 77}
+            if method == "Runtime.evaluate":
+                return {"result": {"value": True}}
+            raise AssertionError(method)
+
+    assert await trusted_value(SwappingCdp(), "frame-before-redirect", "x => x", True) is True
+    assert worlds == ["frame-before-redirect", "frame-after-redirect"]
+
+    with pytest.raises(RuntimeError, match="Execution context was destroyed"):
+        await trusted_value(SwappingCdp(fail_twice=True), "frame-before-redirect", "x => x", True)

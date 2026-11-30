@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import os
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -959,6 +960,11 @@ class BrowserTaskRuntime:
                     )
                 await self._checkpoint(task)
             except BrowserRefused as exc:
+                logging.getLogger(__name__).warning(
+                    "pod_browser.credential.refused code=%s uncertain=%s",
+                    exc.code,
+                    control.outcome_uncertain,
+                )
                 if control.outcome_uncertain:
                     await self._lifecycle.close(
                         task, phase="outcome_uncertain", code="BROWSER_OUTCOME_UNCERTAIN"

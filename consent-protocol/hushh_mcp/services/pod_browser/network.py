@@ -9,6 +9,7 @@ checks cannot contain a compromised process in that container.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from collections.abc import Awaitable, Callable
 from typing import Protocol
@@ -28,6 +29,8 @@ from .contracts import (
 )
 from .downloads import BrowserDownloads
 from .origin import public_origin as public_origin
+
+logger = logging.getLogger(__name__)
 
 _MAX_OPEN_WEB_ORIGINS = 256
 
@@ -117,7 +120,7 @@ class BrowserNetworkBroker:
                     ssl_context=httpcore.default_ssl_context(),
                     max_connections=4,
                     max_keepalive_connections=0,
-                    retries=0,
+                    retries=2,
                 )
             )
         else:
@@ -337,6 +340,12 @@ class BrowserNetworkBroker:
         except BaseException as exc:
             if dispatched:
                 self._uncertain = True
+                logger.warning(
+                    "pod_browser.network.dispatch_uncertain reason=%s code=%s method=%s",
+                    type(exc).__name__,
+                    exc.code if isinstance(exc, BrowserRefused) else "",
+                    request.method,
+                )
                 try:
                     async with asyncio.timeout(5):
                         await self._authority.settle_dispatch(
