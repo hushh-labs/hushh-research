@@ -1133,3 +1133,45 @@ it.each(["lock", "epoch", "privacy"])("retires delayed account reads and post-Al
   expect(wire.useTransientCredential).not.toHaveBeenCalled(); await expect(beforeEffect()).rejects.toThrow();
   expect(snapshotValidatedAuthSessionOwner()).toEqual(identity); view.unmount(); controller.dispose();
 });
+
+it("refreshes and reconnects watchEvents SSE when an active stream closes before terminal completion", async () => {
+  vi.useFakeTimers();
+  try {
+    const api = transport();
+    let streams = 0;
+    api.watchEvents = vi.fn(async (_binding, _signal, receive) => {
+      streams += 1;
+      if (streams === 1) {
+        receive(snapshot({ phase: "running", revision: 1, credentialEntryActive: true }));
+        return;
+      }
+      receive(snapshot({ phase: "completed", revision: 3, summary: "Signed in to Secure Area." }));
+    });
+    vi.mocked(api.read).mockResolvedValue(
+      snapshot({ phase: "running", revision: 2, credentialEntryActive: true }),
+    );
+
+    const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(api.read).toHaveBeenCalledTimes(1);
+    expect(api.watchEvents).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_100);
+    });
+    expect(api.watchEvents).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Signed in to Secure Area.")).toBeVisible();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    // Terminal phase stops further SSE reconnects.
+    expect(api.watchEvents).toHaveBeenCalledTimes(2);
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});

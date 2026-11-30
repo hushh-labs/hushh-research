@@ -17,7 +17,13 @@ def _extended_review(action: str, plan: dict[str, Any]) -> bool:
         and bool(plan.get("all_day"))
         or any(
             key in plan
-            for key in ("preserve_time", "weekly_recurrence", "reminders", "add_attendees")
+            for key in (
+                "preserve_time",
+                "weekly_recurrence",
+                "reminders",
+                "add_attendees",
+                "add_meet_link",
+            )
         )
     )
 

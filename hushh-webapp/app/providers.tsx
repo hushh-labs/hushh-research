@@ -420,6 +420,20 @@ function AppShellFrame({ children }: ProvidersProps) {
   const isImmersiveMapRoute =
     normalizedShellPathname === ROUTES.ONE_LOCATION_MAP ||
     normalizedShellPathname.startsWith(`${ROUTES.ONE_LOCATION_MAP}/`);
+  const showNotificationPermissionDialog =
+    isAuthenticated &&
+    !authLoading &&
+    !sessionVerificationRequired &&
+    !hidesPersistentChrome &&
+    (!shouldLockFullscreenRoot || isCanonicalChatRoute) &&
+    !chromeState.useOnboardingChrome &&
+    (!isPublicRoute(normalizedShellPathname) || isCanonicalChatRoute) &&
+    !isOneSetupSurfaceRoute(normalizedShellPathname) &&
+    !isProfileSurfaceRoute &&
+    !isImmersiveMapRoute &&
+    !focusedLocationChromeFlow &&
+    !focusedConnectCircleChromeFlow &&
+    !profilePaneOpen;
   const showShellNotificationBanner =
     isAuthenticated &&
     !authLoading &&
@@ -928,6 +942,7 @@ function AppShellFrame({ children }: ProvidersProps) {
                           <OnboardingJourneyGuard>
                             <OneAppNotificationBanner
                               enabled={showShellNotificationBanner}
+                              dialogEnabled={showNotificationPermissionDialog}
                               pathname={normalizedShellPathname}
                             />
                             <MemoizedRouteContent>{children}</MemoizedRouteContent>

@@ -41,6 +41,8 @@ LOCATION_LEAF_TOOLS: frozenset[str] = frozenset(
         "list_location_shared_with_me",
         "list_pending_location_requests",
         "list_my_outgoing_location_requests",
+        "list_eligible_location_recipients",
+        "get_location_sharing_history",
     }
 )
 

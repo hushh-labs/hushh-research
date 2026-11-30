@@ -47,6 +47,8 @@ export type MainLocationPlan = {
   startsAt?: string | null;
   taskLabel?: string | null;
   calendarEventId?: string | null;
+  includeEta?: boolean | null;
+  destination?: string | null;
   expiresAt?: string | null;
   recipientKey?: { keyId: string; publicKeyJwk: JsonWebKey } | null;
   status: "pending" | "executed";
@@ -97,6 +99,8 @@ export function prepareMainLocationPlan(token: string, proposal: MainLocationPro
     ...(proposal.startsAt ? { startsAt: proposal.startsAt } : {}),
     ...(proposal.endsAt ? { endsAt: proposal.endsAt } : {}),
     ...(proposal.taskLabel ? { taskLabel: proposal.taskLabel } : {}),
+    ...(proposal.includeEta ? { includeEta: true } : {}),
+    ...(proposal.destination ? { destination: proposal.destination } : {}),
   });
 }
 

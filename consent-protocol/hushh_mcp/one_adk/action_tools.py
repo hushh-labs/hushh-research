@@ -1864,6 +1864,62 @@ async def list_my_location_circles(tool_context: ToolContext) -> dict[str, Any]:
     return result
 
 
+async def list_eligible_location_recipients(tool_context: ToolContext) -> dict[str, Any]:
+    """List the owner's Connections and Circles eligible for private Location sharing (LOC-045).
+
+    Answers 'who can I share my location with?' directly in Chat using metadata only
+    (names, Circle member counts, and Location readiness; zero coordinates, zero raw IDs).
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().list_eligible_location_recipients(
+                owner_user_id=user_id
+            )
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("list_eligible_location_recipients failed")
+        return {
+            "status": "failed",
+            "message": "Could not check who you can share your location with right now.",
+        }
+    return {"status": "ok", **summary}
+
+
+async def get_location_sharing_history(
+    tool_context: ToolContext,
+    days: int = 7,
+) -> dict[str, Any]:
+    """Read the owner's metadata-only Location sharing history over the past 1-30 days (LOC-033 / LOC-043).
+
+    Answers 'show my location sharing history this week' or 'who did I share location with last week?'
+    directly in Chat with recipient labels, timestamps, status, and precision (zero coordinates).
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    bounded_days = max(1, min(int(days or 7), 30))
+    try:
+        summary = await asyncio.to_thread(
+            lambda: OneLocationAgentService().get_owner_sharing_history_summary(
+                owner_user_id=user_id, days=bounded_days
+            )
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("get_location_sharing_history failed")
+        return {
+            "status": "failed",
+            "message": "Could not load your location sharing history right now.",
+        }
+    return {"status": "ok", **summary}
+
+
 async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
     """List who the person is currently sharing their live location with."""
     user_id, blocked = await _information_read_user_id(tool_context)

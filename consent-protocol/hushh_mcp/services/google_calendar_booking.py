@@ -336,6 +336,7 @@ def validate_plan(
                 "add_attendees",
                 "reminder_minutes",
                 "add_reminder_minutes",
+                "add_meet_link",
             )
         ):
             raise options.invalid("Choose what to change, or provide the new event time.")
@@ -376,6 +377,9 @@ def validate_plan(
     }
     if preserve_time:
         plan["preserve_time"] = True
+    if action == "reschedule" and payload.get("add_meet_link") is True:
+        plan["add_meet_link"] = True
+        plan["conference_request_id"] = f"hushh-meet-{secrets.token_hex(10)}"
     if payload.get("reminder_minutes") is not None:
         plan["reminders"] = options.popup_reminders(payload["reminder_minutes"])
     if payload.get("add_reminder_minutes") is not None:

@@ -10,6 +10,7 @@ import {
   LocationAccountSettingsResource,
   pauseLocationUpdates,
   resumeLocationUpdates,
+  updateLocationAccountSettings,
 } from "@/lib/location/account-settings";
 import { coarsenPoint } from "@/lib/location/coarsen";
 import {
@@ -22,6 +23,7 @@ import { OneLocationStateResource } from "@/lib/one-location/one-location-state-
 import { OneLocationService } from "@/lib/one-location/service";
 import type {
   OneLocationActivityEvent,
+  OneLocationCircleSummary,
   OneLocationEncryptedEnvelope,
   OneLocationGeofenceRule,
   OneLocationRecipient,
@@ -30,10 +32,24 @@ import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contra
 
 export function isE2eLocationAction(proposal: MainLocationProposal): boolean {
   if (proposal.action === "stop" && proposal.stopAll === true) return true;
+  if (
+    proposal.action === "manage_settings" &&
+    (proposal.precision != null || proposal.neverShareHistory === true)
+  ) {
+    return true;
+  }
+  if (
+    proposal.action === "manage_circles" &&
+    proposal.circleMemberOp != null &&
+    Boolean(proposal.people?.length)
+  ) {
+    return true;
+  }
   return (
     proposal.action === "pause_updates" ||
     proposal.action === "emergency_share" ||
     proposal.action === "sharing_history" ||
+    proposal.action === "forget_location_history" ||
     proposal.action === "set_geofence" ||
     proposal.action === "manage_geofences" ||
     proposal.action === "block_location_peer"
@@ -76,6 +92,7 @@ export function LocationChatE2eActions({
   const [historyEvents, setHistoryEvents] = useState<OneLocationActivityEvent[]>([]);
   const [rules, setRules] = useState<OneLocationGeofenceRule[]>([]);
   const [matchedPeers, setMatchedPeers] = useState<OneLocationRecipient[]>([]);
+  const [matchedCircle, setMatchedCircle] = useState<OneLocationCircleSummary | null>(null);
   const [resolvedPlace, setResolvedPlace] = useState<{
     placeLabel: string;
     placeKind: "public_place" | "saved_home";
@@ -242,10 +259,19 @@ export function LocationChatE2eActions({
         return;
       }
 
-      if (proposal.action === "set_geofence" || proposal.action === "block_location_peer") {
+      if (
+        proposal.action === "set_geofence" ||
+        proposal.action === "block_location_peer" ||
+        proposal.action === "manage_circles"
+      ) {
         setBusy(true);
         try {
-          const state = await OneLocationService.getState(token);
+          const [state, circles] = await Promise.all([
+            OneLocationService.getState(token),
+            proposal.action === "manage_circles"
+              ? OneLocationService.listCircles(token)
+              : Promise.resolve([] as OneLocationCircleSummary[]),
+          ]);
           if (!active) return;
           const wanted = (proposal.people ?? []).map(normalizeLabel);
           const peers = state.recipients.filter((rec) => {
@@ -254,6 +280,23 @@ export function LocationChatE2eActions({
             return wanted.some((q) => norm === q || norm.startsWith(`${q} `) || norm.split(" ").includes(q));
           });
           setMatchedPeers(peers);
+
+          if (proposal.action === "manage_circles") {
+            const wantedCircles = (proposal.circles ?? []).map((c) =>
+              normalizeLabel(c.replace(/\s+circle$/i, "")),
+            );
+            const exact = circles.find((c) => {
+              const cn = normalizeLabel(c.name.replace(/\s+circle$/i, ""));
+              return wantedCircles.some((w) => w === cn || cn.includes(w) || w.includes(cn));
+            });
+            const fallback =
+              exact ??
+              circles.find((c) => /trusted/i.test(c.name) || c.kind === "family") ??
+              circles[0] ??
+              null;
+            setMatchedCircle(fallback);
+            return;
+          }
 
           if (proposal.action === "set_geofence") {
             const label = proposal.geofencePlace?.trim() || (proposal.geofencePlaceKind === "saved_home" ? "Home" : "");
@@ -717,6 +760,213 @@ export function LocationChatE2eActions({
             announce();
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not arm arrival rule.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    );
+  }
+
+  // LOC-042: Forget location sharing history over the requested date window
+  if (proposal.action === "forget_location_history") {
+    const days = proposal.historyDays ?? 7;
+    if (settled) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: "Location history forgotten",
+            status: status ?? `Cleared location sharing history from the last ${days} days.`,
+          }}
+        />
+      );
+    }
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "review",
+          title: `Forget location history (last ${days} days)`,
+          description:
+            "Permanently clears expired and revoked location share records from this period while keeping any currently active live shares intact.",
+          confirmLabel: "Forget history",
+          confirmTone: "destructive",
+          error,
+        }}
+        busy={busy}
+        onDismiss={() => setDismissed(true)}
+        onConfirm={async (_, event) => {
+          if (!event.nativeEvent.isTrusted) return;
+          setBusy(true);
+          setError(undefined);
+          try {
+            const res = await OneLocationService.forgetSharingHistory({
+              vaultOwnerToken: token,
+              days,
+            });
+            announce();
+            const total = res.forgottenGrantCount + res.forgottenEventCount;
+            const msg =
+              total > 0
+                ? `Forgotten ${res.forgottenGrantCount} past ${res.forgottenGrantCount === 1 ? "share" : "shares"} and ${res.forgottenEventCount} audit ${res.forgottenEventCount === 1 ? "entry" : "entries"} from the last ${res.days} days.`
+                : `No past location history found in the last ${res.days} days.`;
+            setStatus(msg);
+            setSettled(true);
+            onConversationText?.(msg);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not forget location history.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    );
+  }
+
+  // LOC-040 & LOC-044: Focused 1-tap default precision / never-share-history settings review
+  if (proposal.action === "manage_settings") {
+    const targetPrecision =
+      proposal.precision === "city" || proposal.precision === "approximate"
+        ? "approximate"
+        : proposal.precision === "precise"
+          ? "precise"
+          : undefined;
+    const blockHistory = proposal.neverShareHistory === true;
+    const title = blockHistory
+      ? "Never share location history"
+      : targetPrecision === "approximate"
+        ? "Default to approximate location"
+        : "Default to exact location";
+    const description = blockHistory
+      ? "Locks your Location privacy posture so location sharing history is never exported or shared with anyone."
+      : targetPrecision === "approximate"
+        ? "Sets your default Location sharing precision to Approximate only. Exact GPS will require an explicit override."
+        : "Sets your default Location sharing precision to Exact.";
+    if (settled) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title,
+            status: status ?? "Location preference saved.",
+          }}
+        />
+      );
+    }
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "review",
+          title,
+          description,
+          confirmLabel: "Save preference",
+          error,
+        }}
+        busy={busy}
+        onDismiss={() => setDismissed(true)}
+        onConfirm={async (_, event) => {
+          if (!event.nativeEvent.isTrusted) return;
+          setBusy(true);
+          setError(undefined);
+          try {
+            const { settings } = await updateLocationAccountSettings(token, {
+              ...(targetPrecision ? { precision: targetPrecision } : {}),
+              ...(blockHistory ? { neverShareLocationHistory: true } : {}),
+            });
+            LocationAccountSettingsResource.write(ownerId, settings);
+            announce();
+            const msg = blockHistory
+              ? "Location history sharing is locked off."
+              : targetPrecision === "approximate"
+                ? "Default location sharing is now set to approximate only."
+                : "Default location sharing is now set to exact.";
+            setStatus(msg);
+            setSettled(true);
+            onConversationText?.(msg);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not save Location setting.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    );
+  }
+
+  // LOC-037 & LOC-038: Focused 1-tap Circle member add / remove confirmation
+  if (proposal.action === "manage_circles") {
+    const isRemove = proposal.circleMemberOp === "remove";
+    const targetPeer = matchedPeers[0];
+    const personLabel = targetPeer?.displayName || proposal.people?.[0] || "Contact";
+    const circleLabel = matchedCircle?.name || proposal.circles?.[0] || "Trusted Location Circle";
+    if (settled) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: isRemove ? "Removed from Circle" : "Added to Circle",
+            status:
+              status ??
+              (isRemove
+                ? `${personLabel} removed from ${circleLabel}.`
+                : `${personLabel} added to ${circleLabel}.`),
+          }}
+        />
+      );
+    }
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "review",
+          title: isRemove ? `Remove from ${circleLabel}` : `Add to ${circleLabel}`,
+          subject: { label: personLabel },
+          description: isRemove
+            ? `Removes ${personLabel} from ${circleLabel} and stops any active location shares with them.`
+            : `Adds ${personLabel} to ${circleLabel}. Adding them does not automatically start sharing your live location.`,
+          confirmLabel: isRemove ? "Remove member" : "Add to Circle",
+          confirmTone: isRemove ? "destructive" : "default",
+          error,
+        }}
+        busy={busy}
+        onDismiss={() => setDismissed(true)}
+        onConfirm={async (_, event) => {
+          if (!event.nativeEvent.isTrusted) return;
+          if (!targetPeer) {
+            setError(`Could not find ${personLabel} in your Location connections.`);
+            return;
+          }
+          if (!matchedCircle) {
+            setError("No Location Circle found yet. Create a Circle first in Location.");
+            return;
+          }
+          setBusy(true);
+          setError(undefined);
+          try {
+            if (isRemove) {
+              await OneLocationService.removeNamedCircleMember({
+                vaultOwnerToken: token,
+                circleId: matchedCircle.id,
+                memberUserId: targetPeer.userId,
+              });
+              const msg = `${targetPeer.displayName} removed from ${matchedCircle.name}.`;
+              announce();
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            } else {
+              await OneLocationService.addNamedCircleMembers({
+                vaultOwnerToken: token,
+                circleId: matchedCircle.id,
+                inviteeUserIds: [targetPeer.userId],
+              });
+              const msg = `${targetPeer.displayName} added to ${matchedCircle.name}.`;
+              announce();
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            }
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not update Circle membership.");
           } finally {
             setBusy(false);
           }

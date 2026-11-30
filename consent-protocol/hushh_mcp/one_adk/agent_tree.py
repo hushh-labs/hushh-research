@@ -86,10 +86,12 @@ from hushh_mcp.one_adk.action_tools import (
     document_period_before_model,
     get_current_time,
     get_location_circle_members,
+    get_location_sharing_history,
     journey_for_specialist_request,
     list_active_grants,
     list_app_actions,
     list_available_models,
+    list_eligible_location_recipients,
     list_information_shared_with_me,
     list_location_shared_with_me,
     list_my_connections,
@@ -561,7 +563,7 @@ _ONE_SHARED_TOOL_POLICY = (
     "listed events by event_ordinal, never a guessed id; preserve unnamed fields. "
     "Use recent_booking only for a verified booking in this conversation. Name conflicts. "
     "Confirm actions in browser; connect Calendar for missing access.\n"
-    "- Location: live sharing with trusted people and local context.\n"
+    "- Location: handled by One (never ask_location_agent for shares/Circles).\n"
     "- Memory: 'what you know about me' means their memory: answer from CONSENTED TURN "
     "INFORMATION (Soul.md is this supplied memory, now memory.md; "
     "call it their memory, never PKM; soul.md and identity.md are separate Core files).\n"
@@ -2640,7 +2642,42 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
 
 
 async def ask_location_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
-    """Ask the Location specialist about live sharing, privacy, check-ins, or Save My Soul."""
+    """Ask the Location specialist ONLY for legacy/voice public links, incoming-share viewing, device permission prompts, or share referrals.
+
+    NEVER call this tool for live location sharing, requesting location, stopping/pausing/extending
+    shares, Circles, settings, geofences, or sharing history. Main Chat handles every Location
+    request inline via ``propose_location_action``; legacy surfaces use ``run_app_action`` /
+    ``start_app_goal`` directly.
+    """
+    if tool_context.state.get(STATE_LOCATION_CHAT_REVIEW) is True:
+        logger.info("one_adk_specialist_decision agent_id=agent_location status=use_chat_review")
+        return {
+            "status": "use_propose_location_action",
+            "reason": "main_chat_location_review_active",
+            "message": (
+                "Do not transfer to ask_location_agent in Chat. Call propose_location_action "
+                "(or list_eligible_location_recipients / get_location_sharing_history / "
+                "list_my_location_circles) directly in this conversation."
+            ),
+        }
+    journey = journey_for_specialist_request("agent_location", request)
+    if journey is not None:
+        logger.info(
+            "one_adk_specialist_decision agent_id=agent_location status=use_journey action=%s score=%s",
+            journey["action_id"],
+            journey["score"],
+        )
+        return {
+            "status": "use_journey",
+            "reason": "authored_journey_available",
+            "action_id": journey["action_id"],
+            "goal_id": journey["goal_id"],
+            "message": (
+                f"Do not ask the Location specialist for this. {journey['label']} is handled "
+                f"directly by One: call run_app_action or start_app_goal with "
+                f"{journey['goal_id']} instead of delegating to ask_location_agent."
+            ),
+        }
     return await _specialist_turn("agent_location", request, tool_context)
 
 
@@ -3130,6 +3167,8 @@ def _one_roster_tools(
         ask_consent_agent,
         list_my_location_circles,
         get_location_circle_members,
+        list_eligible_location_recipients,
+        get_location_sharing_history,
         list_my_location_shares,
         list_location_shared_with_me,
         list_pending_location_requests,

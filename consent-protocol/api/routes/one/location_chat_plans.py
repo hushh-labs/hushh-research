@@ -42,6 +42,8 @@ class PrepareLocationChatPlanRequest(BaseModel):
     ends_at: str | None = Field(default=None, alias="endsAt", max_length=64)
     task_label: str | None = Field(default=None, alias="taskLabel", max_length=120)
     calendar_event_id: str | None = Field(default=None, alias="calendarEventId", max_length=160)
+    include_eta: bool | None = Field(default=None, alias="includeEta")
+    destination: str | None = Field(default=None, max_length=160)
 
 
 class ExecuteLocationChatPlanRequest(BaseModel):
@@ -95,6 +97,11 @@ class BlockLocationPeerRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
     blocked_user_id: str = Field(alias="blockedUserId", min_length=1, max_length=160)
     reason: str | None = Field(default=None, max_length=200)
+
+
+class ForgetLocationHistoryRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    days: int = Field(default=7, ge=1, le=30)
 
 
 @router.post("/location/chat-plans/prepare")
@@ -322,6 +329,23 @@ def unblock_location_peer(
         return _service().unblock_location_peer(
             owner_user_id=_user_id(token_data),
             blocked_user_id=blocked_user_id,
+        )
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.post("/location/history/forget")
+def forget_location_history(
+    payload: ForgetLocationHistoryRequest,
+    response: Response,
+    token_data: dict = Depends(require_vault_owner_token),
+):
+    """Forget historical expired/revoked shares and audit events in a window (LOC-042)."""
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        return _service().forget_owner_sharing_history(
+            owner_user_id=_user_id(token_data),
+            days=payload.days,
         )
     except Exception as exc:
         raise _handle_error(exc) from exc
