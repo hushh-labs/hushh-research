@@ -325,7 +325,9 @@ async def test_real_root_dispatch_and_toolless_gene_preserve_identity_and_redact
         assert response["status"] == "ok"
         assert SpecialistReadResult.model_validate(response["structured"]).sources[0].page == 2
         assert gene._advertised == [set()]
-        assert root_model._advertised == [{"ask_documents_agent"}, set()]
+        # Root tool declarations stay prefix-cache-immutable across model steps;
+        # before_external_read_tool enforces connector_read_complete on repeat calls.
+        assert root_model._advertised == [{"ask_documents_agent"}, {"ask_documents_agent"}]
         session = await sessions.get_session(app_name="one", user_id="owner", session_id="original")
         assert "PRIVATE" not in durable_external_read_projection(session).model_dump_json()
         assert session.state[agent_tree.STATE_CONVERSATION_ID] == "original"

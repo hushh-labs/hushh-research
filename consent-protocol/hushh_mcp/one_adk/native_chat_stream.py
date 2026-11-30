@@ -9,7 +9,10 @@ from contextlib import aclosing
 
 from google.adk.events import Event
 
-from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+from hushh_mcp.one_adk.native_chat_output import (
+    encode_native_activity_frames,
+    encode_native_chat_output,
+)
 from hushh_mcp.one_adk.pod_chat_transport import stream_pod_chat_frames
 from hushh_mcp.services.pod_upgrade_admission import (
     ADMISSION,
@@ -47,6 +50,7 @@ async def native_chat_frames(
         awaiting_review = False
         unfinished_work = False
         started = False
+        seen_thoughts: set[str] = set()
         async with aclosing(open_source()) as source:
             async for event in source:
                 if not event.partial or time.monotonic() - checked_at >= 1.5:
@@ -70,6 +74,10 @@ async def native_chat_frames(
                     # Let ADK write its confirmation event before exposing a
                     # review boundary to the app.
                     continue
+                if announce_start and (
+                    activity := encode_native_activity_frames(event, seen_thoughts=seen_thoughts)
+                ):
+                    yield activity
                 if portfolio_offer is not None and (offer := portfolio_offer(event)):
                     yield offer
                 if frame := encode_native_chat_output(

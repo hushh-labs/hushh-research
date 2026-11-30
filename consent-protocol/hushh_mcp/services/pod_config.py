@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+import weakref
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
 from typing import Any, Optional
@@ -157,10 +158,61 @@ def config_from_records(records: Any, *, hushh_id: str) -> PodConfig:
     return _from_stored(chosen) if chosen is not None else _DEFAULT
 
 
+_LOG_CONFIG_CACHE: weakref.WeakKeyDictionary[Any, dict[str, tuple[Any, PodConfig]]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
 async def resolve_pod_config(log: Any, *, hushh_id: str) -> PodConfig:
     """Read the effective configuration from the log; ``None`` log means defaults."""
     if log is None:
         return _DEFAULT
+    from hushh_mcp.services.pod_session_authority import active_session_authority  # noqa: PLC0415
+
+    authority = active_session_authority()
+    projection = getattr(authority, "recovery_projection", None)
+    if projection is not None and getattr(getattr(authority, "store", None), "_log", None) is log:
+        from hushh_mcp.services.pod_recovery_projection import (  # noqa: PLC0415
+            replay_owner_records,
+        )
+
+        return config_from_records(await replay_owner_records(log), hushh_id=hushh_id)
+
+    fold_since = getattr(log, "fold_since", None)
+    if callable(fold_since):
+        try:
+            by_owner = _LOG_CONFIG_CACHE.get(log)
+        except TypeError:
+            by_owner = None
+        cached_cursor, base_config = (
+            by_owner.get(hushh_id, (None, _DEFAULT)) if by_owner is not None else (None, _DEFAULT)
+        )
+        newest_stored: Optional[Mapping[str, Any]] = None
+        skipped_foreign = 0
+
+        def _visit_reverse(record: Mapping[str, Any]) -> None:
+            nonlocal newest_stored, skipped_foreign
+            if str((record or {}).get("kind") or "") != POD_CONFIG_RECORD_KIND:
+                return
+            payload = (record or {}).get("payload") or {}
+            if str(payload.get("hushh_id") or "") != hushh_id:
+                skipped_foreign += 1
+                return
+            if newest_stored is None:
+                candidate = payload.get("config")
+                if isinstance(candidate, Mapping):
+                    newest_stored = candidate
+
+        next_cursor = await fold_since(cached_cursor, _visit_reverse)
+        if skipped_foreign:
+            logger.warning("pod_config.skipped_foreign_records count=%d", skipped_foreign)
+        resolved = _from_stored(newest_stored) if newest_stored is not None else base_config
+        try:
+            _LOG_CONFIG_CACHE.setdefault(log, {})[hushh_id] = (next_cursor, resolved)
+        except TypeError:
+            pass
+        return resolved
+
     return config_from_records(await log.replay(), hushh_id=hushh_id)
 
 

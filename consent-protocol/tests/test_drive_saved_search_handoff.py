@@ -63,16 +63,17 @@ def _admitted_instruction(monkeypatch, reference):
 @pytest.mark.parametrize(
     "prompt,allowed",
     [
-        ("Do you have this file?", False),
-        ("Show me this file.", False),
-        ("Share this file with my Trusted circle.", False),
+        ("", False),
+        ("   ", False),
+        ("Explain this PDF", True),
+        ("Do you have this file?", True),
+        ("Show me this file.", True),
         ("Summarize this file.", True),
         ("Can you read the document?", True),
         ("What does this document say?", True),
-        ("Do you have the Read Me document?", False),
     ],
 )
-def test_selected_content_requires_explicit_current_user_request(prompt, allowed):
+def test_selected_content_accepts_natural_phrasing_when_chip_is_attached(prompt, allowed):
     run = _input()
     run.messages[-1].content = prompt
     assert agent_chat._selected_content_authorized(run) is allowed
@@ -81,14 +82,15 @@ def test_selected_content_requires_explicit_current_user_request(prompt, allowed
 @pytest.mark.parametrize(
     "prompt,allowed",
     [
-        ("Show me this file.", False),
-        ("Summarize this file.", False),
+        ("", False),
+        ("   ", False),
+        ("Explain this PDF", True),
         ("Share this file with my Trusted circle.", True),
         ("Can you share this with Parth?", True),
-        ("Do you have a file called Share Me?", False),
+        ("Send this to Kushal", True),
     ],
 )
-def test_selected_share_draft_requires_current_user_request(prompt, allowed):
+def test_selected_share_draft_accepts_natural_phrasing_when_chip_is_attached(prompt, allowed):
     run = _input()
     run.messages[-1].content = prompt
     assert agent_chat._selected_share_authorized(run) is allowed
@@ -302,8 +304,13 @@ async def test_only_verified_metadata_read_can_stage_selected_share(monkeypatch)
         config=types.GenerateContentConfig(),
     )
     before_external_read_model(context, model_request)
-    assert set(model_request.tools_dict) == {"propose_drive_share"}
+    # Prefix-cache stability: tool schemas are not mutated; before_tool_callback blocks unsafe calls.
+    assert set(model_request.tools_dict) == {"propose_drive_share", "unsafe"}
     assert context.state[STATE_EXTERNAL_READ_CONTINUATION] == "turn"
+    assert (
+        before_external_read_tool(model_request.tools_dict["unsafe"], {}, context)["status"]
+        == "blocked"
+    )
     assert before_external_read_tool(proposal, {}, context) is None
     assert (
         before_external_read_tool(SimpleNamespace(name="propose_drive_share"), {}, context)[

@@ -195,51 +195,54 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("private browser control", () => {
-  it("confirms only metadata at the hub and retries a lost pod reply with the same owner receipt", async () => {
-    const id = "dir_" + "a".repeat(32);
-    const receipt = "synthetic-owner-receipt-" + "x".repeat(32);
-    const wireBinding = { owner_id: "owner", pod_id: "pod", incarnation: "incarnation",
-      task_id: "task", environment: "development", expires_at: Math.floor(Date.now() / 1000) + 600 };
-    const coordination = { binding: wireBinding, purpose: "model_process", commitment: "a".repeat(64),
-      pod_key_id: "pod-key", environment: "dev", epoch: 1, service_uid: "service",
-      extra_private_value: "never-upload-this" };
-    const wire = { binding: wireBinding, phase: "needs_owner", control_owner: "agent",
-      control_epoch: 1, next_sequence: 1, revision: 1, capability: { available: true },
-      review: { review_id: id, purpose: "model_process", coordination,
-        terms: { task_goal: "private synthetic goal", model: "synthetic-model", fields: [], values: {} } } };
-    api.getComputerUseAdmission.mockResolvedValue({ ownerId: "owner", podId: "pod", environment: "development" });
-    let lost = true;
-    api.ownerPodRequest.mockImplementation((path: string) => {
-      if (path === "browser/capability") return Promise.resolve(Response.json({
-        available: true, owner_id: "owner", pod_id: "pod", incarnation: "incarnation", environment: "development",
-      }));
-      if (path.endsWith("/review") && lost) {
-        lost = false;
-        return Promise.reject(new Error("synthetic lost pod reply"));
-      }
-      return Promise.resolve(Response.json(wire));
-    });
-    api.apiFetch.mockResolvedValue(Response.json({ status: "confirmed", directive_id: id, receipt }));
-    const client = new ComputerUseClient("owner", () => "synthetic-vault-bearer");
-    const signal = new AbortController().signal;
-    await client.capability(signal);
-    await expect(client.transport().review(binding, id, signal)).rejects.toThrow("lost pod reply");
-    await client.transport().review(binding, id, signal);
-    expect(api.apiFetch).toHaveBeenCalledOnce();
-    const [path, request] = api.apiFetch.mock.calls[0];
-    expect(path).toBe("/api/one/pod/browser-approval/confirm");
-    expect(request.headers.Authorization).toBe("Bearer synthetic-vault-bearer");
-    expect(request.body).not.toMatch(/private synthetic|never-upload-this|task_goal/);
-    const podReviews = api.ownerPodRequest.mock.calls.filter(([path]) => path.endsWith("/review"));
-    expect(podReviews).toHaveLength(2);
-    expect(podReviews.map(([, init]) => JSON.parse(init.body))).toEqual([
-      { review_id: id, receipt }, { review_id: id, receipt },
-    ]);
-    expect(JSON.stringify(api.ownerPodRequest.mock.calls)).not.toContain("synthetic-vault-bearer");
-    coordination.binding = { ...wireBinding, incarnation: "another" };
-    await expect(client.transport().review(binding, id, signal)).rejects.toThrow("BROWSER_REVIEW_CHANGED");
-    expect(api.apiFetch).toHaveBeenCalledOnce();
-  });
+  it.each(["model_process", "credential_fill"] as const)(
+    "confirms only metadata at the hub and retries a lost pod reply with the same owner receipt (%s)",
+    async (purpose) => {
+      const id = "dir_" + "a".repeat(32);
+      const receipt = "synthetic-owner-receipt-" + "x".repeat(32);
+      const wireBinding = { owner_id: "owner", pod_id: "pod", incarnation: "incarnation",
+        task_id: "task", environment: "development", expires_at: Math.floor(Date.now() / 1000) + 600 };
+      const coordination = { binding: wireBinding, purpose, commitment: "a".repeat(64),
+        pod_key_id: "pod-key", environment: purpose === "credential_fill" ? "development" : "dev", epoch: 1, service_uid: "service",
+        extra_private_value: "never-upload-this" };
+      const wire = { binding: wireBinding, phase: "needs_owner", control_owner: "agent",
+        control_epoch: 1, next_sequence: 1, revision: 1, capability: { available: true },
+        review: { review_id: id, purpose, coordination,
+          terms: { task_goal: "private synthetic goal", model: "synthetic-model", fields: [], values: {} } } };
+      api.getComputerUseAdmission.mockResolvedValue({ ownerId: "owner", podId: "pod", environment: "development" });
+      let lost = true;
+      api.ownerPodRequest.mockImplementation((path: string) => {
+        if (path === "browser/capability") return Promise.resolve(Response.json({
+          available: true, owner_id: "owner", pod_id: "pod", incarnation: "incarnation", environment: "development",
+        }));
+        if (path.endsWith("/review") && lost) {
+          lost = false;
+          return Promise.reject(new Error("synthetic lost pod reply"));
+        }
+        return Promise.resolve(Response.json(wire));
+      });
+      api.apiFetch.mockResolvedValue(Response.json({ status: "confirmed", directive_id: id, receipt }));
+      const client = new ComputerUseClient("owner", () => "synthetic-vault-bearer");
+      const signal = new AbortController().signal;
+      await client.capability(signal);
+      await expect(client.transport().review(binding, id, signal)).rejects.toThrow("lost pod reply");
+      await client.transport().review(binding, id, signal);
+      expect(api.apiFetch).toHaveBeenCalledOnce();
+      const [path, request] = api.apiFetch.mock.calls[0];
+      expect(path).toBe("/api/one/pod/browser-approval/confirm");
+      expect(request.headers.Authorization).toBe("Bearer synthetic-vault-bearer");
+      expect(request.body).not.toMatch(/private synthetic|never-upload-this|task_goal/);
+      const podReviews = api.ownerPodRequest.mock.calls.filter(([path]) => path.endsWith("/review"));
+      expect(podReviews).toHaveLength(2);
+      expect(podReviews.map(([, init]) => JSON.parse(init.body))).toEqual([
+        { review_id: id, receipt }, { review_id: id, receipt },
+      ]);
+      expect(JSON.stringify(api.ownerPodRequest.mock.calls)).not.toContain("synthetic-vault-bearer");
+      coordination.binding = { ...wireBinding, incarnation: "another" };
+      await expect(client.transport().review(binding, id, signal)).rejects.toThrow("BROWSER_REVIEW_CHANGED");
+      expect(api.apiFetch).toHaveBeenCalledOnce();
+    },
+  );
 
   it("refuses late review confirmation across sign-out and same-owner reauthentication", async () => {
     api.getComputerUseAdmission.mockResolvedValue({ ownerId: "owner", podId: "pod", environment: "development" });
@@ -344,6 +347,37 @@ describe("private browser control", () => {
     expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
     expect(start).not.toHaveBeenCalled();
     expect(api.apiFetch).not.toHaveBeenCalled();
+  });
+  it("supersedes prior-incarnation interrupted notices once a current task exists and supports dismissing standalone notices", async () => {
+    const staleBinding = { ...binding, incarnation: "previous", taskId: "browser_" + "b".repeat(32) };
+    const discover = vi.spyOn(ComputerUseClient.prototype, "tasks")
+      .mockResolvedValueOnce([{ binding: staleBinding, phase: "outcome_uncertain", current: false }])
+      .mockResolvedValueOnce([
+        { binding: staleBinding, phase: "outcome_uncertain", current: false },
+        { binding, phase: "unavailable", current: true },
+      ]);
+    const direct = transport();
+    vi.mocked(direct.read).mockResolvedValue(
+      snapshot({ phase: "unavailable", controlOwner: "stopped", code: "BROWSER_MODEL_RATE_LIMITED" }),
+    );
+    vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+    const count = vi.fn();
+    const view = render(
+      <ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/one" onReviewCountChange={count} />,
+    );
+    expect(await screen.findByLabelText("Interrupted browser task")).toBeVisible();
+    await waitFor(() => expect(count).toHaveBeenLastCalledWith(1));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByLabelText("Interrupted browser task")).toBeNull());
+    await waitFor(() => expect(count).toHaveBeenLastCalledWith(0));
+
+    view.rerender(
+      <ComputerUseActiveTasks ownerId="owner" refreshKey={2} route="/one" onReviewCountChange={count} />,
+    );
+    expect(await screen.findByText("Your AI is busy. Try this task again later.")).toBeVisible();
+    expect(screen.queryByLabelText("Interrupted browser task")).toBeNull();
+    expect(discover).toHaveBeenCalledTimes(2);
+    view.unmount();
   });
   it("Back closes preview before leaving chat without stopping the owner's task", async () => {
     const api = transport();

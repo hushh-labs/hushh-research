@@ -183,13 +183,14 @@ def mail_admission_instruction(
     mailbox_changes: bool,
     timezone: object,
     include_clock: bool = True,
+    now: datetime | None = None,
 ) -> str:
     """The typed-chat Mail block for one turn."""
     if not admitted:
         return MAIL_READ_DISABLED
     return (
         _MAIL_READ_ENABLED
-        + (owner_clock_line(timezone) if include_clock else "")
+        + (owner_clock_line(timezone, now=now) if include_clock else "")
         + (_MAILBOX_CHANGES if mailbox_changes else "")
     )
 

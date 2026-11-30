@@ -11,7 +11,21 @@ from .contracts import BrowserRefused
 from .credential_contracts import CredentialTarget, CredentialTargets, CredentialUseRequest
 
 
-def credential_tools(control, processing) -> list:
+def _scale_virtual_point(x: int, y: int, width: int, height: int) -> CredentialTarget:
+    if type(x) is not int or type(y) is not int or not 0 <= x <= 999 or not 0 <= y <= 999:
+        raise ValueError("Virtual coordinate out of bounds")
+    return CredentialTarget(
+        x=max(0, min(int(x / 1000 * width), width - 1)),
+        y=max(0, min(int(y / 1000 * height), height - 1)),
+    )
+
+
+def credential_tools(
+    control,
+    processing,
+    *,
+    normalize_virtual_coordinates: bool = False,
+) -> list:
     port = control.credentials
     if port is None:
         return []
@@ -55,8 +69,9 @@ def credential_tools(control, processing) -> list:
         """Use an opaque login on explicitly selected current-screen targets.
 
         Select the username input, masked password input and sign-in submit
-        control yourself. This hand never guesses DOM controls, selects an
-        account, bypasses MFA/CAPTCHA/passkeys or authorizes unrelated effects.
+        control yourself using the same screen coordinate space as click. This
+        hand never guesses DOM controls, selects an account, bypasses
+        MFA/CAPTCHA/passkeys or authorizes unrelated effects.
         This hand declares website authentication only. Never use it to confirm
         a payment, recipient, purchase, account deletion or another website write.
         Passwords/codes never enter these arguments. Website transmission keeps
@@ -71,18 +86,24 @@ def credential_tools(control, processing) -> list:
             # cannot authorize another fill or another call's replay.
             return await port.finish_confirmation(tool_context)
         try:
+            width = control.viewport.width
+            height = control.viewport.height
+
+            def _point(px: int, py: int) -> CredentialTarget:
+                if normalize_virtual_coordinates:
+                    return _scale_virtual_point(px, py, width, height)
+                return CredentialTarget(x=px, y=py)
+
             request = CredentialUseRequest(
                 operation_id="credential_" + uuid4().hex,
                 handle=handle,
                 origin=origin,
                 control_epoch=control.control_epoch,
                 targets=CredentialTargets(
-                    username=CredentialTarget(x=username_x, y=username_y),
-                    password=CredentialTarget(x=password_x, y=password_y),
-                    submit=CredentialTarget(x=submit_x, y=submit_y),
-                    otp=CredentialTarget(x=otp_x, y=otp_y)
-                    if otp_x is not None and otp_y is not None
-                    else None,
+                    username=_point(username_x, username_y),
+                    password=_point(password_x, password_y),
+                    submit=_point(submit_x, submit_y),
+                    otp=_point(otp_x, otp_y) if otp_x is not None and otp_y is not None else None,
                 ),
             )
         except ValueError:

@@ -1497,6 +1497,18 @@
       "primary_access_path": "Public browser-bound OTP request/verify and authenticated hushh-mail-api delivery worker. Firebase remains identity authority."
     },
     {
+      "data_class": "personal_encrypted",
+      "exact_tables": [
+        "information_exchange_envelopes",
+        "information_exchange_secret_share_audit",
+        "information_exchange_secret_shares"
+      ],
+      "id": "information_exchange_zero_knowledge",
+      "lifecycle_status": "customer0",
+      "owner": "iam-consent-governance",
+      "primary_access_path": "Unified Zero-Knowledge Information Exchange (/api/one/information-exchange/*): Single-Allow recipient-bound X25519-AES256-GCM envelope escrow ($0 immediate release, >$0 automatic release on verified Stripe settlement) and core Postgres single-item Secrets sharing (attr.secrets.items.<sec_id>) for named connections and client-held #k= fragment links with SHA-256 hash-chained HMAC-signed audit entries."
+    },
+    {
       "data_class": "workflow_state",
       "exact_tables": [
         "marketplace_delivery_envelopes",
@@ -7452,11 +7464,11 @@
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "2dff6690208b6ec119c6cdfc32591a80f7e3181c9f435fa0d1ccc1817dc0b847",
-    "agent_registry": "edd9b1e4e197721aacec6b23c43d778b9f1438a0575402f4edd9fc44d95bf3ac",
+    "agent_registry": "101f5d39641ea9f25ac2ba5f86a35afc163576ca73bc66edfc0ece7b6052a4c9",
     "cache_manifest": "9859db602362adcc76d0a297041442775c7e5a23493c4c7699cc7b7b2de489a4",
-    "data_plane": "2f8ed63a351c74fafb55966bb0405439f5ac3928d8126f6c1bb8bad1131bd105",
+    "data_plane": "d33007cbcc00746c5d2d371b37f6ce0019fd17bcc8a5e73036c18aa53c5e7547",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "5c75d48168b59f7a78fec7857999cca200e74f5504689c89670b1075afae973b",
+    "one_specialist_tools": "bf076621c7a2875a4e8ab90c4a298e053aca4fe1aea700a2d4a5fa7dc2b9131d",
     "route_index": "f3ae3fa76edfdb6d0b206847d1dda4ed67957a69b405d754af900260fba86d06",
     "route_layout": "310db01afe359bc9fc1948cc104f763522d427c6a03e233c1612bde724091697",
     "surface_map": "7fa786fab70132b0f173462454816752fb77e2f4499e507a98524b6400031fb9",
@@ -7473,6 +7485,6 @@
     "one_specialist_tools": 6,
     "physical_routes": 166,
     "semantic_routes": 17,
-    "table_families": 146
+    "table_families": 147
   }
 }

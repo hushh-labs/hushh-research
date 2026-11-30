@@ -15,12 +15,15 @@ from hushh_mcp.one_adk.account_context_contract import (
 )
 from hushh_mcp.one_adk.external_read_boundary import (
     READ_TOOLS,
+    STATE_CHAINED_READ_COUNT,
     STATE_DRIVE_READ_OUTCOME,
     STATE_EXECUTION_SURFACE,
     STATE_EXTERNAL_READ,
     STATE_EXTERNAL_READ_CONTINUATION,
     STATE_MAIL_DRILLDOWN_USED,
     STATE_MAIL_EMPTY_RETRIES,
+    STATE_OWNER_AVAILABILITY_ONLY,
+    STATE_PROBE_UNTRUSTED,
     STATE_SELECTED_DRIVE_SHARE,
 )
 from hushh_mcp.one_adk.finance_a2ui import native_finance_receipt_kind
@@ -62,6 +65,9 @@ _EPHEMERAL = frozenset(
         STATE_DRIVE_READ_OUTCOME,
         STATE_EXTERNAL_READ,
         STATE_EXTERNAL_READ_CONTINUATION,
+        STATE_OWNER_AVAILABILITY_ONLY,
+        STATE_PROBE_UNTRUSTED,
+        STATE_CHAINED_READ_COUNT,
         STATE_CONTACT_CALENDAR_READ,
         STATE_MAIL_EMPTY_RETRIES,
         STATE_MAIL_DRILLDOWN_USED,
@@ -94,18 +100,80 @@ _EPHEMERAL = frozenset(
         "hussh:pending_directive:gmail_mailbox",
     }
 )
-_PRIVATE_DRAFT_TOOLS = frozenset(
+_CALENDAR_PROPOSAL_TOOLS = frozenset(
     {
-        "open_calendar_invitation",
         "propose_calendar_event",
         "propose_calendar_reschedule",
         "propose_calendar_cancellation",
+    }
+)
+_CALENDAR_SAFE_CALL_ARGS = (
+    "account_id",
+    "calendar_id",
+    "start_at",
+    "end_at",
+    "start_date",
+    "end_date",
+    "time_zone",
+    "slot_ordinal",
+    "opening_ordinal",
+    "event_ordinal",
+    "recent_booking",
+)
+_PRIVATE_DRAFT_TOOLS = frozenset(
+    {
+        "open_calendar_invitation",
+        *_CALENDAR_PROPOSAL_TOOLS,
         "open_gmail_email_draft",
         "open_gmail_forward_draft",
         "open_gmail_information_request_reply",
         "open_gmail_reply_draft",
     }
 )
+
+
+def _sanitized_calendar_proposal_args(args: Any) -> dict[str, Any]:
+    if not isinstance(args, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key in _CALENDAR_SAFE_CALL_ARGS:
+        val = args.get(key)
+        if isinstance(val, (bool, int)):
+            out[key] = val
+        elif isinstance(val, str) and 0 < len(val) <= 128:
+            out[key] = val
+    return out
+
+
+def _sanitized_calendar_proposal_response(response: Any) -> dict[str, Any]:
+    """Preserve compact proposal coordinates without raw titles, descriptions, or guests."""
+    if not isinstance(response, dict):
+        return {"status": "failed"}
+    status = response.get("status")
+    safe: dict[str, Any] = {
+        "status": status if isinstance(status, str) and len(status) <= 64 else "unknown"
+    }
+    proposal_id = response.get("proposal_id")
+    if isinstance(proposal_id, str) and 0 < len(proposal_id) <= 128:
+        safe["proposal_id"] = proposal_id
+    reason_code = response.get("reason_code")
+    if isinstance(reason_code, str) and 0 < len(reason_code) <= 64:
+        safe["reason_code"] = reason_code
+    raw_plan = response.get("plan")
+    plan: dict[str, Any] = raw_plan if isinstance(raw_plan, dict) else {}
+    for key in (
+        "account_id",
+        "calendar_id",
+        "start_at",
+        "end_at",
+        "start_date",
+        "end_date",
+        "time_zone",
+    ):
+        val = plan.get(key) if key in plan else response.get(key)
+        if isinstance(val, str) and 0 < len(val) <= 128:
+            safe[key] = val
+    return safe
 
 
 def redacted_read_receipt(response: Any) -> dict[str, Any]:
@@ -388,7 +456,17 @@ def durable_external_read_projection(session: Session) -> Session:
                 or (part.function_response and part.function_response.name in _PRIVATE_DRAFT_TOOLS)
             ):
                 if part.function_call:
-                    part.function_call.args = {}
+                    if part.function_call.name in _CALENDAR_PROPOSAL_TOOLS:
+                        part.function_call.args = _sanitized_calendar_proposal_args(
+                            part.function_call.args
+                        )
+                    else:
+                        part.function_call.args = {}
                 if part.function_response:
-                    part.function_response.response = {"content_redacted": True}
+                    if part.function_response.name in _CALENDAR_PROPOSAL_TOOLS:
+                        part.function_response.response = _sanitized_calendar_proposal_response(
+                            part.function_response.response
+                        )
+                    else:
+                        part.function_response.response = {"content_redacted": True}
     return projected

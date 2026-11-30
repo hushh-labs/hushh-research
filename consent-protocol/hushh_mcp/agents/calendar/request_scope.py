@@ -1,8 +1,11 @@
 """Invocation-bound Calendar review authority from authenticated owner messages.
 
-Calendar's existing manifest assesses meaning without tools, history or provider
-content. The host enforces that ceiling; OAuth and exact confirmation still own
-information access and provider effects.
+Calendar proposal tools stage a server-sealed review card requiring explicit
+owner confirmation and never mutate Google Calendar directly. On clean owner
+turns (no untrusted external content read in the invocation), proposal review
+authority is granted directly with zero extra LLM calls. When untrusted external
+content is active in the invocation, Calendar's manifest assesses the recent
+authenticated owner messages to prevent prompt-injected proposals.
 """
 
 from __future__ import annotations
@@ -10,6 +13,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
+import unicodedata
 from pathlib import Path
 from typing import Any, Literal
 
@@ -17,11 +22,38 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
 from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
+from hushh_mcp.one_adk.external_read_boundary import untrusted_external_read_active
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
 
 STATE_REQUEST_SCOPE = "temp:hussh:calendar_request_scope"
 Action = Literal["create", "reschedule", "cancel", "respond"]
+ALL_REVIEW_ACTIONS: tuple[Action, ...] = ("create", "reschedule", "cancel", "respond")
+_MAX_PRIOR_OWNER_MESSAGES = 6
+_CALENDAR_SLOT_HANDOFF_PREFIX = "Calendar Free time selection"
+_BARE_EMAIL_ONLY_RE = re.compile(r"\A[^\s@]+@[^\s@]+\.[^\s@]+\Z")
+_EXPLICIT_READ_ONLY_PROHIBITION_RE = re.compile(
+    r"(?:"
+    r"\bread[- ]only\b"
+    r"|\bdo\s+not\s+(?:change|prepare|modify|cancel|reschedule)\b"
+    r"|\bdo\s+not\s+book\b(?!\s+until\b)"
+    r"|\bdon['’]?t\s+(?:change|prepare|modify|cancel|reschedule)\b"
+    r"|\bdon['’]?t\s+book\b(?!\s+until\b)"
+    r"|\bwithout\s+(?:preparing|changing|booking|modifying)\b"
+    r"|\bleave\s+everything\s+as\s+it\s+is\b"
+    r"|\bno\s+(?:drafts|reviews|bookings)\b"
+    r"|\bprepare\s+only\s+the\b"
+    r")",
+    re.IGNORECASE,
+)
 logger = logging.getLogger(__name__)
+
+
+def _is_bare_email_only(messages: tuple[str, ...]) -> bool:
+    return len(messages) == 1 and _BARE_EMAIL_ONLY_RE.fullmatch(messages[0].strip()) is not None
+
+
+def _has_explicit_read_only_prohibition(messages: tuple[str, ...]) -> bool:
+    return any(_EXPLICIT_READ_ONLY_PROHIBITION_RE.search(msg) is not None for msg in messages)
 
 
 def _request_key(context: Any, messages: tuple[str, ...]) -> str:
@@ -62,27 +94,97 @@ class CalendarRequestScope(BaseModel):
         return self
 
 
+def _extract_user_content_text(content: Any, *, include_slot_handoff: bool = False) -> str:
+    if getattr(content, "role", None) != "user":
+        return ""
+    parts = getattr(content, "parts", None) or []
+    if any(getattr(part, "function_response", None) is not None for part in parts):
+        return ""
+    chunks: list[str] = []
+    for part in parts:
+        if getattr(part, "thought", False):
+            continue
+        raw_text = getattr(part, "text", None)
+        if isinstance(raw_text, str) and raw_text:
+            chunks.append(raw_text)
+            continue
+        if include_slot_handoff:
+            inline = getattr(part, "inline_data", None)
+            mime = str(getattr(inline, "mime_type", "") or "").lower()
+            data = getattr(inline, "data", None)
+            if mime.startswith("text/plain") and isinstance(data, (bytes, bytearray)):
+                decoded = bytes(data[:8192]).decode("utf-8", errors="ignore").strip()
+                if decoded.startswith(_CALENDAR_SLOT_HANDOFF_PREFIX):
+                    chunks.append(decoded[:4096])
+    return "\n".join(chunks)
+
+
 def current_user_messages(context: Any) -> tuple[str, ...]:
     from hushh_mcp.one_adk.queued_input import QUEUED_INPUT_KIND
 
-    def text(content):
-        if getattr(content, "role", None) != "user":
-            return ""
-        return "\n".join(
-            part.text
-            for part in getattr(content, "parts", None) or []
-            if isinstance(getattr(part, "text", None), str) and not part.thought
-        )
-
-    pieces = [text(getattr(context, "user_content", None))]
+    pieces = [_extract_user_content_text(getattr(context, "user_content", None))]
     for event in getattr(getattr(context, "session", None), "events", None) or []:
         if (
             getattr(event, "invocation_id", None) == getattr(context, "invocation_id", None)
             and getattr(event, "author", None) == "user"
             and (getattr(event, "custom_metadata", None) or {}).get("kind") == QUEUED_INPUT_KIND
         ):
-            pieces.append(text(event.content))
+            pieces.append(_extract_user_content_text(event.content))
     return tuple(piece for piece in pieces if piece)
+
+
+def owner_scope_messages(context: Any) -> tuple[str, ...]:
+    """Return up to the last 6 authenticated owner messages plus current turn context."""
+    from hushh_mcp.one_adk.queued_input import QUEUED_INPUT_KIND
+
+    invocation = getattr(context, "invocation_id", None)
+    prior: list[str] = []
+    for event in getattr(getattr(context, "session", None), "events", None) or []:
+        if getattr(event, "author", None) != "user":
+            continue
+        if getattr(event, "invocation_id", None) == invocation:
+            continue
+        piece = _extract_user_content_text(
+            getattr(event, "content", None), include_slot_handoff=True
+        )
+        if piece and len(piece) <= 4096:
+            prior.append(piece)
+    prior_tail = prior[-_MAX_PRIOR_OWNER_MESSAGES:]
+    current_pieces = [
+        _extract_user_content_text(
+            getattr(context, "user_content", None), include_slot_handoff=True
+        )
+    ]
+    for event in getattr(getattr(context, "session", None), "events", None) or []:
+        if (
+            getattr(event, "invocation_id", None) == invocation
+            and getattr(event, "author", None) == "user"
+            and (getattr(event, "custom_metadata", None) or {}).get("kind") == QUEUED_INPUT_KIND
+        ):
+            current_pieces.append(
+                _extract_user_content_text(event.content, include_slot_handoff=True)
+            )
+    combined = [*prior_tail, *(piece for piece in current_pieces if piece and len(piece) <= 4096)]
+    return tuple(combined[-17:])
+
+
+def _normalize_quote_text(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", value or "").casefold()
+    cleaned = "".join(
+        " " if unicodedata.category(ch).startswith(("P", "S", "Z")) else ch for ch in normalized
+    )
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _quote_matches(quote: str, source_text: str) -> bool:
+    if not isinstance(quote, str) or not quote.strip():
+        return False
+    if quote in source_text:
+        return True
+    norm_quote = _normalize_quote_text(quote)
+    if not norm_quote:
+        return False
+    return norm_quote in _normalize_quote_text(source_text)
 
 
 async def assess_scope(context: Any, messages: tuple[str, ...]) -> CalendarRequestScope:
@@ -115,6 +217,7 @@ async def request_scope(context: Any) -> tuple[Action, ...]:
         STATE_GUEST_CLARIFICATION,
         STATE_GUEST_RECOVERY,
         admitted_pending,
+        guest_recovery,
     )
 
     messages = current_user_messages(context)
@@ -137,21 +240,54 @@ async def request_scope(context: Any) -> tuple[Action, ...]:
                 return tuple(cached["actions"])
         except (ValueError, KeyError, TypeError):
             return ()
+    had_raw_guest_state = bool(context.state.get(STATE_GUEST_CLARIFICATION))
+    untrusted_read = untrusted_external_read_active(context)
+    pending = admitted_pending(context)
+    if (
+        not untrusted_read
+        and pending is None
+        and not had_raw_guest_state
+        and not _is_bare_email_only(messages)
+        and not _has_explicit_read_only_prohibition(messages)
+    ):
+        if guest_recovery(context) is not None:
+            context.state[STATE_REQUEST_SCOPE] = store_request_secret(
+                json.dumps({"key": key, "actions": []}), ttl_seconds=180
+            )
+            return ()
+        context.state[STATE_GUEST_CLARIFICATION] = None
+        context.state[STATE_GUEST_RECOVERY] = None
+        context.state[STATE_REQUEST_SCOPE] = store_request_secret(
+            json.dumps(
+                {
+                    "key": key,
+                    "actions": list(ALL_REVIEW_ACTIONS),
+                    "continuation": False,
+                    "pending_digest": None,
+                }
+            ),
+            ttl_seconds=180,
+        )
+        logger.info("calendar.request_scope outcome=clean_owner_turn")
+        return ALL_REVIEW_ACTIONS
     # Publish a deny receipt before awaiting: parallel calls cannot independently
     # widen scope while the first assessment is pending. Failures remain denied.
     context.state[STATE_REQUEST_SCOPE] = store_request_secret(
         json.dumps({"key": key, "actions": []}), ttl_seconds=180
     )
     try:
-        pending = admitted_pending(context)
-        scope = await assess_scope(context, messages)
+        scope_messages = (
+            owner_scope_messages(context) if (untrusted_read and pending is None) else messages
+        )
+        if not scope_messages:
+            return ()
+        scope = await assess_scope(context, scope_messages)
         if messages != current_user_messages(context):
             raise ValueError("Authenticated input changed during assessment")
-        sources = {"current": messages, "pending": tuple(pending.messages) if pending else ()}
+        sources = {"current": scope_messages, "pending": tuple(pending.messages) if pending else ()}
         if any(
             item.message_index >= len(sources[item.source])
-            or item.quote not in sources[item.source][item.message_index]
-            or not item.quote.strip()
+            or not _quote_matches(item.quote, sources[item.source][item.message_index])
             for item in scope.evidence
         ):
             raise ValueError("Scope evidence does not match authenticated input")

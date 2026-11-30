@@ -222,5 +222,11 @@ def _browser_tools_and_generation(
 
     from hushh_mcp.services.pod_browser.credential_tools import credential_tools
 
-    tools.extend(credential_tools(control, processing))
+    tools.extend(
+        credential_tools(
+            control,
+            processing,
+            normalize_virtual_coordinates=isinstance(model, Gemini),
+        )
+    )
     return tools, generation

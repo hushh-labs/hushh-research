@@ -38,6 +38,9 @@ def _screen_state(tool_context: ToolContext) -> dict[str, Any]:
 
 async def _admit_connector_owner(tool_context: ToolContext, provider: str) -> str | None:
     if pod_mode():
+        resolved_pod_owner = await pod_tool_owner(tool_context, provider)
+        if resolved_pod_owner:
+            return resolved_pod_owner
         if provider in {"plaid", "stripe", "custom"}:
             from hushh_mcp.one_adk.request_secrets import _PREFIX as REQUEST_SECRET_PREFIX
             from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
@@ -60,7 +63,7 @@ async def _admit_connector_owner(tool_context: ToolContext, provider: str) -> st
             except Exception:  # noqa: BLE001
                 return None
             return owner if token.startswith(LOCAL_TOKEN_PREFIX) else None
-        return await pod_tool_owner(tool_context, provider)
+        return None
     state = getattr(tool_context, "state", None)
     if (
         state is None

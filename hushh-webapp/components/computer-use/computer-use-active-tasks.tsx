@@ -46,6 +46,9 @@ function OwnerBrowserTasks({
   useLayoutEffect(() => { tasksRef.current = tasks; }, [tasks]);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [dismissedInterruptedIds, setDismissedInterruptedIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const updateTaskSnapshot = useCallback((snapshot: ComputerUseSnapshot) => {
     if (owner?.userId !== ownerId || !isValidatedAuthSessionOwnerCurrent(owner)) return;
     if (snapshot.activityReceipt && tasksRef.current.rows.some(task => task.current && sameComputerUseBinding(task.binding, snapshot.binding))) onActivityReceipt?.(snapshot);
@@ -73,8 +76,13 @@ function OwnerBrowserTasks({
     return () => request.abort();
   }, [client, ownerId, refreshKey, retry]);
   const ownerMatches = tasks.owner === ownerId;
+  const hasCurrentTask = ownerMatches && tasks.rows.some((task) => task.current);
   const active = ownerMatches
-    ? tasks.rows.filter((task) => ["running", "needs_owner", "outcome_uncertain"].includes(task.phase))
+    ? tasks.rows.filter(
+        (task) =>
+          ["running", "needs_owner", "outcome_uncertain"].includes(task.phase) &&
+          (task.current || (!hasCurrentTask && !dismissedInterruptedIds.has(task.binding.taskId))),
+      )
     : [];
   const terminal = ownerMatches
     ? tasks.rows.findLast(task => task.current && ["completed", "unavailable"].includes(task.phase))
@@ -113,14 +121,25 @@ function OwnerBrowserTasks({
         ) : (
           <section
             key={task.binding.taskId}
-            className="space-y-1 p-4"
+            className="flex flex-wrap items-start justify-between gap-3 p-4"
             aria-label="Interrupted browser task"
           >
-            <h3 className="text-sm font-semibold">Browser needs review</h3>
-            <p className="text-sm text-muted-foreground">
-              Agent One restarted. Check the website before starting
-              again; the last action won’t be repeated.
-            </p>
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold">Browser needs review</h3>
+              <p className="text-sm text-muted-foreground">
+                Agent One restarted. Check the website before starting
+                again; the last action won’t be repeated.
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                setDismissedInterruptedIds((prev) => new Set([...prev, task.binding.taskId]))
+              }
+            >
+              Dismiss
+            </Button>
           </section>
         ),
       )}
