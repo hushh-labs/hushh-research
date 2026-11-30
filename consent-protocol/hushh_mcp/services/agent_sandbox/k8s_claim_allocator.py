@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import secrets
 import ssl
 import time
@@ -394,16 +395,76 @@ class LiveK8sSandboxClaimClient:
             return False
 
 
-class SentinelControlClient:
-    """Typed Hub client talking to Sentinel proxy control endpoint (:8081)."""
+#: Answers from Sentinel name the replica that gave them (see sentinel_proxy_server).
+SENTINEL_REPLICA_HEADER = "X-Sentinel-Replica"
 
-    def __init__(self, *, base_url: str, control_token: str) -> None:
+
+class SentinelControlClient:
+    """Typed Hub client talking to Sentinel proxy control endpoint (:8081).
+
+    Sentinel runs as several replicas behind one load-balanced address, and each keeps its own
+    lease records. A call reaches only one of them, so the calls that change lease records are
+    repeated, each on a new connection, until every expected replica has answered.
+    """
+
+    #: How many replicas must have answered, and how many tries it may take to reach them all.
+    DEFAULT_EXPECTED_REPLICAS = 2
+    DEFAULT_SPREAD_ATTEMPTS = 8
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        control_token: str,
+        expected_replicas: int | None = None,
+        spread_attempts: int | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self._token = str(control_token or "").strip()
+        configured = expected_replicas
+        if configured is None:
+            try:
+                configured = int(os.environ.get("HUSSH_SENTINEL_EXPECTED_REPLICAS", ""))
+            except ValueError:
+                configured = None
+        self._expected_replicas = max(1, configured or self.DEFAULT_EXPECTED_REPLICAS)
+        self._spread_attempts = max(1, spread_attempts or self.DEFAULT_SPREAD_ATTEMPTS)
 
     def _call(
         self, method: str, path: str, payload: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        return self._call_named(method, path, payload)[0]
+
+    def _spread(
+        self, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Repeat an idempotent call until every expected replica has applied it.
+
+        A Sentinel that does not name its replica is a single instance, so one call is enough.
+        Replicas that were not reached after the last try are healed by the next lease sync.
+        """
+        reached: set[str] = set()
+        answer: dict[str, Any] | None = None
+        failure: Exception | None = None
+        for _ in range(self._spread_attempts):
+            try:
+                body, replica = self._call_named(method, path, payload)
+            except Exception as exc:  # noqa: BLE001 - another replica may still answer
+                failure = exc
+                continue
+            answer = body if answer is None else answer
+            if not replica:
+                break
+            reached.add(replica)
+            if len(reached) >= self._expected_replicas:
+                break
+        if answer is None:
+            raise failure or RuntimeError("Sentinel control unreachable")
+        return answer
+
+    def _call_named(
+        self, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any], str]:
         parsed = urllib.parse.urlsplit(f"{self.base_url}{path}")
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError(f"Unsupported Sentinel control URL: {self.base_url}")
@@ -427,7 +488,7 @@ class SentinelControlClient:
             body = dict(json.loads(raw)) if raw else {}
             if resp.status >= 400:
                 raise RuntimeError(f"Sentinel control HTTP {resp.status}: {body}")
-            return body
+            return body, str(resp.getheader(SENTINEL_REPLICA_HEADER) or "").strip()
         finally:
             conn.close()
 
@@ -456,11 +517,11 @@ class SentinelControlClient:
         return str(res["surrogate_token"])
 
     def revoke_lease(self, lease_id: str) -> int:
-        res = self._call("POST", "/v1/surrogates/revoke", {"lease_id": lease_id})
+        res = self._spread("POST", "/v1/surrogates/revoke", {"lease_id": lease_id})
         return int(res.get("revoked", 0))
 
     def set_domain_rules(self, lease_id: str, domain_rules: dict[str, str]) -> bool:
-        res = self._call(
+        res = self._spread(
             "POST",
             "/v1/policies/set",
             {"lease_id": lease_id, "domain_rules": domain_rules},
@@ -476,7 +537,7 @@ class SentinelControlClient:
         domain_rules: dict[str, str] | None = None,
     ) -> bool:
         encoded_lease = urllib.parse.quote(str(lease_id).strip(), safe="")
-        res = self._call(
+        res = self._spread(
             "PUT",
             f"/v1/leases/{encoded_lease}/policy",
             {
@@ -506,7 +567,7 @@ class SentinelControlClient:
 
     def delete_lease(self, lease_id: str) -> bool:
         encoded_lease = urllib.parse.quote(str(lease_id).strip(), safe="")
-        res = self._call("DELETE", f"/v1/leases/{encoded_lease}")
+        res = self._spread("DELETE", f"/v1/leases/{encoded_lease}")
         return bool(res.get("deleted"))
 
     def verify_audit(self, lease_id: str | None = None) -> dict[str, Any]:
