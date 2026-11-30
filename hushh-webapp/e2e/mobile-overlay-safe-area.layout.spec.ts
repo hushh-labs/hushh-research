@@ -115,19 +115,16 @@ test("full-screen Profile owns nested sheet clearance instead of the covered wor
   await expect(sheet).toHaveCSS("bottom", "179px");
 });
 
-test("full-window mobile chat sidebar header avoids a lighter band below the status bar and centered chat banner clears floating header", async ({ page }) => {
+test("full-window mobile chat sidebar header avoids a lighter band below the status bar, suppresses notification banner on chat, and transcript clears floating header", async ({ page }) => {
   const workspaceSource = fs.readFileSync(
     path.join(process.cwd(), "components/agent/agent-chat-workspace.tsx"),
     "utf8",
   );
   const viewportIndex = workspaceSource.indexOf('data-one-transcript-viewport="true"');
   const regionIndex = workspaceSource.indexOf('aria-label="Agent conversation history"', viewportIndex);
-  const bannerIndex = workspaceSource.indexOf("<OneAppNotificationBanner", viewportIndex);
-  const bannerBeforeViewport = workspaceSource.slice(0, viewportIndex).indexOf("<OneAppNotificationBanner");
   expect(viewportIndex).toBeGreaterThan(-1);
   expect(regionIndex).toBeGreaterThan(viewportIndex);
-  expect(bannerIndex).toBeGreaterThan(regionIndex);
-  expect(bannerBeforeViewport).toBe(-1);
+  expect(workspaceSource.indexOf("<OneAppNotificationBanner")).toBe(-1);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.setContent(`<html class="dark native-ios" style="--app-native-safe-area-top:59px;--agent-chat-header-safe-top:59px">
@@ -139,7 +136,7 @@ test("full-window mobile chat sidebar header avoids a lighter band below the sta
         </div>
         <div data-one-transcript-viewport="true" style="position:relative;flex:1;min-height:0;overflow:hidden">
           <div role="region" style="height:100%;overflow-y:auto;box-sizing:border-box">
-            <div data-testid="one-app-notification-banner" style="height:110px">Allow urgent alarms</div>
+            <div data-testid="one-transcript-first-block" style="height:110px">Conversation start</div>
           </div>
         </div>
       </section>
@@ -154,11 +151,11 @@ test("full-window mobile chat sidebar header avoids a lighter band below the sta
     </body>
   </html>`);
   const headerBox = (await page.locator(".agent-chat-header").boundingBox())!;
-  const bannerBox = (await page.locator('[data-testid="one-app-notification-banner"]').boundingBox())!;
-  // Banner inside the transcript clearance region must clear the floating header
+  const contentBox = (await page.locator('[data-testid="one-transcript-first-block"]').boundingBox())!;
+  // First block inside the transcript clearance region must clear the floating header
   // and safe-area status bar (136px + 59px = 195px on mobile).
-  expect(bannerBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
-  expect(bannerBox.y).toBeGreaterThanOrEqual(195);
+  expect(contentBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
+  expect(contentBox.y).toBeGreaterThanOrEqual(195);
 
   const drawerHeaderBgs = await page.evaluate(() => {
     const history = getComputedStyle(document.querySelector("[data-agent-history-header]")!);
