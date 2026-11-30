@@ -139,6 +139,7 @@ export function ComputerUseTaskCard({
   const splitPaneHost = useWorkspaceSplitPaneHost();
   const [open, setOpen] = useState(false);
   const [reviewId, setReviewId] = useState<string | null>(null);
+  const cardRef = useRef<HTMLElement>(null);
   const lastOpenSignalRef = useRef(openReviewSignal);
   const openedTaskRef = useRef<string | null>(null);
   const taskIdentity = JSON.stringify([ownerId, podId, incarnation, taskId, environment]);
@@ -233,7 +234,10 @@ export function ComputerUseTaskCard({
     if (openReviewSignal === lastOpenSignalRef.current) return;
     lastOpenSignalRef.current = openReviewSignal;
     if (openReviewSignal <= 0) return;
-    if (snapshot?.credentialRequest) return; // The composer already reveals the fixed host sign-in card.
+    if (snapshot?.credentialRequest) {
+      cardRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      return;
+    }
     if (snapshot?.review) setReviewId(snapshot.review.id);
     else setOpen(true);
   }, [openReviewSignal, snapshot]);
@@ -384,7 +388,7 @@ export function ComputerUseTaskCard({
   }
 
   return (
-    <section className="w-full min-w-0 space-y-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] p-4" aria-label="Browser task">
+    <section ref={cardRef} className="w-full min-w-0 space-y-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] p-4" aria-label="Browser task">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">{headerTitle}</h3>

@@ -21,6 +21,15 @@ from hushh_mcp.services.pod_request_signing import VerifiedPod
 T = TypeVar("T")
 
 
+def _canonical_private_review_lane(value: str) -> str | None:
+    cleaned = str(value or "").strip().lower()
+    if cleaned in {"dev", "development"}:
+        return "dev"
+    if cleaned == "uat":
+        return "uat"
+    return None
+
+
 def principal_holds_private_row(principal: object, hushh_id: str, row: dict) -> bool:
     if (
         not isinstance(principal, (VerifiedPod, VerifiedOwnerPod))
@@ -57,14 +66,7 @@ async def with_private_review_registry(
     from hushh_mcp.services.pod_binding_service import hub_environment
 
     database = db if db is not None else get_db()
-    signed = not owner_confirmation and bool(getattr(principal, "key_id", None))
-    query = (
-        "SELECT hushh_id,status,deployment_target,pod_key_id,pod_pubkey,backend_metadata,"
-        "pod_signing_key_id FROM personal_agent_registry WHERE user_id=:owner FOR UPDATE"
-        if signed
-        else "SELECT hushh_id,status,deployment_target,pod_key_id,pod_pubkey,backend_metadata "
-        "FROM personal_agent_registry WHERE user_id=:owner FOR UPDATE"
-    )
+    query = "SELECT * FROM personal_agent_registry WHERE user_id=:owner FOR UPDATE"
 
     def commit() -> T:
         with database.engine.begin() as conn:
@@ -85,9 +87,11 @@ async def with_private_review_registry(
                 raise ActionDirectiveAuthorityError("Private runtime identity changed.")
             uid = metadata.get("serviceUid")
             url = str(metadata.get("url") or "").strip().rstrip("/")
+            lane = _canonical_private_review_lane(environment)
             if (
                 not uid
-                or environment != hub_environment()
+                or lane is None
+                or lane != _canonical_private_review_lane(hub_environment())
                 or not direct_owner_matches(
                     row,
                     hushh_id=hushh_id,
