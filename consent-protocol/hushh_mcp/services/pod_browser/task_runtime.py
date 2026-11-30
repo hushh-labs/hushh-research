@@ -611,8 +611,12 @@ class BrowserTaskRuntime:
     ) -> tuple[BrowserTaskSnapshot, BrowserFrame]:
         task = await self._task(access, task_id, closed_code="BROWSER_FRAME_UNAVAILABLE")
         control = task.control
-        if task.closed or control is None or control.control_owner in {"stopped", "uncertain"}:
+        if task.closed or (
+            control is not None and control.control_owner in {"stopped", "uncertain"}
+        ):
             raise BrowserRefused("BROWSER_FRAME_UNAVAILABLE")
+        if control is None:
+            raise BrowserRefused("BROWSER_FRAME_NOT_READY")
         frame = control.latest_frame
         if frame is None:
             raise BrowserRefused("BROWSER_FRAME_NOT_READY")
@@ -707,7 +711,16 @@ class BrowserTaskRuntime:
                     and control.credentials.selection is not None
                 ):
                     task.private_context = True  # explicit Type myself handoff
-                await control.take_control(interrupt=lambda: self._lifecycle.cancel_worker(task))
+                try:
+                    await control.take_control(
+                        interrupt=lambda: self._lifecycle.cancel_worker(task)
+                    )
+                except BrowserRefused:
+                    if control.outcome_uncertain:
+                        task.phase, task.code = "outcome_uncertain", "BROWSER_OUTCOME_UNCERTAIN"
+                        task.review = None
+                        await self._checkpoint(task)
+                    raise
                 credentials = control.credentials
                 if credentials is not None and credentials.selection is not None:
                     from .activity_receipt import activity_receipt

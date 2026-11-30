@@ -1,6 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
@@ -21,9 +31,83 @@ type ActiveTasksProps = {
   openReviewSignal?: number;
   onReviewCountChange?: (count: number) => void;
   onActivityReceipt?: (snapshot: ComputerUseSnapshot) => void;
+  timeline?: {
+    conversationKey: string;
+    taskMessageAnchors: Readonly<Record<string, string>>;
+    visibleMessageIds: readonly string[];
+    onUiTaskStarted?: (taskId: string) => void;
+  };
+  children?: ReactNode;
 };
 
-export function ComputerUseActiveTasks(props: ActiveTasksProps) {
+type BrowserTimelineSlotsValue = Readonly<{
+  byMessageId: ReadonlyMap<string, ReactNode>;
+  unanchored: ReactNode;
+}>;
+
+const BrowserTimelineSlotsContext = createContext<BrowserTimelineSlotsValue | null>(null);
+
+export function BrowserTasksTimelineProvider(
+  props: Omit<ActiveTasksProps, "timeline" | "children"> & {
+    enabled: boolean;
+    conversationKey: string;
+    taskMessageAnchors: Readonly<Record<string, string>>;
+    visibleMessageIds: readonly string[];
+    onUiTaskStarted?: (taskId: string) => void;
+    children: ReactNode;
+  },
+) {
+  const {
+    enabled,
+    conversationKey,
+    taskMessageAnchors,
+    visibleMessageIds,
+    onUiTaskStarted,
+    children,
+    ...rest
+  } = props;
+  if (!enabled) {
+    return <>{children}</>;
+  }
+  const generation = snapshotValidatedAuthSessionOwner()?.generation;
+  return (
+    <OwnerBrowserTasks
+      key={`${rest.ownerId}:${generation}`}
+      {...rest}
+      timeline={{
+        conversationKey,
+        taskMessageAnchors,
+        visibleMessageIds,
+        onUiTaskStarted,
+      }}
+    >
+      {children}
+    </OwnerBrowserTasks>
+  );
+}
+
+export function BrowserTasksMessageSlot({ messageId }: { messageId: string }) {
+  const slots = useContext(BrowserTimelineSlotsContext);
+  const node = slots?.byMessageId.get(messageId);
+  if (!node) return null;
+  return (
+    <div className="w-full min-w-0 space-y-3 pt-2" aria-label="Browser tasks">
+      {node}
+    </div>
+  );
+}
+
+export function BrowserTasksFallbackSlot() {
+  const slots = useContext(BrowserTimelineSlotsContext);
+  if (!slots?.unanchored) return null;
+  return (
+    <div className="w-full min-w-0 space-y-3" aria-label="Browser tasks">
+      {slots.unanchored}
+    </div>
+  );
+}
+
+export function ComputerUseActiveTasks(props: Omit<ActiveTasksProps, "timeline" | "children">) {
   const generation = snapshotValidatedAuthSessionOwner()?.generation;
   return <OwnerBrowserTasks key={`${props.ownerId}:${generation}`} {...props} />;
 }
@@ -37,6 +121,8 @@ function OwnerBrowserTasks({
   openReviewSignal = 0,
   onReviewCountChange,
   onActivityReceipt,
+  timeline,
+  children,
 }: ActiveTasksProps) {
   const [owner] = useState(snapshotValidatedAuthSessionOwner);
   const client = useMemo(() => new ComputerUseClient(ownerId, getVaultOwnerToken), [ownerId, getVaultOwnerToken]);
@@ -58,6 +144,14 @@ function OwnerBrowserTasks({
   const [dismissedTerminalIds, setDismissedTerminalIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const onUiTaskStartedRef = useRef(timeline?.onUiTaskStarted);
+  useLayoutEffect(() => {
+    onUiTaskStartedRef.current = timeline?.onUiTaskStarted;
+  }, [timeline?.onUiTaskStarted]);
+  const [latchedAnchorsState, setLatchedAnchorsState] = useState<{
+    key: string;
+    map: Readonly<Record<string, string>>;
+  }>(() => ({ key: timeline?.conversationKey ?? "", map: {} }));
 
   const launchBrowser = useCallback(() => {
     if (launching) return;
@@ -88,6 +182,7 @@ function OwnerBrowserTasks({
         controller.signal,
       );
       if (!isValidatedAuthSessionOwnerCurrent(currentOwner)) return created;
+      onUiTaskStartedRef.current?.(created.binding.taskId);
       setAutoOpenTaskId(created.binding.taskId);
       setTasks((prev) => ({
         owner: ownerId,
@@ -143,13 +238,17 @@ function OwnerBrowserTasks({
   }, [client, ownerId, refreshKey, retry]);
   const ownerMatches = tasks.owner === ownerId;
   const hasCurrentTask = ownerMatches && tasks.rows.some((task) => task.current);
-  const active = ownerMatches
-    ? tasks.rows.filter(
-        (task) =>
-          ["running", "needs_owner", "outcome_uncertain"].includes(task.phase) &&
-          (task.current || (!hasCurrentTask && !dismissedInterruptedIds.has(task.binding.taskId))),
-      )
-    : [];
+  const active = useMemo(
+    () =>
+      ownerMatches
+        ? tasks.rows.filter(
+            (task) =>
+              ["running", "needs_owner", "outcome_uncertain"].includes(task.phase) &&
+              (task.current || (!hasCurrentTask && !dismissedInterruptedIds.has(task.binding.taskId))),
+          )
+        : [],
+    [dismissedInterruptedIds, hasCurrentTask, ownerMatches, tasks.rows],
+  );
   const terminal = ownerMatches
     ? tasks.rows.findLast(
         (task) =>
@@ -168,6 +267,143 @@ function OwnerBrowserTasks({
   useEffect(() => () => {
     onReviewCountChange?.(0);
   }, [onReviewCountChange]);
+
+  const renderTaskRow = useCallback(
+    (task: DiscoveredBrowserTask, isPrimaryReviewTarget: boolean) =>
+      task.current ? (
+        <ComputerUseTaskCard
+          key={task.binding.taskId}
+          binding={task.binding}
+          transport={transport}
+          route={route}
+          autoOpen={task.binding.taskId === autoOpenTaskId}
+          openReviewSignal={isPrimaryReviewTarget ? openReviewSignal : 0}
+          onSnapshotChange={updateTaskSnapshot}
+          onLaunchBrowser={launchBrowser}
+          onDismiss={() =>
+            setDismissedTerminalIds((prev) => new Set([...prev, task.binding.taskId]))
+          }
+        />
+      ) : (
+        <section
+          key={task.binding.taskId}
+          className="flex flex-wrap items-start justify-between gap-3 p-4"
+          aria-label="Interrupted browser task"
+        >
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold">Browser needs review</h3>
+            <p className="text-sm text-muted-foreground">
+              Agent One restarted. Check the website before starting
+              again; the last action won’t be repeated.
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              setDismissedInterruptedIds((prev) => new Set([...prev, task.binding.taskId]))
+            }
+          >
+            Dismiss
+          </Button>
+        </section>
+      ),
+    [autoOpenTaskId, launchBrowser, openReviewSignal, route, transport, updateTaskSnapshot],
+  );
+
+  const timelineKey = timeline?.conversationKey ?? "";
+  const timelineLatestMessageId = timeline?.visibleMessageIds.at(-1);
+  const timelineExplicitAnchors = timeline?.taskMessageAnchors;
+  useEffect(() => {
+    if (!timelineKey || !timelineLatestMessageId) return;
+    setLatchedAnchorsState((prev) => {
+      const baseMap = prev.key === timelineKey ? prev.map : {};
+      let nextMap: Record<string, string> | null = prev.key === timelineKey ? null : {};
+      for (const task of active) {
+        const taskId = task.binding.taskId;
+        if (timelineExplicitAnchors?.[taskId] || baseMap[taskId]) continue;
+        nextMap ??= { ...baseMap };
+        nextMap[taskId] = timelineLatestMessageId;
+      }
+      return nextMap ? { key: timelineKey, map: nextMap } : prev;
+    });
+  }, [active, timelineExplicitAnchors, timelineKey, timelineLatestMessageId]);
+
+  if (timeline) {
+    const currentLatchedMap =
+      latchedAnchorsState.key === timeline.conversationKey ? latchedAnchorsState.map : {};
+    const visibleIdSet = new Set(timeline.visibleMessageIds);
+    const latestVisibleId = timeline.visibleMessageIds.at(-1);
+    const anchoredTerminals = ownerMatches
+      ? tasks.rows.filter(
+          (task) =>
+            task.current
+            && ["completed", "unavailable"].includes(task.phase)
+            && !dismissedTerminalIds.has(task.binding.taskId)
+            && Boolean(
+              timeline.taskMessageAnchors[task.binding.taskId]
+                && visibleIdSet.has(timeline.taskMessageAnchors[task.binding.taskId]!),
+            ),
+        )
+      : [];
+    const timelineTasks: DiscoveredBrowserTask[] = [
+      ...anchoredTerminals.filter(
+        (term) => !active.some((act) => act.binding.taskId === term.binding.taskId),
+      ),
+      ...active,
+    ];
+    const byMessageLists = new Map<string, ReactNode[]>();
+    const unanchoredNodes: ReactNode[] = [];
+    if (ownerMatches) {
+      const showTimelineFailure = failed && (refreshKey > 0 || timelineTasks.length > 0);
+      if (showTimelineFailure) {
+        unanchoredNodes.push(
+          <div key="browser-reconnect-error" className="flex flex-wrap items-center gap-2 text-sm">
+            <p role="status">Couldn’t reconnect to Browser. Your task hasn’t been restarted.</p>
+            <Button variant="ghost" onClick={() => setRetry((value) => value + 1)}>
+              Try again
+            </Button>
+          </div>,
+        );
+      }
+      const primaryTaskId = active[0]?.binding.taskId;
+      for (const task of timelineTasks) {
+        const explicitAnchor = timeline.taskMessageAnchors[task.binding.taskId];
+        let targetMessageId: string | undefined =
+          explicitAnchor && visibleIdSet.has(explicitAnchor) ? explicitAnchor : undefined;
+        if (!targetMessageId && ["running", "needs_owner", "outcome_uncertain"].includes(task.phase)) {
+          const existingLatch = currentLatchedMap[task.binding.taskId];
+          if (existingLatch && visibleIdSet.has(existingLatch)) {
+            targetMessageId = existingLatch;
+          } else if (latestVisibleId) {
+            targetMessageId = latestVisibleId;
+          }
+        }
+        const node = renderTaskRow(task, task.binding.taskId === primaryTaskId);
+        if (targetMessageId) {
+          const existing = byMessageLists.get(targetMessageId) ?? [];
+          existing.push(node);
+          byMessageLists.set(targetMessageId, existing);
+        } else {
+          unanchoredNodes.push(node);
+        }
+      }
+    }
+    const byMessageId = new Map<string, ReactNode>();
+    for (const [msgId, nodes] of byMessageLists.entries()) {
+      byMessageId.set(msgId, <>{nodes}</>);
+    }
+    const contextValue: BrowserTimelineSlotsValue = {
+      byMessageId,
+      unanchored: unanchoredNodes.length > 0 ? <>{unanchoredNodes}</> : null,
+    };
+    return (
+      <BrowserTimelineSlotsContext.Provider value={contextValue}>
+        {children}
+      </BrowserTimelineSlotsContext.Provider>
+    );
+  }
+
   if (!ownerMatches) return null;
   // An unavailable pilot stays quiet on ordinary chat entry. Once a task was
   // requested or observed, failed discovery must be recoverable, not disappear.
@@ -179,46 +415,7 @@ function OwnerBrowserTasks({
         <p role="status">Couldn’t reconnect to Browser. Your task hasn’t been restarted.</p>
         <Button variant="ghost" onClick={() => setRetry(value => value + 1)}>Try again</Button>
       </div>}
-      {visible.map((task, index) =>
-        task.current ? (
-          <ComputerUseTaskCard
-            key={task.binding.taskId}
-            binding={task.binding}
-            transport={transport}
-            route={route}
-            autoOpen={task.binding.taskId === autoOpenTaskId}
-            openReviewSignal={index === 0 ? openReviewSignal : 0}
-            onSnapshotChange={updateTaskSnapshot}
-            onLaunchBrowser={launchBrowser}
-            onDismiss={() =>
-              setDismissedTerminalIds((prev) => new Set([...prev, task.binding.taskId]))
-            }
-          />
-        ) : (
-          <section
-            key={task.binding.taskId}
-            className="flex flex-wrap items-start justify-between gap-3 p-4"
-            aria-label="Interrupted browser task"
-          >
-            <div className="space-y-1">
-              <h3 className="text-sm font-semibold">Browser needs review</h3>
-              <p className="text-sm text-muted-foreground">
-                Agent One restarted. Check the website before starting
-                again; the last action won’t be repeated.
-              </p>
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() =>
-                setDismissedInterruptedIds((prev) => new Set([...prev, task.binding.taskId]))
-              }
-            >
-              Dismiss
-            </Button>
-          </section>
-        ),
-      )}
+      {visible.map((task, index) => renderTaskRow(task, index === 0))}
     </div>
   );
 }

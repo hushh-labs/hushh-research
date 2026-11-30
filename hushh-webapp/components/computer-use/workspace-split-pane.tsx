@@ -302,16 +302,29 @@ export function WorkspaceSplitPaneSurface({
           {canPreview ? (
             <>
               {!activeStreaming && snapshot?.phase === "needs_owner" ? (
-                <p className="text-xs text-muted-foreground" role="status">
-                  Live preview paused while waiting for you. Select Take control to sign in
-                  privately with agent observation off.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-foreground/[0.03] px-3 py-2 text-xs text-muted-foreground">
+                  <p role="status">
+                    {snapshot.review && onOpenReview
+                      ? "Action paused for your confirmation. Review the request or take control."
+                      : "Live preview paused while waiting for you. Select Take control to sign in privately with agent observation off."}
+                  </p>
+                  {snapshot.review && onOpenReview ? (
+                    <ShellActionSurface variant="pill" className="min-h-9 shrink-0" onClick={onOpenReview}>
+                      Review request
+                    </ShellActionSurface>
+                  ) : null}
+                </div>
               ) : null}
               <ComputerUsePreview controller={controller} />
             </>
           ) : (
-            <div className="rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] p-4 text-sm text-muted-foreground">
-              {snapshot?.summary || statusMessage}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] p-4 text-sm text-muted-foreground">
+              <span>{snapshot?.summary || statusMessage}</span>
+              {snapshot?.review && onOpenReview ? (
+                <ShellActionSurface variant="pill" className="min-h-9 shrink-0" onClick={onOpenReview}>
+                  Review request
+                </ShellActionSurface>
+              ) : null}
             </div>
           )}
         </div>

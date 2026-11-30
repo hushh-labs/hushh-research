@@ -1221,3 +1221,62 @@ async def test_activity_receipts_hydrate_content_free_metadata_without_launch_or
         await rebuilt.runtime.read_activity_receipts(rebuilt.owner, [task.binding.task_id] * 21)
     await fixture.runtime.drain()
     await rebuilt.runtime.drain()
+
+
+async def test_playwright_executor_blocks_background_post_beacons_during_navigate_and_frame_waits_for_control(
+    monkeypatch,
+):
+    from hushh_mcp.services.pod_browser.contracts import BrowserResponse
+    from hushh_mcp.services.pod_browser.playwright_executor import PlaywrightExecutor
+
+    fetched: list[tuple[str, str]] = []
+    failed: list[tuple[str, dict]] = []
+
+    class _FakeNetwork:
+        async def fetch(self, request):
+            fetched.append((request.method, request.url))
+            return BrowserResponse(status=200, headers=(("content-type", "text/html"),), body=b"ok")
+
+    class _FakeCdp:
+        async def send(self, command: str, params: dict | None = None):
+            if command == "Fetch.failRequest" and params is not None:
+                failed.append((command, params))
+            return {}
+
+    executor = PlaywrightExecutor(network=_FakeNetwork(), chromium_sandbox=True)
+    executor._cdp = _FakeCdp()  # type: ignore[assignment]
+    executor._active_operation = "navigate"
+    await executor._paused_request(
+        {
+            "requestId": "req_beacon",
+            "resourceType": "XHR",
+            "request": {
+                "url": "https://www.google.com/gen_204",
+                "method": "POST",
+                "headers": {},
+                "hasPostData": True,
+                "postData": "ping=1",
+            },
+        }
+    )
+    await executor._paused_request(
+        {
+            "requestId": "req_ping",
+            "resourceType": "Ping",
+            "request": {"url": "https://www.google.com/ping", "method": "POST", "headers": {}},
+        }
+    )
+    assert fetched == []
+    assert not executor._uncertain
+    assert [item[1]["requestId"] for item in failed] == ["req_beacon", "req_ping"]
+
+    # During task launch before control attaches, frame() reports NOT_READY (409) instead of UNAVAILABLE (503).
+    fixture = task_runtime_fixture(monkeypatch)
+    fixture.launcher.release = asyncio.Event()
+    started = await fixture.runtime.start(fixture.owner, fixture.request)
+    task = fixture.runtime._tasks[started.binding.task_id]
+    task.control = None
+    with pytest.raises(BrowserRefused, match="BROWSER_FRAME_NOT_READY"):
+        await fixture.runtime.frame(fixture.owner, started.binding.task_id)
+    fixture.launcher.release.set()
+    await fixture.runtime.drain()

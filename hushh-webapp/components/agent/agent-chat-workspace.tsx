@@ -26,6 +26,7 @@ import {
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
 import type { AgentChatSearchResult } from "@/lib/services/agent-chat-client";
@@ -57,7 +58,11 @@ import {
   OneModelProviderIcon,
 } from "@/components/agent/one-model-connection";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
-import { ComputerUseActiveTasks } from "@/components/computer-use/computer-use-active-tasks";
+import {
+  BrowserTasksFallbackSlot,
+  BrowserTasksMessageSlot,
+  BrowserTasksTimelineProvider,
+} from "@/components/computer-use/computer-use-active-tasks";
 import { applyCompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import type { ComputerUseSnapshot } from "@/lib/computer-use/contracts";
 import {
@@ -1575,6 +1580,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     ? { userId: applicationOwnerId, vaultKey, vaultOwnerToken } : null,
   [applicationOwnerId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
   const [pendingAppAction, setPendingAppAction] = useState<{
+    anchorMessageId?: string;
     event: AgentChatToolEvent;
     cancel?: () => Promise<void>;
     execute: () => Promise<AgentActionRuntimeResult>;
@@ -1583,6 +1589,8 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   const [pendingMcpReviews, setPendingMcpReviews] = useState<McpChatReview[]>([]);
   const [browserTasksRefresh, setBrowserTasksRefresh] = useState(0);
   const [browserLaunchSignal, setBrowserLaunchSignal] = useState(0);
+  const [browserTaskAnchors, setBrowserTaskAnchors] = useState<Record<string, string>>({});
+  const [specialistAnchorHost, setSpecialistAnchorHost] = useState<HTMLDivElement | null>(null);
   const [browserReviewCount, setBrowserReviewCount] = useState(0);
   const [browserOpenReviewSignal, setBrowserOpenReviewSignal] = useState(0);
   const browserActivity = useRef<{ identity: string; sent: Set<string>; responses: Awaited<ReturnType<typeof ApiService.syncBrowserActivity>>[] }>({ identity: "", sent: new Set(), responses: [] });
@@ -2949,6 +2957,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     setActiveFrontendToolCount(0);
     setActivePkmToolCount(0);
     setWalletWidgets([]);
+    setBrowserTaskAnchors({});
     updateConversationId(restoredSession?.conversationId ?? null, false);
     setPendingMainChatId(null);
     pendingMainChatIdRef.current = null;
@@ -3037,6 +3046,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     setComposerExpanded(false);
     setIsLoadingHistory(false);
     setWalletWidgets([]);
+    setBrowserTaskAnchors({});
     setPendingAppAction(null);
     setAppActionBusy(false);
     setPendingSpecialistDirective(null);
@@ -4998,6 +5008,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       setEmailDraftAnchorMessageId(null);
       setEmailDeliveryHistory([]);
       setWalletWidgets([]);
+      setBrowserTaskAnchors({});
       setPendingSpecialistDirective(null);
       setSpecialistBusy(false);
     },
@@ -5670,6 +5681,9 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
           ...current,
           {
             id: `${listWidgetId}-reveal-${summary.cardId}`,
+            anchorMessageId:
+              current.find((item) => item.id === listWidgetId)?.anchorMessageId
+              ?? messagesRef.current.findLast((item) => item.id !== "agent-greeting")?.id,
             kind: "reveal",
             summary: full.summary,
             secrets: full.secrets,
@@ -6574,10 +6588,14 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
           // with two copy/thumbs rails for one question. The widget also carries
           // a Reveal control per card, which plain text could not.
           if (summaries.length > 0) {
+            const anchorMessageId = messagesRef.current.findLast(
+              (item) => item.id !== "agent-greeting",
+            )?.id;
             setWalletWidgets((current) => [
               ...current,
               {
                 id: `${debugTurnId}-card-list-${current.length}`,
+                anchorMessageId,
                 kind: "list",
                 summaries,
               },
@@ -6592,9 +6610,16 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
           };
         }
         if (toolEvent.actionId === "wallet.add") {
+          const anchorMessageId = messagesRef.current.findLast(
+            (item) => item.id !== "agent-greeting",
+          )?.id;
           setWalletWidgets((current) => [
             ...current,
-            { id: `${debugTurnId}-card-add-${current.length}`, kind: "add" },
+            {
+              id: `${debugTurnId}-card-add-${current.length}`,
+              anchorMessageId,
+              kind: "add",
+            },
           ]);
           return {
             status: "succeeded",
@@ -6644,10 +6669,14 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
             reason: "card_decrypt_failed",
           };
         }
+        const revealAnchorMessageId = messagesRef.current.findLast(
+          (item) => item.id !== "agent-greeting",
+        )?.id;
         setWalletWidgets((current) => [
           ...current,
           {
             id: `${debugTurnId}-card-reveal-${current.length}`,
+            anchorMessageId: revealAnchorMessageId,
             kind: "reveal",
             summary: full.summary,
             secrets: full.secrets,
@@ -6756,6 +6785,9 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
           : null;
       if (aguiResume) {
         setPendingAppAction({
+          anchorMessageId: messagesRef.current.findLast(
+            (item) => item.id !== "agent-greeting",
+          )?.id,
           event: toolEvent,
           cancel: () => aguiResume("cancelled", { reason: "user_cancelled" }),
           // No `authorize` step. There used to be one, and it did nothing: it
@@ -7454,8 +7486,14 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
               offerQueuedPromptsToLiveTurn();
             }
           },
-          onBrowserTaskCreated: () => {
+          onBrowserTaskCreated: (taskId) => {
             if (!streamAbortController.signal.aborted && isWorkspaceMountedRef.current && isTurnSessionActive()) {
+              if (taskId) {
+                setBrowserTaskAnchors((prev) => ({
+                  ...prev,
+                  [taskId]: assistantMessageId,
+                }));
+              }
               setBrowserTasksRefresh((revision) => revision + 1);
             }
           },
@@ -8453,6 +8491,9 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       const callKey = toolEvent.callId || `${toolEvent.actionId}-${turnId}`;
       if (executedNavCalls.has(callKey)) return;
       setPendingAppAction({
+        anchorMessageId: messagesRef.current.findLast(
+          (item) => item.id !== "agent-greeting",
+        )?.id,
         event: toolEvent,
         execute: async () => {
           if (executedNavCalls.has(callKey)) {
@@ -9710,7 +9751,9 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         ? { id: capture.id, label: "Credential omitted" }
         : saved?.resolved.get(capture.id) ?? { id: capture.id, label: capture.label };
     if (saved?.ok) setWalletWidgets(current => [...current, {
-      id: `secrets-${Date.now()}`, kind: "secrets",
+      id: `secrets-${Date.now()}`,
+      anchorMessageId: messagesRef.current.findLast((item) => item.id !== "agent-greeting")?.id,
+      kind: "secrets",
       items: identifiers.map(capture => ({ ...resolve(capture), kind: capture.kind,
         fileTo: capture.fileTo, offerNoun: capture.offerNoun })),
     }]);
@@ -9969,6 +10012,13 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         message.id === calendarConnectDirective.sourceAssistantServerMessageId
       ))?.id
     : undefined;
+  const specialistDirectiveAnchorId =
+    pendingSpecialistDirective && !calendarConnectDirective
+      ? messages.find(message => message.role === "assistant" && (
+          message.id === pendingSpecialistDirective.sourceAssistantMessageId ||
+          message.id === pendingSpecialistDirective.sourceAssistantServerMessageId
+        ))?.id
+      : undefined;
   const cancelCalendarDirective = () => {
     directiveConnect.cancel();
     setPendingSpecialistDirective(null);
@@ -10022,6 +10072,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       if (
         pendingSpecialistDirective &&
         message.id !== calendarConnectAnchorId &&
+        message.id !== specialistDirectiveAnchorId &&
         message.role === "assistant" &&
         !(typeof message.text === "string" ? message.text : "").trim() &&
         // An ended answer arrives with empty text and renders "Access ended".
@@ -10069,6 +10120,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         (message) =>
           message.id !== "agent-greeting" &&
           message.id !== calendarConnectAnchorId &&
+          message.id !== specialistDirectiveAnchorId &&
           message.role === "assistant" &&
           !(typeof message.text === "string" ? message.text : "").trim(),
       )
@@ -10969,6 +11021,270 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
         vaultKeyRef.current === vaultKey && isAgentPkmProcessingReady(pkmCaptureReadinessRef.current, vaultOwnerToken)} />;
   };
 
+  const visibleMessageIdSet = new Set(visibleMessageIds);
+  const effectiveBrowserTaskAnchors: Record<string, string> = {};
+  for (const msg of visibleMessages) {
+    for (const receipt of msg.compactActivityReceipts ?? []) {
+      if (receipt.task_id) {
+        effectiveBrowserTaskAnchors[receipt.task_id] = msg.id;
+      }
+    }
+  }
+  for (const [taskId, msgId] of Object.entries(browserTaskAnchors)) {
+    if (visibleMessageIdSet.has(msgId)) {
+      effectiveBrowserTaskAnchors[taskId] = msgId;
+    }
+  }
+  const handleUiBrowserTaskStarted = (taskId: string) => {
+    const anchorId = `msg-${crypto.randomUUID()}-browser`;
+    appendMessage({
+      id: anchorId,
+      role: "assistant",
+      text: "Opened Browser workspace.",
+      ...stampNow(),
+      status: "done",
+      renderAsPlainAssistantMessage: true,
+    });
+    setBrowserTaskAnchors((prev) => ({ ...prev, [taskId]: anchorId }));
+  };
+
+  const renderWalletWidgetCard = (widget: AgentWalletWidget) =>
+    widget.kind === "secrets" ? (
+      <SecretCaptureCard
+        key={widget.id}
+        items={widget.items}
+        onUnlock={() => setVaultDialogOpen(true)}
+        onOffer={(secretId, offer) => {
+          if (!applicationOwnerId) return;
+          stageSecretOffer({ ownerUserId: applicationOwnerId, secretId, fileTo: offer.fileTo });
+          router.push(SECRET_OFFER_ROUTES[offer.fileTo]);
+        }}
+      />
+    ) : widget.kind === "list" ? (
+      <div
+        key={widget.id}
+        data-testid="agent-chat-wallet-list"
+        className={`${walletPresentationStyles.walletSurface} rounded-2xl border border-border/60 bg-card/60 p-3`}
+      >
+        <p className="px-1 pb-2 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+          Your cards. Revealing one decrypts it on this device only.
+        </p>
+        <ul className="flex flex-col gap-1">
+          {widget.summaries.map((summary) => (
+            <li
+              key={summary.cardId}
+              className="flex items-center justify-between gap-3 rounded-xl px-2 py-2 hover:bg-foreground/[0.04]"
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <CardNetworkMark brand={summary.brand} />
+                <span className="min-w-0">
+                  <span className="block truncate text-sm leading-[21px] font-[550]">
+                    {summary.nickname || cardNetworkLabel(summary.brand)}
+                  </span>
+                  <span className="block truncate text-xs leading-[18px] text-[color:var(--app-secondary-label)]">
+                    {cardNetworkLabel(summary.brand)} ····{summary.last4} ·{" "}
+                    {String(summary.expiryMonth).padStart(2, "0")}/{summary.expiryYear} ·{" "}
+                    {summary.issuingRegion}
+                  </span>
+                </span>
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                size="compact"
+                className={`${walletPresentationStyles.quietAction} shrink-0`}
+                data-testid={`agent-chat-wallet-reveal-${summary.last4}`}
+                onClick={() => void handleWalletWidgetReveal(widget.id, summary)}
+              >
+                Reveal
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ) : widget.kind === "add" ? (
+      <SecureCardAddForm
+        artworkEnabled={false}
+        getNetworkContext={() => {
+          const token = getVaultOwnerToken();
+          return applicationOwnerId && token ? { userId: applicationOwnerId, vaultOwnerToken: token } : null;
+        }}
+        key={widget.id}
+        compact
+        onSubmit={async (card) => {
+          const token = getVaultOwnerToken();
+          if (!applicationOwnerId || !vaultKey || !token) {
+            throw new Error("Unlock your vault to save a card.");
+          }
+          const saved = await WalletService.addCard({
+            userId: applicationOwnerId,
+            vaultKey,
+            vaultOwnerToken: token,
+            card,
+            surface: "chat",
+            source: "agent_chat_wallet_add",
+          });
+          setWalletWidgets((current) => current.filter((item) => item.id !== widget.id));
+          appendMessage({
+            id: `msg-${Date.now()}-card-saved`,
+            role: "assistant",
+            text: `Saved card "${saved.summary.nickname || saved.summary.brand}" ending ${saved.summary.last4}.`,
+            ...stampNow(),
+            status: "done",
+            renderAsPlainAssistantMessage: true,
+          });
+        }}
+        onCancel={() =>
+          setWalletWidgets((current) => current.filter((item) => item.id !== widget.id))
+        }
+      />
+    ) : (
+      <SecureCardReveal
+        key={widget.id}
+        summary={widget.summary}
+        secrets={widget.secrets}
+        onDismiss={() =>
+          setWalletWidgets((current) => current.filter((item) => item.id !== widget.id))
+        }
+      />
+    );
+
+  const activeMcpReview = pendingMcpReviews[0] ?? null;
+  const activeMcpReviewAnchored = Boolean(
+    activeMcpReview?.activityMessageId && visibleMessageIdSet.has(activeMcpReview.activityMessageId),
+  );
+  const renderMcpReviewCardItem = (review: McpChatReview) => (
+    <McpCallReviewCard
+      key={review.reference.directiveId}
+      review={review}
+      vaultOwnerToken={vaultOwnerToken || ""}
+      onActivityOutcome={(outcome) => {
+        if (!review.activityMessageId) return;
+        updateMessage(review.activityMessageId, (message) => ({
+          ...message,
+          streamEvents: settleMcpReviewActivity(
+            message.streamEvents,
+            review.activityIds,
+            outcome,
+          ),
+        }));
+      }}
+      onDismiss={() =>
+        setPendingMcpReviews((current) =>
+          current.filter((item) => item.reference.directiveId !== review.reference.directiveId),
+        )
+      }
+      onActionableChange={(actionable) => {
+        const ids = actionableMcpReviewsRef.current;
+        if (actionable) ids.add(review.reference.directiveId);
+        else ids.delete(review.reference.directiveId);
+      }}
+      onDecidingChange={(deciding) => {
+        const ids = decidingMcpReviewsRef.current;
+        if (deciding) ids.add(review.reference.directiveId);
+        else ids.delete(review.reference.directiveId);
+      }}
+    />
+  );
+
+  const canRenderPendingAppAction = Boolean(
+    pendingAppAction && !pendingAppActionDuplicatesAskCard,
+  );
+  const pendingAppActionAnchored = Boolean(
+    canRenderPendingAppAction &&
+      pendingAppAction?.anchorMessageId &&
+      visibleMessageIdSet.has(pendingAppAction.anchorMessageId),
+  );
+  const renderPendingAppActionCard = () =>
+    pendingAppAction && !pendingAppActionDuplicatesAskCard ? (
+      <SpecialistDirectiveCard
+        summary={
+          pendingAppAction.event.message ||
+          `One is ready to ${pendingAppAction.event.label || "continue"}. Nothing runs until you confirm.`
+        }
+        confirmLabel={pendingAppAction.event.label || "Run"}
+        busy={appActionBusy}
+        reviewPulse={reviewPulseState.active}
+        reviewNudge={reviewPulseState.nudge}
+        onConfirm={async () => {
+          const pending = pendingAppAction;
+          if (!pending || appActionBusy) return;
+          setAppActionBusy(true);
+          try {
+            await pending.execute();
+            setPendingAppAction(null);
+          } catch {
+            setPendingAppAction(null);
+            addErrorMessage("The app could not complete the confirmed action.");
+          } finally {
+            setAppActionBusy(false);
+          }
+        }}
+        onCancel={() => {
+          const pending = pendingAppAction;
+          setPendingAppAction(null);
+          void pending.cancel?.().catch(() => undefined);
+          toast.info("Action cancelled. Nothing was changed.");
+        }}
+      />
+    ) : null;
+
+  const canRenderGoalPlanReview = Boolean(
+    areGoalsAvailable() &&
+      goalPlanReview &&
+      planningCredentials &&
+      isCanonicalChatRoute &&
+      !isPuppySurface &&
+      goalPlanReview.ownerId === planningCredentials.userId &&
+      goalPlanReview.epoch === vaultSessionEpoch &&
+      messages.some(
+        (message) => message.role === "assistant" && message.id === goalPlanReview.assistantId,
+      ),
+  );
+  const goalPlanIsAnchored = Boolean(
+    canRenderGoalPlanReview &&
+      goalPlanReview &&
+      visibleMessageIdSet.has(goalPlanReview.assistantId),
+  );
+  const renderGoalPlanCardItem = () =>
+    canRenderGoalPlanReview && goalPlanReview && planningCredentials ? (
+      <ChatGoalPlanCard
+        key={goalPlanReview.assistantId}
+        proposal={goalPlanReview.proposal}
+        credentials={planningCredentials}
+        onDismiss={() => setGoalPlanReview(null)}
+      />
+    ) : null;
+
+  const canRenderFileScheduleReview = Boolean(
+    areScheduledTasksAvailable() &&
+      fileScheduleReview &&
+      planningCredentials &&
+      isCanonicalChatRoute &&
+      !isPuppySurface &&
+      fileScheduleReview.ownerId === planningCredentials.userId &&
+      fileScheduleReview.epoch === vaultSessionEpoch &&
+      messages.some((message) => message.id === fileScheduleReview.assistantId),
+  );
+  const fileScheduleIsAnchored = Boolean(
+    canRenderFileScheduleReview &&
+      fileScheduleReview &&
+      visibleMessageIdSet.has(fileScheduleReview.assistantId),
+  );
+  const renderFileScheduleCardItem = () =>
+    canRenderFileScheduleReview && fileScheduleReview && planningCredentials ? (
+      <ChatFileScheduleCard
+        key={fileScheduleReview.assistantId}
+        proposal={fileScheduleReview.proposal}
+        credentials={planningCredentials}
+        onDismiss={() => setFileScheduleReview(null)}
+      />
+    ) : null;
+
+  const specialistDirectiveIsAnchored = Boolean(
+    specialistDirectiveAnchorId && visibleMessageIdSet.has(specialistDirectiveAnchorId),
+  );
+
   return (
     <div
       className={cn(
@@ -11553,7 +11869,8 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                 ) : null
               ) : null}
 
-              {!isPuppySurface &&
+              {!hasStartedConversation &&
+              !isPuppySurface &&
               !voiceActive &&
               !chatOnboarding.turns.length &&
               !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed) ? (
@@ -11575,6 +11892,21 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                 </div>
               ) : null}
 
+              <BrowserTasksTimelineProvider
+                enabled={Boolean(hasChatAccess && !isPuppySurface && applicationOwnerId)}
+                ownerId={applicationOwnerId ?? ""}
+                conversationKey={conversationId ?? "draft"}
+                taskMessageAnchors={effectiveBrowserTaskAnchors}
+                visibleMessageIds={visibleMessageIds}
+                onUiTaskStarted={handleUiBrowserTaskStarted}
+                refreshKey={browserTasksRefresh}
+                launchSignal={browserLaunchSignal}
+                route={pathname || "/"}
+                getVaultOwnerToken={getVaultOwnerToken}
+                openReviewSignal={browserOpenReviewSignal}
+                onReviewCountChange={setBrowserReviewCount}
+                onActivityReceipt={syncBrowserActivity}
+              >
               {visibleMessages.map((message) => {
                 const locationAction = message.locationChatProposal?.action;
                 const locationConversation = locationChatReviewEnabled && Boolean(locationAction &&
@@ -11620,7 +11952,13 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   ) : message.locationChatText || locationConversation ? (
                     <LocationChatConversationText message={message} text={message.locationChatText || (message.restoredFromHistory
                       ? message.text || "This Location request was proposed in an earlier turn." : "Checking Location…")} />
-                  ) : (
+                  ) : message.role === "assistant"
+                    && !(typeof message.text === "string" ? message.text : "").trim()
+                    && !message.consentAccessEnded
+                    && !message.locationChatProposal
+                    && !message.structuredExperiences?.length
+                    && !message.streamEvents?.length
+                    && (message.id === calendarConnectAnchorId || message.id === specialistDirectiveAnchorId) ? null : (
                     <AgentBubble
                       message={message}
                       animateEntrance={!initialMessageIds.has(message.id)}
@@ -12090,8 +12428,27 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   {calendarConnectDirective && message.id === calendarConnectAnchorId
                     ? renderCalendarConnectCard(calendarConnectDirective)
                     : null}
+                  {specialistDirectiveIsAnchored && message.id === specialistDirectiveAnchorId ? (
+                    <div ref={setSpecialistAnchorHost} />
+                  ) : null}
                   {message.id === emailDraftAnchorMessageId
                     ? renderEmailDraftCard()
+                    : null}
+                  {walletWidgets
+                    .filter((widget) => widget.anchorMessageId === message.id)
+                    .map(renderWalletWidgetCard)}
+                  <BrowserTasksMessageSlot messageId={message.id} />
+                  {activeMcpReviewAnchored && activeMcpReview?.activityMessageId === message.id
+                    ? renderMcpReviewCardItem(activeMcpReview)
+                    : null}
+                  {pendingAppActionAnchored && pendingAppAction?.anchorMessageId === message.id
+                    ? renderPendingAppActionCard()
+                    : null}
+                  {goalPlanIsAnchored && goalPlanReview?.assistantId === message.id
+                    ? renderGoalPlanCardItem()
+                    : null}
+                  {fileScheduleIsAnchored && fileScheduleReview?.assistantId === message.id
+                    ? renderFileScheduleCardItem()
                     : null}
                 </ChatTranscriptRowErrorBoundary>
                 );
@@ -12106,210 +12463,39 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                 <Button variant="secondary" disabled={isLoadingHistory} onClick={() => setSlotHistoryRetry(value => value + 1)}>Retry conversation</Button>
               </div> : null}
 
-              {walletWidgets.map((widget) =>
-                widget.kind === "secrets" ? (
-                  <SecretCaptureCard
-                    key={widget.id}
-                    items={widget.items}
-                    onUnlock={() => setVaultDialogOpen(true)}
-                    onOffer={(secretId, offer) => {
-                      if (!applicationOwnerId) return;
-                      // A reference only, in memory: the target screen decrypts
-                      // the value itself and the owner commits there.
-                      stageSecretOffer({ ownerUserId: applicationOwnerId, secretId, fileTo: offer.fileTo });
-                      router.push(SECRET_OFFER_ROUTES[offer.fileTo]);
-                    }}
-                  />
-                ) : widget.kind === "list" ? (
-                  <div
-                    key={widget.id}
-                    data-testid="agent-chat-wallet-list"
-                    className={`${walletPresentationStyles.walletSurface} rounded-2xl border border-border/60 bg-card/60 p-3`}
-                  >
-                    <p className="px-1 pb-2 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
-                      Your cards. Revealing one decrypts it on this device only.
-                    </p>
-                    <ul className="flex flex-col gap-1">
-                      {widget.summaries.map((summary) => (
-                        <li
-                          key={summary.cardId}
-                          className="flex items-center justify-between gap-3 rounded-xl px-2 py-2 hover:bg-foreground/[0.04]"
-                        >
-                          <span className="flex min-w-0 items-center gap-3">
-                            <CardNetworkMark brand={summary.brand} />
-                            <span className="min-w-0">
-                            <span className="block truncate text-sm leading-[21px] font-[550]">
-                              {summary.nickname || cardNetworkLabel(summary.brand)}
-                            </span>
-                            <span className="block truncate text-xs leading-[18px] text-[color:var(--app-secondary-label)]">
-                              {cardNetworkLabel(summary.brand)} ····{summary.last4} ·{" "}
-                              {String(summary.expiryMonth).padStart(2, "0")}/{summary.expiryYear} ·{" "}
-                              {summary.issuingRegion}
-                            </span>
-                            </span>
-                          </span>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="compact"
-                            className={`${walletPresentationStyles.quietAction} shrink-0`}
-                            data-testid={`agent-chat-wallet-reveal-${summary.last4}`}
-                            onClick={() => void handleWalletWidgetReveal(widget.id, summary)}
-                          >
-                            Reveal
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : widget.kind === "add" ? (
-                  <SecureCardAddForm
-                    artworkEnabled={false}
-                    getNetworkContext={() => {
-                      const token = getVaultOwnerToken();
-                      return applicationOwnerId && token ? { userId: applicationOwnerId, vaultOwnerToken: token } : null;
-                    }}
-                    key={widget.id}
-                    compact
-                    onSubmit={async (card) => {
-                      const token = getVaultOwnerToken();
-                      if (!applicationOwnerId || !vaultKey || !token) {
-                        throw new Error("Unlock your vault to save a card.");
-                      }
-                      const saved = await WalletService.addCard({
-                        userId: applicationOwnerId,
-                        vaultKey,
-                        vaultOwnerToken: token,
-                        card,
-                        surface: "chat",
-                        source: "agent_chat_wallet_add",
-                      });
-                      setWalletWidgets((current) =>
-                        current.filter((item) => item.id !== widget.id),
-                      );
-                      appendMessage({
-                        id: `msg-${Date.now()}-card-saved`,
-                        role: "assistant",
-                        text: `Saved card "${saved.summary.nickname || saved.summary.brand}" ending ${saved.summary.last4}.`,
-                        ...stampNow(),
-                        status: "done",
-                        renderAsPlainAssistantMessage: true,
-                      });
-                    }}
-                    onCancel={() =>
-                      setWalletWidgets((current) =>
-                        current.filter((item) => item.id !== widget.id),
-                      )
-                    }
-                  />
-                ) : (
-                  <SecureCardReveal
-                    key={widget.id}
-                    summary={widget.summary}
-                    secrets={widget.secrets}
-                    onDismiss={() =>
-                      setWalletWidgets((current) =>
-                        current.filter((item) => item.id !== widget.id),
-                      )
-                    }
-                  />
-                ),
-              )}
+              {walletWidgets
+                .filter(
+                  (widget) =>
+                    !widget.anchorMessageId || !visibleMessageIdSet.has(widget.anchorMessageId),
+                )
+                .map(renderWalletWidgetCard)}
 
-              {hasChatAccess && !isPuppySurface && applicationOwnerId ? (
-                <ComputerUseActiveTasks
-                  key={applicationOwnerId}
-                  ownerId={applicationOwnerId}
-                  refreshKey={browserTasksRefresh}
-                  launchSignal={browserLaunchSignal}
-                  route={pathname || "/"}
-                  getVaultOwnerToken={getVaultOwnerToken}
-                  openReviewSignal={browserOpenReviewSignal}
-                  onReviewCountChange={setBrowserReviewCount}
-                  onActivityReceipt={syncBrowserActivity}
-                />
-              ) : null}
+              <BrowserTasksFallbackSlot />
 
-              {pendingMcpReviews.slice(0, 1).map((review) => (
-                <McpCallReviewCard
-                  key={review.reference.directiveId}
-                  review={review}
-                  vaultOwnerToken={vaultOwnerToken || ""}
-                  onActivityOutcome={(outcome) => {
-                    if (!review.activityMessageId) return;
-                    updateMessage(review.activityMessageId, (message) => ({
-                      ...message,
-                      streamEvents: settleMcpReviewActivity(
-                        message.streamEvents,
-                        review.activityIds,
-                        outcome,
-                      ),
-                    }));
-                  }}
-                  onDismiss={() => setPendingMcpReviews((current) => current.filter((item) =>
-                    item.reference.directiveId !== review.reference.directiveId))}
-                  onActionableChange={(actionable) => {
-                    const ids = actionableMcpReviewsRef.current;
-                    if (actionable) ids.add(review.reference.directiveId);
-                    else ids.delete(review.reference.directiveId);
-                  }}
-                  onDecidingChange={(deciding) => {
-                    const ids = decidingMcpReviewsRef.current;
-                    if (deciding) ids.add(review.reference.directiveId);
-                    else ids.delete(review.reference.directiveId);
-                  }}
-                />
-              ))}
+              {activeMcpReview && !activeMcpReviewAnchored
+                ? renderMcpReviewCardItem(activeMcpReview)
+                : null}
 
-              {pendingAppAction && !pendingAppActionDuplicatesAskCard ? (
-                <SpecialistDirectiveCard
-                  summary={
-                    pendingAppAction.event.message ||
-                    `One is ready to ${pendingAppAction.event.label || "continue"}. Nothing runs until you confirm.`
-                  }
-                  confirmLabel={pendingAppAction.event.label || "Run"}
-                  busy={appActionBusy}
-                  reviewPulse={reviewPulseState.active}
-                  reviewNudge={reviewPulseState.nudge}
-                  onConfirm={async () => {
-                    const pending = pendingAppAction;
-                    if (!pending || appActionBusy) return;
-                    setAppActionBusy(true);
-                    try {
-                      await pending.execute();
-                      setPendingAppAction(null);
-                    } catch {
-                      setPendingAppAction(null);
-                      addErrorMessage(
-                        "The app could not complete the confirmed action.",
-                      );
-                    } finally {
-                      setAppActionBusy(false);
-                    }
-                  }}
-                  onCancel={() => {
-                    const pending = pendingAppAction;
-                    setPendingAppAction(null);
-                    void pending.cancel?.().catch(() => undefined);
-                    toast.info("Action cancelled. Nothing was changed.");
-                  }}
-                />
-              ) : null}
+              {canRenderPendingAppAction && !pendingAppActionAnchored
+                ? renderPendingAppActionCard()
+                : null}
 
-              {areGoalsAvailable() && goalPlanReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
-                goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
-                messages.some(message => message.role === "assistant" && message.id === goalPlanReview.assistantId) ? (
-                  <ChatGoalPlanCard key={goalPlanReview.assistantId} proposal={goalPlanReview.proposal}
-                    credentials={planningCredentials} onDismiss={() => setGoalPlanReview(null)} />
-                ) : null}
+              {canRenderGoalPlanReview && !goalPlanIsAnchored
+                ? renderGoalPlanCardItem()
+                : null}
 
-              {areScheduledTasksAvailable() && fileScheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
-                fileScheduleReview.ownerId === planningCredentials.userId && fileScheduleReview.epoch === vaultSessionEpoch &&
-                messages.some(message => message.id === fileScheduleReview.assistantId) ? (
-                  <ChatFileScheduleCard key={fileScheduleReview.assistantId} proposal={fileScheduleReview.proposal}
-                    credentials={planningCredentials} onDismiss={() => setFileScheduleReview(null)} />
-                ) : null}
-              {pendingSpecialistDirective && !calendarConnectDirective ? (
+              {canRenderFileScheduleReview && !fileScheduleIsAnchored
+                ? renderFileScheduleCardItem()
+                : null}
+              {((specialistNode: ReactNode) =>
+                specialistNode === null
+                  ? null
+                  : specialistDirectiveIsAnchored
+                    ? specialistAnchorHost
+                      ? createPortal(specialistNode, specialistAnchorHost)
+                      : null
+                    : specialistNode)(
+                pendingSpecialistDirective && !calendarConnectDirective ? (
                 getConsentRequiredPayload(pendingSpecialistDirective) ? (
                   <SpecialistConsentRequiredCard
                     agentId={
@@ -13111,7 +13297,8 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                     }}
                   />
                 )
-              ) : null}
+              ) : null
+              )}
 
               {trailingSpecialistLoadingMessages.map((message) => (
                 <Fragment key={message.id}>
@@ -13144,6 +13331,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                 />
               ))}
               </ChatAuxiliarySectionErrorBoundary>
+              </BrowserTasksTimelineProvider>
               <div ref={messagesEndRef} />
             </div>
           </div>

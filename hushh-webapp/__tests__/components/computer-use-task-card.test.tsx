@@ -9,7 +9,12 @@ import { computerUsePoint, createComputerUseCanvas, fitComputerUseViewport } fro
 import { ComputerUsePreview } from "@/components/computer-use/computer-use-preview";
 import { ComputerUseClient } from "@/lib/services/computer-use-client";
 import { ComputerUseOwnerBridge } from "@/components/computer-use/computer-use-owner-bridge";
-import { ComputerUseActiveTasks } from "@/components/computer-use/computer-use-active-tasks";
+import {
+  BrowserTasksFallbackSlot,
+  BrowserTasksMessageSlot,
+  BrowserTasksTimelineProvider,
+  ComputerUseActiveTasks,
+} from "@/components/computer-use/computer-use-active-tasks";
 import {
   WorkspaceSplitPaneDock,
   WorkspaceSplitPaneProvider,
@@ -1262,4 +1267,111 @@ it("claims post-takeover captured login once into Secrets and supports Launch br
   expect(onLaunchBrowser).toHaveBeenCalledOnce();
   expect(onDismiss).toHaveBeenCalledOnce();
   view.unmount();
+});
+
+it("keeps Take control enabled and Review request visible on Browser tab during open-web disclose pause and auto-recovers after transient control failure", async () => {
+  const wire = transport();
+  const discloseReview = {
+    id: "google-disclose",
+    purpose: "disclose" as const,
+    origins: [],
+    destination: "https://www.google.com",
+    details: [{ label: "Website action", value: "Send information" }],
+  };
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      approvedOrigins: [],
+      review: discloseReview,
+    }),
+  );
+  vi.mocked(wire.control).mockRejectedValueOnce(new Error("BROWSER_TASK_UNAVAILABLE"));
+
+  const view = render(
+    <WorkspaceSplitPaneProvider>
+      <ComputerUseTaskCard binding={binding} transport={wire} />
+      <WorkspaceSplitPaneDock />
+    </WorkspaceSplitPaneProvider>,
+  );
+
+  const dock = await screen.findByTestId("workspace-split-pane-dock");
+  const takeControl = within(dock).getByRole("button", { name: "Take control" });
+  expect(takeControl).toBeEnabled();
+  expect(within(dock).getByRole("button", { name: "Review request" })).toBeVisible();
+
+  // A transient control failure triggers an automatic refresh so controls never stay dead.
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      controlOwner: "owner",
+      controlEpoch: 2,
+      revision: 2,
+      approvedOrigins: ["https://www.google.com"],
+    }),
+  );
+  fireEvent.click(takeControl);
+  await waitFor(() =>
+    expect(within(dock).getByRole("button", { name: "Resume agent" })).toBeEnabled(),
+  );
+  view.unmount();
+});
+
+it("anchors Browser cards inline at their turn message and hides unanchored terminal tasks from earlier chats", async () => {
+  publishValidatedAuthSessionOwner("owner");
+  const herokuBinding = { ...binding, taskId: "browser_" + "1".repeat(32) };
+  const googleBinding = { ...binding, taskId: "browser_" + "2".repeat(32) };
+  const tasksSpy = vi.spyOn(ComputerUseClient.prototype, "tasks").mockResolvedValue([
+    { binding: herokuBinding, phase: "completed", current: true },
+    { binding: googleBinding, phase: "running", current: true },
+  ]);
+  const direct = transport();
+  vi.mocked(direct.read).mockImplementation(async (target) =>
+    snapshot({
+      binding: target,
+      phase: "running",
+      approvedOrigins: ["https://www.google.com"],
+    }),
+  );
+  const transportSpy = vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+
+  try {
+    const view = render(
+      <BrowserTasksTimelineProvider
+        enabled
+        ownerId="owner"
+        conversationKey="thread-google"
+        taskMessageAnchors={{ [googleBinding.taskId]: "msg-turn-1" }}
+        visibleMessageIds={["msg-turn-1", "msg-turn-2"]}
+        refreshKey={1}
+        route="/"
+      >
+        <div data-testid="row-turn-1">
+          <p>Turn 1: Open google.com</p>
+          <BrowserTasksMessageSlot messageId="msg-turn-1" />
+        </div>
+        <div data-testid="row-turn-2">
+          <p>Turn 2: Follow-up question</p>
+          <BrowserTasksMessageSlot messageId="msg-turn-2" />
+        </div>
+        <div data-testid="row-fallback">
+          <BrowserTasksFallbackSlot />
+        </div>
+      </BrowserTasksTimelineProvider>,
+    );
+
+    const row1 = screen.getByTestId("row-turn-1");
+    const row2 = screen.getByTestId("row-turn-2");
+    const fallback = screen.getByTestId("row-fallback");
+
+    expect(await within(row1).findByText("www.google.com")).toBeVisible();
+    // Newer Turn 2 and post-transcript fallback stay clean; completed Heroku task from earlier chat is absent.
+    expect(within(row2).queryByLabelText("Browser tasks")).toBeNull();
+    expect(within(fallback).queryByLabelText("Browser tasks")).toBeNull();
+    expect(direct.read).toHaveBeenCalledWith(googleBinding, expect.any(AbortSignal));
+    expect(direct.read).not.toHaveBeenCalledWith(herokuBinding, expect.any(AbortSignal));
+    view.unmount();
+  } finally {
+    tasksSpy.mockRestore();
+    transportSpy.mockRestore();
+  }
 });

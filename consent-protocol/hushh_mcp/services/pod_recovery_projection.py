@@ -18,7 +18,7 @@ from hushh_mcp.services.pod_memory_replay import _location
 from hushh_mcp.services.pod_object_version import ABSENT
 
 KEY = "projections/owner-recovery-v1.bin"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_RECORDS = 10_000
 MAX_BYTES = 8 * 1024 * 1024
 INTERVAL = 64
@@ -45,6 +45,7 @@ def record_kinds() -> set[str]:
         *MEMORY_RECORD_KINDS,
         "browser_task_v1",
         "browser_task_closed_v1",
+        "browser_dispatch_v1",
         "pod_upgrade_fence",
         "pod_upgrade_idle",
         "pod_upgrade_release",
@@ -61,6 +62,7 @@ class OwnerRecoveryProjection:
     def __init__(self, *, owner: str, max_records: int = MAX_RECORDS, max_bytes: int = MAX_BYTES):
         self.owner, self.max_records, self.max_bytes = owner, max_records, max_bytes
         self._sealed: bytes | None = None
+        self._cursor: PodLogCursor | None = None
         self._generation = ABSENT
         self._loaded = False
         self._uncached = False
@@ -144,15 +146,21 @@ class OwnerRecoveryProjection:
                 return None
             records.extend(reversed(tail))
             if cursor is None:
+                self._cursor = None
                 return records
             sealed = log._seal(
                 {**binding, "schema": SCHEMA_VERSION, "cursor": asdict(cursor), "records": records}
             )
             if len(sealed) > self.max_bytes:
-                self._uncached, self._sealed = True, None
+                self._uncached, self._sealed, self._cursor = True, None, None
                 return None
             # Publish no partial replay. A fresh caller must also hold its lease.
-            self._sealed, self._generation, self._loaded = sealed, generation, True
+            self._sealed, self._cursor, self._generation, self._loaded = (
+                sealed,
+                cursor,
+                generation,
+                True,
+            )
             if force_save or blob is None or anchor is None or cursor.seq - saved_seq >= INTERVAL:
                 await log.require_open()
                 try:
@@ -174,6 +182,12 @@ class OwnerRecoveryProjection:
         records = await self.recover(log)
         return await log.replay() if records is None else records
 
+    async def replay_with_cursor(self, log: Any) -> tuple[list[dict], PodLogCursor | None] | None:
+        records = await self.recover(log)
+        if records is None:
+            return None
+        return records, self._cursor
+
 
 async def replay_owner_records(log: Any) -> list[dict]:
     """Existing lifecycle readers may share only their current owner's projection."""
@@ -187,3 +201,19 @@ async def replay_owner_records(log: Any) -> list[dict]:
     records = await projection.replay(log)
     await authority.require_held()
     return records
+
+
+async def replay_owner_records_with_cursor(
+    log: Any,
+) -> tuple[list[dict], PodLogCursor | None] | None:
+    """Return projection-verified owner records and cursor when active."""
+    from hushh_mcp.services.pod_session_authority import active_session_authority
+
+    authority = active_session_authority()
+    projection = getattr(authority, "recovery_projection", None)
+    if projection is None or getattr(log, "_owner_id", None) != getattr(projection, "owner", None):
+        return None
+    await authority.require_held()
+    recovered = await projection.replay_with_cursor(log)
+    await authority.require_held()
+    return recovered

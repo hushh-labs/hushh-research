@@ -54,6 +54,15 @@ completion alone is not proof of cleanup.
 
 Start with [the development-system map](.agents/README.md), then the existing
 `./bin/hushh agents route-task <workflow-id>` command for the owning workflow.
+Before pushing or deploying runtime, pod, storage, or UI changes to `dev`,
+verify and measure them locally first: run Tier-1.5
+[Floci loopback wire verification](docs/development/quality/floci-multicloud-wire-verification.md)
+(`./bin/hushh protocol floci`) when touching storage, prefix-token, or pod wire
+contracts, and run the
+[localhost component stack](.agents/skills/repo-operations/references/branch-runtime-ops.md#runtime-terminals)
+(`proxy`, `backend --reload`, and `web` in agent-owned background terminals) so
+you passively monitor server logs, request latencies, and errors during fast
+local iteration before promoting to cloud environments.
 Route CI work through the existing `ci-watch-and-heal` or `release-readiness`
 workflow and the `repo-operations` skill; keep required checks and release
 authority intact. Monitor active CI, merge queues, Cloud Builds, and deploys

@@ -118,8 +118,8 @@ class BrowserNetworkBroker:
                     proxy_url=resolved_proxy,
                     proxy_headers=proxy_headers or None,
                     ssl_context=httpcore.default_ssl_context(),
-                    max_connections=4,
-                    max_keepalive_connections=0,
+                    max_connections=24,
+                    max_keepalive_connections=12,
                     retries=2,
                 )
             )
@@ -127,8 +127,8 @@ class BrowserNetworkBroker:
             self._pool = httpcore.AsyncConnectionPool(
                 ssl_context=httpcore.default_ssl_context(),
                 network_backend=PublicNetworkBackend(),
-                max_connections=4,
-                max_keepalive_connections=0,
+                max_connections=24,
+                max_keepalive_connections=12,
                 retries=0,
             )
         self._closed = False

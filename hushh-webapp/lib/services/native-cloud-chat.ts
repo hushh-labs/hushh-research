@@ -211,7 +211,8 @@ export async function streamNativeCloudChat(input: {
       }
       handlers.onNativeOutput?.(visible);
     }, (receipt, sessionId) => {
-      if (!active() || !browserTaskProgress(receipt, ownerId).accepted) return;
+      const progress = browserTaskProgress(receipt, ownerId);
+      if (!active() || !progress.accepted) return;
       if (sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
       // Several frames may share a network chunk; the parser has already seen
       // start even when its aggregate visual update has not been delivered yet.
@@ -219,7 +220,7 @@ export async function streamNativeCloudChat(input: {
       const key = JSON.stringify([receipt.invocationId, receipt.toolCallId, receipt.binding.task_id]);
       if (browserReceipts.has(key) || !active()) return;
       browserReceipts.add(key);
-      handlers.onBrowserTaskCreated?.();
+      handlers.onBrowserTaskCreated?.(progress.taskId);
     }, input.locationChatReview);
     await activityObserver?.catch(() => undefined);
     if (!active()) throw new DOMException("Agent turn cancelled", "AbortError");

@@ -89,6 +89,7 @@ class PlaywrightExecutor:
         self._closed = False
         self._cdp: CDPSession | None = None
         self._scope: BrowserExecutionScope | None = None
+        self._active_operation: str | None = None
         self._requests: set[asyncio.Task] = set()
         self._navigation_target: tuple[int, str] | None = None
         self._captured_navigation: tuple[int, str] | None = None
@@ -132,6 +133,17 @@ class PlaywrightExecutor:
         if cdp is None or self._closed:
             return
         try:
+            resource_type = event.get("resourceType")
+            if resource_type in {"Ping", "CSPReport"}:
+                raise BrowserRefused("BROWSER_BACKGROUND_BEACON_BLOCKED")
+            if (
+                self._credential_targets is None
+                and resource_type != "Document"
+                and request.get("method") not in {"GET", "HEAD"}
+                and self._active_operation
+                in {"navigate", "observe", "scroll", "hover", "wait", "resize"}
+            ):
+                raise BrowserRefused("BROWSER_BACKGROUND_BEACON_BLOCKED")
             if (
                 self._credential_targets is not None
                 and self._credential_targets.submitting
@@ -371,6 +383,7 @@ class PlaywrightExecutor:
             raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN")
         try:
             self._scope = scope
+            self._active_operation = action.operation
             self._redirects.begin_action()
             timeout_ms = scope.remaining() * 1000 if scope is not None else 15000
             owner_scope = scope is not None and scope.actor == "owner"
@@ -426,9 +439,11 @@ class PlaywrightExecutor:
             raise BrowserRefused("BROWSER_ACTION_FAILED") from None
         finally:
             self._scope = None
+            self._active_operation = None
 
     async def close(self) -> None:
         self._closed = True
+        self._active_operation = None
         self._credential_requests.clear()
         self._last_safe_png = None
         if self._pending_owner_login is not None:
