@@ -17,8 +17,10 @@ import { MailFollowupsBoard } from "./mail-followups-board";
 import { checkMailFollowup, useSettledMailTasks } from "./mail-followups-session-watch";
 import {
   type FollowupMailbox,
+  type FollowupSend,
   type MailFollowup,
   evidenceSchema,
+  followupSend,
 } from "@/lib/mail/mail-followup-model";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import {
@@ -54,6 +56,16 @@ function trackedFor(rows: readonly TodoItem[], box: FollowupMailbox, source: str
       row.mailFollowup.connection === box.connection &&
       row.mailFollowup.account === box.account,
   );
+}
+
+/** The scheduled send in the owner's words, not the pod's state names. */
+function sendLabel(schedule: Parameters<typeof followupSend>[0]): string {
+  const send = followupSend(schedule);
+  return !send ? "status unavailable"
+    : send.kind === "sending" ? "Scheduled"
+    : send.kind === "sent" ? "Sent"
+    : send.kind === "stopped" ? "Stopped"
+    : "Did not go through";
 }
 
 /** Sending now still goes through the one-time scheduled send, which needs more than a minute of lead. */
@@ -107,6 +119,16 @@ export function MailFollowupsScreen({
   const scheduled = schedules?.tasks.find(
     (task) => task.id === activeTask?.mailFollowup?.scheduleId,
   );
+  const sends = useMemo(
+    () =>
+      new Map<string, FollowupSend>(
+        (schedules?.tasks ?? []).flatMap((task) => {
+          const send = followupSend(task);
+          return send ? ([[task.id, send]] as const) : [];
+        }),
+      ),
+    [schedules],
+  );
   const planOpen = view === "plan";
   const hasDraft = Boolean(draft);
   useEffect(() => {
@@ -128,7 +150,30 @@ export function MailFollowupsScreen({
     // `schedules` only decides whether to ask again; it must not restart the read it receives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planOpen, box, scheduler, onDraftSaved, hasDraft]);
+  // The board says where each approved send is. While one is waiting for its time or running, ask again.
+  const hasScheduled = items.some(
+    (row) => row.status === "pending" && row.mailFollowup?.scheduleId,
+  );
+  const sendActive = [...sends.values()].some((send) => send.kind === "sending");
+  useEffect(() => {
+    if (!box || !tasksReady || view !== "board" || !hasScheduled) return;
+    const controller = new AbortController();
+    const read = () =>
+      scheduler
+        .status(controller.signal)
+        .then((status) => {
+          if (!controller.signal.aborted) setSchedules(status);
+        })
+        .catch(() => undefined);
+    void read();
+    const timer = sendActive ? setInterval(read, 8000) : undefined;
+    return () => {
+      controller.abort();
+      if (timer) clearInterval(timer);
+    };
+  }, [box, tasksReady, view, hasScheduled, sendActive, scheduler]);
   const [busy, setBusy] = useState(false);
+  const [sendingNow, setSendingNow] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const flight = useRef<AbortController | null>(null);
@@ -557,8 +602,12 @@ export function MailFollowupsScreen({
   const canSend = schedules ? schedules.available && schedules.templates.includes(MAIL_FOLLOWUP_TEMPLATE) : undefined;
   // One tap sends the draft on screen once it is approved: for an email not yet tracked, and for an
   // open follow-up with nothing scheduled. It never shows where sending is not available.
+  // A send that failed or was stopped can be sent again; one that is on its way or gone cannot.
+  const scheduleId = activeTask?.mailFollowup?.scheduleId;
+  const previousSend = scheduleId ? sends.get(scheduleId) : undefined;
+  const sendFree = !scheduleId || (Boolean(schedules) && (!previousSend || previousSend.kind === "failed" || previousSend.kind === "stopped"));
   const showSendNow = canSend === true && !scheduleMode && Boolean(draft) &&
-    (activeTask ? activeTask.status === "pending" && !activeTask.mailFollowup?.scheduleId && !activeTask.mailFollowup?.received : Boolean(pendingDraft));
+    (activeTask ? activeTask.status === "pending" && sendFree && !activeTask.mailFollowup?.received : Boolean(pendingDraft));
   const focus = activeTask;
   const focusItem = focus?.mailFollowup;
   const details = (
@@ -624,7 +673,7 @@ export function MailFollowupsScreen({
             address={box.address}
             busy={busy}
             canSend={canSend}
-            scheduled={focusItem.scheduleId ? { state: scheduled?.state.replaceAll("_", " ") ?? "status unavailable", sent: Boolean(scheduled?.last_run?.sent_source) } : undefined}
+            scheduled={focusItem.scheduleId ? { state: sendLabel(scheduled), sent: Boolean(scheduled?.last_run?.sent_source) } : undefined}
             onViewSent={() => {
               const sent = scheduled?.last_run?.sent_source;
               if (sent) openEvidence({ ...focusItem, source: sent });
@@ -741,7 +790,7 @@ export function MailFollowupsScreen({
                   ).finally(() => onDraftSavingChange?.(false))
                 }
               >
-                {busy ? "Saving…" : "Save for review"}
+                {busy && !sendingNow ? "Saving…" : "Save for review"}
               </button>
             )}
             {showSendNow && (
@@ -749,7 +798,8 @@ export function MailFollowupsScreen({
                 type="button"
                 className={ui.link}
                 disabled={busy || !draft.body.trim()}
-                onClick={() =>
+                onClick={() => {
+                  setSendingNow(true);
                   void run(
                     async (signal) => {
                       onDraftSavingChange?.(true);
@@ -770,10 +820,13 @@ export function MailFollowupsScreen({
                       return tasks.load(session);
                     },
                     (saved) => settled(saved, draft, "Sending in about 2 minutes. Stops if the reply arrives."),
-                  ).finally(() => onDraftSavingChange?.(false))
-                }
+                  ).finally(() => {
+                    setSendingNow(false);
+                    onDraftSavingChange?.(false);
+                  });
+                }}
               >
-                Send now
+                {sendingNow ? "Sending…" : "Send now"}
               </button>
             )}
           </div>
@@ -816,6 +869,7 @@ export function MailFollowupsScreen({
           onEvidence={openEvidence}
           onAction={plan}
           onDraft={(task) => startDraft(task)}
+          sends={sends}
         />
       )}
       {notice && view === "board" && <p role="status">{notice}</p>}
