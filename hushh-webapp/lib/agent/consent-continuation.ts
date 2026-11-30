@@ -417,8 +417,10 @@ export function collectOutgoingRequestCards(messages: readonly TranscriptMessage
         messageId: message.id,
         bundleId,
         subjectRef: experience.subjectRef,
-        personName: experience.personName,
-        labels: experience.fields.map((field) => field.label).filter(Boolean),
+        personName: experience.personName || "",
+        labels: (Array.isArray(experience.fields) ? experience.fields : [])
+          .map((field) => field?.label)
+          .filter((label): label is string => Boolean(label)),
       });
     }
   }
@@ -691,7 +693,8 @@ export function foldSubmittedRequestReceipts<T extends FoldableMessage>(messages
   let changed = false;
   messages.forEach((message, messageIndex) => {
     const entries = message.structuredExperiences ?? [];
-    const isReceipt = message.role === "assistant" && !message.text.trim() && entries.length > 0
+    const messageText = typeof message.text === "string" ? message.text : "";
+    const isReceipt = message.role === "assistant" && !messageText.trim() && entries.length > 0
       && entries.every((entry) => {
         const review = outgoingReview(entry.experience);
         return Boolean(review && review.phase === "submitted" && review.bundleId && review.subjectRef);

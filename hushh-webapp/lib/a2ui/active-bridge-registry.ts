@@ -17,6 +17,8 @@ const listeners = new Set<() => void>();
 
 let cachedSummary: MorphyAxA2uiSummaryV1 | undefined = undefined;
 let cachedSummaryJson = "";
+let lastNonEmptySummary: MorphyAxA2uiSummaryV1 | undefined = undefined;
+let lastNonEmptySummaryJson = "";
 
 function emitChange(): void {
   for (const listener of listeners) {
@@ -58,7 +60,7 @@ function recomputeSummary(): void {
     }
   }
 
-  const nextSummary: MorphyAxA2uiSummaryV1 | undefined =
+  const candidateSummary: MorphyAxA2uiSummaryV1 | undefined =
     surfaceIds.length > 0
       ? {
           surface_ids: surfaceIds.slice(0, 16),
@@ -68,7 +70,17 @@ function recomputeSummary(): void {
         }
       : undefined;
 
-  const nextJson = nextSummary ? JSON.stringify(nextSummary) : "";
+  const nextJson = candidateSummary ? JSON.stringify(candidateSummary) : "";
+  const nextSummary =
+    candidateSummary && nextJson === lastNonEmptySummaryJson && lastNonEmptySummary
+      ? lastNonEmptySummary
+      : candidateSummary;
+
+  if (candidateSummary && nextSummary) {
+    lastNonEmptySummary = nextSummary;
+    lastNonEmptySummaryJson = nextJson;
+  }
+
   if (nextJson !== cachedSummaryJson) {
     cachedSummary = nextSummary;
     cachedSummaryJson = nextJson;

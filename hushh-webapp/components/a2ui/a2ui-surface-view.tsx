@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 
 import {
@@ -562,6 +562,13 @@ export function A2uiSurfaceView({
   // Client-only in-memory secretRef map: never serialized into A2uiSurface.dataModel or snapshot().
   const secretRefsRef = useRef<Map<string, string>>(new Map());
   const surfaceRef = useRef(surface);
+  const onSurfaceActionRef = useRef(onSurfaceAction);
+  const onBridgeReadyRef = useRef(onBridgeReady);
+
+  useLayoutEffect(() => {
+    onSurfaceActionRef.current = onSurfaceAction;
+    onBridgeReadyRef.current = onBridgeReady;
+  }, [onBridgeReady, onSurfaceAction]);
 
   useEffect(() => {
     surfaceRef.current = surface;
@@ -594,12 +601,12 @@ export function A2uiSurfaceView({
       const secretRefsPresent = Array.from(secretRefsRef.current.entries())
         .filter(([, value]) => value.length > 0)
         .map(([key]) => key);
-      void onSurfaceAction?.(surfaceId, intent, {
+      void onSurfaceActionRef.current?.(surfaceId, intent, {
         fieldValues: fieldValuesRef.current,
         secretRefsPresent,
       });
     },
-    [onSurfaceAction, surfaceId],
+    [surfaceId],
   );
 
   useEffect(() => {
@@ -608,12 +615,13 @@ export function A2uiSurfaceView({
       getFieldValues: () => fieldValuesRef.current,
       setFieldValue: (_sid, fieldName, value) => setFieldValue(fieldName, value),
       hasSecretRefValue,
-      onSurfaceAction,
+      onSurfaceAction: (sid, intent, payload) =>
+        onSurfaceActionRef.current?.(sid, intent, payload),
     });
     const unregister = registerActiveA2uiBridge(surfaceId, bridge);
-    onBridgeReady?.(bridge);
+    onBridgeReadyRef.current?.(bridge);
     return unregister;
-  }, [hasSecretRefValue, onBridgeReady, onSurfaceAction, setFieldValue, surfaceId]);
+  }, [hasSecretRefValue, setFieldValue, surfaceId]);
 
   const inputCtx = useMemo<A2uiInputContext>(
     () => ({

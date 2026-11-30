@@ -6,7 +6,7 @@ import { reloadWindow } from "@/lib/utils/browser-navigation";
 export const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
 
 const CHUNK_LOAD_MESSAGE_PATTERN =
-  /Loading chunk [\w-]+ failed|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i;
+  /Loading (?:CSS )?chunk [\w-]+ failed|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Cannot read properties of undefined \(reading 'call'\)/i;
 
 export function safeErrorClass(error: unknown): string {
   const rawName =
@@ -14,6 +14,26 @@ export function safeErrorClass(error: unknown): string {
       ? String((error as { name?: unknown }).name || "Error")
       : "Error";
   return rawName.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 48) || "Error";
+}
+
+export function safeReactErrorCode(error: unknown): string {
+  if (!error || typeof error !== "object" || !("message" in error)) {
+    return "";
+  }
+  const message = typeof (error as { message?: unknown }).message === "string"
+    ? (error as { message: string }).message
+    : "";
+  const minifiedMatch = /Minified React error #(\d+)/i.exec(message);
+  if (minifiedMatch?.[1]) {
+    return `react-${minifiedMatch[1]}`;
+  }
+  if (/Maximum update depth exceeded/i.test(message)) {
+    return "react-185";
+  }
+  if (/Rendered (?:more|fewer) hooks than/i.test(message)) {
+    return "react-310";
+  }
+  return "";
 }
 
 export function safeErrorDigest(error: unknown): string {

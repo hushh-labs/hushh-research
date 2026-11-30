@@ -304,6 +304,13 @@ export function clearAgentChatHistoryCache(
   userId?: string,
   options?: { includeDevice?: boolean },
 ): void {
+  void clearAgentChatHistoryCacheAsync(userId, options);
+}
+
+export async function clearAgentChatHistoryCacheAsync(
+  userId?: string,
+  options?: { includeDevice?: boolean },
+): Promise<void> {
   const includeDevice = options?.includeDevice !== false;
   if (userId) {
     generationByUser.set(userId, (generationByUser.get(userId) || 0) + 1);
@@ -314,7 +321,7 @@ export function clearAgentChatHistoryCache(
       if (key.startsWith(`${userId}:`)) historyLoadsByKey.delete(key);
     }
     if (includeDevice) {
-      void deleteEncryptedOwnerUiRecords(userId, "chat-history:");
+      await deleteEncryptedOwnerUiRecords(userId, "chat-history:");
     }
     return;
   }
@@ -324,7 +331,7 @@ export function clearAgentChatHistoryCache(
   hydrationsByUser.clear();
   historyLoadsByKey.clear();
   if (includeDevice) {
-    void deleteEncryptedOwnerUiRecords(undefined, "chat-history:");
+    await deleteEncryptedOwnerUiRecords(undefined, "chat-history:");
   }
 }
 
