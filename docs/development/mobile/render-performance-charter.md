@@ -39,11 +39,12 @@ Measured on a real phone with the gestures below, three runs, median.
 | Android floor phone, janky frames | `dumpsys gfxinfo` | < 5% | < 10% |
 | Threads web, same simulator, same gestures | reference session | meet or beat | |
 
-The web engine inside the iOS shell runs at 60 Hz today
-(`CADisableMinimumFrameDurationOnPhone` is absent and WebKit's 120 Hz support
-varies by model), so the working budget is 16.7 ms. The probe measures the
-real rate at boot and derives the budget from it; 120 Hz is an experiment
-with a measured result, not an assumption. The boot reading is the **median**
+Both native shells request the panel's peak refresh rate (`CADisableMinimumFrameDurationOnPhone`
+in iOS `Info.plist` for ProMotion-capable iPhones and `preferHighRefreshDisplayMode()` in Android
+`MainActivity.kt` locked to the active physical resolution), while WebKit's effective
+`requestAnimationFrame` cadence still varies by device model and Low Power Mode. The probe measures
+the real rate at boot and derives the budget from it (8.3 ms at 120 Hz, 16.7 ms at 60 Hz) rather
+than assuming 120 Hz blindly. The boot reading is the **median**
 frame interval over the first second, snapped to 30 / 60 / 80 / 90 / 120 Hz:
 boot is when frames drop, and an average over it read a 120 Hz Android panel
 as 102 Hz and judged it against a 90 Hz budget. The export keeps the mean as

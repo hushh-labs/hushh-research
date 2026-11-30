@@ -24,6 +24,7 @@ const UI_CACHE_LABEL = "hussh-ui-read-cache-v1";
 const VAULT_KEY_HEX = /^[0-9a-fA-F]{64}$/;
 const IV_BYTES = 12;
 const MAX_PLAINTEXT_BYTES = 2 * 1024 * 1024;
+const MAX_DERIVED_KEY_CACHE_ENTRIES = 8;
 
 type StoredEncryptedUiRecord = {
   recordKey: string;
@@ -35,8 +36,14 @@ type StoredEncryptedUiRecord = {
 };
 
 const memoryRecords = new Map<string, StoredEncryptedUiRecord>();
+const plaintextDigestByKey = new Map<string, string>();
 const writeSeqByKey = new Map<string, number>();
 const pendingWrites = new Set<Promise<void>>();
+const derivedAesKeyCache = new Map<string, Promise<CryptoKey>>();
+
+let sharedDbPromise: Promise<IDBDatabase | null> | null = null;
+let sharedDbInstance: IDBDatabase | null = null;
+let sharedDbFactory: IDBFactory | null = null;
 
 function indexedDbAvailable(): boolean {
   return typeof indexedDB !== "undefined" && indexedDB !== null;
@@ -61,7 +68,37 @@ function makeAadBytes(ownerId: string, namespace: string): Uint8Array<ArrayBuffe
   return out;
 }
 
-async function deriveOwnerUiAesKey(
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let index = 0; index < bytes.length; index += 1) {
+    out += bytes[index]!.toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+async function computeDerivedKeyCacheId(
+  ownerId: string,
+  vaultKeyHex: string,
+): Promise<string> {
+  const raw = new TextEncoder().encode(
+    `${UI_CACHE_LABEL}|key-cache|${ownerId}|${vaultKeyHex.trim().toLowerCase()}`,
+  );
+  const buf = new Uint8Array(new ArrayBuffer(raw.byteLength));
+  buf.set(raw);
+  raw.fill(0);
+  try {
+    return await sha256Hex(buf);
+  } finally {
+    buf.fill(0);
+  }
+}
+
+async function deriveOwnerUiAesKeyUncached(
   ownerId: string,
   vaultKeyHex: string,
 ): Promise<CryptoKey> {
@@ -98,10 +135,57 @@ async function deriveOwnerUiAesKey(
   }
 }
 
+async function deriveOwnerUiAesKey(
+  ownerId: string,
+  vaultKeyHex: string,
+): Promise<CryptoKey> {
+  const cacheId = await computeDerivedKeyCacheId(ownerId, vaultKeyHex);
+  const cached = derivedAesKeyCache.get(cacheId);
+  if (cached) {
+    return cached;
+  }
+  if (derivedAesKeyCache.size >= MAX_DERIVED_KEY_CACHE_ENTRIES) {
+    const oldestKey = derivedAesKeyCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      derivedAesKeyCache.delete(oldestKey);
+    }
+  }
+  const derivationPromise = deriveOwnerUiAesKeyUncached(ownerId, vaultKeyHex).catch(
+    (error) => {
+      derivedAesKeyCache.delete(cacheId);
+      throw error;
+    },
+  );
+  derivedAesKeyCache.set(cacheId, derivationPromise);
+  return derivationPromise;
+}
+
+function isInvalidStateDbError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { name?: unknown; message?: unknown };
+  if (candidate.name === "InvalidStateError") return true;
+  const message = typeof candidate.message === "string" ? candidate.message : "";
+  return /InvalidStateError|database connection is closing|connection is closed/i.test(
+    message,
+  );
+}
+
+function dropSharedDbConnection(target?: IDBDatabase | null): void {
+  if (!target || sharedDbInstance === target) {
+    sharedDbInstance = null;
+    sharedDbPromise = null;
+  }
+}
+
 async function openDb(): Promise<IDBDatabase | null> {
   if (!indexedDbAvailable()) return null;
-  return await new Promise<IDBDatabase | null>((resolve, reject) => {
-    const request = indexedDB.open(ENCRYPTED_OWNER_UI_DB_NAME, DB_VERSION);
+  if (sharedDbPromise && sharedDbFactory === indexedDB) {
+    return sharedDbPromise;
+  }
+  sharedDbFactory = indexedDB;
+  const factory = indexedDB;
+  const opening = new Promise<IDBDatabase | null>((resolve, reject) => {
+    const request = factory.open(ENCRYPTED_OWNER_UI_DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(RECORD_STORE)) {
@@ -109,61 +193,110 @@ async function openDb(): Promise<IDBDatabase | null> {
         store.createIndex(OWNER_INDEX, "ownerId", { unique: false });
       }
     };
-    request.onblocked = () => resolve(null);
+    request.onblocked = () => {
+      if (sharedDbPromise === opening) {
+        sharedDbPromise = null;
+      }
+      resolve(null);
+    };
     request.onsuccess = () => {
       const db = request.result;
-      db.onversionchange = () => db.close();
+      sharedDbInstance = db;
+      db.onversionchange = () => {
+        dropSharedDbConnection(db);
+        try {
+          db.close();
+        } catch {
+          // Ignore close errors during schema upgrade.
+        }
+      };
+      db.onclose = () => {
+        dropSharedDbConnection(db);
+      };
       resolve(db);
     };
     request.onerror = () => reject(request.error ?? new Error("UI_CACHE_DB_OPEN_FAILED"));
-  }).catch(() => null);
+  }).catch(() => {
+    if (sharedDbPromise === opening) {
+      sharedDbPromise = null;
+    }
+    return null;
+  });
+
+  sharedDbPromise = opening;
+  return opening;
+}
+
+async function withOpenDb<R>(
+  operation: (db: IDBDatabase) => Promise<R>,
+): Promise<{ ok: true; value: R } | { ok: false }> {
+  let db = await openDb();
+  if (!db) return { ok: false };
+  try {
+    return { ok: true, value: await operation(db) };
+  } catch (error) {
+    if (isInvalidStateDbError(error)) {
+      dropSharedDbConnection(db);
+      db = await openDb();
+      if (!db) return { ok: false };
+      try {
+        return { ok: true, value: await operation(db) };
+      } catch {
+        return { ok: false };
+      }
+    }
+    return { ok: false };
+  }
 }
 
 async function getStoredRecord(recordKey: string, consume = false): Promise<StoredEncryptedUiRecord | null> {
-  const db = await openDb();
   const cached = memoryRecords.get(recordKey) ?? null;
-  if (consume) memoryRecords.delete(recordKey);
-  if (!db) {
-    return cached;
+  if (consume) {
+    memoryRecords.delete(recordKey);
+    plaintextDigestByKey.delete(recordKey);
   }
-  try {
-    return await new Promise<StoredEncryptedUiRecord | null>((resolve, reject) => {
-      const tx = db.transaction(RECORD_STORE, consume ? "readwrite" : "readonly");
-      const store = tx.objectStore(RECORD_STORE);
-      const req = store.get(recordKey);
-      if (consume) {
-        req.onsuccess = () => { if (req.result) store.delete(recordKey); };
-        tx.oncomplete = () => resolve((req.result as StoredEncryptedUiRecord | undefined) ?? null);
-        tx.onabort = () => reject(tx.error ?? new Error("UI_CACHE_CONSUME_FAILED"));
-      } else {
-        req.onsuccess = () => resolve((req.result as StoredEncryptedUiRecord | undefined) ?? null);
-      }
-      req.onerror = () => reject(req.error ?? new Error("UI_CACHE_READ_FAILED"));
-    });
-  } catch {
-    return null;
-  } finally {
-    db.close();
+  const result = await withOpenDb(
+    (db) =>
+      new Promise<StoredEncryptedUiRecord | null>((resolve, reject) => {
+        const tx = db.transaction(RECORD_STORE, consume ? "readwrite" : "readonly");
+        const store = tx.objectStore(RECORD_STORE);
+        const req = store.get(recordKey);
+        if (consume) {
+          req.onsuccess = () => {
+            if (req.result) store.delete(recordKey);
+          };
+          tx.oncomplete = () =>
+            resolve((req.result as StoredEncryptedUiRecord | undefined) ?? null);
+          tx.onabort = () => reject(tx.error ?? new Error("UI_CACHE_CONSUME_FAILED"));
+        } else {
+          req.onsuccess = () =>
+            resolve((req.result as StoredEncryptedUiRecord | undefined) ?? null);
+        }
+        req.onerror = () => reject(req.error ?? new Error("UI_CACHE_READ_FAILED"));
+      }),
+  );
+  if (!result.ok) {
+    return indexedDbAvailable() ? null : cached;
   }
+  return result.value;
 }
 
-async function putStoredRecord(record: StoredEncryptedUiRecord): Promise<void> {
+async function putStoredRecord(
+  record: StoredEncryptedUiRecord,
+  plaintextDigest: string,
+): Promise<void> {
   memoryRecords.set(record.recordKey, record);
-  const db = await openDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(RECORD_STORE, "readwrite");
-      tx.objectStore(RECORD_STORE).put(record);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error("UI_CACHE_WRITE_FAILED"));
-      tx.onabort = () => reject(tx.error ?? new Error("UI_CACHE_WRITE_ABORTED"));
-    });
-  } catch {
-    // Best-effort encrypted UI cache never blocks caller foreground operations.
-  } finally {
-    db.close();
-  }
+  plaintextDigestByKey.set(record.recordKey, plaintextDigest);
+  await withOpenDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(RECORD_STORE, "readwrite");
+        tx.objectStore(RECORD_STORE).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("UI_CACHE_WRITE_FAILED"));
+        tx.onabort = () => reject(tx.error ?? new Error("UI_CACHE_WRITE_ABORTED"));
+      }),
+  );
 }
 
 export async function writeEncryptedOwnerUiRecord<T>(input: {
@@ -194,6 +327,14 @@ export async function writeEncryptedOwnerUiRecord<T>(input: {
 
   const work = (async () => {
     try {
+      const plaintextDigest = await sha256Hex(encodedPlaintext);
+      if (writeSeqByKey.get(recordKey) !== seq) return;
+      if (
+        memoryRecords.has(recordKey) &&
+        plaintextDigestByKey.get(recordKey) === plaintextDigest
+      ) {
+        return;
+      }
       const aesKey = await deriveOwnerUiAesKey(ownerId, vaultKey);
       if (writeSeqByKey.get(recordKey) !== seq) return;
       const iv = new Uint8Array(new ArrayBuffer(IV_BYTES));
@@ -205,14 +346,17 @@ export async function writeEncryptedOwnerUiRecord<T>(input: {
         encodedPlaintext,
       );
       if (writeSeqByKey.get(recordKey) !== seq) return;
-      await putStoredRecord({
-        recordKey,
-        ownerId,
-        namespace,
-        updatedAt: input.updatedAt ?? Date.now(),
-        ivB64: bytesToBase64(iv),
-        ciphertextB64: bytesToBase64(new Uint8Array(sealed)),
-      });
+      await putStoredRecord(
+        {
+          recordKey,
+          ownerId,
+          namespace,
+          updatedAt: input.updatedAt ?? Date.now(),
+          ivB64: bytesToBase64(iv),
+          ciphertextB64: bytesToBase64(new Uint8Array(sealed)),
+        },
+        plaintextDigest,
+      );
     } catch {
       // Ignore transient WebCrypto/IndexedDB failures.
     } finally {
@@ -286,6 +430,7 @@ export async function deleteEncryptedOwnerUiRecords(
   ownerId?: string,
   namespacePrefix?: string,
 ): Promise<void> {
+  derivedAesKeyCache.clear();
   const cleanOwner = typeof ownerId === "string" ? ownerId.trim() : "";
   const cleanPrefix = typeof namespacePrefix === "string" ? namespacePrefix : "";
 
@@ -294,6 +439,7 @@ export async function deleteEncryptedOwnerUiRecords(
       writeSeqByKey.set(key, (writeSeqByKey.get(key) ?? 0) + 1);
     }
     memoryRecords.clear();
+    plaintextDigestByKey.clear();
   } else {
     for (const [key, entry] of memoryRecords.entries()) {
       const ownerMatches = !cleanOwner || entry.ownerId === cleanOwner;
@@ -301,6 +447,7 @@ export async function deleteEncryptedOwnerUiRecords(
       if (ownerMatches && prefixMatches) {
         writeSeqByKey.set(key, (writeSeqByKey.get(key) ?? 0) + 1);
         memoryRecords.delete(key);
+        plaintextDigestByKey.delete(key);
       }
     }
     for (const key of writeSeqByKey.keys()) {
@@ -309,57 +456,54 @@ export async function deleteEncryptedOwnerUiRecords(
       const prefixMatches = !cleanPrefix || recNs.startsWith(cleanPrefix);
       if (ownerMatches && prefixMatches) {
         writeSeqByKey.set(key, (writeSeqByKey.get(key) ?? 0) + 1);
+        plaintextDigestByKey.delete(key);
       }
     }
   }
 
-  const db = await openDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(RECORD_STORE, "readwrite");
-      const store = tx.objectStore(RECORD_STORE);
-      if (!cleanOwner && !cleanPrefix) {
-        store.clear();
-      } else if (cleanOwner) {
-        const idx = store.index(OWNER_INDEX);
-        const cursorReq = idx.openCursor(IDBKeyRange.only(cleanOwner));
-        cursorReq.onsuccess = () => {
-          const cursor = cursorReq.result;
-          if (!cursor) return;
-          const val = cursor.value as StoredEncryptedUiRecord;
-          if (!cleanPrefix || val.namespace.startsWith(cleanPrefix)) {
-            cursor.delete();
-          }
-          cursor.continue();
-        };
-      } else {
-        const cursorReq = store.openCursor();
-        cursorReq.onsuccess = () => {
-          const cursor = cursorReq.result;
-          if (!cursor) return;
-          const val = cursor.value as StoredEncryptedUiRecord;
-          if (val.namespace.startsWith(cleanPrefix)) {
-            cursor.delete();
-          }
-          cursor.continue();
-        };
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error("UI_CACHE_DELETE_FAILED"));
-      tx.onabort = () => reject(tx.error ?? new Error("UI_CACHE_DELETE_ABORTED"));
-    });
-  } catch {
-    // Best-effort cleanup.
-  } finally {
-    db.close();
-  }
+  await withOpenDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(RECORD_STORE, "readwrite");
+        const store = tx.objectStore(RECORD_STORE);
+        if (!cleanOwner && !cleanPrefix) {
+          store.clear();
+        } else if (cleanOwner) {
+          const idx = store.index(OWNER_INDEX);
+          const cursorReq = idx.openCursor(IDBKeyRange.only(cleanOwner));
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result;
+            if (!cursor) return;
+            const val = cursor.value as StoredEncryptedUiRecord;
+            if (!cleanPrefix || val.namespace.startsWith(cleanPrefix)) {
+              cursor.delete();
+            }
+            cursor.continue();
+          };
+        } else {
+          const cursorReq = store.openCursor();
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result;
+            if (!cursor) return;
+            const val = cursor.value as StoredEncryptedUiRecord;
+            if (val.namespace.startsWith(cleanPrefix)) {
+              cursor.delete();
+            }
+            cursor.continue();
+          };
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("UI_CACHE_DELETE_FAILED"));
+        tx.onabort = () => reject(tx.error ?? new Error("UI_CACHE_DELETE_ABORTED"));
+      }),
+  );
 }
 
 /** Purge all encrypted UI cache records belonging to any owner other than `activeOwnerId`. */
 export async function deleteEncryptedOwnerUiRecordsExceptOwner(
   activeOwnerId: string,
 ): Promise<void> {
+  derivedAesKeyCache.clear();
   const cleanActive = String(activeOwnerId || "").trim();
   if (!cleanActive) return;
 
@@ -367,40 +511,37 @@ export async function deleteEncryptedOwnerUiRecordsExceptOwner(
     if (entry.ownerId !== cleanActive) {
       writeSeqByKey.set(key, (writeSeqByKey.get(key) ?? 0) + 1);
       memoryRecords.delete(key);
+      plaintextDigestByKey.delete(key);
     }
   }
   for (const key of writeSeqByKey.keys()) {
     const [recOwner = ""] = key.split("::");
     if (recOwner !== cleanActive) {
       writeSeqByKey.set(key, (writeSeqByKey.get(key) ?? 0) + 1);
+      plaintextDigestByKey.delete(key);
     }
   }
 
-  const db = await openDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(RECORD_STORE, "readwrite");
-      const store = tx.objectStore(RECORD_STORE);
-      const cursorReq = store.openCursor();
-      cursorReq.onsuccess = () => {
-        const cursor = cursorReq.result;
-        if (!cursor) return;
-        const val = cursor.value as StoredEncryptedUiRecord;
-        if (val.ownerId !== cleanActive) {
-          cursor.delete();
-        }
-        cursor.continue();
-      };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error("UI_CACHE_DELETE_FAILED"));
-      tx.onabort = () => reject(tx.error ?? new Error("UI_CACHE_DELETE_ABORTED"));
-    });
-  } catch {
-    // Best-effort cleanup.
-  } finally {
-    db.close();
-  }
+  await withOpenDb(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(RECORD_STORE, "readwrite");
+        const store = tx.objectStore(RECORD_STORE);
+        const cursorReq = store.openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor) return;
+          const val = cursor.value as StoredEncryptedUiRecord;
+          if (val.ownerId !== cleanActive) {
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("UI_CACHE_DELETE_FAILED"));
+        tx.onabort = () => reject(tx.error ?? new Error("UI_CACHE_DELETE_ABORTED"));
+      }),
+  );
 }
 
 /** Test-only helper to inspect raw stored records and reset in-memory fallback. */
@@ -413,4 +554,21 @@ export async function flushEncryptedOwnerUiWritesForTests(): Promise<void> {
   while (pendingWrites.size > 0) {
     await Promise.allSettled([...pendingWrites]);
   }
+}
+
+/** Test-only helper to close singleton IndexedDB connection and reset module caches. */
+export function resetEncryptedOwnerUiCacheForTests(): void {
+  const existingDb = sharedDbInstance;
+  sharedDbInstance = null;
+  sharedDbPromise = null;
+  sharedDbFactory = null;
+  try {
+    existingDb?.close();
+  } catch {
+    // Ignore close errors in tests.
+  }
+  derivedAesKeyCache.clear();
+  memoryRecords.clear();
+  plaintextDigestByKey.clear();
+  writeSeqByKey.clear();
 }

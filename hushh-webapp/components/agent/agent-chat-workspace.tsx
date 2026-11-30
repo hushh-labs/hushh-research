@@ -132,14 +132,12 @@ import {
   AudioLines,
   ChevronDown,
   Cloud,
-  FileText,
   KeyRound,
   Laptop,
   LogIn,
   Send,
   StopSquare,
   User,
-  X,
   Zap,
 } from "@/components/icons";
 

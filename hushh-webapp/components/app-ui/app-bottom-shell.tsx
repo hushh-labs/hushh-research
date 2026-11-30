@@ -183,6 +183,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
           controls opt back into pointer events in Navbar. */}
       {!hidden && <div
         ref={shellRef}
+        onPointerDownCapture={() => setKaiBottomChromePointerLock(true)}
         style={nativeBottomInset === null ? undefined : { paddingBottom: nativeBottomInset }}
         data-app-bottom-shell
         data-agent-dock-chat={(model.agentBarHidden && !model.includeComposerHeight) || undefined}
