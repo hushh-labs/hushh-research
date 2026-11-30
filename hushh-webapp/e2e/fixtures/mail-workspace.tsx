@@ -117,11 +117,11 @@ void captureReceiptSnapshot(syntheticReceipts, 'synthetic-account', {
  if (document.documentElement.dataset.summaryReader) {
    root.render(<MailWhySheet target={{ title: "Review", openFirst: true, evidence: [{ sourceId: "fixture", from: "Reviewer", on: "", direction: "received", quote: "" }] }}
      expectedAccount="synthetic-account" vaultOwnerToken={null} onClose={() => {}} onReconnect={() => {}} onUnlock={() => {}}
-     readMessage={async (sourceId, _signal, original) => ({
+     readMessage={async (sourceId) => ({
        sourceId, subject: "Review", sender: "Reviewer", receivedAt: null, unread: false, bodyTruncated: true,
-       body: original ? "Original excerpt with the review requirements." : "",
-       summary: original ? undefined : "Review is blocked.\n• Upload A by June 2.\n• Ask Sam for B.",
-     })} />);
+       body: "Original excerpt with the review requirements.",
+     })}
+     readSummary={async () => "Review is blocked.\n• Upload A by June 2.\n• Ask Sam for B."} />);
    return;
  }
  root.render(shell ? <LocationCommandProvider enabled={false}><AgentDockProvider><Fixture/></AgentDockProvider></LocationCommandProvider> : <Fixture/>);

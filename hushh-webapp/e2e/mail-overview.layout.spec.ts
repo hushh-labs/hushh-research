@@ -173,7 +173,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
   }
 }
 
-/** `tools: true` (the default) opens "Search and recent mail", where Recent mail, Search and Open live. */
+/** `tools: true` (the default) opens "Recent mail", where the list, Search and Open live. */
 async function openOverview(page: import("@playwright/test").Page, input: { width: number; height: number; scenario?: string; zoom?: number; tools?: boolean; attrs?: string; theme?: "light" | "dark"; shell?: boolean }) {
   await page.setViewportSize({ width: input.width, height: input.height });
   await page.emulateMedia({ colorScheme: input.theme ?? "light", reducedMotion: "reduce" });
@@ -918,14 +918,14 @@ for (const width of [393, 1440]) {
       body: `<html data-summary-reader="1"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
     }));
     await page.goto("http://localhost/mail-workspace");
+    const summary = page.getByTestId("brief-summary");
     const body = page.getByTestId("brief-message-body");
-    await expect(body).toContainText("Upload A by June 2.");
-    await expect(body).toContainText("Ask Sam for B.");
-    await expect(page.getByText(/Partial summary/)).toBeVisible();
+    await expect(summary).toContainText("Upload A by June 2.");
+    await expect(summary).toContainText("Ask Sam for B.");
+    await expect(body).toContainText("Original excerpt");
     await expect(page.getByText("Reviewer", { exact: true })).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.getByRole("button", { name: "View original email" }).click();
-    await expect(body).toContainText("Original excerpt");
+    await expect(page.getByRole("button", { name: "View original email" })).toHaveCount(0);
     await expect(page.getByText(/Showing the available portion/)).toBeVisible();
   });
 }

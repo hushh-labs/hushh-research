@@ -357,6 +357,8 @@
 
 .card .link, .card .pill { position: relative; z-index: 1; }
 .pillPrimary { background: var(--app-accent); color: var(--app-accent-fg); }
+.note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
+.note .link { min-height: 32px; font-size: 13px; line-height: 18px; }
 .fail { margin: 0; color: var(--app-destructive); font-size: 13px; line-height: 18px; }
 
 /* ── Recent updates and Recently completed ── */
@@ -476,6 +478,19 @@
 .whyFrom { margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
 .whyQuote { margin: 0; font-size: 15px; line-height: 22px; }
 .whyBody { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 22px; }
+.whyLoading, .whySection { display: flex; flex-direction: column; gap: 8px; }
+.whySection { padding: 14px 16px; border: 1px solid var(--app-card-border-standard); border-radius: 16px; background: var(--app-card-surface-compact); }
+.whyLabel { margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-weight: 600; }
+.skeletonLine {
+  display: block;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--app-neutral-fill);
+  animation: briefPulse 1.4s ease-in-out infinite;
+}
+.skeletonLine[data-short="true"] { width: 62%; }
+@keyframes briefPulse { 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .skeletonLine { animation: none; } }
 .mark { border-radius: 4px; background: var(--app-accent-surface); color: inherit; padding-inline: 2px; }
 
 /* ── Phone and narrow widths ── */

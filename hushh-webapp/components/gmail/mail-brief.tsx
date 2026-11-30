@@ -353,8 +353,13 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
         ) : null}
         {briefFailure && !brief.data ? <SectionState failure={briefFailure} {...state} /> : null}
         {briefFailure && brief.data ? (
-          <p className={styles.fail} role="alert">
-            {briefFailure.message}
+          <p className={styles.note} role="status" data-testid="brief-kept-note">
+            <span>{briefFailure.message}</span>
+            {briefFailure.action === "retry" ? (
+              <button type="button" className={styles.link} onClick={props.onRetry}>
+                Try again
+              </button>
+            ) : null}
           </p>
         ) : null}
         {brief.data && shown.length ? (
@@ -395,6 +400,12 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
           </div>
 
           {briefFailure && !brief.data ? <SectionState failure={briefFailure} {...state} /> : null}
+          {!briefFailure && ((briefLoading && !receiptUpdates.length) || (brief.data?.scanInProgress && !updates.length && !receiptUpdates.length)) ? (
+            <p className={styles.state} role="status">Checking…</p>
+          ) : null}
+          {briefFailure && brief.data?.scanInProgress && !updates.length && !receiptUpdates.length ? (
+            <SectionState failure={{ message: "Not checked yet.", action: "retry" }} {...state} />
+          ) : null}
           {(brief.data || receiptUpdates.length) && (updates.length || receiptUpdates.length) ? (
             <ul className={styles.panel} data-testid="updates-list">
               {updates.map((item) => (

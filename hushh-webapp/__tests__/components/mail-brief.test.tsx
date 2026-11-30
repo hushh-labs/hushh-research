@@ -268,6 +268,23 @@ describe("honest states for the brief", () => {
     expect(screen.getByText("Couldn't refresh. Showing what One found earlier.")).toBeVisible();
   });
 
+  it("says it quietly, with one way to try again, and never in an alert", () => {
+    const onRetry = vi.fn();
+    render(
+      <MailBriefSections
+        {...props({
+          onRetry,
+          brief: part(briefOf([attention("a")]), { status: "error", error: new MailOverviewError("brief_unavailable") }),
+        })}
+      />,
+    );
+    const note = screen.getByTestId("brief-kept-note");
+    expect(note).toHaveTextContent("Couldn't refresh. Showing what One found earlier.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(within(note).getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalled();
+  });
+
   it("asks to reconnect or unlock when that is what is wrong", () => {
     const onReconnect = vi.fn();
     const onUnlock = vi.fn();
@@ -286,6 +303,37 @@ describe("honest states for the brief", () => {
     );
     fireEvent.click(screen.getAllByRole("button", { name: "Unlock" })[0]!);
     expect(onUnlock).toHaveBeenCalled();
+  });
+});
+
+describe("Recent updates while a scan runs", () => {
+  const scanning = (): MailBrief => ({ ...briefOf([attention("a")]), scanInProgress: true });
+
+  it("says it is checking, never leaves the section blank", () => {
+    render(<MailBriefSections {...props({ brief: part(scanning()) })} />);
+    expect(screen.getByRole("region", { name: "Recent updates" })).toHaveTextContent("Checking…");
+    expect(screen.queryByText("No changes to report.")).toBeNull();
+  });
+
+  it("says it is checking before the first scan answers", () => {
+    render(<MailBriefSections {...props({ brief: part<MailBrief>(null, { status: "loading" }) })} />);
+    expect(screen.getByRole("region", { name: "Recent updates" })).toHaveTextContent("Checking…");
+  });
+
+  it("says it was not checked, with a way to try again, when the scan stopped early", () => {
+    const onRetry = vi.fn();
+    render(
+      <MailBriefSections
+        {...props({
+          onRetry,
+          brief: part(scanning(), { status: "error", error: new MailOverviewError("brief_unavailable") }),
+        })}
+      />,
+    );
+    const region = screen.getByRole("region", { name: "Recent updates" });
+    expect(region).toHaveTextContent("Not checked yet.");
+    fireEvent.click(within(region).getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalled();
   });
 });
 

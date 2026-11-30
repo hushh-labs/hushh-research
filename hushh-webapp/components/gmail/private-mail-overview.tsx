@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Search as SearchIcon } from "@/components/icons";
 import { MailOverviewError, type OpenedOverviewMessage } from "@/lib/mail/mail-overview-client";
 import type { CompletedItem, MailBrief, MailCompleted } from "@/lib/mail/mail-brief-client";
 import { privateCompletedItems } from "@/lib/mail/private-mail-completed";
@@ -25,6 +24,25 @@ type Mailbox = { account: string; connection: string; address: string };
 
 const noDate = "";
 const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
+/** Pauses between tries when the private agent drops a read; the owner sees none of them. */
+const READ_RETRY_MS = [700, 1_600] as const;
+
+/** Tries a read again a couple of times before it counts as failed. */
+async function withRetry<T>(run: () => Promise<T>, signal: AbortSignal, tries: number = READ_RETRY_MS.length): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      const pause = READ_RETRY_MS[attempt];
+      if (aborted(error) || signal.aborted || attempt >= tries || pause === undefined) throw error;
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, pause);
+        signal.addEventListener("abort", () => { window.clearTimeout(timer); resolve(); }, { once: true });
+      });
+      signal.throwIfAborted();
+    }
+  }
+}
 
 function briefPart(session: NonNullable<ReturnType<typeof usePrivateMailSession>>): BriefPart<MailBrief> {
   const data = session.brief ?? null;
@@ -78,10 +96,11 @@ function useCompleted(
 }
 
 /**
- * Search and recent mail for one private mailbox. Reading happens on the owner's
- * private runtime; a row opens that exact message and nothing else.
+ * Recent mail and search for one private mailbox, shown as soon as the Overview is.
+ * Reading happens on the owner's private runtime; a row opens that exact message and
+ * nothing else. A read that fails is tried again quietly before anything is said.
  */
-function PrivateMailTools({ mailbox, onOpen }: { mailbox: Mailbox; onOpen: (row: Rows[number]) => void }) {
+function PrivateRecentMail({ mailbox, onOpen }: { mailbox: Mailbox; onOpen: (row: Rows[number]) => void }) {
   const mailSession = usePrivateMailSession();
   const remember = mailSession?.rememberRecent;
   const recentScope = mailSession?.recentScope;
@@ -90,10 +109,15 @@ function PrivateMailTools({ mailbox, onOpen }: { mailbox: Mailbox; onOpen: (row:
   const [attempt, setAttempt] = useState(0);
   const [rows, setRows] = useState<{ key: string; items: Rows }>();
   const [failed, setFailed] = useState(false);
+  const quietRetries = useRef(0);
   const { account, connection, address } = mailbox;
   const key = JSON.stringify([account, connection, submitted]);
   useEffect(() => {
+    quietRetries.current = 0;
+  }, [key]);
+  useEffect(() => {
     const controller = new AbortController();
+    let timer: number | undefined;
     const box = { account, connection, address };
     setFailed(false);
     const read = submitted
@@ -102,17 +126,45 @@ function PrivateMailTools({ mailbox, onOpen }: { mailbox: Mailbox; onOpen: (row:
     read
       .then((result) => {
         if (controller.signal.aborted) return;
+        quietRetries.current = 0;
         setRows({ key, items: result.items });
         if (!submitted && recentScope) remember?.(recentScope, result.items);
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted && !aborted(error)) setFailed(true);
+        if (controller.signal.aborted || aborted(error)) return;
+        const pause = READ_RETRY_MS[quietRetries.current];
+        if (pause === undefined) {
+          setFailed(true);
+          return;
+        }
+        quietRetries.current += 1;
+        timer = window.setTimeout(() => setAttempt((value) => value + 1), pause);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [account, connection, address, submitted, key, attempt, remember, recentScope]);
   const current = rows?.key === key ? rows.items : !submitted ? mailSession?.recentRows : undefined;
   return (
-    <div className={styles.toolsPanel} id="mail-tools-panel" data-testid="private-mail-tools">
+    <section className={styles.section} aria-labelledby="mail-recent-title" data-testid="private-mail-tools">
+      <div className={styles.head}>
+        <h2 id="mail-recent-title" className={styles.h2}>
+          {submitted ? "Search results" : "Recent mail"}
+        </h2>
+        {submitted ? (
+          <button
+            type="button"
+            className={styles.link}
+            onClick={() => {
+              setQuery("");
+              setSubmitted("");
+            }}
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
       <form
         className={styles.searchRow}
         role="search"
@@ -124,7 +176,7 @@ function PrivateMailTools({ mailbox, onOpen }: { mailbox: Mailbox; onOpen: (row:
         <input
           className={styles.searchInput}
           aria-label="Search mail"
-          placeholder="Search this mailbox"
+          placeholder="Search mail"
           maxLength={512}
           value={query}
           onChange={(event) => {
@@ -136,17 +188,23 @@ function PrivateMailTools({ mailbox, onOpen }: { mailbox: Mailbox; onOpen: (row:
           Search
         </button>
       </form>
-      <h3 className={styles.listTitle}>{submitted ? "Search results" : "Recent mail"}</h3>
-      {failed && current ? <p className={styles.whyFrom} role="status">Showing the last mail loaded.</p> : null}
+      {failed && current ? <p className={styles.state} role="status">Showing the last mail loaded.</p> : null}
       {failed && !current ? (
         <div className={styles.state} role="alert">
-          <p>Mail is temporarily unavailable.</p>
-          <button type="button" className={styles.link} onClick={() => setAttempt((value) => value + 1)}>
+          <p>Couldn’t load mail.</p>
+          <button
+            type="button"
+            className={styles.link}
+            onClick={() => {
+              quietRetries.current = 0;
+              setAttempt((value) => value + 1);
+            }}
+          >
             Try again
           </button>
         </div>
       ) : !current ? (
-        <p className={styles.state} role="status">Checking mail…</p>
+        <div className={styles.skeleton} aria-busy="true" role="status" aria-label="Loading mail" />
       ) : current.length === 0 ? (
         <div className={styles.state} role="status">
           <p>{submitted ? "No matching emails." : "No mail found."}</p>
@@ -163,7 +221,7 @@ function PrivateMailTools({ mailbox, onOpen }: { mailbox: Mailbox; onOpen: (row:
           ))}
         </ul>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -198,24 +256,44 @@ export function PrivateMailOverview({
     [mailbox.accountId, mailbox.credentialId, mailbox.email],
   );
   const [revision, setRevision] = useState(0);
-  const [toolsOpen, setToolsOpen] = useState(false);
   const [why, setWhy] = useState<WhyTarget | null>(null);
   const completed = useCompleted(box, userId, savedTasks, revision);
   const brief = useMemo(() => (session ? briefPart(session) : null), [session]);
   const retry = session?.retryBrief;
 
-  // One mailbox, one reader: a message opens through the owner's private runtime and only for this mailbox.
+  // An email opens from its own text, which never needs the model; the summary is asked for
+  // beside it. Both are remembered while the Overview is open, so a second look is instant.
+  const remembered = useRef(new Map<string, { message?: OpenedOverviewMessage; summary?: string }>());
+  const remember = useCallback((sourceId: string, part: { message?: OpenedOverviewMessage; summary?: string }) => {
+    const known = remembered.current;
+    known.set(sourceId, { ...known.get(sourceId), ...part });
+    if (known.size > 40) known.delete(known.keys().next().value as string);
+  }, []);
   const readMessage = useCallback(
-    async (sourceId: string, signal: AbortSignal, original = false): Promise<OpenedOverviewMessage> => {
+    async (sourceId: string, signal: AbortSignal): Promise<OpenedOverviewMessage> => {
+      const known = remembered.current.get(sourceId)?.message;
+      if (known) return known;
       try {
-        const opened = await (original ? MailFollowupsService.open : MailFollowupsService.summary)(box, sourceId, signal);
-        return { summary: "summary" in opened && typeof opened.summary === "string" ? opened.summary : undefined, sourceId, subject: opened.subject || null, sender: opened.sender || null, receivedAt: null, unread: false, body: opened.body, bodyTruncated: opened.body_truncated };
+        const opened = await withRetry(() => MailFollowupsService.open(box, sourceId, signal), signal);
+        const message: OpenedOverviewMessage = { sourceId, subject: opened.subject || null, sender: opened.sender || null, receivedAt: null, unread: false, body: opened.body, bodyTruncated: opened.body_truncated };
+        remember(sourceId, { message });
+        return message;
       } catch (error) {
-        if (aborted(error)) throw new MailOverviewError("aborted");
+        if (aborted(error) || signal.aborted) throw new MailOverviewError("aborted");
         throw new MailOverviewError("retryable", { cause: error });
       }
     },
-    [box],
+    [box, remember],
+  );
+  const readSummary = useCallback(
+    async (sourceId: string, signal: AbortSignal): Promise<string> => {
+      const known = remembered.current.get(sourceId)?.summary;
+      if (known) return known;
+      const { summary } = await withRetry(() => MailFollowupsService.summary(box, sourceId, signal), signal, 1);
+      remember(sourceId, { summary });
+      return summary;
+    },
+    [box, remember],
   );
 
   const draftInfo = useMemo(() => {
@@ -262,38 +340,22 @@ export function PrivateMailOverview({
         onReconnect={onReconnect}
         onUnlock={onUnlock}
       />
-      <section className={styles.section} aria-label="Mail tools">
-        <div className={styles.tools}>
-          <button
-            type="button"
-            className={styles.toolButton}
-            aria-expanded={toolsOpen}
-            aria-controls="mail-tools-panel"
-            onClick={() => setToolsOpen((open) => !open)}
-            data-testid="mail-tools-toggle"
-          >
-            <SearchIcon aria-hidden="true" className="size-4" />
-            Search and recent mail
-          </button>
-        </div>
-        {toolsOpen ? (
-          <PrivateMailTools
-            mailbox={box}
-            onOpen={(row) =>
-              setWhy({
-                title: row.subject || "(No subject)",
-                evidence: [{ sourceId: row.source, from: row.sender || "Unknown sender", on: noDate, direction: "received", quote: "" }],
-                openFirst: true,
-              })
-            }
-          />
-        ) : null}
-      </section>
+      <PrivateRecentMail
+        mailbox={box}
+        onOpen={(row) =>
+          setWhy({
+            title: row.subject || "(No subject)",
+            evidence: [{ sourceId: row.source, from: row.sender || "Unknown sender", on: noDate, direction: "received", quote: "" }],
+            openFirst: true,
+          })
+        }
+      />
       <MailWhySheet
         target={why}
         vaultOwnerToken={null}
         expectedAccount={mailbox.accountId}
         readMessage={readMessage}
+        readSummary={readSummary}
         onClose={() => setWhy(null)}
         onReconnect={onReconnect}
         onUnlock={onUnlock}

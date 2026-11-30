@@ -1497,6 +1497,18 @@
       "primary_access_path": "Public browser-bound OTP request/verify and authenticated hushh-mail-api delivery worker. Firebase remains identity authority."
     },
     {
+      "data_class": "personal_encrypted",
+      "exact_tables": [
+        "information_exchange_envelopes",
+        "information_exchange_secret_share_audit",
+        "information_exchange_secret_shares"
+      ],
+      "id": "information_exchange_zero_knowledge",
+      "lifecycle_status": "customer0",
+      "owner": "iam-consent-governance",
+      "primary_access_path": "Unified Zero-Knowledge Information Exchange (/api/one/information-exchange/*): Single-Allow recipient-bound X25519-AES256-GCM envelope escrow ($0 immediate release, >$0 automatic release on verified Stripe settlement) and core Postgres single-item Secrets sharing (attr.secrets.items.<sec_id>) for named connections and client-held #k= fragment links with SHA-256 hash-chained HMAC-signed audit entries."
+    },
+    {
       "data_class": "workflow_state",
       "exact_tables": [
         "marketplace_delivery_envelopes",
@@ -7525,7 +7537,7 @@
     "action_gateway": "25426f9d40f1ea7de1f56e7f47725a2b3a0ddc705a4caf9c3f56f68ee26d89bd",
     "agent_registry": "91ade4ade6ff60daf5e878f29bbc23d5ad288f5d22cb5803989932389191014e",
     "cache_manifest": "444c4878148bf8f54f1ead1bc6b659bddc063d4e3ca6c05c1a1cec7af117dd15",
-    "data_plane": "2f8ed63a351c74fafb55966bb0405439f5ac3928d8126f6c1bb8bad1131bd105",
+    "data_plane": "d33007cbcc00746c5d2d371b37f6ce0019fd17bcc8a5e73036c18aa53c5e7547",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "5c75d48168b59f7a78fec7857999cca200e74f5504689c89670b1075afae973b",
     "route_index": "2dbdcdcb52019b615a02b63d49010b5371f6190db243d6ef1a02c5f208f97199",
@@ -7544,6 +7556,6 @@
     "one_specialist_tools": 6,
     "physical_routes": 167,
     "semantic_routes": 17,
-    "table_families": 146
+    "table_families": 147
   }
 }

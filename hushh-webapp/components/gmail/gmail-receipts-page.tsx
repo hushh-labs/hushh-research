@@ -2481,7 +2481,7 @@ function MailPageContent({
                               data-testid="mail-tools-toggle"
                             >
                               <SearchIcon aria-hidden="true" className="size-4" />
-                              Search and recent mail
+                              Recent mail
                             </button>
                             <button
                               type="button"
