@@ -1919,3 +1919,142 @@ async def _single_use_credential_owner_journey(db, post, fault):
         await asyncio.wait_for(serving, 2)
         await reviews.release(bound)
         directory.cleanup()
+
+
+def test_ace_sandbox_credential_fill_review_accepts_development_lane_against_dev_hub(
+    pg, db, monkeypatch
+):
+    import hashlib
+    import time
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import hosted_ace_placement, pod_binding_service
+    from hushh_mcp.services.action_directive_ledger import ActionDirectiveStore
+    from hushh_mcp.services.pod_browser.contracts import BrowserBinding
+    from hushh_mcp.services.pod_browser.review_client import PodBrowserReviews
+    from hushh_mcp.services.pod_browser.review_contracts import BrowserHubMutation
+    from hushh_mcp.services.pod_browser.review_ledger import mutate_browser_review
+    from hushh_mcp.services.pod_request_signing import VerifiedPod
+
+    base = Path(__file__).resolve().parents[1] / "db/migrations"
+    pg.apply_file(base / "468_browser_credential_fill_authority.sql")
+    monkeypatch.setattr(pod_binding_service, "hub_environment", lambda: "dev")
+    monkeypatch.setattr(hosted_ace_placement, "deploy_lane", lambda: "dev")
+    monkeypatch.setattr(
+        ActionDirectiveStore, "hmac_key", property(lambda _: b"synthetic-ledger-key")
+    )
+
+    owner_id = "u_ace"
+    hushh_id = "ha1_acesandboxtest"
+    pod_url = f"https://sandbox-edge-gateway.example/u/{hushh_id}"
+    service_uid = f"ace-pool-{hushh_id}"
+    owner_hash = "sha256:" + hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+
+    with db.engine.begin() as conn:
+        conn.execute(
+            text(
+                "ALTER TABLE personal_agent_registry "
+                "DROP CONSTRAINT IF EXISTS personal_agent_registry_deployment_target_check"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE personal_agent_registry "
+                "ADD COLUMN IF NOT EXISTS pod_signing_key_id TEXT, "
+                "ADD COLUMN IF NOT EXISTS user_cloud_tenant_id TEXT, "
+                "ADD COLUMN IF NOT EXISTS user_cloud_subscription_id TEXT, "
+                "ADD COLUMN IF NOT EXISTS user_cloud_resource_group TEXT"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO personal_agent_registry "
+                "(user_id,hushh_id,backend,a2a_route,status,deployment_target,"
+                "pod_key_id,pod_pubkey,pod_signing_key_id,backend_metadata) "
+                "VALUES (:uid,:hid,'ace',:url,'provisioned','ace','podk_ace','pub_ace',"
+                "'sign_ace',CAST(:meta AS jsonb))"
+            ),
+            {
+                "uid": owner_id,
+                "hid": hushh_id,
+                "url": pod_url,
+                "meta": json.dumps(
+                    {
+                        "tenancy": "hussh-hosted",
+                        "pool": "agent_sandbox_warm_pool",
+                        "service": "sandbox-edge-gateway",
+                        "serviceUid": service_uid,
+                        "url": pod_url,
+                        "ingress": "direct",
+                        "endpointVersion": 1,
+                        "directReadiness": {
+                            "verified": True,
+                            "serviceUid": service_uid,
+                            "podKeyId": "podk_ace",
+                            "url": pod_url,
+                        },
+                        "hostedAceAdmission": {
+                            "version": 1,
+                            "environment": "dev",
+                            "ownerId": owner_id,
+                            "ownerHash": owner_hash,
+                            "hushhId": hushh_id,
+                            "url": pod_url,
+                        },
+                    }
+                ),
+            },
+        )
+
+    principal = VerifiedPod(hushh_id, key_id="sign_ace")
+    bound = BrowserBinding(
+        owner_id=owner_id,
+        pod_id=hushh_id,
+        incarnation="ace-incarnation-1",
+        task_id="browser_" + "b" * 32,
+        environment="development",
+        expires_at=int(time.time()) + 600,
+    )
+
+    async def admission(_binding):
+        return None
+
+    def post(path, json):
+        operation = path.rsplit("/", 1)[-1]
+        result = asyncio.run(
+            mutate_browser_review(
+                operation, BrowserHubMutation.model_validate(json), principal=principal, db=db
+            )
+        )
+        raw = __import__("json").dumps(result).encode()
+        return SimpleNamespace(
+            status_code=200, content=raw, json=lambda: result, close=lambda: None
+        )
+
+    reviews = PodBrowserReviews(
+        key=b"c" * 32,
+        pod_key_id="podk_ace",
+        environment="development",
+        epoch=1,
+        check_binding=admission,
+        client=SimpleNamespace(post=post),
+    )
+
+    async def scenario():
+        terms = {"origin": "https://the-internet.herokuapp.com", "credential_id": "sec_" + "1" * 16}
+        offer = await reviews.offer_review(bound, "credential_fill", terms)
+        assert offer.coordination.service_uid == service_uid
+        assert offer.coordination.environment == "development"
+        confirmed = await mutate_browser_review(
+            "confirm",
+            BrowserHubMutation(review=offer.coordination, directive_id=offer.review_id),
+            db=db,
+        )
+        assert confirmed["status"] == "confirmed"
+        await reviews.confirm_review(bound, offer.review_id, confirmed["receipt"])
+        recheck = await reviews.require(bound, "credential_fill", terms)
+        assert callable(recheck)
+        await recheck()
+
+    asyncio.run(scenario())
