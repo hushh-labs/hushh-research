@@ -159,7 +159,8 @@ def _sanitized_calendar_proposal_response(response: Any) -> dict[str, Any]:
     reason_code = response.get("reason_code")
     if isinstance(reason_code, str) and 0 < len(reason_code) <= 64:
         safe["reason_code"] = reason_code
-    plan = response.get("plan") if isinstance(response.get("plan"), dict) else {}
+    raw_plan = response.get("plan")
+    plan: dict[str, Any] = raw_plan if isinstance(raw_plan, dict) else {}
     for key in (
         "account_id",
         "calendar_id",

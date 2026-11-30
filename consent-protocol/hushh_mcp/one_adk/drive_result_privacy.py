@@ -84,6 +84,22 @@ def _remember_wire_tool_name(call_id: str, tool_name: object) -> None:
 
 def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | None:
     raw_provider = result.get("provider")
+    if tool_name in {"list_skills", "load_skill", "load_skill_resource"}:
+        skill_name = result.get("skill_name")
+        if isinstance(skill_name, str):
+            mapped = {
+                "calendar-scheduling": "calendar",
+                "consent-and-connections": "consent",
+                "drive-and-files": "drive",
+                "finance-and-wallet": "finance",
+                "gmail-correspondence": "gmail",
+                "location-and-safety": "location",
+            }.get(skill_name.strip())
+            if mapped is not None:
+                return mapped
+        if isinstance(raw_provider, str) and raw_provider in _TRACE_PROVIDERS:
+            return raw_provider
+        return "memory"
     if tool_name in {"discover_workspace_tools", "read_workspace_tool", "manage_connector"}:
         return (
             raw_provider
@@ -192,6 +208,8 @@ def _is_proposal_tool_name(tool_name: str) -> bool:
 
 
 def _trace_status(tool_name: str, result: dict[str, Any]) -> str:
+    if tool_name in {"list_skills", "load_skill", "load_skill_resource"} and result.get("error"):
+        return "failed"
     raw = str(result.get("status") or "").strip().lower()
     if raw in {"input_required", "clarification_needed", "ambiguous", "needs_input"}:
         return "input_required"
@@ -304,6 +322,10 @@ def extract_safe_adk_trace(tool_name: str | None, raw_result: object) -> dict[st
         "status": _trace_status(tool_name, result),
     }
     item_count = _trace_item_count(result)
+    if item_count is None and tool_name == "list_skills" and isinstance(raw_result, str):
+        skill_tags = raw_result.count("<skill>")
+        if 0 <= skill_tags <= 10_000:
+            item_count = skill_tags
     if item_count is not None:
         trace["item_count"] = item_count
     window = _trace_window(result)

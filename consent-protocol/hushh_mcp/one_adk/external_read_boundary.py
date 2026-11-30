@@ -245,10 +245,6 @@ def _reviewable_draft_tool(tool: Any) -> bool:
         from hushh_mcp.one_adk.agent_tree import open_gmail_email_draft
 
         return tool.func is open_gmail_email_draft
-    if name in {"propose_gmail_mailbox_change", "propose_gmail_todo"}:
-        from hushh_mcp.agents.email import mailbox_tools
-
-        return tool.func is getattr(mailbox_tools, name)
     if name in {"propose_drive_file_share", "propose_drive_file_trash"}:
         from hushh_mcp.one_adk import drive_write_tools
 
@@ -275,7 +271,11 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
     if type(tool) is not FunctionTool:
         return False
     invocation = getattr(context, "invocation_id", None)
-    if not invocation or context.state.get(STATE_PROBE_UNTRUSTED) == invocation:
+    if (
+        not invocation
+        or context.state.get(STATE_PROBE_UNTRUSTED) == invocation
+        or context.state.get(STATE_RECEIPT_HANDBACK) == invocation
+    ):
         return False
     tracker = context.state.get(STATE_CHAINED_READ_COUNT)
     count = (
@@ -485,8 +485,24 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         admitted_scheduled_surface,
         scheduled_finish_tool,
     )
+    from hushh_mcp.one_adk.skill_toolset import is_one_skill_tool
 
     if scheduled_finish_tool(tool, tool_context):
+        return None
+    if is_one_skill_tool(tool):
+        invocation = getattr(tool_context, "invocation_id", None)
+        if invocation and tool_context.state.get(STATE_PROBE_UNTRUSTED) == invocation:
+            return {
+                "status": "blocked",
+                "reason": "connector_read_complete",
+                "message": "Answer from what this chat turn already returned.",
+            }
+        if invocation and tool_context.state.get(STATE_RECEIPT_HANDBACK) == invocation:
+            return {
+                "status": "blocked",
+                "reason": "connector_read_complete",
+                "message": "Answer from what this chat turn already returned.",
+            }
         return None
     if _reviewed_mcp_tool(tool):
         invocation = getattr(tool_context, "invocation_id", None)
