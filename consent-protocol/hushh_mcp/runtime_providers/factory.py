@@ -585,6 +585,12 @@ def build_managed_gemini_adk_model(
     """
 
     from hushh_mcp.runtime_providers.managed_azure_text import build_azure_text_model
+    from hushh_mcp.runtime_settings import pod_sentinel_model_enabled
+
+    if http_options is None and pod_sentinel_model_enabled():
+        from hushh_mcp.runtime_providers.sentinel_gemini import build_sentinel_gemini_adk_model
+
+        return build_sentinel_gemini_adk_model(model, vertex_location=vertex_location)
 
     azure = build_azure_text_model(model, http_options=http_options)
     if azure is not None:
@@ -608,6 +614,20 @@ def build_managed_regional_gemini_adk_model(
     ``timeout_seconds`` widens the managed Azure client's per-call read timeout
     (default 60 s, capped at 120 s) for callers whose non-streamed output is large.
     """
+
+    from hushh_mcp.runtime_settings import pod_sentinel_model_enabled
+
+    if vertex_project is None and pod_sentinel_model_enabled():
+        from hushh_mcp.runtime_providers.sentinel_gemini import build_sentinel_gemini_adk_model
+
+        target_model = model
+        if processing_scope is not None:
+            from hushh_mcp.managed_ai_config import load_scoped_text_policy
+
+            scoped = load_scoped_text_policy(processing_scope)
+            if scoped is not None:
+                target_model = scoped["model"]
+        return build_sentinel_gemini_adk_model(target_model)
 
     if processing_scope is not None:
         from hushh_mcp.managed_ai_config import load_scoped_text_policy

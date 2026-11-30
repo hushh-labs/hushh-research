@@ -216,6 +216,23 @@ async def test_browser_activity_is_bound_static_encrypted_history_not_model_cont
     )
     assert len(final.events) == original_count
 
+    # On a non-turn pod HTTP request (such as POST /browser-activity), owner.runtime
+    # is None and PodChatContext.runtime_scope() would raise RuntimeError if entered.
+    def _unprepared_runtime_scope():
+        raise RuntimeError("Pod chat runtime is unavailable.")
+
+    owner_without_turn_runtime = SimpleNamespace(
+        owner=owner_id,
+        hushh_id=pod_id,
+        _browser_incarnation=incarnation,
+        sessions=service,
+        projection=projection,
+        require_access=access,
+        runtime=None,
+        runtime_scope=_unprepared_runtime_scope,
+    )
+    assert await record_browser_activity(owner_without_turn_runtime, session.id, snapshot) == first
+
 
 def _decode_as(service, session, row):
     return service._decode(

@@ -162,8 +162,15 @@ async def record_browser_activity(
         or binding.incarnation != owner._browser_incarnation
     ):
         raise ValueError("BROWSER_ACTIVITY_NOT_ADMITTED")
+    from contextlib import nullcontext
+
     await owner.require_access()
-    with owner.runtime_scope():
+    scope = (
+        owner.runtime_scope()
+        if getattr(owner, "runtime", None) is not None or not hasattr(owner, "runtime")
+        else nullcontext()
+    )
+    with scope:
         session = await owner.sessions.get_session(
             app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
         )

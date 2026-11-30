@@ -448,3 +448,29 @@ def test_sentinel_disconnect_watcher_invokes_registered_upstream_closer() -> Non
         server_sock.close()
         if watcher is not None:
             watcher.join(timeout=1.0)
+
+
+def test_single_turn_gene_routes_through_sentinel_gateway_in_pod_mode(monkeypatch) -> None:
+    """Single-turn ADK genes (such as one_document_period) route via Sentinel :8082 in pod mode."""
+    from pathlib import Path
+
+    from hushh_mcp.hushh_adk.manifest import ManifestLoader
+    from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent
+    from hushh_mcp.one_adk.document_period_assessment import (
+        GENE_ID,
+        DocumentPeriodAssessmentOutput,
+    )
+
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_URL", "http://sentinel.internal:8082")
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_TOKEN", "hsur_" + "a" * 48)
+    monkeypatch.setenv("HUSSH_SENTINEL_VERTEX_PROJECT", "hushh-pda-dev")
+    monkeypatch.setenv("HUSSH_SENTINEL_VERTEX_LOCATION", "global")
+
+    manifest = ManifestLoader.load(
+        str(Path(__file__).resolve().parents[1] / "hushh_mcp/agents/one/agent.yaml")
+    )
+    gene = next(child for child in manifest.subagents if child.id == GENE_ID)
+    agent = build_single_turn_agent(gene, output_schema=DocumentPeriodAssessmentOutput)
+    assert isinstance(agent.model, Gemini)
+    assert agent.model.client is not None
