@@ -12,9 +12,14 @@ import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 
 const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn() }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: todos }));
+// Whether the pod can send later, and what it was asked to send.
+const pod = vi.hoisted(() => ({ canSend: false, send: vi.fn() }));
 vi.mock("@/lib/services/pod-scheduled-tasks", () => ({
   MAIL_FOLLOWUP_TEMPLATE: "agent_email.send_followup.v1",
-  PodScheduledTasksClient: class { status = async () => ({ available: false, code: null, templates: [], tasks: [], authorization_limit_at: null }); },
+  PodScheduledTasksClient: class {
+    status = async () => ({ available: pod.canSend, code: null, templates: pod.canSend ? ["agent_email.send_followup.v1"] : [], tasks: [], authorization_limit_at: null });
+    sendMailFollowup = (...args: unknown[]) => pod.send(...args);
+  },
 }));
 vi.mock("@/components/gmail/mail-followups-session-watch", () => ({ checkMailFollowup: vi.fn(), useSettledMailTasks: () => undefined }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/one/gmail" }));
@@ -48,6 +53,8 @@ function mount(mail = services(), draftRequest: MailDraftRequest | null = reques
 }
 
 beforeEach(() => {
+  pod.canSend = false;
+  pod.send.mockReset().mockResolvedValue({ id: "schedule-1" });
   todos.load.mockReset().mockResolvedValue({ tasks: [] });
   todos.trackMail.mockReset().mockResolvedValue({ success: true });
   todos.updateMail.mockReset().mockResolvedValue({ success: true });
@@ -95,6 +102,49 @@ describe("a draft the Overview asked for", () => {
     expect(todos.trackMail).toHaveBeenCalledWith(session, expect.objectContaining({ source: request.sourceId, draft: expect.objectContaining({ body: "Thirty days works for us." }) }));
     expect(todos.updateMail).toHaveBeenCalledWith(session, task, { draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." } });
     expect(screen.queryByRole("heading", { name: "Review draft" })).toBeNull();
+  });
+
+  it("offers Send now only where the pod can send, and then stores the draft before scheduling it", async () => {
+    pod.canSend = true;
+    const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", revision: 1, mailFollowup: finding };
+    const sent = { ...task, revision: 3, mailFollowup: { ...finding, draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." } } };
+    // Read after the Task is created, read again once the draft is stored on it, then once it is scheduled.
+    todos.load.mockResolvedValueOnce({ tasks: [task] }).mockResolvedValue({ tasks: [sent] });
+    mount();
+    const button = await screen.findByRole("button", { name: "Send now" });
+    const before = Date.now();
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByText(/Sending in about 2 minutes/)).toBeVisible());
+    // The reviewed text is what is stored, and exactly that text is what is scheduled.
+    const draft = { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." };
+    expect(todos.trackMail).toHaveBeenCalledTimes(1);
+    expect(pod.send).toHaveBeenCalledTimes(1);
+    const [boxArg, itemArg, draftArg, due] = pod.send.mock.calls[0]!;
+    expect(boxArg).toEqual(box);
+    expect((itemArg as MailFollowup).key).toBe(KEY);
+    expect(draftArg).toEqual(draft);
+    // More than the one minute the pod needs, and not later than a few minutes.
+    expect(due as number).toBeGreaterThan(Math.floor(before / 1000) + 60);
+    expect(due as number).toBeLessThan(Math.floor(Date.now() / 1000) + 300);
+    expect(todos.updateMail).toHaveBeenNthCalledWith(1, session, task, { draft });
+    expect(todos.updateMail).toHaveBeenNthCalledWith(2, session, sent, { scheduleId: "schedule-1", watching: true });
+    expect(screen.queryByRole("heading", { name: "Review draft" })).toBeNull();
+  });
+
+  it("does not offer Send now where sending is unavailable", async () => {
+    mount();
+    await screen.findByRole("heading", { name: "Review draft" });
+    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Save for review" })).toBeVisible();
+  });
+
+  it("schedules nothing when the draft cannot be stored", async () => {
+    pod.canSend = true;
+    todos.trackMail.mockResolvedValue({ success: false });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The shared task could not be saved.");
+    expect(pod.send).not.toHaveBeenCalled();
   });
 
   it("refuses to save for another mailbox's finding", async () => {
