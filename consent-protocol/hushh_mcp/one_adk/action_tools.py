@@ -3814,7 +3814,7 @@ async def propose_document_request(
 
     user_texts = _document_request_user_texts(tool_context)
 
-    user_id, blocked = await _read_tool_user_id(tool_context)
+    user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
     if user_id is None:
@@ -3823,24 +3823,33 @@ async def propose_document_request(
     if question is not None:
         return {"status": "needs_clarification", "message": question}
     try:
+        from hushh_mcp.services.pod_information_discovery import private_information_discovery
+
+        private_discovery = private_information_discovery(user_id)
+        connections_service = private_discovery or ConnectionsService()
         person_ref, display_name = await asyncio.to_thread(
             _resolve_person_for_information,
-            ConnectionsService(),
+            connections_service,
             user_id,
             person,
             tool_context,
             selection_handle,
         )
-        _, relationship = await asyncio.to_thread(
-            PersonProfileService().get_relationship_target,
-            viewer_user_id=user_id,
-            public_person_ref=person_ref,
-        )
-        if relationship.get("status") != "connected":
-            return {
-                "status": "connection_required",
-                "message": "Connect with this person before requesting documents.",
-            }
+        if private_discovery:
+            _, blocked = await _information_read_user_id(tool_context)
+            if blocked is not None:
+                return blocked
+        else:
+            _, relationship = await asyncio.to_thread(
+                PersonProfileService().get_relationship_target,
+                viewer_user_id=user_id,
+                public_person_ref=person_ref,
+            )
+            if relationship.get("status") != "connected":
+                return {
+                    "status": "connection_required",
+                    "message": "Connect with this person before requesting documents.",
+                }
         invocation_id = str(getattr(tool_context, "invocation_id", "") or "")
         receipt_data = tool_context.state.get(_STATE_DOCUMENT_CLOCK_RECEIPT)
         try:

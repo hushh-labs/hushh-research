@@ -1062,3 +1062,182 @@ export function OpenEndedArrivalStack({
     </div>
   );
 }
+
+/**
+ * Standardized Morphy-One A2UI companion surface rendered inside DocumentRequestReviewView
+ * (`one.document_request_review.v1`) so Google Drive / PDF document requests always expose
+ * a live A2UI surface AND let the requester send directly as a zero-token Vault PDF request
+ * when the owner has not linked Google Drive yet.
+ */
+export function DocumentRequestA2uiBridgeCard({
+  personRef,
+  personName,
+  clientRequestId,
+  purpose,
+  periodStart,
+  periodEnd,
+}: {
+  personRef: string;
+  personName: string;
+  clientRequestId: string;
+  purpose: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+}) {
+  const router = useRouter();
+  const { userId } = useAuth();
+  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sentRequestId, setSentRequestId] = useState<string | null>(null);
+
+  const parsedSurface = useMemo(() => {
+    const periodText =
+      periodStart && periodEnd ? `${periodStart} to ${periodEnd}` : "Flexible / latest";
+    return parseA2uiCreateMessage({
+      version: "1.0",
+      createSurface: {
+        surfaceId: `doc_req_${clientRequestId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "card"}`,
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: `Vault & Drive PDF option for ${personName}`,
+            subtitle:
+              "Use Request files above for Google Drive, or send directly to their One chat (Vault / Sandbox Browser / Plaid).",
+            capabilityAccent: "consent",
+            children: ["summary", "bounty_offer", "remind_monthly", "actions"],
+          },
+          {
+            id: "summary",
+            component: "KeyValueList",
+            rows: [
+              { label: "Document purpose", value: purpose },
+              { label: "Period", value: periodText },
+            ],
+          },
+          {
+            id: "bounty_offer",
+            component: "CurrencyField",
+            fieldName: "offeredAmountUsd",
+            label: "Optional offer (USD)",
+            currency: "USD",
+            defaultAmount: 0,
+            min: 0,
+            max: 500,
+          },
+          {
+            id: "remind_monthly",
+            component: "SwitchRow",
+            fieldName: "remindMonthly",
+            label: "Request monthly updates",
+            description: "Suggest a recurring monthly statement reminder once approved.",
+            defaultChecked: false,
+          },
+          {
+            id: "actions",
+            component: "ActionRow",
+            align: "end",
+            actions: [
+              {
+                label: `Send to ${personName}'s One Chat`,
+                intent: "send_open_ended_vault_pdf_request",
+                variant: "outline",
+                semanticRole: "action",
+                density: "default",
+              },
+            ],
+          },
+        ],
+        dataModel: { clientRequestId },
+      },
+    });
+  }, [clientRequestId, periodEnd, periodStart, personName, purpose]);
+
+  const handleAction = useCallback(
+    async (
+      _surfaceId: string,
+      intent: string,
+      payload: { fieldValues: Record<string, unknown> },
+    ) => {
+      if (intent !== "send_open_ended_vault_pdf_request" || submitting) return;
+      setSubmitting(true);
+      setError(null);
+      try {
+        const token = await AuthService.getIdToken();
+        if (!token) throw new Error("Sign in to send this request.");
+        if (userId && !isVaultUnlocked) {
+          throw new Error("Unlock your Vault first to enable secure receiving.");
+        }
+        if (userId && vaultOwnerToken) {
+          await bootstrapCurrentUserMarketplaceRecipientKey({
+            userId,
+            vaultOwnerToken,
+          });
+        }
+        const usdRaw = Number(payload.fieldValues.offeredAmountUsd ?? 0);
+        const offeredAmountCents =
+          Number.isFinite(usdRaw) && usdRaw > 0 ? Math.round(usdRaw * 100) : 0;
+        const remindMonthly = Boolean(payload.fieldValues.remindMonthly);
+        const questionText =
+          purpose.trim().length >= 8 ? purpose.trim() : `Requested PDF documents: ${purpose.trim()}`;
+        const created = await AnswerRequestService.create(token, personRef, {
+          question: questionText,
+          periodStart: periodStart || null,
+          periodEnd: periodEnd || null,
+          engagementMode: "owner_deferred",
+          formatPreference: "pdf",
+          offeredAmountCents,
+          remindMonthly,
+        });
+        setSentRequestId(created.requestId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not send request.");
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [isVaultUnlocked, periodEnd, periodStart, personRef, purpose, submitting, userId, vaultOwnerToken],
+  );
+
+  if (sentRequestId) {
+    return (
+      <CompactActivityReceipt
+        eyebrow="Vault PDF request sent"
+        title={`Sent to ${personName}`}
+        detail={`Delivered privately with 0 AI tokens spent until ${personName} taps Check with One.`}
+        badge="Waiting on owner"
+        compactRecord={buildCompactActivityReceiptRecord({
+          kind: "ask_sent",
+          id: sentRequestId,
+          status: "awaiting_owner",
+          cents: 0,
+        })}
+        actionLabel="View request"
+        onAction={() => {
+          router.push(
+            `/one/feed?answerPaymentRequestId=${encodeURIComponent(sentRequestId)}`,
+          );
+        }}
+      />
+    );
+  }
+
+  if (!parsedSurface) return null;
+
+  return (
+    <div className="mt-3 space-y-2" data-testid="document-request-a2ui-bridge">
+      <A2uiSurfaceView
+        surfaceId={parsedSurface.id}
+        surface={parsedSurface.surface}
+        onSurfaceAction={handleAction}
+      />
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}

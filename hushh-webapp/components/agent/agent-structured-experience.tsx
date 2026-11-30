@@ -25,7 +25,7 @@ import { getAgentChatConsentOutcomes } from "@/lib/services/agent-chat-client";
 import { ConsentCardPhaseContext, RequesterProgressBody } from "@/components/agent/consent/requester-consent-card";
 import { AskProposalCard, type AskProposalDraft } from "@/components/agent/consent/ask-proposal-card";
 import { SharedWithYouCard } from "@/components/agent/consent/shared-with-you-card";
-import { OpenEndedAskA2uiView } from "@/components/agent/open-ended-fulfillment-card";
+import { DocumentRequestA2uiBridgeCard, OpenEndedAskA2uiView } from "@/components/agent/open-ended-fulfillment-card";
 import { AgentTranscriptRevealContext } from "@/components/agent/agent-transcript-reveal";
 import { humanSharedLabel, type SharedWithMeCardItem } from "@/lib/agent/agui-structured-experiences";
 import { isAccessEnded, joinLabels, parseRequestProgress, type RequestProgress } from "@/components/agent/consent/request-progress";
@@ -264,12 +264,34 @@ function StyleSettingsOfferView({ experience }: { experience: StyleSettingsOffer
 }
 
 function DocumentRequestReviewView({ experience }: { experience: DocumentRequestReviewExperience }) {
-  return <ExperienceShell experienceType={experience.type} label="Drive question" title={`Ask ${experience.personName} about their Drive`}
-    summary="Check the question, then send it." icon={<FileCheck2 className="size-5" />}><DocumentRequestButton
-      personRef={experience.personRef} personName={experience.personName}
-      draft={{clientRequestId: experience.clientRequestId, purpose: experience.purpose,
-        periodStart: experience.periodStart, periodEnd: experience.periodEnd}}
-    /></ExperienceShell>;
+  return (
+    <ExperienceShell
+      experienceType={experience.type}
+      label="Drive question"
+      title={`Ask ${experience.personName} about their Drive`}
+      summary="Check the question, then send it."
+      icon={<FileCheck2 className="size-5" />}
+    >
+      <DocumentRequestButton
+        personRef={experience.personRef}
+        personName={experience.personName}
+        draft={{
+          clientRequestId: experience.clientRequestId,
+          purpose: experience.purpose,
+          periodStart: experience.periodStart,
+          periodEnd: experience.periodEnd,
+        }}
+      />
+      <DocumentRequestA2uiBridgeCard
+        personRef={experience.personRef}
+        personName={experience.personName}
+        clientRequestId={experience.clientRequestId}
+        purpose={experience.purpose}
+        periodStart={experience.periodStart}
+        periodEnd={experience.periodEnd}
+      />
+    </ExperienceShell>
+  );
 }
 
 function sensitivityLabel(

@@ -199,6 +199,79 @@ def test_canonical_secrets_sidecars_reject_private_values_and_legacy_writes(side
     assert error.value.detail == {"code": "LEGACY_CREDENTIALS_READ_ONLY"}
 
 
+def test_store_domain_request_accepts_client_stamped_upgraded_at_on_secrets():
+    from api.routes.pkm_routes_shared import StoreDomainRequest, _enforce_secrets_write_policy
+
+    summary = {
+        "domain_intent": "secrets",
+        "manifest_version": 2,
+        "domain_contract_version": 1,
+        "readable_summary_version": 2,
+        "pkm_contract_version": "6.0.0",
+        "readable_projection_version": "1.0.0",
+        "consumer_visible": False,
+        "internal_only": False,
+        "storage_mode": "encrypted_domain",
+        "item_count": 1,
+        "upgraded_at": "2026-11-30T04:19:12.000Z",
+    }
+    structure_decision = {
+        "action": "create_domain",
+        "target_domain": "secrets",
+        "json_paths": ["items"],
+        "top_level_scope_paths": ["items"],
+        "externalizable_paths": [],
+        "summary_projection": {k: v for k, v in summary.items() if k != "upgraded_at"},
+        "sensitivity_labels": {"items": "restricted"},
+        "confidence": 1,
+        "source_agent": "secrets_vault",
+        "contract_version": 1,
+    }
+    manifest = {
+        "domain": "secrets",
+        "manifest_version": 2,
+        "domain_contract_version": 1,
+        "readable_summary_version": 2,
+        "pkm_contract_version": "6.0.0",
+        "readable_projection_version": "1.0.0",
+        "upgraded_at": "2026-11-30T04:19:12.000Z",
+        "structure_decision": structure_decision,
+        "summary_projection": dict(summary),
+        "top_level_scope_paths": ["items"],
+        "externalizable_paths": [],
+        "segment_ids": ["items"],
+        "path_count": 1,
+        "externalizable_path_count": 0,
+        "paths": [
+            {
+                "json_path": "items",
+                "parent_path": None,
+                "path_type": "object",
+                "exposure_eligibility": False,
+                "consent_label": "Secrets",
+                "sensitivity_label": "restricted",
+                "segment_id": "items",
+                "scope_handle": "s_abcdef123456",
+                "source_agent": "secrets_vault",
+            }
+        ],
+    }
+    req = StoreDomainRequest(
+        user_id="owner",
+        domain="secrets",
+        encrypted_blob={
+            "ciphertext": "AA==",
+            "iv": "AA==",
+            "tag": "AA==",
+            "algorithm": "aes-256-gcm",
+        },
+        summary=summary,
+        structure_decision=structure_decision,
+        manifest=manifest,
+    )
+    _enforce_secrets_write_policy(req, "secrets")
+
+
 async def test_retired_credentials_direct_writer_refuses_without_touching_store():
     from hushh_mcp.services.personal_knowledge_model_service import PersonalKnowledgeModelService
 

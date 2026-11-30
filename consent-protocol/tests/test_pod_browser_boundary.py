@@ -220,6 +220,13 @@ async def test_sealed_dispatch_lanes_prevent_replay_and_preserve_uncertain_effec
         await journal().require_settled(bound.model_copy(update={"incarnation": "replacement"}))
     with pytest.raises(BrowserRefused, match="OUTCOME_UNCERTAIN"):
         await original.settle(bound, "network", network, uncertain=False)
+    # A closed prior task's uncertain receipt never bricks a subsequent new task_id.
+    fresh_task = bound.model_copy(update={"task_id": "browser_" + "b" * 32})
+    await journal().require_settled(fresh_task)
+    fresh_commit = original.commitment(fresh_task, "action", {"sequence": 1, "control_epoch": 1})
+    await original.begin(fresh_task, "action", fresh_commit)
+    await original.settle(fresh_task, "action", fresh_commit, uncertain=False)
+    await original.require_settled(fresh_task)
     records = await log.replay()
     assert "private-query" not in str(records) and "synthetic-private-receipt" not in str(records)
 
