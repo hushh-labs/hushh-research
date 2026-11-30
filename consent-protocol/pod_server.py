@@ -66,6 +66,7 @@ from api.routes.one.pod_commands import router as pod_commands_router
 from api.routes.one.pod_connectors import router as pod_connectors_router
 from api.routes.one.pod_files import router as pod_files_router
 from api.routes.one.pod_gmail_push import router as pod_gmail_push_router
+from api.routes.one.pod_information_exchange import router as pod_information_exchange_router
 from api.routes.one.pod_mail_followups import router as pod_mail_followups_router
 from api.routes.one.pod_maintenance import router as pod_maintenance_router  # noqa: E402
 from api.routes.one.pod_maintenance import (
@@ -172,6 +173,7 @@ _POD_ROUTERS = (
     pod_scheduled_tasks_router,
     pod_commands_router,
     pod_pkm_preparation_router,
+    pod_information_exchange_router,
     pod_plaid_vault_router,
     pod_answer_composition_router,
     # The device door: Puppy One dials THIS pod with a device-role session and

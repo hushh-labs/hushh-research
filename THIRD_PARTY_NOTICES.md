@@ -1281,14 +1281,14 @@ Package count: 1241
 
 ## Backend Python packages
 
-Package count: 253
+Package count: 252
 
 ### License summary
 
 - `3-Clause BSD License`: 1
 - `Apache 2.0 License`: 1
 - `Apache License 2.0`: 1
-- `Apache Software License`: 39
+- `Apache Software License`: 38
 - `Apache Software License; BSD License`: 1
 - `Apache Software License; MIT License`: 1
 - `Apache-2.0`: 37
@@ -1528,7 +1528,6 @@ SOFTWARE.
 - `pyOpenSSL` `26.4.0` — Apache Software License
 - `pyparsing` `3.3.3` — MIT
 - `pypdfium2` `5.11.0` — BSD-3-Clause, Apache-2.0, dependency licenses
-- `pytesseract` `0.3.13` — Apache Software License
 - `pytest` `9.0.3` — MIT
 - `pytest-asyncio` `1.3.0` — Apache-2.0
 - `pytest-cov` `7.1.0` — MIT

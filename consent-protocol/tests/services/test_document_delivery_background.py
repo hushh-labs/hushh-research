@@ -65,6 +65,7 @@ class Original:
 
 @pytest.fixture
 async def copies(flow, monkeypatch, request):
+    monkeypatch.setenv("ALLOW_LEGACY_SERVER_READABLE_COPIES", "true")
     with flow.db.engine.connect() as connection:
         apply_drive_fixture_migration(connection, "432_document_delivery_background.sql")
         # Repeatability must not loosen receipt or consent constraints.
