@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel, SectionLabel } from "@/components/app-ui/typography";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/hooks/use-auth";
 import {
   ONE_A2UI_CATALOG,
   applyA2uiMessage,
@@ -14,13 +16,66 @@ import {
 } from "@/lib/a2ui/surface-store";
 import type { OpenEndedAskExperience } from "@/lib/agent/agui-structured-experiences";
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
+import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
 import { AuthService } from "@/lib/services/auth-service";
 import {
   AnswerRequestService,
   type AnswerFormatPreference,
   type OpenEndedVaultBlobRef,
   type PendingAnswerRequest,
+  type RecipientPublicKeyInfo,
 } from "@/lib/services/answer-request-service";
+import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
+import {
+  inspectLocalVaultStatements,
+  loadSavedStatementCandidatePdf,
+  normalizeInstitutionLabel,
+  readAndVerifyStatementPdf,
+  saveStatementToOwnerVault,
+  sealVaultBlobForRecipient,
+  toVaultBlobRef,
+  type LocalVaultStatementInspection,
+  type SavedVaultStatementCandidate,
+  type VerifiedStatementPdf,
+} from "@/lib/vault/vault-blob-fulfillment";
+import { useVault } from "@/lib/vault/vault-context";
+
+export interface CompactActivityReceiptRecord {
+  v: 1;
+  kind: "ask_sent" | "ask_cancelled" | "request_declined" | "vault_blob_settled";
+  id: string;
+  status: string;
+  cents: number;
+  sha12?: string;
+}
+
+/**
+ * Produces a canonical <= 256-byte serialized activity receipt record so settled
+ * open-ended surfaces never bloat conversation persistence.
+ */
+export function buildCompactActivityReceiptRecord(
+  input: Omit<CompactActivityReceiptRecord, "v">,
+): CompactActivityReceiptRecord {
+  const record: CompactActivityReceiptRecord = {
+    v: 1,
+    kind: input.kind,
+    id: String(input.id || "").slice(0, 48),
+    status: String(input.status || "").slice(0, 32),
+    cents: Math.max(0, Math.round(Number(input.cents || 0))),
+    ...(input.sha12 ? { sha12: String(input.sha12).slice(0, 12) } : {}),
+  };
+  const byteLength = new TextEncoder().encode(JSON.stringify(record)).byteLength;
+  if (byteLength > 256) {
+    return {
+      v: 1,
+      kind: record.kind,
+      id: record.id.slice(0, 36),
+      status: record.status.slice(0, 16),
+      cents: record.cents,
+    };
+  }
+  return record;
+}
 
 function parseA2uiCreateMessage(message: unknown): { id: string; surface: A2uiSurface } | null {
   if (!message || typeof message !== "object" || Array.isArray(message)) return null;
@@ -147,7 +202,7 @@ function buildClientReleaseSurface(
           component: "SurfaceCard",
           title: `Ready to share with ${requester}`,
           subtitle:
-            "Saved privately in your encrypted Vault Blob Store. Confirm price and release a sealed copy.",
+            "Verified PDF will be saved in your Vault and sealed directly to the requester's device key.",
           capabilityAccent: "consent",
           semanticRole: "success",
           children: ["doc_tile", "price_field", "monthly_toggle", "actions"],
@@ -186,7 +241,7 @@ function buildClientReleaseSurface(
           component: "SwitchRow",
           fieldName: "remindMonthly",
           label: `Remind me monthly for ${requester}`,
-          description: "Schedules a recurring monthly reminder in Tasks.",
+          description: "Creates an encrypted monthly Goal and task in Goals & Tasks.",
           defaultChecked: Boolean(request.remindMonthly),
         },
         {
@@ -215,46 +270,12 @@ function buildClientReleaseSurface(
   });
 }
 
-async function computeFileSha256(file: File): Promise<string> {
-  const rawBuffer =
-    typeof file.arrayBuffer === "function"
-      ? await file.arrayBuffer()
-      : await new Response(file).arrayBuffer();
-  const bytes = new Uint8Array(rawBuffer);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-function createSealedPlaceholderEnvelope(blob: OpenEndedVaultBlobRef) {
-  const payload = JSON.stringify({
-    kind: "vault_blob_pointer",
-    fileId: blob.fileId,
-    fileName: blob.fileName,
-    sha256: blob.sha256,
-    bytes: blob.bytes,
-    scopeLabel: blob.scopeLabel,
-  });
-  const ciphertext =
-    typeof btoa === "function" ? btoa(unescape(encodeURIComponent(payload))) : payload;
-  return {
-    recipientKeyId: `vault-blob-${blob.sha256.slice(0, 12)}`,
-    ciphertext,
-    iv: "AAAAAAAAAAAAAAAA",
-    senderEphemeralPublicKeyJwk: { kty: "EC", crv: "P-256", x: "AQ", y: "AQ" },
-    algorithm: "ECDH-P256-AES256-GCM",
-  };
-}
-
-/**
- * Compact confirmation receipt shown after an open-ended ask or release settles.
- */
 function CompactActivityReceipt({
   eyebrow,
   title,
   detail,
   badge,
+  compactRecord,
   actionLabel,
   onAction,
 }: {
@@ -262,11 +283,16 @@ function CompactActivityReceipt({
   title: string;
   detail: string;
   badge: string;
+  compactRecord?: CompactActivityReceiptRecord;
   actionLabel?: string;
   onAction?: () => void;
 }) {
   return (
-    <SurfaceCard tone="default" data-testid="compact-activity-receipt">
+    <SurfaceCard
+      tone="default"
+      data-testid="compact-activity-receipt"
+      data-compact-receipt={compactRecord ? JSON.stringify(compactRecord) : undefined}
+    >
       <SurfaceCardContent className="flex flex-wrap items-center justify-between gap-3 py-3">
         <div className="min-w-0 space-y-0.5">
           <div className="flex items-center gap-2">
@@ -296,6 +322,9 @@ export function OpenEndedAskA2uiView({
   experience: OpenEndedAskExperience;
   onRequestSent?: (requestId: string) => void;
 }) {
+  const router = useRouter();
+  const { userId } = useAuth();
+  const { isVaultUnlocked, vaultOwnerToken } = useVault();
   const [submitting, setSubmitting] = useState(false);
   const [cancelled, setCancelled] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -326,6 +355,17 @@ export function OpenEndedAskA2uiView({
       try {
         const token = await AuthService.getIdToken();
         if (!token) throw new Error("Sign in to send this request.");
+        if (userId && !isVaultUnlocked) {
+          throw new Error(
+            "Unlock your Vault first so this device can receive the encrypted statement.",
+          );
+        }
+        if (userId && vaultOwnerToken) {
+          await bootstrapCurrentUserMarketplaceRecipientKey({
+            userId,
+            vaultOwnerToken,
+          });
+        }
         const fmtRaw = payload.fieldValues.formatPreference;
         const formatPreference: AnswerFormatPreference =
           fmtRaw === "pdf" || fmtRaw === "structured" || fmtRaw === "either"
@@ -335,7 +375,8 @@ export function OpenEndedAskA2uiView({
           | { start?: string; end?: string }
           | undefined;
         const usdRaw = Number(payload.fieldValues.offeredAmountUsd ?? 0);
-        const offeredAmountCents = Number.isFinite(usdRaw) && usdRaw > 0 ? Math.round(usdRaw * 100) : 0;
+        const offeredAmountCents =
+          Number.isFinite(usdRaw) && usdRaw > 0 ? Math.round(usdRaw * 100) : 0;
         const remindMonthly = Boolean(payload.fieldValues.remindMonthly);
         const created = await AnswerRequestService.create(token, experience.personRef, {
           question: experience.question,
@@ -358,7 +399,7 @@ export function OpenEndedAskA2uiView({
         setSubmitting(false);
       }
     },
-    [experience, onRequestSent, submitting],
+    [experience, isVaultUnlocked, onRequestSent, submitting, userId, vaultOwnerToken],
   );
 
   if (cancelled) {
@@ -368,6 +409,12 @@ export function OpenEndedAskA2uiView({
         title={`Draft for ${experience.displayName} cancelled`}
         detail="Nothing was sent."
         badge="Cancelled"
+        compactRecord={buildCompactActivityReceiptRecord({
+          kind: "ask_cancelled",
+          id: experience.personRef,
+          status: "cancelled",
+          cents: 0,
+        })}
       />
     );
   }
@@ -383,6 +430,18 @@ export function OpenEndedAskA2uiView({
         title={`Sent to ${experience.displayName}`}
         detail={`${offerLabel} · Delivered privately with 0 AI tokens spent until ${experience.displayName} taps Check with One.`}
         badge="Waiting on owner"
+        compactRecord={buildCompactActivityReceiptRecord({
+          kind: "ask_sent",
+          id: sentReceipt.requestId,
+          status: "awaiting_owner",
+          cents: sentReceipt.offeredAmountCents,
+        })}
+        actionLabel="View request"
+        onAction={() => {
+          router.push(
+            `/one/feed?answerPaymentRequestId=${encodeURIComponent(sentReceipt.requestId)}`,
+          );
+        }}
       />
     );
   }
@@ -406,35 +465,100 @@ export function OpenEndedAskA2uiView({
 }
 
 /**
- * Manish's inline Main Chat card for a zero-token incoming request -> Fulfillment -> Vault Blob Release.
+ * Manish's inline Main Chat and Consent card for a zero-token incoming request ->
+ * Fulfillment -> Real Encrypted Vault Blob Release.
  */
 export function OpenEndedOwnerFulfillmentCard({
   request,
+  onEngaged,
   onCompleted,
   onLaunchBrowserPrompt,
   onAddMonthlyTaskPrompt,
 }: {
   request: PendingAnswerRequest;
+  onEngaged?: (requestId: string) => void;
   onCompleted?: (requestId: string) => void;
   onLaunchBrowserPrompt?: (prompt: string) => void;
   onAddMonthlyTaskPrompt?: (prompt: string) => void;
 }) {
+  const { user, userId } = useAuth();
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [stage, setStage] = useState<"arrival" | "fulfillment" | "release" | "done">(
     request.vaultBlobRef ? "release" : "arrival",
   );
   const [fulfillmentSurfaceMsg, setFulfillmentSurfaceMsg] = useState<unknown>(null);
+  const [institution, setInstitution] = useState<string>(() =>
+    normalizeInstitutionLabel(request.institutionName),
+  );
+  const [recipientKey, setRecipientKey] = useState<RecipientPublicKeyInfo | null>(
+    request.recipientKey ?? null,
+  );
+  const [verifiedPdf, setVerifiedPdf] = useState<VerifiedStatementPdf | null>(null);
   const [stagedBlob, setStagedBlob] = useState<OpenEndedVaultBlobRef | null>(
     request.vaultBlobRef ?? null,
   );
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [vaultInspection, setVaultInspection] = useState<LocalVaultStatementInspection>({
+    status: "vault_locked",
+    candidates: [],
+  });
+  const [browserFetchLaunched, setBrowserFetchLaunched] = useState(false);
   const [settledReceipt, setSettledReceipt] = useState<{
     title: string;
     detail: string;
     badge: string;
+    compactRecord: CompactActivityReceiptRecord;
     monthlyReminderPrompt?: string | null;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (request.recipientKey && !recipientKey) {
+      setRecipientKey(request.recipientKey);
+    }
+    if (request.institutionName) {
+      setInstitution(normalizeInstitutionLabel(request.institutionName));
+    }
+  }, [recipientKey, request.institutionName, request.recipientKey]);
+
+  useEffect(() => {
+    if (!localPreviewUrl) return;
+    return () => {
+      if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+        URL.revokeObjectURL(localPreviewUrl);
+      }
+    };
+  }, [localPreviewUrl]);
+
+  const refreshLocalVaultInspection = useCallback(async () => {
+    const result = await inspectLocalVaultStatements({
+      userId,
+      vaultKey,
+      vaultOwnerToken,
+      institution,
+    });
+    setVaultInspection(result);
+  }, [institution, userId, vaultKey, vaultOwnerToken]);
+
+  useEffect(() => {
+    void refreshLocalVaultInspection();
+    if (typeof window === "undefined") return;
+    const onFocus = () => {
+      void refreshLocalVaultInspection();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshLocalVaultInspection]);
+
+  const vaultBadgeLabel =
+    vaultInspection.status === "ready_in_vault"
+      ? "Ready in Vault · 0 AI tokens"
+      : vaultInspection.status === "not_in_vault"
+        ? "Not in Vault yet · 0 AI tokens"
+        : "0 LLM tokens used";
 
   const arrivalParsed = useMemo(
     () =>
@@ -451,27 +575,70 @@ export function OpenEndedOwnerFulfillmentCard({
     [request, stagedBlob],
   );
 
+  const stageVerifiedPdf = useCallback((pdf: VerifiedStatementPdf) => {
+    setVerifiedPdf(pdf);
+    setStagedBlob(toVaultBlobRef(pdf));
+    if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      setLocalPreviewUrl(
+        URL.createObjectURL(new Blob([pdf.pdfBytes], { type: "application/pdf" })),
+      );
+    }
+    setStage("release");
+  }, []);
+
   const handleFileChosen = useCallback(
     async (file: File | null) => {
       if (!file) return;
       setError(null);
       try {
-        const sha256 = await computeFileSha256(file);
-        const blob: OpenEndedVaultBlobRef = {
-          fileId: `vault_${sha256.slice(0, 24)}`,
+        const pdf = await readAndVerifyStatementPdf(file, {
           fileName: file.name,
-          sha256,
-          bytes: Math.max(1, file.size),
-          institution: "Brokerage",
-          scopeLabel: "Brokerage Statements - Vault",
-        };
-        setStagedBlob(blob);
-        setStage("release");
-      } catch {
-        setError("Could not verify PDF on this device. Please retry.");
+          institution,
+        });
+        stageVerifiedPdf(pdf);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not verify PDF on this device. Please retry.",
+        );
       }
     },
-    [],
+    [institution, stageVerifiedPdf],
+  );
+
+  const handleAttachSavedCandidate = useCallback(
+    async (candidate: SavedVaultStatementCandidate) => {
+      if (busy) return;
+      setBusy(true);
+      setError(null);
+      onEngaged?.(request.requestId);
+      try {
+        if (stage === "arrival") {
+          const token = await AuthService.getIdToken();
+          if (token) {
+            const engaged = await AnswerRequestService.engage(token, request.requestId, {
+              requesterName: request.requesterDisplayName,
+            });
+            if (engaged.recipientKey) setRecipientKey(engaged.recipientKey);
+            if (engaged.institutionName) {
+              setInstitution(normalizeInstitutionLabel(engaged.institutionName));
+            }
+          }
+        }
+        const pdf = await loadSavedStatementCandidatePdf(candidate);
+        stageVerifiedPdf(pdf);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not load saved PDF from your Vault.",
+        );
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, onEngaged, request.requestId, request.requesterDisplayName, stage, stageVerifiedPdf],
   );
 
   const handleSurfaceAction = useCallback(
@@ -493,6 +660,12 @@ export function OpenEndedOwnerFulfillmentCard({
             title: `Declined request from ${request.requesterDisplayName || "connection"}`,
             detail: "Zero AI compute was spent.",
             badge: "Declined",
+            compactRecord: buildCompactActivityReceiptRecord({
+              kind: "request_declined",
+              id: request.requestId,
+              status: "declined",
+              cents: 0,
+            }),
           });
           setStage("done");
           onCompleted?.(request.requestId);
@@ -506,14 +679,22 @@ export function OpenEndedOwnerFulfillmentCard({
 
       if (intent === "check_fulfillment_with_one") {
         setBusy(true);
+        onEngaged?.(request.requestId);
         try {
           const token = await AuthService.getIdToken();
           if (!token) throw new Error("Sign in to continue.");
           const engaged = await AnswerRequestService.engage(token, request.requestId, {
             requesterName: request.requesterDisplayName,
           });
+          if (engaged.institutionName) {
+            setInstitution(normalizeInstitutionLabel(engaged.institutionName));
+          }
+          if (engaged.recipientKey) {
+            setRecipientKey(engaged.recipientKey);
+          }
           setFulfillmentSurfaceMsg(engaged.fulfillmentSurface ?? null);
-          setStage("fulfillment");
+          setStage((current) => (current === "arrival" ? "fulfillment" : current));
+          void refreshLocalVaultInspection();
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not start fulfillment review.");
         } finally {
@@ -523,15 +704,16 @@ export function OpenEndedOwnerFulfillmentCard({
       }
 
       if (intent === "open_confidential_browser_task") {
+        setBrowserFetchLaunched(true);
         onLaunchBrowserPrompt?.(
-          `Open the Confidential Sandbox Browser to help me fetch my latest brokerage statement PDF for "${request.question}" and save it into my Vault.`,
+          `Open the Confidential Sandbox Browser to help me fetch my latest ${institution} brokerage statement PDF for "${request.question}" and save it into my Private Files.`,
         );
         return;
       }
 
       if (intent === "open_plaid_link") {
         onLaunchBrowserPrompt?.(
-          `Help me connect my brokerage account with Plaid to fulfill "${request.question}".`,
+          `Help me connect my ${institution} account with Plaid to fulfill "${request.question}".`,
         );
         return;
       }
@@ -549,6 +731,26 @@ export function OpenEndedOwnerFulfillmentCard({
         try {
           const token = await AuthService.getIdToken();
           if (!token) throw new Error("Sign in to release this statement.");
+
+          let pdfToSeal = verifiedPdf;
+          if (!pdfToSeal) {
+            const matchingCandidate = vaultInspection.candidates.find(
+              (item) => item.sha256 === stagedBlob.sha256,
+            ) ?? vaultInspection.candidates[0];
+            if (matchingCandidate) {
+              pdfToSeal = await loadSavedStatementCandidatePdf(matchingCandidate);
+            }
+          }
+          if (!pdfToSeal) {
+            throw new Error("Select or attach the verified PDF statement before releasing.");
+          }
+
+          if (!recipientKey?.keyId || !recipientKey?.publicKeyJwk) {
+            throw new Error(
+              "Waiting for the requester to enable secure receiving on their device before sealing this PDF.",
+            );
+          }
+
           const usdVal = Number(payload.fieldValues.releasePriceUsd ?? 0);
           const releasePriceCents =
             intent === "release_vault_blob_free"
@@ -557,27 +759,87 @@ export function OpenEndedOwnerFulfillmentCard({
                 ? Math.round(usdVal) * 100
                 : 0;
           const remindMonthly = Boolean(payload.fieldValues.remindMonthly);
+
+          await saveStatementToOwnerVault({
+            pdf: pdfToSeal,
+            userId,
+            vaultKey,
+            vaultOwnerToken,
+          });
+
+          const envelope = await sealVaultBlobForRecipient({
+            pdf: pdfToSeal,
+            recipientKey,
+            ownerIdentity: user
+              ? {
+                  displayName: user.displayName,
+                  email: user.email,
+                  photoUrl: user.photoURL,
+                }
+              : null,
+          });
+
+          const blobRef = toVaultBlobRef(pdfToSeal);
           const released = await AnswerRequestService.releaseVaultBlob(
             token,
             request.requestId,
             {
-              vaultBlobRef: stagedBlob,
+              vaultBlobRef: blobRef,
               releasePriceCents,
               remindMonthly,
-              envelope: createSealedPlaceholderEnvelope(stagedBlob),
+              envelope: envelope as unknown as Record<string, unknown>,
             },
           );
+
+          let monthlyGoalSaved = false;
+          if (remindMonthly && isVaultUnlocked && userId && vaultKey && vaultOwnerToken) {
+            try {
+              const requesterName = request.requesterDisplayName || "your advisor";
+              await GoalsPkmService.create(
+                {
+                  title: `Monthly ${pdfToSeal.institution} statement refresh`,
+                  outcome: `Refresh ${pdfToSeal.scopeLabel} in your Vault and keep ${requesterName} updated each month.`,
+                  category: "Finance",
+                  steps: [
+                    `Download latest ${pdfToSeal.institution} PDF statement into Vault`,
+                  ],
+                },
+                {
+                  userId,
+                  vaultKey,
+                  vaultOwnerToken,
+                  confirmedByUser: true,
+                },
+              );
+              monthlyGoalSaved = true;
+            } catch {
+              // Keep release receipt intact even if Goals domain experiences a transient conflict.
+            }
+          }
+
+          const baseDetail =
+            released.amountCents === 0
+              ? "End-to-end encrypted PDF sealed to requester key from your Vault."
+              : "Sealed PDF staged in Single-Allow Escrow; releases automatically on payment.";
+          const scheduleNote = monthlyGoalSaved
+            ? " · Monthly schedule saved to Goals & Tasks."
+            : "";
+
           setSettledReceipt({
             title:
               released.amountCents === 0
-                ? `Shared ${stagedBlob.fileName} free with ${request.requesterDisplayName || "connection"}`
-                : `Staged ${stagedBlob.fileName} at $${(released.amountCents / 100).toFixed(2)}`,
-            detail:
-              released.amountCents === 0
-                ? "Encrypted copy delivered from your Vault Blob Store."
-                : "Awaiting requester checkout to unlock the sealed copy.",
+                ? `Shared ${blobRef.fileName} free with ${request.requesterDisplayName || "connection"}`
+                : `Staged ${blobRef.fileName} at $${(released.amountCents / 100).toFixed(2)}`,
+            detail: `${baseDetail}${scheduleNote}`,
             badge: released.amountCents === 0 ? "Delivered" : "Payment ready",
-            monthlyReminderPrompt: released.monthlyReminderPrompt,
+            compactRecord: buildCompactActivityReceiptRecord({
+              kind: "vault_blob_settled",
+              id: released.requestId,
+              status: released.status,
+              cents: released.amountCents,
+              sha12: blobRef.sha256.slice(0, 12),
+            }),
+            monthlyReminderPrompt: monthlyGoalSaved ? null : released.monthlyReminderPrompt,
           });
           setStage("done");
           onCompleted?.(request.requestId);
@@ -590,10 +852,21 @@ export function OpenEndedOwnerFulfillmentCard({
     },
     [
       busy,
+      institution,
+      isVaultUnlocked,
       onCompleted,
+      onEngaged,
       onLaunchBrowserPrompt,
+      recipientKey,
+      refreshLocalVaultInspection,
       request,
       stagedBlob,
+      user,
+      userId,
+      vaultInspection.candidates,
+      vaultKey,
+      vaultOwnerToken,
+      verifiedPdf,
     ],
   );
 
@@ -604,6 +877,7 @@ export function OpenEndedOwnerFulfillmentCard({
         title={settledReceipt.title}
         detail={settledReceipt.detail}
         badge={settledReceipt.badge}
+        compactRecord={settledReceipt.compactRecord}
         actionLabel={
           settledReceipt.monthlyReminderPrompt && onAddMonthlyTaskPrompt
             ? "Add monthly reminder"
@@ -627,6 +901,8 @@ export function OpenEndedOwnerFulfillmentCard({
 
   if (!activeSurface) return null;
 
+  const topCandidate = vaultInspection.candidates[0] ?? null;
+
   return (
     <div className="space-y-2" data-testid={`open-ended-owner-card-${request.requestId}`}>
       <input
@@ -641,12 +917,63 @@ export function OpenEndedOwnerFulfillmentCard({
           void handleFileChosen(picked);
         }}
       />
+      {vaultInspection.status !== "vault_locked" && stage !== "release" ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 px-1"
+          data-testid="zero-token-vault-status-row"
+        >
+          <Badge
+            variant={vaultInspection.status === "ready_in_vault" ? "default" : "secondary"}
+          >
+            {vaultBadgeLabel}
+          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            {topCandidate ? (
+              <Button
+                type="button"
+                size="compact"
+                variant="outline"
+                disabled={busy}
+                data-testid="attach-saved-vault-pdf-btn"
+                onClick={() => void handleAttachSavedCandidate(topCandidate)}
+              >
+                Use saved PDF ({topCandidate.fileName})
+              </Button>
+            ) : null}
+            {browserFetchLaunched ? (
+              <Button
+                type="button"
+                size="compact"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => void refreshLocalVaultInspection()}
+              >
+                Check saved PDFs
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       <A2uiSurfaceView
         key={activeSurface.id}
         surfaceId={activeSurface.id}
         surface={activeSurface.surface}
         onSurfaceAction={handleSurfaceAction}
       />
+      {stage === "release" && localPreviewUrl ? (
+        <div className="flex justify-end px-1">
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            onClick={() => {
+              window.open(localPreviewUrl, "_blank", "noopener,noreferrer");
+            }}
+          >
+            Preview local PDF
+          </Button>
+        </div>
+      ) : null}
       {error ? (
         <p role="alert" className="text-xs text-destructive">
           {error}
@@ -670,6 +997,7 @@ export function OpenEndedArrivalStack({
   onAddMonthlyTaskPrompt?: (prompt: string) => void;
 }) {
   const [requests, setRequests] = useState<PendingAnswerRequest[]>([]);
+  const activeIdsRef = useRef<Set<string>>(new Set());
 
   const loadInbox = useCallback(async () => {
     if (!enabled) {
@@ -680,13 +1008,21 @@ export function OpenEndedArrivalStack({
       const token = await AuthService.getIdToken();
       if (!token) return;
       const items = await AnswerRequestService.inbox(token);
-      setRequests(
-        items.filter(
+      setRequests((previous) => {
+        const incomingDeferred = items.filter(
           (item) =>
             item.engagementMode === "owner_deferred" &&
             item.status === "awaiting_owner_engagement",
-        ),
-      );
+        );
+        const byId = new Map(incomingDeferred.map((item) => [item.requestId, item]));
+        // Keep cards that the owner has already engaged in-session mounted until settled!
+        for (const prev of previous) {
+          if (activeIdsRef.current.has(prev.requestId) && !byId.has(prev.requestId)) {
+            byId.set(prev.requestId, prev);
+          }
+        }
+        return Array.from(byId.values());
+      });
     } catch {
       // Quietly stand down on transient offline loads; zero chat noise.
     }
@@ -710,8 +1046,17 @@ export function OpenEndedArrivalStack({
         <OpenEndedOwnerFulfillmentCard
           key={request.requestId}
           request={request}
-          onLaunchBrowserPrompt={onLaunchBrowserPrompt}
+          onEngaged={(engagedId) => {
+            activeIdsRef.current.add(engagedId);
+          }}
+          onLaunchBrowserPrompt={(prompt) => {
+            activeIdsRef.current.add(request.requestId);
+            onLaunchBrowserPrompt?.(prompt);
+          }}
           onAddMonthlyTaskPrompt={onAddMonthlyTaskPrompt}
+          onCompleted={(completedId) => {
+            activeIdsRef.current.delete(completedId);
+          }}
         />
       ))}
     </div>

@@ -11217,13 +11217,6 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                       briefDisabled={recoveryInspectionPending || isVoiceConnecting || isChatLoading || isStreaming}
                       onEmpty={() => composerTextareaRef.current?.focus()}
                       onOpenItem={(item) => router.push(buildGmailWorkspaceRoute(item.source === "receipt" ? "receipts" : "kyc"))} /> : null}
-                    {!isPuppySurface ? (
-                      <OpenEndedArrivalStack
-                        enabled={Boolean(hasChatAccess && isVaultUnlocked)}
-                        onLaunchBrowserPrompt={handleWelcomePromptSelect}
-                        onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
-                      />
-                    ) : null}
                     {chatOnboarding.dailyTip ? (
                       <ChatOnboardingDailyTip
                         tip={chatOnboarding.dailyTip}
@@ -11233,6 +11226,17 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                     ) : null}
                   </>
                 ) : null
+              ) : null}
+
+              {!isPuppySurface &&
+              !voiceActive &&
+              !chatOnboarding.turns.length &&
+              !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed) ? (
+                <OpenEndedArrivalStack
+                  enabled={Boolean(hasChatAccess && isVaultUnlocked)}
+                  onLaunchBrowserPrompt={handleWelcomePromptSelect}
+                  onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+                />
               ) : null}
 
               {loadingOlderHistory ? (

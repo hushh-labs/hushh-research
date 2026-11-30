@@ -90,6 +90,10 @@ import {
   type A2uiSurfaceFieldValues,
 } from "@/lib/a2ui/agent-bridge";
 import {
+  notifyActiveA2uiBridgeChanged,
+  registerActiveA2uiBridge,
+} from "@/lib/a2ui/active-bridge-registry";
+import {
   resolveCapabilityLabel,
   resolveCapabilityStripeClass,
   resolveMorphySurfaceAccent,
@@ -561,12 +565,14 @@ export function A2uiSurfaceView({
 
   useEffect(() => {
     surfaceRef.current = surface;
+    notifyActiveA2uiBridgeChanged();
   }, [surface]);
 
   const setFieldValue = useCallback((fieldName: string, value: A2uiFieldValue) => {
     const next = { ...fieldValuesRef.current, [fieldName]: value };
     fieldValuesRef.current = next;
     setFieldValues(next);
+    notifyActiveA2uiBridgeChanged();
   }, []);
 
   const setSecretRefValue = useCallback((secretRef: string, value: string) => {
@@ -575,6 +581,7 @@ export function A2uiSurfaceView({
     } else {
       secretRefsRef.current.set(secretRef, value);
     }
+    notifyActiveA2uiBridgeChanged();
   }, []);
 
   const hasSecretRefValue = useCallback((secretRef: string) => {
@@ -596,7 +603,6 @@ export function A2uiSurfaceView({
   );
 
   useEffect(() => {
-    if (!onBridgeReady) return;
     const bridge = createA2uiAgentBridge({
       getSurfaces: () => new Map([[surfaceId, surfaceRef.current]]),
       getFieldValues: () => fieldValuesRef.current,
@@ -604,7 +610,9 @@ export function A2uiSurfaceView({
       hasSecretRefValue,
       onSurfaceAction,
     });
-    onBridgeReady(bridge);
+    const unregister = registerActiveA2uiBridge(surfaceId, bridge);
+    onBridgeReady?.(bridge);
+    return unregister;
   }, [hasSecretRefValue, onBridgeReady, onSurfaceAction, setFieldValue, surfaceId]);
 
   const inputCtx = useMemo<A2uiInputContext>(

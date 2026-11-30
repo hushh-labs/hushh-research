@@ -3324,9 +3324,14 @@ async def propose_information_request(
                 FormatPreference,
                 build_open_ended_ask_surface,
             )
+            from hushh_mcp.services.pkm_answer_request_service import (
+                infer_institution_from_question,
+            )
 
             ask_question = (question or fields or "").strip() or f"Request {fields}"
             ask_purpose = (purpose or "").strip() or "To review requested information"
+            detected_institution = infer_institution_from_question(ask_question)
+            institution_hint = detected_institution if detected_institution != "Brokerage" else None
             fmt_pref: FormatPreference = (
                 "pdf"
                 if any(
@@ -3354,6 +3359,7 @@ async def propose_information_request(
                         question=ask_question,
                         purpose=ask_purpose,
                         format_preference=fmt_pref,
+                        institution_name=institution_hint,
                     ),
                 },
                 "message": (
@@ -3369,6 +3375,9 @@ async def propose_information_request(
                 FormatPreference,
                 build_open_ended_ask_surface,
             )
+            from hushh_mcp.services.pkm_answer_request_service import (
+                infer_institution_from_question,
+            )
 
             by_domain: dict[str, list[str]] = {}
             for item in requestable[:40]:
@@ -3377,6 +3386,12 @@ async def propose_information_request(
                 )
             ask_question = (question or fields or "").strip() or f"Request {fields}"
             ask_purpose = (purpose or "").strip() or "To review requested information"
+            detected_institution_unmatched = infer_institution_from_question(ask_question)
+            institution_hint_unmatched = (
+                detected_institution_unmatched
+                if detected_institution_unmatched != "Brokerage"
+                else None
+            )
             fmt_pref_unmatched: FormatPreference = (
                 "pdf"
                 if any(
@@ -3413,6 +3428,7 @@ async def propose_information_request(
                         question=ask_question,
                         purpose=ask_purpose,
                         format_preference=fmt_pref_unmatched,
+                        institution_name=institution_hint_unmatched,
                     ),
                 },
                 "message": (

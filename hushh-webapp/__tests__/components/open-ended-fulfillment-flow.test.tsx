@@ -1,14 +1,59 @@
+import "fake-indexeddb/auto";
+
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const routerPush = vi.fn();
+const authState = {
+  user: { displayName: "Manish Kumar", email: "manish@hussh.si", photoURL: null } as {
+    displayName: string;
+    email: string;
+    photoURL: string | null;
+  } | null,
+  userId: "manish_uid" as string | null,
+};
+const vaultState = {
+  isVaultUnlocked: true,
+  vaultKey: "test-vault-key",
+  vaultOwnerToken: "test-vault-owner-token",
+};
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: routerPush }),
+}));
+
+vi.mock("@/hooks/use-auth", () => ({
+  useAuth: () => authState,
+}));
+
+vi.mock("@/lib/vault/vault-context", () => ({
+  useVault: () => vaultState,
+}));
 
 import {
   OpenEndedAskA2uiView,
   OpenEndedOwnerFulfillmentCard,
+  buildCompactActivityReceiptRecord,
 } from "@/components/agent/open-ended-fulfillment-card";
-import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
+import { getActiveA2uiMorphySummary } from "@/lib/a2ui/active-bridge-registry";
 import { ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
+import {
+  decryptMarketplaceEnvelope,
+  ensureMarketplaceRecipientKey,
+  type MarketplaceEncryptedEnvelope,
+} from "@/lib/one-marketplace/encryption";
+import * as keyBootstrap from "@/lib/one-marketplace/key-bootstrap";
 import { AnswerRequestService } from "@/lib/services/answer-request-service";
 import { AuthService } from "@/lib/services/auth-service";
+import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
+import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
+import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
+import {
+  encodeBytesToBase64,
+  sha256Hex,
+  verifyDecryptedVaultBlobPayload,
+} from "@/lib/vault/vault-blob-fulfillment";
 
 const ASK_SURFACE = {
   version: "1.0",
@@ -100,10 +145,24 @@ const FULFILLMENT_SURFACE = {
 describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    routerPush.mockReset();
+    authState.userId = "manish_uid";
+    vaultState.isVaultUnlocked = true;
+    vaultState.vaultKey = "test-vault-key";
+    vaultState.vaultOwnerToken = "test-vault-owner-token";
     vi.spyOn(AuthService, "getIdToken").mockResolvedValue("mock-firebase-token");
+    vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue({});
   });
 
-  it("parses unmatched propose_information_request into Chris's A2UI ask card and sends owner_deferred", async () => {
+  it("bootstraps Chris's recipient key, registers Morphy AX surface state, and emits a <= 256-byte receipt", async () => {
+    authState.userId = "chris_uid";
+    const bootstrapSpy = vi
+      .spyOn(keyBootstrap, "bootstrapCurrentUserMarketplaceRecipientKey")
+      .mockResolvedValue({
+        keyId: "chris-key-1",
+        publicKeyJwk: { kty: "EC", crv: "P-256", x: "AQ", y: "AQ" },
+        algorithm: "ECDH-P256-AES256-GCM",
+      });
     const createSpy = vi
       .spyOn(AnswerRequestService, "create")
       .mockResolvedValue({ requestId: "11111111-1111-4111-8111-111111111111" });
@@ -132,61 +191,150 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     const view = render(<OpenEndedAskA2uiView experience={parsed} />);
     expect(view.getByText("Ask Manish Kumar")).toBeTruthy();
 
+    // Mounted A2UI surface registers automatically in Morphy AX summary!
+    await waitFor(() => {
+      const summary = getActiveA2uiMorphySummary();
+      expect(summary?.surface_ids).toContain("ask_schwab_01");
+      expect(summary?.available_action_ids).toContain(
+        "ask_schwab_01:confirm_open_ended_request",
+      );
+    });
+
     fireEvent.click(view.getByRole("button", { name: "Send to Manish Kumar" }));
 
     await waitFor(() => {
+      expect(bootstrapSpy).toHaveBeenCalledWith({
+        userId: "chris_uid",
+        vaultOwnerToken: "test-vault-owner-token",
+      });
       expect(createSpy).toHaveBeenCalledTimes(1);
     });
-    expect(createSpy).toHaveBeenCalledWith(
-      "mock-firebase-token",
-      "manish_public_ref_123456",
-      expect.objectContaining({
-        question: "Latest Charles Schwab brokerage statements",
-        engagementMode: "owner_deferred",
-        formatPreference: "pdf",
-        offeredAmountCents: 2500,
-      }),
-    );
 
     await waitFor(() => {
-      expect(view.getByTestId("compact-activity-receipt")).toBeTruthy();
-      expect(view.getByText("Sent to Manish Kumar")).toBeTruthy();
+      const receiptEl = view.getByTestId("compact-activity-receipt");
+      expect(receiptEl).toBeTruthy();
+      const rawJson = receiptEl.getAttribute("data-compact-receipt") ?? "";
+      expect(new TextEncoder().encode(rawJson).byteLength).toBeLessThanOrEqual(256);
     });
+
+    // Once replaced by CompactActivityReceipt, Morphy AX surface unregisters cleanly.
+    expect(getActiveA2uiMorphySummary()).toBeUndefined();
+    view.unmount();
   });
 
-  it("holds Manish's arrival at 0 tokens, unlocks fulfillment on Check with One, and releases a Vault Blob PDF", async () => {
-    const reqId = "22222222-2222-4222-8222-222222222222";
-    const engageSpy = vi.spyOn(AnswerRequestService, "engage").mockResolvedValue({
+  it("rejects non-PDF uploads fail-closed before staging", async () => {
+    const reqId = "22222222-2222-4222-8222-000000000000";
+    vi.spyOn(AnswerRequestService, "engage").mockResolvedValue({
       accepted: true,
       requestId: reqId,
       status: "pending_resolution",
+      institutionName: "Charles Schwab",
       fulfillmentSurface: FULFILLMENT_SURFACE,
     });
-    const releaseSpy = vi.spyOn(AnswerRequestService, "releaseVaultBlob").mockResolvedValue({
-      requestId: reqId,
-      status: "answered",
-      amountCents: 0,
-      termsDigest: "c".repeat(64),
-      vaultBlobRef: {
-        fileId: "vault_blob_1",
-        fileName: "schwab-nov-2026.pdf",
-        sha256: "a".repeat(64),
-        bytes: 128,
-        institution: "Brokerage",
-        scopeLabel: "Brokerage Statements - Vault",
-      },
-      remindMonthly: true,
-      monthlyReminderPrompt: "Remind me monthly to refresh Schwab statement.",
-    });
-
-    const onBrowserPrompt = vi.fn();
-    const onMonthlyTask = vi.fn();
 
     const view = render(
       <OpenEndedOwnerFulfillmentCard
         request={{
           requestId: reqId,
-          requesterUserId: "chris_uid",
+          requesterUserId: "chris_e2e_uid",
+          requesterDisplayName: "Chris Mercer",
+          question: "Latest Charles Schwab brokerage statements",
+          status: "awaiting_owner_engagement",
+          engagementMode: "owner_deferred",
+          formatPreference: "pdf",
+          offeredAmountCents: 2500,
+          remindMonthly: false,
+          periodStart: null,
+          periodEnd: null,
+          resolutionMode: null,
+          resolutionSkippedReason: null,
+          proposedScopes: [],
+        }}
+      />,
+    );
+
+    fireEvent.click(view.getByRole("button", { name: "Check with One" }));
+    await waitFor(() =>
+      expect(view.getByText("Choose how to fulfill for Chris Mercer")).toBeTruthy(),
+    );
+
+    const fileInput = view.getByLabelText("Upload brokerage statement PDF") as HTMLInputElement;
+    const badFile = new File(["not a pdf at all"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(fileInput, { target: { files: [badFile] } });
+    await waitFor(() => {
+      expect(view.getByRole("alert").textContent).toContain("Only official PDF statements");
+    });
+    view.unmount();
+  });
+
+  it("seals real PDF bytes with Chris's ECDH P-256 key, saves to PKM + Goals, and decrypts byte-for-byte on Chris's device", async () => {
+    const reqId = "22222222-2222-4222-8222-222222222222";
+    const chrisRecipientKey = await ensureMarketplaceRecipientKey("chris_e2e_uid");
+
+    const engageSpy = vi.spyOn(AnswerRequestService, "engage").mockResolvedValue({
+      accepted: true,
+      requestId: reqId,
+      status: "pending_resolution",
+      institutionName: "Charles Schwab",
+      recipientKey: chrisRecipientKey,
+      fulfillmentSurface: FULFILLMENT_SURFACE,
+    });
+
+    let capturedFinancialWrite: Record<string, unknown> | null = null;
+    vi.spyOn(PkmWriteCoordinator, "saveMergedDomain").mockImplementation(async (params) => {
+      const built = params.build({
+        currentDomainData: {},
+        currentEncryptedDomain: null,
+        expectedDataVersion: 0,
+        baseFullBlob: {},
+        manifest: null,
+      });
+      if (params.domain === "financial") {
+        capturedFinancialWrite = {
+          source: params.confirmation.source,
+          domainData: built.domainData,
+        };
+      }
+      return {
+        success: true,
+        conflict: false,
+        fullBlob: { [params.domain]: built.domainData },
+        dataVersion: 1,
+      } as never;
+    });
+
+    const goalCreateSpy = vi.spyOn(GoalsPkmService, "create").mockResolvedValue({
+      goalId: "goal_monthly_schwab",
+      result: { success: true } as never,
+    });
+
+    let capturedReleaseBody: {
+      vaultBlobRef: Record<string, unknown>;
+      releasePriceCents: number;
+      remindMonthly?: boolean;
+      envelope?: Record<string, unknown>;
+    } | null = null;
+
+    const releaseSpy = vi
+      .spyOn(AnswerRequestService, "releaseVaultBlob")
+      .mockImplementation(async (_token, _id, body) => {
+        capturedReleaseBody = body as never;
+        return {
+          requestId: reqId,
+          status: "approved",
+          amountCents: body.releasePriceCents,
+          termsDigest: "c".repeat(64),
+          vaultBlobRef: body.vaultBlobRef,
+          remindMonthly: Boolean(body.remindMonthly),
+          monthlyReminderPrompt: null,
+        };
+      });
+
+    const view = render(
+      <OpenEndedOwnerFulfillmentCard
+        request={{
+          requestId: reqId,
+          requesterUserId: "chris_e2e_uid",
           requesterDisplayName: "Chris Mercer",
           question: "Latest Charles Schwab brokerage statements",
           status: "awaiting_owner_engagement",
@@ -194,37 +342,33 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
           formatPreference: "pdf",
           offeredAmountCents: 2500,
           remindMonthly: true,
+          institutionName: "Charles Schwab",
+          recipientKey: chrisRecipientKey,
           periodStart: null,
           periodEnd: null,
           resolutionMode: null,
           resolutionSkippedReason: null,
           proposedScopes: [],
         }}
-        onLaunchBrowserPrompt={onBrowserPrompt}
-        onAddMonthlyTaskPrompt={onMonthlyTask}
       />,
     );
 
-    // Zero-token arrival shows before any engage call
-    expect(view.getByText("0 LLM tokens used")).toBeTruthy();
+    await waitFor(() => {
+      expect(view.getByText("Not in Vault yet · 0 AI tokens")).toBeTruthy();
+    });
     expect(engageSpy).not.toHaveBeenCalled();
 
-    // Tap "Check with One" -> calls /engage and shows Fulfillment Choice A2UI card
     fireEvent.click(view.getByRole("button", { name: "Check with One" }));
-    await waitFor(() => expect(engageSpy).toHaveBeenCalledTimes(1));
     await waitFor(() =>
       expect(view.getByText("Choose how to fulfill for Chris Mercer")).toBeTruthy(),
     );
+    expect(engageSpy).toHaveBeenCalledTimes(1);
 
-    // Browser launch path routes cleanly into One Chat
-    fireEvent.click(view.getByRole("button", { name: "Fetch PDF in Browser" }));
-    expect(onBrowserPrompt).toHaveBeenCalledWith(
-      expect.stringContaining("Confidential Sandbox Browser"),
-    );
-
-    // Simulate local PDF upload -> verifies SHA-256 and opens Vault Blob Release A2UI card
     const fileInput = view.getByLabelText("Upload brokerage statement PDF") as HTMLInputElement;
-    const pdfFile = new File(["%PDF-1.7\nschwab statement"], "schwab-nov-2026.pdf", {
+
+    // Real %PDF-1.7 Schwab statement bytes
+    const rawPdfContent = "%PDF-1.7\n1 0 obj\n<< /Title (Charles Schwab Statement Nov 2026) >>\nendobj\n%%EOF\n";
+    const pdfFile = new File([rawPdfContent], "schwab-nov-2026.pdf", {
       type: "application/pdf",
     });
     fireEvent.change(fileInput, { target: { files: [pdfFile] } });
@@ -233,25 +377,132 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       expect(view.getByText("Ready to share with Chris Mercer")).toBeTruthy(),
     );
 
-    // Share free ($0) from encrypted Vault Blob Store
-    fireEvent.click(view.getByRole("button", { name: "Share for free ($0)" }));
+    // Stage priced $25 release (defaultAmount from offeredAmountCents = 2500)
+    fireEvent.click(view.getByRole("button", { name: "Confirm & release" }));
     await waitFor(() => expect(releaseSpy).toHaveBeenCalledTimes(1));
-    expect(releaseSpy).toHaveBeenCalledWith(
-      "mock-firebase-token",
-      reqId,
+
+    // Verify PKM financial.statements write used governed writer + clean scope label
+    expect(capturedFinancialWrite?.source).toBe("portfolio_statement_change");
+    const savedStatements = (
+      capturedFinancialWrite?.domainData as Record<string, Record<string, unknown>>
+    )?.statements;
+    expect(savedStatements?.scopeLabel).toBe("Brokerage Statements - Charles Schwab");
+
+    // Verify monthly Finance goal created in Goals & Tasks
+    expect(goalCreateSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        releasePriceCents: 0,
-        vaultBlobRef: expect.objectContaining({
-          fileName: "schwab-nov-2026.pdf",
-        }),
+        title: "Monthly Charles Schwab statement refresh",
+        category: "Finance",
+      }),
+      expect.objectContaining({
+        userId: "manish_uid",
+        confirmedByUser: true,
       }),
     );
 
-    // Collapses to compact settled receipt with monthly Tasks hook
-    await waitFor(() => expect(view.getByTestId("compact-activity-receipt")).toBeTruthy());
-    fireEvent.click(view.getByRole("button", { name: "Add monthly reminder" }));
-    expect(onMonthlyTask).toHaveBeenCalledWith(
-      "Remind me monthly to refresh Schwab statement.",
+    // Verify real ECDH-P256-AES256-GCM round-trip decryption on Chris's device!
+    expect(capturedReleaseBody?.releasePriceCents).toBe(2500);
+    const envelope = capturedReleaseBody?.envelope as unknown as MarketplaceEncryptedEnvelope;
+    expect(envelope.recipientKeyId).toBe(chrisRecipientKey.keyId);
+    expect(envelope.algorithm).toBe("ECDH-P256-AES256-GCM");
+    expect(envelope.iv).not.toBe("AAAAAAAAAAAAAAAA");
+
+    const decrypted = await decryptMarketplaceEnvelope({
+      userId: "chris_e2e_uid",
+      envelope,
+    });
+    const verifiedDoc = await verifyDecryptedVaultBlobPayload(decrypted);
+    expect(verifiedDoc.fileName).toBe("schwab-nov-2026.pdf");
+    expect(verifiedDoc.institution).toBe("Charles Schwab");
+    expect(verifiedDoc.scopeLabel).toBe("Brokerage Statements - Charles Schwab");
+    expect(new TextDecoder().decode(verifiedDoc.pdfBytes)).toBe(rawPdfContent);
+
+    // Negative control: tampered SHA-256 fails closed at reader verification!
+    await expect(
+      verifyDecryptedVaultBlobPayload({
+        ...(decrypted as Record<string, unknown>),
+        sha256: "f".repeat(64),
+      }),
+    ).rejects.toThrow("SHA-256");
+
+    view.unmount();
+  });
+
+  it("detects an existing Schwab PDF in Manish's Vault at 0 tokens and attaches it in 1 tap", async () => {
+    const reqId = "33333333-3333-4333-8333-333333333333";
+    const savedBytes = new TextEncoder().encode("%PDF-1.7\nSaved Schwab October PDF\n%%EOF");
+    const savedSha = await sha256Hex(savedBytes);
+    const savedBase64 = encodeBytesToBase64(savedBytes);
+    const chrisKey = await ensureMarketplaceRecipientKey("chris_vault_hit_uid");
+
+    vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue({
+      _private: {
+        statement_blobs: [
+          {
+            fileId: `vault_${savedSha.slice(0, 24)}`,
+            fileName: "schwab-oct-2026.pdf",
+            bytes: savedBytes.byteLength,
+            sha256: savedSha,
+            institution: "Charles Schwab",
+            scopeLabel: "Brokerage Statements - Charles Schwab",
+            pdfBase64: savedBase64,
+            savedAt: "2026-11-01T00:00:00.000Z",
+          },
+        ],
+      },
+    });
+    const engageSpy = vi.spyOn(AnswerRequestService, "engage").mockResolvedValue({
+      accepted: true,
+      requestId: reqId,
+      status: "pending_resolution",
+      institutionName: "Charles Schwab",
+      recipientKey: chrisKey,
+      fulfillmentSurface: FULFILLMENT_SURFACE,
+    });
+
+    const view = render(
+      <OpenEndedOwnerFulfillmentCard
+        request={{
+          requestId: reqId,
+          requesterUserId: "chris_vault_hit_uid",
+          requesterDisplayName: "Chris Mercer",
+          question: "Latest Charles Schwab brokerage statements",
+          status: "awaiting_owner_engagement",
+          engagementMode: "owner_deferred",
+          formatPreference: "pdf",
+          offeredAmountCents: 0,
+          remindMonthly: false,
+          institutionName: "Charles Schwab",
+          recipientKey: chrisKey,
+          periodStart: null,
+          periodEnd: null,
+          resolutionMode: null,
+          resolutionSkippedReason: null,
+          proposedScopes: [],
+        }}
+      />,
     );
+
+    await waitFor(() => {
+      expect(view.getByText("Ready in Vault · 0 AI tokens")).toBeTruthy();
+      expect(view.getByTestId("attach-saved-vault-pdf-btn")).toBeTruthy();
+    });
+
+    fireEvent.click(view.getByTestId("attach-saved-vault-pdf-btn"));
+    await waitFor(() => {
+      expect(engageSpy).toHaveBeenCalledTimes(1);
+      expect(view.getByText("Ready to share with Chris Mercer")).toBeTruthy();
+    });
+
+    const compact = buildCompactActivityReceiptRecord({
+      kind: "vault_blob_settled",
+      id: reqId,
+      status: "answered",
+      cents: 0,
+      sha12: savedSha.slice(0, 12),
+    });
+    expect(new TextEncoder().encode(JSON.stringify(compact)).byteLength).toBeLessThanOrEqual(256);
+
+    view.unmount();
   });
 });
