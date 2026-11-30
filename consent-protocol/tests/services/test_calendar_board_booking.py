@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
 
 from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
+from hushh_mcp.services.google_calendar_booking import booking_event_id
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 
@@ -442,3 +444,91 @@ async def test_primary_conflicts_paginate_and_reject_incomplete_coverage(monkeyp
         )
         == []
     )
+
+
+def test_booking_event_id_follows_the_intent_not_the_review():
+    plan = {
+        "account_id": "second",
+        "start_at": "2030-10-21T12:00:00Z",
+        "end_at": "2030-10-21T13:00:00Z",
+        "title": " Bug Bash ",
+        "attendees": ["B@x.com", "a@x.com"],
+        "meeting_type": "google_meet",
+    }
+    first = booking_event_id("owner", plan)
+    # Another review of the same meeting carries different one-time identifiers.
+    again = booking_event_id(
+        "owner",
+        {
+            **plan,
+            "title": "Bug Bash",
+            "attendees": ["a@x.com", "b@x.com"],
+            "conference_request_id": "meet_other",
+        },
+    )
+    assert first == again and re.fullmatch(r"[a-v0-9]{5,1024}", first)
+    assert booking_event_id("owner", {**plan, "start_at": "2030-10-21T13:00:00Z"}) != first
+    assert booking_event_id("owner", {**plan, "account_id": "third"}) != first
+    # All-day and recurring bookings carry no instants, so their dates and rule must count.
+    all_day = {**plan, "start_at": None, "end_at": None, "start_date": "2030-10-21"}
+    assert booking_event_id("owner", all_day) != booking_event_id(
+        "owner", {**all_day, "start_date": "2030-10-22"}
+    )
+    assert booking_event_id("owner", {**plan, "recurrence": ["RRULE:FREQ=WEEKLY"]}) != first
+    assert booking_event_id("another-owner", plan) != first
+
+
+def _held_event(status="confirmed", summary="Bug Bash", day=21):
+    return {
+        "id": "held",
+        "status": status,
+        "summary": summary,
+        "start": {"dateTime": f"2030-10-{day}T12:00:00Z"},
+        "end": {"dateTime": f"2030-10-{day}T13:00:00Z"},
+    }
+
+
+def _provider_with_existing(writes, existing):
+    async def provider(**kwargs):
+        writes.append(kwargs)
+        if kwargs["method"] == "POST" and kwargs["payload"].get("id"):
+            raise GoogleConnectionError(
+                "Calendar already has this event",
+                status_code=409,
+                reason_code="calendar_event_exists",
+            )
+        if kwargs["method"] == "GET":
+            return copy.deepcopy(existing)
+        return {"id": "new-event", "summary": "Bug Bash"}
+
+    return provider
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "existing,posts,outcome",
+    [
+        # Google already holds this exact meeting: a retried or double confirmation settles on it.
+        (_held_event(), 1, "held"),
+        # A cancelled or edited event only holds the id; the new booking is its own meeting.
+        (_held_event("cancelled"), 2, "new-event"),
+        (_held_event(summary="Moved", day=22), 2, "new-event"),
+    ],
+    ids=["same-meeting", "cancelled", "edited"],
+)
+async def test_confirmation_reconciles_a_duplicate_provider_event_before_creating_another(
+    monkeypatch, existing, posts, outcome
+):
+    owner, store, service, writes = setup(monkeypatch, 2, "second")
+    review = await service.propose(
+        user_id="owner", action="create", payload=payload(owner, "second")
+    )
+    monkeypatch.setattr(service, "_request", _provider_with_existing(writes, existing))
+    result = await service.execute(
+        user_id="owner", proposal_id=review["proposal_id"], account_id="second"
+    )
+    assert result["event"]["id"] == outcome
+    sent = [w for w in writes if w["method"] == "POST"]
+    assert len(sent) == posts
+    assert "id" in sent[0]["payload"] and (posts == 1 or "id" not in sent[1]["payload"])
+    assert store.finished == [True]

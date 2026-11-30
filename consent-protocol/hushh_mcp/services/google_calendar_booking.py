@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import json
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -588,6 +591,45 @@ async def verify_board_execution(
     )
 
 
+def booking_event_id(user_id: str, plan: dict[str, Any]) -> str:
+    """A provider event id derived from the booking intent, never from one review.
+
+    A confirmation that timed out may already have created the event. Reviewing the same
+    intent again sends the same id, so Google answers `duplicate` instead of making a
+    second meeting. Google event ids are 5-1024 characters of a-v and 0-9.
+    """
+    intent = json.dumps(
+        [
+            user_id,
+            plan.get("account_id", "default"),
+            plan.get("start_at"),
+            plan.get("end_at"),
+            plan.get("start_date"),
+            plan.get("end_date"),
+            plan.get("recurrence"),
+            str(plan.get("title") or "").strip(),
+            sorted(str(email).casefold() for email in plan.get("attendees") or []),
+            plan.get("meeting_type", "google_meet"),
+        ]
+    )
+    digest = hashlib.sha256(intent.encode()).digest()[:20]
+    return base64.b32hexencode(digest).decode().lower()
+
+
+def _same_booking(event: dict[str, Any], plan: dict[str, Any]) -> bool:
+    """An existing event that is exactly the one this plan would create."""
+    try:
+        return (
+            event.get("status") != "cancelled"
+            and instant(str((event.get("start") or {}).get("dateTime")))
+            == instant(plan["start_at"])
+            and instant(str((event.get("end") or {}).get("dateTime"))) == instant(plan["end_at"])
+            and str(event.get("summary") or "").strip() == str(plan.get("title") or "").strip()
+        )
+    except (TypeError, ValueError):
+        return False
+
+
 async def execute_create(
     calendar: GoogleCalendarService,
     *,
@@ -622,23 +664,46 @@ async def execute_create(
         if plan.get("attendee_grant_binding") or plan.get("mail_attendee_grant")
         else before_write
     )
-    return await calendar._request(
+    event_id = booking_event_id(user_id, plan)
+
+    async def insert(payload: dict[str, Any]) -> dict[str, Any]:
+        return await calendar._request(
+            user_id=user_id,
+            method="POST",
+            path="/calendars/primary/events",
+            access="manage",
+            expected_binding=binding,
+            params={
+                "sendUpdates": "all" if plan["send_updates"] else "none",
+                **(
+                    {"conferenceDataVersion": 1}
+                    if plan.get("meeting_type", "google_meet") == "google_meet"
+                    else {}
+                ),
+            },
+            payload=payload,
+            **({"before_write": dispatch_guard} if dispatch_guard is not None else {}),
+        )
+
+    payload = calendar._event_payload(plan)
+    try:
+        return await insert({**payload, "id": event_id})
+    except GoogleConnectionError as exc:
+        if exc.reason_code != "calendar_event_exists":
+            raise
+    # The same intent already exists: a retry after an uncertain answer, or a double
+    # click. Reconcile against Google instead of creating a second meeting.
+    existing = await calendar._request(
         user_id=user_id,
-        method="POST",
-        path="/calendars/primary/events",
+        method="GET",
+        path=f"/calendars/primary/events/{quote(event_id, safe='')}",
         access="manage",
         expected_binding=binding,
-        params={
-            "sendUpdates": "all" if plan["send_updates"] else "none",
-            **(
-                {"conferenceDataVersion": 1}
-                if plan.get("meeting_type", "google_meet") == "google_meet"
-                else {}
-            ),
-        },
-        payload=calendar._event_payload(plan),
-        **({"before_write": dispatch_guard} if dispatch_guard is not None else {}),
     )
+    if _same_booking(existing, plan):
+        return existing
+    # A different or cancelled event holds the id; the new booking is a new meeting.
+    return await insert(payload)
 
 
 def reject_board_conflicts(*, planned: object, current: list[dict[str, Any]]) -> None:

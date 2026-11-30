@@ -419,6 +419,12 @@ class GoogleCalendarService:
                         status_code=409,
                         reason_code="calendar_connection_changed",
                     )
+                if response.status_code == 409 and error_reason == "duplicate":
+                    raise GoogleConnectionError(
+                        "Calendar already has this event",
+                        status_code=409,
+                        reason_code="calendar_event_exists",
+                    )
                 if response.status_code >= 400:
                     raise GoogleConnectionError(
                         "Google Calendar request could not be completed",
