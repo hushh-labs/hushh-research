@@ -56,6 +56,9 @@ function trackedFor(rows: readonly TodoItem[], box: FollowupMailbox, source: str
   );
 }
 
+/** Sending now still goes through the one-time scheduled send, which needs more than a minute of lead. */
+const SEND_NOW_LEAD_SECONDS = 120;
+
 const EDIT_PREFIX = "mail_followup_draft_edit:";
 subscribeVaultSessionEpoch(() => CacheService.getInstance().invalidatePattern(EDIT_PREFIX));
 
@@ -105,8 +108,11 @@ export function MailFollowupsScreen({
     (task) => task.id === activeTask?.mailFollowup?.scheduleId,
   );
   const planOpen = view === "plan";
+  const hasDraft = Boolean(draft);
   useEffect(() => {
-    if (!box || onDraftSaved || (schedules && !planOpen)) return;
+    // Beside an Overview draft, sending is asked about only once there is a draft to send, so opening
+    // it never waits on the scheduler.
+    if (!box || (onDraftSaved && !hasDraft) || (schedules && !planOpen)) return;
     const controller = new AbortController();
     scheduler
       .status(controller.signal)
@@ -121,7 +127,7 @@ export function MailFollowupsScreen({
     return () => controller.abort();
     // `schedules` only decides whether to ask again; it must not restart the read it receives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planOpen, box, scheduler, onDraftSaved]);
+  }, [planOpen, box, scheduler, onDraftSaved, hasDraft]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -416,6 +422,64 @@ export function MailFollowupsScreen({
       },
     );
   }
+  /**
+   * Keep the reviewed draft on the follow-up for this email. Saving is the confirmation: an open Task
+   * for this exact email takes the draft, otherwise one is created from the promise One already
+   * worked out. Returns that Task as it is stored now, so its revision is the live one.
+   */
+  async function persistDraft(mailbox: FollowupMailbox, reviewed: NonNullable<MailFollowup["draft"]>, signal: AbortSignal) {
+    let task = activeTask;
+    if (!task && pendingDraft) {
+      const known = trackedFor(items, mailbox, pendingDraft.sourceId);
+      if (known) task = (await tasks.load(session)).tasks.find((row) => row.id === known.id && row.status === "pending");
+      signal.throwIfAborted();
+    }
+    if (!task && pendingDraft) {
+      const ahead = trackAhead.current;
+      const usable = ahead && !ahead.controller.signal.aborted && ahead.key.endsWith(`\u0000${pendingDraft.sourceId}\u0000${pendingDraft.expectation}`);
+      const found = await (usable
+        ? ahead.promise
+        : mail.track(
+            mailbox,
+            pendingDraft.sourceId,
+            pendingDraft.expectation,
+            signal,
+            items.flatMap((row) =>
+              row.mailFollowup?.source === pendingDraft.sourceId && row.mailFollowup.connection === mailbox.connection
+                ? [row.mailFollowup.quote]
+                : [],
+            ),
+          ));
+      signal.throwIfAborted();
+      if (found.account !== mailbox.account || found.connection !== mailbox.connection || found.source !== pendingDraft.sourceId)
+        throw new Error("The mailbox changed. Open the email again.");
+      const tracked = await tasks.trackMail(session, { ...found, draft: reviewed });
+      if (!tracked.success) throw new Error("The shared task could not be saved.");
+      signal.throwIfAborted();
+      const saved = await tasks.load(session);
+      task = saved.tasks.find(({ mailFollowup: link }) => link?.key === found.key &&
+        link.account === mailbox.account && link.connection === mailbox.connection && link.source === found.source);
+      const stored = task?.mailFollowup?.draft;
+      if (task && stored && stored.to === reviewed.to && stored.subject === reviewed.subject && stored.body === reviewed.body)
+        return { task, saved };
+    }
+    if (!task) throw new Error("Your draft could not be saved.");
+    const result = await tasks.updateMail(session, task, { draft: reviewed });
+    if (!result.success) throw new Error("Your draft could not be saved.");
+    const saved = await tasks.load(session);
+    const stored = saved.tasks.find((row) => row.id === task.id);
+    if (!stored) throw new Error("Your draft could not be saved.");
+    return { task: stored, saved };
+  }
+  /** Back to the board with what was stored, and one line saying what happened. */
+  function settled(saved: Awaited<ReturnType<typeof tasks.load>>, reviewed: NonNullable<MailFollowup["draft"]>, message: string) {
+    setItems(saved.tasks);
+    setPendingDraft(undefined);
+    setView("board");
+    if (activeTask) CacheService.getInstance().invalidate(editKey(activeTask, reviewed.to));
+    setNotice(message);
+    onDraftSaved?.();
+  }
   // The app's own Back returns from a detail to the board before it leaves Mail; the board has no Back of its own.
   const pathname = usePathname();
   useBackLayer(normalizeStaticExportPathname(pathname), onDraftSaved || view === "board" ? 0 : 1, () => {
@@ -460,7 +524,6 @@ export function MailFollowupsScreen({
   // While the owner reads the draft, One already works out which promise it is for, so
   // Save for review only has to write the Task.
   const trackAhead = useRef<{ key: string; promise: Promise<MailFollowup>; controller: AbortController }>(undefined);
-  const hasDraft = Boolean(draft);
   useEffect(() => {
     if (!box || !pendingDraft || activeTask || !hasDraft || !tasksReady) return;
     if (trackedFor(items, box, pendingDraft.sourceId)) return;
@@ -492,6 +555,10 @@ export function MailFollowupsScreen({
     : view === "evidence" ? "Opening email…"
     : !(box && tasksReady) ? "Loading follow-ups…" : "Working…";
   const canSend = schedules ? schedules.available && schedules.templates.includes(MAIL_FOLLOWUP_TEMPLATE) : undefined;
+  // One tap sends the draft on screen once it is approved: for an email not yet tracked, and for an
+  // open follow-up with nothing scheduled. It never shows where sending is not available.
+  const showSendNow = canSend === true && !scheduleMode && Boolean(draft) &&
+    (activeTask ? activeTask.status === "pending" && !activeTask.mailFollowup?.scheduleId && !activeTask.mailFollowup?.received : Boolean(pendingDraft));
   const focus = activeTask;
   const focusItem = focus?.mailFollowup;
   const details = (
@@ -668,61 +735,45 @@ export function MailFollowupsScreen({
                   void run(
                     async (signal) => {
                       onDraftSavingChange?.(true);
-                      let task = activeTask;
-                      if (!task && pendingDraft) {
-                        // Saving is the confirmation. An open Task for this exact email takes the draft;
-                        // otherwise one is created, from the promise One already worked out.
-                        const known = trackedFor(items, box, pendingDraft.sourceId);
-                        // Read the Task as it is stored now, so its revision is the live one.
-                        if (known) task = (await tasks.load(session)).tasks.find((row) => row.id === known.id && row.status === "pending");
-                        signal.throwIfAborted();
-                      }
-                      if (!task && pendingDraft) {
-                        const ahead = trackAhead.current;
-                        const usable = ahead && !ahead.controller.signal.aborted && ahead.key.endsWith(`\u0000${pendingDraft.sourceId}\u0000${pendingDraft.expectation}`);
-                        const found = await (usable
-                          ? ahead.promise
-                          : mail.track(
-                              box,
-                              pendingDraft.sourceId,
-                              pendingDraft.expectation,
-                              signal,
-                              items.flatMap((row) =>
-                                row.mailFollowup?.source === pendingDraft.sourceId && row.mailFollowup.connection === box.connection
-                                  ? [row.mailFollowup.quote]
-                                  : [],
-                              ),
-                            ));
-                        signal.throwIfAborted();
-                        if (found.account !== box.account || found.connection !== box.connection || found.source !== pendingDraft.sourceId)
-                          throw new Error("The mailbox changed. Open the email again.");
-                        const tracked = await tasks.trackMail(session, { ...found, draft });
-                        if (!tracked.success) throw new Error("The shared task could not be saved.");
-                        signal.throwIfAborted();
-                        const saved = await tasks.load(session);
-                        task = saved.tasks.find(({ mailFollowup: link }) => link?.key === found.key &&
-                          link.account === box.account && link.connection === box.connection && link.source === found.source);
-                        const stored = task?.mailFollowup?.draft;
-                        if (stored && stored.to === draft.to && stored.subject === draft.subject && stored.body === draft.body) return saved;
-                      }
-                      if (!task) throw new Error("Your draft could not be saved.");
-                      const result = await tasks.updateMail(session, task, { draft });
-                      if (!result.success)
-                        throw new Error("Your draft could not be saved.");
-                      return tasks.load(session);
+                      return (await persistDraft(box, draft, signal)).saved;
                     },
-                    (saved) => {
-                      setItems(saved.tasks);
-                      setPendingDraft(undefined);
-                      setView("board");
-                      if (activeTask) CacheService.getInstance().invalidate(editKey(activeTask, draft.to));
-                      setNotice("Draft saved for review.");
-                      onDraftSaved?.();
-                    },
+                    (saved) => settled(saved, draft, "Draft saved for review."),
                   ).finally(() => onDraftSavingChange?.(false))
                 }
               >
                 {busy ? "Saving…" : "Save for review"}
+              </button>
+            )}
+            {showSendNow && (
+              <button
+                type="button"
+                className={ui.link}
+                disabled={busy || !draft.body.trim()}
+                onClick={() =>
+                  void run(
+                    async (signal) => {
+                      onDraftSavingChange?.(true);
+                      // Sending is the owner's approval of exactly this text. It is stored first, then
+                      // handed to the same one-time scheduled send as "Approve and schedule".
+                      const { task } = await persistDraft(box, draft, signal);
+                      signal.throwIfAborted();
+                      const schedule = await scheduler.sendMailFollowup(
+                        box,
+                        task.mailFollowup!,
+                        draft,
+                        Math.floor(Date.now() / 1000) + SEND_NOW_LEAD_SECONDS,
+                        signal,
+                      );
+                      const result = await tasks.updateMail(session, task, { scheduleId: schedule.id, watching: true });
+                      if (!result.success)
+                        throw new Error("Schedule accepted. Check Scheduled Tasks before retrying.");
+                      return tasks.load(session);
+                    },
+                    (saved) => settled(saved, draft, "Sending in about 2 minutes. Stops if the reply arrives."),
+                  ).finally(() => onDraftSavingChange?.(false))
+                }
+              >
+                Send now
               </button>
             )}
           </div>
