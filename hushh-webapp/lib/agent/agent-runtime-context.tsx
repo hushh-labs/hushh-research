@@ -61,6 +61,7 @@ import {
   type MorphyAxPresentationState,
   type MorphyAxSnapshotV1,
 } from "@/lib/morphy-ax";
+import { useActiveA2uiMorphySummary } from "@/lib/a2ui/active-bridge-registry";
 import { getVoiceV2Flags } from "@/lib/voice/voice-feature-flags";
 import { useLocalOnboardingHandlerRevision } from "@/lib/agent/local-onboarding-actions";
 import {
@@ -161,6 +162,7 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
   // no DOM inference or second action registry is involved.
   const surfaceMetadata = useVoiceSurfaceMetadata();
   const localHandlerRevision = useLocalOnboardingHandlerRevision();
+  const a2uiSurfaces = useActiveA2uiMorphySummary();
   // App Router is the query-state authority. This provider already lives under
   // the root Suspense boundary, so subscribing here does not affect static
   // export. Never wrap History: Next owns its insertion-effect settlement and
@@ -453,6 +455,7 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
       });
       const morphyAxSnapshot = buildMorphyAxSnapshot(compatibilitySnapshot, {
         signedIn,
+        ...(a2uiSurfaces ? { a2uiSurfaces } : {}),
       });
       const morphyAxEnabled = getVoiceV2Flags().morphyAxEnabled;
       const oneVoiceContextSnapshot = morphyAxEnabled
@@ -492,6 +495,7 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
       signedIn,
       surfaceMetadata,
       localHandlerRevision,
+      a2uiSurfaces,
       voicePreferences,
     ]
   );

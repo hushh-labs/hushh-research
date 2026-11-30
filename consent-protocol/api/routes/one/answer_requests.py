@@ -375,11 +375,16 @@ async def engage_answer_request(
     payload = body or {}
     try:
         service = _requests()
+        raw_institution = payload.get("institutionName")
         result = await service.engage_by_owner(
             request_id=str(request_id),
             owner_user_id=owner_user_id,
             requester_name=str(payload.get("requesterName") or "Your connection")[:120],
-            institution_name=str(payload.get("institutionName") or "Charles Schwab")[:120],
+            institution_name=(
+                str(raw_institution).strip()[:120]
+                if isinstance(raw_institution, str) and raw_institution.strip()
+                else None
+            ),
         )
         background_tasks.add_task(service.resolve_pending, request_id=str(request_id))
         return dict(result)

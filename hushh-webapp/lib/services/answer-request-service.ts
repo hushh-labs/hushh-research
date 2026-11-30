@@ -74,6 +74,24 @@ export interface OpenEndedVaultBlobRef {
   scopeLabel?: string;
 }
 
+export interface RecipientPublicKeyInfo {
+  keyId: string;
+  publicKeyJwk: JsonWebKey;
+  algorithm?: string | null;
+}
+
+export interface DeliveredAnswerEnvelope {
+  recipientKeyId: string;
+  ciphertext: string;
+  iv: string;
+  senderEphemeralPublicKeyJwk: JsonWebKey;
+  algorithm: string;
+  sourceRevisions?: Record<string, unknown>;
+  hasContent?: boolean;
+  sourceKind?: "pkm_answer" | "vault_blob";
+  vaultBlobRef?: OpenEndedVaultBlobRef | null;
+}
+
 export type AnswerOrderStatus =
   "awaiting_payment" | "checkout_open" | "paid" | "refunded" | "expired";
 
@@ -130,6 +148,7 @@ export interface AnswerRequestState {
   question: string;
   /** Present only after the owner fixes the priced scope set. No values or absence claim. */
   coverage?: AnswerRequestCoverage;
+  answerSourceKind?: "pkm_answer" | "vault_blob";
   /** Participant-scoped receiving readiness; never contains a key or PKM value. */
   requesterKeyReady?: boolean;
   deliveryRecipientKeyId?: string | null;
@@ -199,6 +218,8 @@ export interface PendingAnswerRequest {
   offeredAmountCents?: number | null;
   remindMonthly?: boolean;
   vaultBlobRef?: OpenEndedVaultBlobRef | null;
+  institutionName?: string;
+  recipientKey?: RecipientPublicKeyInfo | null;
   arrivalSurface?: unknown;
   periodStart: string | null;
   periodEnd: string | null;
@@ -212,6 +233,8 @@ export interface EngageAnswerRequestResult {
   accepted: boolean;
   requestId: string;
   status: AnswerRequestStatus;
+  institutionName?: string;
+  recipientKey?: RecipientPublicKeyInfo | null;
   fulfillmentSurface?: unknown;
 }
 
@@ -629,6 +652,12 @@ export class AnswerRequestService {
       accepted: value.accepted === true,
       requestId: String(value.requestId || requestId),
       status: String(value.status || "pending_resolution") as AnswerRequestStatus,
+      institutionName:
+        typeof value.institutionName === "string" ? value.institutionName : undefined,
+      recipientKey:
+        value.recipientKey && typeof value.recipientKey === "object"
+          ? (value.recipientKey as RecipientPublicKeyInfo)
+          : null,
       fulfillmentSurface: value.fulfillmentSurface,
     };
   }
@@ -731,7 +760,7 @@ export class AnswerRequestService {
   static async answer(
     firebaseIdToken: string,
     requestId: string,
-  ): Promise<unknown> {
+  ): Promise<DeliveredAnswerEnvelope> {
     if (!firebaseIdToken) throw new Error("Sign in to open this answer");
     const response = await ApiService.apiFetch(
       `${requestPath(requestId)}/answer`,
@@ -746,7 +775,7 @@ export class AnswerRequestService {
     if (!value.ciphertext || !value.iv || !value.recipientKeyId) {
       throw new Error("Invalid answer envelope");
     }
-    return value;
+    return value as unknown as DeliveredAnswerEnvelope;
   }
 
   /** Open hosted Checkout. Only ever returns a Stripe-hosted URL. */
