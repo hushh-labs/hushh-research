@@ -41,6 +41,7 @@ vi.mock("@/lib/services/api-service", () => ({
     ownerPodRequest: vi.fn(),
     listAgentChatConversations: vi.fn(),
     getAgentChatHistory: vi.fn(),
+    searchAgentChatHistory: vi.fn(),
     renameAgentChatConversation: vi.fn(),
     deleteAgentChatConversation: vi.fn(),
   },
@@ -71,6 +72,8 @@ import {
   findInformationRequestConversation,
   parseRestoredTurnActivity,
   getAgentChatHistory,
+  searchAgentChatHistory,
+  AgentChatSearchUnavailableError,
   listAgentChatConversations,
   InformationRequestReceiptError,
   isRetryableReceiptStatus,
@@ -2675,4 +2678,31 @@ describe("stream health for the slow-reply notice", () => {
       }),
     ).rejects.toMatchObject({ status: 404 });
   });
+});
+
+
+describe("owner-bound history search", () => {
+  it.each(["owner", "vault", "abort"] as const)("rejects a late search response after %s changes", async kind => {
+    publishValidatedAuthSessionOwner("user-1");
+    let settle!: (value: Response) => void;
+    vi.mocked(ApiService.searchAgentChatHistory).mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
+    const controller = new AbortController();
+    const task = searchAgentChatHistory({ query: "synthetic", vaultKey: TEST_VAULT_KEY, vaultOwnerToken: "owner-token", signal: controller.signal });
+    const rejected = expect(task).rejects.toThrow();
+    if (kind === "owner") { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("user-1"); }
+    else if (kind === "vault") advanceVaultSessionEpoch();
+    else controller.abort();
+    settle(new Response(JSON.stringify({ results: [], nextCursor: null, incomplete: false })));
+    await rejected;
+    publishValidatedAuthSessionOwner(null);
+  });
+});
+
+
+it.each([404, 405, 403])("distinguishes unavailable message search from authorization: %s", async status => {
+  publishValidatedAuthSessionOwner("user-1");
+  vi.mocked(ApiService.searchAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({}), { status }));
+  const failure = await searchAgentChatHistory({ query: "synthetic", vaultKey: TEST_VAULT_KEY, vaultOwnerToken: "owner-token" }).catch(error => error);
+  expect(failure instanceof AgentChatSearchUnavailableError).toBe(status === 404 || status === 405);
+  publishValidatedAuthSessionOwner(null);
 });

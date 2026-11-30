@@ -2255,6 +2255,77 @@ final class NativeSupportTests: XCTestCase {
             "Dynamic Type must enlarge the rendered title while preserving centering and menu geometry")
     }
 
+    @MainActor
+    func testHistorySearchAndCloseRetainTheAuthoredCategory() {
+        var row = NativeDrawerRow(id: "finance-chat", label: "Public sample", detail: nil, symbol: nil, enabled: true, destructive: nil, selected: nil, pending: nil)
+        row.historyTopic = NativeHistoryTopic(label: "Finance", custom: false, actionId: nil)
+        row.renameActionId = "rename-finance"
+        var normal = privateDrawerState(family: "history", sampleRow: row)
+        normal.historyCategories = ["Finance"]
+        normal.historySearch = NativeHistorySearch(id: "query", query: "", pending: false)
+        let model = NativeDrawerModel(normal)
+        model.historyFilter = "Finance"
+        var searching = privateDrawerState(family: "history", update: 2)
+        searching.historySearch = NativeHistorySearch(id: "query", query: "sample", pending: true)
+        model.update(searching)
+        XCTAssertEqual(model.historyFilter, "Finance")
+        var closed = privateDrawerState(family: "history", open: false, update: 3)
+        closed.historySearch = NativeHistorySearch(id: "query", query: "sample", pending: false)
+        model.update(closed)
+        XCTAssertEqual(model.historyFilter, "Finance")
+        normal = privateDrawerState(family: "history", update: 4, sampleRow: row)
+        normal.historyCategories = ["Finance"]
+        normal.historySearch = NativeHistorySearch(id: "query", query: "", pending: false)
+        model.update(normal)
+        XCTAssertEqual(model.historyFilter, "Finance")
+    }
+
+    @MainActor
+    func testNativeHistorySearchDeliversTheLatestDraftAfterChoiceSettlement() async throws {
+        func projection(_ update: Int = 1, _ query: String = "", pending: Bool = false, enabled: Bool = true) -> NativeDrawerProjection {
+            var state = privateDrawerState(family: "history", update: update, enabled: enabled)
+            state.searchable = true
+            state.historySearch = NativeHistorySearch(id: "history-query", query: query, pending: pending)
+            return state
+        }
+        var state = projection()
+        XCTAssertTrue(state.valid)
+        XCTAssertTrue(state.allows(action: "row", row: "history-query", text: ""))
+        XCTAssertFalse(state.allows(action: "row", row: "history-query", text: String(repeating: "a", count: 129)))
+        let model = NativeDrawerModel(state)
+        model.interactionEnabled = true
+        var received = [String]()
+        model.choose = { action, row, text in
+            guard action == "row", row == "history-query", let text else { return false }
+            received.append(text)
+            model.pendingSequence = received.count
+            return true
+        }
+        let host = UIHostingController(rootView: NativeDrawerContent(model: model))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { model.choose = nil; window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+        host.view.layoutIfNeeded()
+        model.search = "first"
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in received.count == 1 }, object: nil)], timeout: 3)
+        model.search = "latest"
+        state = projection(2, "first", pending: true)
+        model.update(state)
+        XCTAssertEqual(received, ["first"])
+        model.settle(sequence: 1, success: true)
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in received.count == 2 }, object: nil)], timeout: 3)
+        XCTAssertEqual(received, ["first", "latest"])
+        state = projection(3, "latest")
+        model.update(state)
+        model.settle(sequence: 2, success: true)
+        state = projection(4, "latest", enabled: false)
+        XCTAssertFalse(state.allows(action: "row", row: "history-query", text: "private"))
+    }
+
     func testPrivateDrawerRenameBindsTheExactEmittedTextAndRejectsUnboundedInput() throws {
         var state = privateDrawerState(family: "history")
         var row = state.sections[0].rows[0]

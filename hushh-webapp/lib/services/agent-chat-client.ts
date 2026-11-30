@@ -3415,6 +3415,52 @@ export function createQueuedInputPorts(getVaultOwnerToken: () => string | null, 
   return queuedInputPorts(getVaultOwnerToken, readError, isCurrent);
 }
 
+export class AgentChatSearchUnavailableError extends Error {
+  constructor() { super("Message search is not available on this agent yet."); }
+}
+
+export type AgentChatSearchResult = {
+  conversation: AgentChatConversation;
+  messageId: string | null;
+  excerpt: string;
+  createdAt: number | string | null;
+};
+export type AgentChatSearchPage = {
+  results: AgentChatSearchResult[]; nextCursor: string | null; incomplete: boolean;
+};
+
+export async function searchAgentChatHistory(input: {
+  query: string; cursor?: string; vaultOwnerToken: string; vaultKey: string; signal?: AbortSignal;
+}): Promise<AgentChatSearchPage> {
+  const owner = snapshotValidatedAuthSessionOwner();
+  const epoch = snapshotVaultSessionEpoch();
+  const current = () => !!owner && isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch);
+  input.signal?.throwIfAborted();
+  if (!current()) throw new Error("Chat search session changed");
+  const response = await sendWithChatKey(async () => {
+    const result = await ApiService.searchAgentChatHistory(input);
+    input.signal?.throwIfAborted();
+    if (!current()) throw new Error("Chat search session changed");
+    return result;
+  });
+  input.signal?.throwIfAborted();
+  if (!current()) throw new Error("Chat search session changed");
+  if (response.status === 404 || response.status === 405) throw new AgentChatSearchUnavailableError();
+  if (!response.ok) throw new Error("Chat search is unavailable. Please try again.");
+  const page = await response.json() as AgentChatSearchPage;
+  input.signal?.throwIfAborted();
+  if (!current()) throw new Error("Chat search session changed");
+  if (!Array.isArray(page.results) || page.results.length > 20 ||
+      !(page.nextCursor === null || typeof page.nextCursor === "string" && page.nextCursor.length <= 1024) ||
+      typeof page.incomplete !== "boolean" || page.results.some(row =>
+        !row?.conversation || typeof row.conversation.id !== "string" ||
+        !(row.messageId === null || typeof row.messageId === "string") ||
+        typeof row.excerpt !== "string" || row.excerpt.length > 222)) {
+    throw new Error("Chat search response is unavailable. Please try again.");
+  }
+  return page;
+}
+
 export async function listAgentChatConversations(input: {
   userId: string;
   vaultOwnerToken: string;

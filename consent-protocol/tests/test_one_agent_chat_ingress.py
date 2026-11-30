@@ -282,16 +282,22 @@ def test_http_owner_turn_is_refused_before_session_or_provider(
 
 @pytest.mark.parametrize("authorized", [True, False])
 @pytest.mark.parametrize(
-    "method,path,payload",
+    "method,path,payload,chat_key",
     [
-        ("POST", "/api/one/actions/search", {"query": "synthetic request"}),
+        ("POST", "/api/one/actions/search", {"query": "synthetic request"}, True),
+        ("POST", "/api/one/agent-chat/search", {"query": "synthetic request"}, True),
+        ("POST", "/api/one/agent-chat/search", {"query": "synthetic request"}, False),
     ],
 )
 def test_model_search_ingress_cannot_execute_on_shared_hub(
-    monkeypatch, no_secret_storage, authorized, method, path, payload
+    monkeypatch, no_secret_storage, authorized, method, path, payload, chat_key
 ):
     # pod_server imports set the process default; explicitly exercise the hub.
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
+    monkeypatch.setattr(
+        "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode",
+        AsyncMock(return_value="byoc"),
+    )
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -306,6 +312,12 @@ def test_model_search_ingress_cannot_execute_on_shared_hub(
         return {"user_id": "owner-a", "token": "synthetic-hct"}
 
     app.dependency_overrides[agent_chat.require_vault_owner_token] = owner
+    monkeypatch.setattr(
+        "api.middlewares.chat_key.request_has_chat_key",
+        lambda owner_id: chat_key and owner_id == "owner-a",
+    )
+    private_history = Mock(side_effect=AssertionError("shared history invoked"))
+    monkeypatch.setattr(agent_chat, "_shared_sessions", private_history)
     retrieval = Mock(side_effect=AssertionError("shared retrieval invoked"))
     model = Mock(side_effect=AssertionError("shared model invoked"))
     monkeypatch.setattr(
@@ -316,9 +328,12 @@ def test_model_search_ingress_cannot_execute_on_shared_hub(
     monkeypatch.setattr(agent_chat._intro_session_service, "create_session", sessions)
     with TestClient(app) as client:
         response = client.request(method, path, json=payload)
-    assert response.status_code == (409 if authorized else 401)
+    assert response.status_code == ((409 if chat_key else 403) if authorized else 401)
     if authorized:
-        assert response.json()["detail"]["code"] == "AGENT_PRIVATE_RUNTIME_REQUIRED"
+        assert response.json()["detail"]["code"] == (
+            "AGENT_PRIVATE_RUNTIME_REQUIRED" if chat_key else "CHAT_KEY_REQUIRED"
+        )
+    private_history.assert_not_called()
     retrieval.assert_not_called()
     model.assert_not_called()
     no_secret_storage.assert_not_called()

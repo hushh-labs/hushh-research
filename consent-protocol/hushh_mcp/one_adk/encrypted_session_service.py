@@ -448,6 +448,39 @@ class EncryptedAdkSessionService(BaseSessionService):
         self._set_revision(session, int(row["revision"]))
         return session
 
+    async def scan_sessions_page(
+        self, *, app_name: str, user_id: str, after_session_id: str = "", limit: int = 5
+    ) -> tuple[list[Session], str | None, bool]:
+        """Keyed, stable-ID traversal; existing recent-list semantics stay unchanged.
+
+        Advance by scanned ciphertext, including unreadable rows, so an empty
+        match page never truncates history or loops on a damaged record.
+        """
+        if not 1 <= limit <= 5:
+            raise ValueError("Invalid session scan size")
+        result = await self._repository.scan_page(
+            app=app_name,
+            user=user_id,
+            chat_marker=CHAT_CIPHERTEXT_LIKE,
+            after_session_id=after_session_id,
+            limit=limit + 1,
+        )
+        records = [dict(row) for row in result.data or []]
+        sessions = []
+        unreadable = False
+        for row in records[:limit]:
+            try:
+                session = self._decode_timed(
+                    row, app_name=app_name, user_id=user_id, session_id=str(row["session_id"])
+                )
+            except ChatKeyMismatchError:
+                unreadable = True
+                continue
+            self._set_revision(session, int(row["revision"]))
+            sessions.append(session)
+        after = str(records[limit - 1]["session_id"]) if len(records) > limit else None
+        return sessions, after, unreadable
+
     async def list_sessions(
         self, *, app_name: str, user_id: str | None = None
     ) -> ListSessionsResponse:
