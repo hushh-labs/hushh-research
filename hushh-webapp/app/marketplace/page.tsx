@@ -73,6 +73,7 @@ import {
   type RiaClientAccess,
 } from "@/lib/services/ria-service";
 import { RIA_COPY } from "@/lib/ria/ria-screen-copy";
+import { trackEvent } from "@/lib/observability/client";
 import { cn } from "@/lib/utils";
 
 type DiscoveryView = "swipe" | "list";
@@ -243,6 +244,7 @@ export default function MarketplacePage() {
   const [selectedRiaProfile, setSelectedRiaProfile] = useState<MarketplaceRia | null>(null);
   const [selectedRiaLoading, setSelectedRiaLoading] = useState(false);
   const [selectedRiaError, setSelectedRiaError] = useState<string | null>(null);
+  const trackedMarketplaceProfileViewRef = useRef<string | null>(null);
   const [passedRiaIds, setPassedRiaIds] = useState<string[]>([]);
   const [passedInvestorIds, setPassedInvestorIds] = useState<string[]>([]);
   const [shortlistedInvestorIds, setShortlistedInvestorIds] = useState<string[]>([]);
@@ -680,6 +682,14 @@ export default function MarketplacePage() {
         const next = await RiaService.getRiaPublicProfile(selectedProfile.id);
         if (!cancelled) {
           setSelectedRiaProfile(next);
+          const viewKey = `ria:${selectedProfile.id}`;
+          if (trackedMarketplaceProfileViewRef.current !== viewKey) {
+            trackedMarketplaceProfileViewRef.current = viewKey;
+            trackEvent("marketplace_profile_viewed", {
+              action: "ria",
+              result: "success",
+            });
+          }
         }
       } catch (error) {
         if (!cancelled) {
@@ -847,6 +857,23 @@ export default function MarketplacePage() {
     selectedInvestor?.is_test_profile ||
       (selectedInvestorUserId && isKaiTestProfileUser(selectedInvestorUserId))
   );
+  useEffect(() => {
+    if (!selectedProfile) {
+      trackedMarketplaceProfileViewRef.current = null;
+      return;
+    }
+    if (selectedProfile.kind !== "investor" || !selectedInvestor || selectedInvestorIsTest) {
+      return;
+    }
+    const viewKey = `investor:${selectedProfile.id}`;
+    if (trackedMarketplaceProfileViewRef.current !== viewKey) {
+      trackedMarketplaceProfileViewRef.current = viewKey;
+      trackEvent("marketplace_profile_viewed", {
+        action: "investor",
+        result: "success",
+      });
+    }
+  }, [selectedInvestor, selectedInvestorIsTest, selectedProfile]);
   const selectedInvestorSourceLabel = selectedInvestor
     ? marketplaceInvestorSourceLabel(selectedInvestor)
     : null;

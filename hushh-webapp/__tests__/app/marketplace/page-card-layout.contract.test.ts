@@ -98,4 +98,15 @@ describe("marketplace client card layout contract", () => {
     expect(source).toContain("Save lead");
     expect(source).toContain("View connections");
   });
+
+  it("emits governed marketplace_profile_viewed telemetry for inline advisor and investor modals", () => {
+    const source = readMarketplacePage();
+
+    expect(source).toContain('import { trackEvent } from "@/lib/observability/client"');
+    expect(source).toContain('trackEvent("marketplace_profile_viewed", {');
+    expect(source).toContain('action: "ria"');
+    expect(source).toContain('action: "investor"');
+    expect(source).toContain('result: "success"');
+    expect(source).toContain("trackedMarketplaceProfileViewRef");
+  });
 });
