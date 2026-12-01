@@ -34,6 +34,7 @@ import {
   type SpecialistPendingConsentRequestItem,
 } from "@/components/agent/specialist-directive-card";
 import { copyTextToClipboard } from "@/components/agent/chat-markdown-link";
+import { chatStructuredExperienceItems } from "@/lib/agent/structured-experience-order";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import type { ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { AgentResponseReportButton } from "@/components/agent/agent-response-report";
@@ -218,6 +219,7 @@ export function GmailInformationRequestAttachment({
 type AgentBubbleProps = {
   message: AgentMessage;
   animateEntrance?: boolean;
+  activeConnectorActionId?: string | null;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
   onInformationRequestSubmitted?: (activityId: string, receipt: InformationRequestSubmissionReceipt) => Promise<void>;
   onCompileDriveNotes?: (query: string, window: DriveOwnerCompileWindow) => void;
@@ -315,6 +317,7 @@ export function areAgentBubblePropsEqual(
     (prev.pendingPhase ?? "thinking") === (next.pendingPhase ?? "thinking") &&
     (prev.pendingLabel ?? null) === (next.pendingLabel ?? null) &&
     (prev.conversationId ?? null) === (next.conversationId ?? null) &&
+    (prev.activeConnectorActionId ?? null) === (next.activeConnectorActionId ?? null) &&
     Object.is(prev.nativeSurfaces, next.nativeSurfaces) &&
     Boolean(prev.allowNativeFinanceActions) === Boolean(next.allowNativeFinanceActions) &&
     Boolean(prev.allowFinancePreviewStart) === Boolean(next.allowFinancePreviewStart) &&
@@ -345,6 +348,7 @@ export function areAgentBubblePropsEqual(
 export const AgentBubble = memo(function AgentBubble({
   message,
   animateEntrance = true,
+  activeConnectorActionId,
   onOpenConnections,
   onInformationRequestSubmitted,
   onCompileDriveNotes,
@@ -411,16 +415,7 @@ export const AgentBubble = memo(function AgentBubble({
   const streamEvents = (message.streamEvents ?? []).filter(
     (event) => event.label !== "Memory" && event.label !== "Add to Memory",
   );
-  const structuredExperiences =
-    message.structuredExperiences ??
-    (message.structuredExperience
-      ? [
-          {
-            id: "legacy-structured-experience",
-            experience: message.structuredExperience,
-          },
-        ]
-      : []);
+  const structuredExperiences = chatStructuredExperienceItems(message);
   // Use the activity surface only while a turn is active or when the settled
   // turn has safe, inspectable activity. Plain completed answers stay readable.
   const hasStreamContent =
@@ -731,6 +726,7 @@ export const AgentBubble = memo(function AgentBubble({
               structuredExperience={message.structuredExperience}
               structuredExperiences={structuredExperiences}
               onOpenConnections={onOpenConnections}
+              activeConnectorActionId={activeConnectorActionId}
               onInformationRequestSubmitted={onInformationRequestSubmitted}
               onCompileDriveNotes={onCompileDriveNotes}
               onDownloadDriveNotes={onDownloadDriveNotes}

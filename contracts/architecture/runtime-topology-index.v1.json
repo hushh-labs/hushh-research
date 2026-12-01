@@ -3987,6 +3987,7 @@
       ],
       "voice": {
         "action_ids": [
+          "route.kyc_requests",
           "route.one_gmail_kyc",
           "route.profile_receipts"
         ],
@@ -4489,6 +4490,76 @@
         ],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.kai.portfolio.sources"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [
+        {
+          "backend_endpoint_family": "/one/kyc/*",
+          "native_transport": "CapacitorHttp direct backend via ApiService.apiFetch on native",
+          "nextjs_api_route": "/api/one/{path*}",
+          "nextjs_proxy_file": "app/api/one/[...path]/route.ts",
+          "service_file": "lib/services/one-kyc-service.ts",
+          "service_methods": [
+            "listWorkflows",
+            "refreshWorkflow",
+            "selectScopes",
+            "getWorkflowConsentExports",
+            "sendApprovedReply",
+            "rejectDraft",
+            "redraft",
+            "writebackComplete",
+            "getClientConnector",
+            "registerClientConnector"
+          ]
+        },
+        {
+          "backend_endpoint_family": "/account/*",
+          "native_transport": "CapacitorHttp direct backend via ApiService.apiFetch on native",
+          "nextjs_api_route": "/api/account/{path*}",
+          "nextjs_proxy_file": "app/api/account/[...path]/route.ts",
+          "service_file": "lib/services/account-service.ts",
+          "service_methods": [
+            "listEmailAliases",
+            "startEmailAliasVerification",
+            "confirmEmailAliasVerification"
+          ]
+        },
+        {
+          "backend_endpoint_family": "/pkm/*",
+          "native_transport": "CapacitorHttp direct backend plus client vault/PKM services",
+          "nextjs_api_route": "/api/pkm/{path*}",
+          "nextjs_proxy_file": "app/api/pkm/[...path]/route.ts",
+          "service_file": "lib/services/kyc-pkm-write-service.ts",
+          "service_methods": [
+            "writeWorkflowArtifact"
+          ]
+        }
+      ],
+      "cache": {
+        "policy": "secure-resource",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "pkm_projection",
+          "consent_list"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-one-kyc",
+      "page_file": "app/one/kyc/page.tsx",
+      "pathname": "/one/kyc",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "route.kyc_requests",
+          "route.one_gmail_kyc",
+          "route.profile_receipts"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.kyc"
       }
     },
     {
@@ -7463,27 +7534,27 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "2dff6690208b6ec119c6cdfc32591a80f7e3181c9f435fa0d1ccc1817dc0b847",
-    "agent_registry": "79b95edc54af0770c07585a7076a91afbf1ee4a64a8d1fc2d44b6cf386a521c0",
-    "cache_manifest": "9859db602362adcc76d0a297041442775c7e5a23493c4c7699cc7b7b2de489a4",
+    "action_gateway": "25426f9d40f1ea7de1f56e7f47725a2b3a0ddc705a4caf9c3f56f68ee26d89bd",
+    "agent_registry": "43e5bc0d3a4c70c6d4143c094e797d5b7c017db5cdec54072aa25b278550796b",
+    "cache_manifest": "78c7f51c78be76a9a6d380c2c8b31e082e9d0faa1b2c9fda50f03e9065a1e55d",
     "data_plane": "d33007cbcc00746c5d2d371b37f6ce0019fd17bcc8a5e73036c18aa53c5e7547",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "31e9eb285d74dd8397d8e69cef5ab1c41b92d20d42ebd0a88184ad659ca48cd0",
-    "route_index": "f3ae3fa76edfdb6d0b206847d1dda4ed67957a69b405d754af900260fba86d06",
-    "route_layout": "310db01afe359bc9fc1948cc104f763522d427c6a03e233c1612bde724091697",
-    "surface_map": "7fa786fab70132b0f173462454816752fb77e2f4499e507a98524b6400031fb9",
+    "route_index": "533da294c74746c6152cc6cb73e685efe989f413da377334d24693cf7216049e",
+    "route_layout": "8f9d9759c5bba05d8d71d1259fe5573da8bdaf6bf1bb90ad2eb6485dce4690d8",
+    "surface_map": "2797644f3ee7f97125e32e26615590f927ba16a8752515ee1fd6e93133778b75",
     "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 358,
+    "actions": 359,
     "agents": 23,
     "aliases": 4,
     "decision_required": 2,
     "in_process_specialists": 7,
     "one_specialist_tools": 6,
-    "physical_routes": 166,
+    "physical_routes": 167,
     "semantic_routes": 17,
     "table_families": 147
   }

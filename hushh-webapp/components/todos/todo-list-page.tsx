@@ -196,7 +196,7 @@ function OwnerTodoListPage({ epoch }: { epoch: number }) {
   const liveTasks = useTodoLiveTasks({
     userId, vaultOwnerToken, idTokenProvider: user ? idTokenProvider : null, enabled: writeReady && choicesLoaded, tasks, selectedCapabilities: selected,
   });
-  const { pending, agentFeed, retryKyc, calendar, upcoming, agentLoadError, agentLoading, calendarReadError, emailReadError, emailReadLoading } = liveTasks;
+  const { pending, agentFeed, retryKyc, calendar, upcoming, agentLoadError, agentLoading, calendarReadLoading, calendarReadError, emailReadError, emailReadLoading } = liveTasks;
   const gmail = useGmailConnectorStatus({
     userId: writeReady && selected.includes("gmail") ? userId : null,
     idTokenProvider: user && selected.includes("gmail") ? idTokenProvider : null,

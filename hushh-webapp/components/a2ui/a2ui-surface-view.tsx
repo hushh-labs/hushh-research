@@ -518,7 +518,7 @@ function SurfaceNode({
       return <FinancePortfolioSwitchCard mode={node.mode} allowSwitch={Boolean(financeActionOfferId)} />;
     case "FinancePlaidConnection":
       return financeActionOfferId ? (
-        <PlaidConnectorChatCard />
+        <PlaidConnectorChatCard allowAction />
       ) : (
         <RowDescription>Plaid connection offered.</RowDescription>
       );

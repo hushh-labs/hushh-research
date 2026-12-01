@@ -1,6 +1,6 @@
 "use client";
 
-import { onePerPersonSharedCard } from "@/lib/agent/structured-experience-order";
+import { chatStructuredExperienceItems, latestMailQuickActionId, onePerPersonSharedCard } from "@/lib/agent/structured-experience-order";
 export { onePerPersonSharedCard } from "@/lib/agent/structured-experience-order";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -305,6 +305,7 @@ export type AgentTurnStreamPanelProps = {
   /** The live assistant message that may offer owner-controlled Finance actions. */
   nativeFinanceActionMessageId?: string;
   allowNativePortfolioRead?: boolean;
+  activeConnectorActionId?: string | null;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
   onInformationRequestSubmitted?: (activityId: string, receipt: InformationRequestSubmissionReceipt) => Promise<void>;
   onCompileDriveNotes?: (query: string, window: DriveOwnerCompileWindow) => void;
@@ -498,6 +499,7 @@ export function AgentTurnStreamPanel({
   onA2uiBridgeReady,
   nativeFinanceActionMessageId,
   allowNativePortfolioRead = false,
+  activeConnectorActionId,
   onOpenConnections,
   onInformationRequestSubmitted,
   onCompileDriveNotes,
@@ -566,13 +568,11 @@ export function AgentTurnStreamPanel({
   );
   const experienceItems = useMemo(
     () =>
-      onePerPersonSharedCard(structuredExperiences.length > 0
-        ? structuredExperiences
-        : structuredExperience
-          ? [{ id: "legacy-structured-experience", experience: structuredExperience }]
-          : []),
+      onePerPersonSharedCard(chatStructuredExperienceItems({ structuredExperiences, structuredExperience })),
     [structuredExperience, structuredExperiences],
   );
+
+  const liveMailActionId = latestMailQuickActionId(experienceItems);
 
   // One's lead-in ("I'll ask Kushal. Here's what I'd request:") reads before
   // the ask card it introduces, the way a person talks.
@@ -633,12 +633,13 @@ export function AgentTurnStreamPanel({
                 allowFinancePreviewStart={allowFinancePreviewStart && !isStreaming && !isError}
                 onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
                 onOpenConnections={onOpenConnections}
+                allowConnectorAction={activeConnectorActionId === undefined || id === activeConnectorActionId}
                 onInformationRequestSubmitted={onInformationRequestSubmitted
                   ? (receipt) => onInformationRequestSubmitted(id, receipt) : undefined}
                 onCompileDriveNotes={onCompileDriveNotes}
                 onDownloadDriveNotes={scopedCompilation ? onDownloadDriveNotes : undefined}
                 driveCompilation={scopedCompilation}
-                onMailQuickAction={onMailQuickAction}
+                onMailQuickAction={id === liveMailActionId ? onMailQuickAction : undefined}
               />;
             })}
           </div>

@@ -68,7 +68,7 @@ describe("Gmail workspace background loading contract", () => {
 
   it("hides previous owner/account rows, detail entry, and counts before the clearing effect runs", () => {
     expect(source).toContain(
-      "JSON.stringify([userId, receiptAccountKey, privateReceipts ? privateMailbox?.credentialId ?? null : null])",
+      '`${userId}\\u0000${String(receiptAccountKey || "")}`',
     );
     expectOwnerScopedReceiptProjection(source);
     expect(source).toContain("receiptCompletion?.scope === receiptDisplayScope ? receiptCompletion?.count ?? 0 : 0");
