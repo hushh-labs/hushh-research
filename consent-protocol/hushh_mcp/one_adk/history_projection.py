@@ -270,6 +270,7 @@ _ACTIVITY_TOOLS = frozenset(
         "set_preferred_model",
         "propose_style_settings",
         "calendar_summary",
+        "calendar_insights",
         "calendar_invitations",
         "open_calendar_invitation",
         "calendar_calendars",

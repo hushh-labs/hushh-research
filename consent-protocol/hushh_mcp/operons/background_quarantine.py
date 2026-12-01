@@ -79,6 +79,7 @@ SAFE_BACKGROUND_READ_TOOLS: frozenset[str] = frozenset(
         "read_google_drive",
         "read_workspace_tool",
         "calendar_summary",
+        "calendar_insights",
         "calendar_invitations",
         "calendar_calendars",
         "calendar_events",

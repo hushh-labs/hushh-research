@@ -7556,7 +7556,7 @@
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "25426f9d40f1ea7de1f56e7f47725a2b3a0ddc705a4caf9c3f56f68ee26d89bd",
-    "agent_registry": "21f2dbfa5a85acb3280a4ef398b28325396d2479487c7f8f2fc35c08fbc03d77",
+    "agent_registry": "5a6d7e18492138cb8f49bf2102aaa908a89e0aeccf8b41758507a7907bc0dff5",
     "cache_manifest": "78c7f51c78be76a9a6d380c2c8b31e082e9d0faa1b2c9fda50f03e9065a1e55d",
     "data_plane": "8bdba261899df6aa0edac336527ff086fb1046687840be0496ab87c121f2147a",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
