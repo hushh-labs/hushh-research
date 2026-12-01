@@ -73,12 +73,17 @@ class GmailReceiptMemoryPreviewRequest(BaseModel):
     force_refresh: bool = False
 
 
+_MAX_LIVE_RECEIPTS_PER_PAGE = 24
+_MAX_LIVE_SCAN_MESSAGES = _MAX_LIVE_RECEIPTS_PER_PAGE * 50
+
+
 class GmailLiveReceiptScanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    account_id: str = Field(default="default", min_length=1, max_length=128)
     user_id: str = Field(min_length=1, max_length=128)
     page: int = Field(default=1, ge=1, le=50)
-    per_page: int = Field(default=6, ge=1, le=6)
+    per_page: int = Field(default=6, ge=1, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
     cursor: str | None = Field(default=None, max_length=8192)
     checkpoint: str | None = Field(default=None, max_length=8192)
     incremental: bool = False
@@ -88,6 +93,7 @@ class GmailLiveReceiptScanRequest(BaseModel):
 class GmailLiveReceiptDetailRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    account_id: str = Field(default="default", min_length=1, max_length=128)
     user_id: str = Field(min_length=1, max_length=128)
     source_id: str = Field(min_length=1, max_length=340)
 
@@ -106,6 +112,7 @@ class GmailReceiptNoticeRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    account_id: str = Field(default="default", min_length=1, max_length=128)
     user_id: str = Field(min_length=1, max_length=128)
     account_key: str = Field(min_length=1, max_length=256)
     receipt_keys: list[str] = Field(min_length=1, max_length=40)
@@ -122,6 +129,7 @@ class GmailReceiptNoticeRequest(BaseModel):
 class GmailReceiptNoticeSourceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    account_id: str = Field(default="default", min_length=1, max_length=128)
     user_id: str = Field(min_length=1, max_length=128)
     account_key: str = Field(min_length=1, max_length=256)
     open_key: str = Field(min_length=1, max_length=340)
@@ -236,32 +244,32 @@ class GmailLiveReceiptItem(BaseModel):
 class GmailLiveReceiptRejectionCounts(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    missing_receipt_signal: int = Field(ge=0, le=6)
-    extractor_not_receipt: int = Field(ge=0, le=6)
+    missing_receipt_signal: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
+    extractor_not_receipt: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
 
 
 class GmailLiveReceiptEvidenceCounts(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    gmail_category: int = Field(ge=0, le=6)
-    subject_signal: int = Field(ge=0, le=6)
-    body_signal: int = Field(ge=0, le=6)
-    verified_merchant: int = Field(ge=0, le=6)
-    order_candidate: int = Field(ge=0, le=6)
-    total_candidate: int = Field(ge=0, le=6)
+    gmail_category: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
+    subject_signal: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
+    body_signal: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
+    verified_merchant: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
+    order_candidate: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
+    total_candidate: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
 
 
 class GmailLiveReceiptCoverage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source: Literal["gmail_live"]
-    listed_count: int = Field(ge=0, le=6)
-    candidate_count: int = Field(ge=0, le=6)
-    matched_count: int = Field(ge=0, le=6)
+    listed_count: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
+    candidate_count: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
+    matched_count: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
     pages_scanned: int = Field(ge=1, le=50)
-    max_messages: int = Field(ge=1, le=6)
+    max_messages: int = Field(ge=1, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
     max_pages: int = Field(ge=1, le=50)
-    max_scan_messages: int = Field(default=300, ge=1, le=300)
+    max_scan_messages: int = Field(default=300, ge=1, le=_MAX_LIVE_SCAN_MESSAGES)
     window_start: str | None = None
     window_end: str | None = None
     reached_limit: bool
@@ -275,11 +283,13 @@ class GmailLiveReceiptScanResponse(BaseModel):
 
     sync_mode: Literal["bootstrap", "delta"] = "bootstrap"
     checkpoint: str | None = Field(default=None, max_length=8192)
-    unavailable_events: list[str] = Field(default_factory=list, max_length=6)
+    unavailable_events: list[str] = Field(
+        default_factory=list, max_length=_MAX_LIVE_RECEIPTS_PER_PAGE
+    )
     items: list[GmailLiveReceiptItem]
     page: int = Field(ge=1, le=50)
-    per_page: int = Field(ge=1, le=6)
-    returned_count: int = Field(ge=0, le=6)
+    per_page: int = Field(ge=1, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
+    returned_count: int = Field(ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
     has_more: bool
     coverage: GmailLiveReceiptCoverage
     next_cursor: str | None = Field(default=None, max_length=8192)
@@ -779,11 +789,12 @@ async def gmail_live_receipt_scan(
                 page=payload.page,
                 per_page=payload.per_page,
                 cursor=payload.cursor,
+                **({"account_id": payload.account_id} if payload.account_id != "default" else {}),
+                **({"expected_account": payload.account_key} if payload.account_key else {}),
                 **(
                     {
                         "checkpoint": payload.checkpoint,
                         "incremental": True,
-                        "expected_account": payload.account_key,
                     }
                     if payload.incremental or payload.checkpoint
                     else {}
@@ -885,6 +896,7 @@ async def gmail_live_receipt_detail(
             source_id=payload.source_id,
             consent_token=str(token_data.get("token") or ""),
             require_access=require_current_access,
+            **({"account_id": payload.account_id} if payload.account_id != "default" else {}),
         )
         logger.info(
             "kai.gmail.live_receipt_detail_completed has_excerpt=%s",
@@ -927,6 +939,7 @@ async def gmail_receipt_notice(
             user_id=owner,
             consent_token=str(token_data.get("token") or ""),
             require_access=require_current_access,
+            **({"account_id": payload.account_id} if payload.account_id != "default" else {}),
             receipt_keys=payload.receipt_keys,
             expected_account=payload.account_key,
             prior=[item.model_dump() for item in payload.prior],
@@ -967,6 +980,7 @@ async def gmail_receipt_notice_source(
             user_id=owner,
             key=payload.open_key,
             require_access=require_current_access,
+            **({"account_id": payload.account_id} if payload.account_id != "default" else {}),
             expected_account=payload.account_key,
         )
     except HTTPException:

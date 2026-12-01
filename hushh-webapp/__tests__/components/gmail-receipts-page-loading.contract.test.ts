@@ -39,9 +39,6 @@ function expectOwnerScopedReceiptProjection(pageSource: string) {
   expect(pageSource).toContain(
     "receiptCount={shouldShowReceiptCount ? visibleTotal : undefined}",
   );
-  expect(pageSource).toContain(
-    "receiptListReady && receiptDisplayScopeCurrent",
-  );
   expect(pageSource).not.toContain("receipts={receipts}");
 }
 
@@ -71,7 +68,7 @@ describe("Gmail workspace background loading contract", () => {
 
   it("hides previous owner/account rows, detail entry, and counts before the clearing effect runs", () => {
     expect(source).toContain(
-      "JSON.stringify([userId, receiptAccountKey, privateReceipts ? privateMailbox?.credentialId ?? null : null])",
+      '`${userId}\\u0000${String(receiptAccountKey || "")}`',
     );
     expectOwnerScopedReceiptProjection(source);
     expect(source).toContain("receiptCompletion?.scope === receiptDisplayScope ? receiptCompletion?.count ?? 0 : 0");

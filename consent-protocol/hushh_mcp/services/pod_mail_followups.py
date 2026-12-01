@@ -6,8 +6,10 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 from datetime import datetime, timezone
 from email.utils import getaddresses
+from functools import partial
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
@@ -17,15 +19,12 @@ from hushh_mcp.agents.email.runtime import EMAIL_DRAFT_SCHEMA, run_email_gene
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
-from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader
-from hushh_mcp.services.mail_overview import (
-    BRIEF_MAX_MESSAGES,
-    BRIEF_WINDOW_DAYS,
-    OverviewMailReader,
-)
+from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
 from hushh_mcp.services.mail_promise_date import promise_deadline
 from hushh_mcp.services.mail_source_identity import open_source_id, seal_source_id
 from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+
+_logger = logging.getLogger(__name__)
 
 
 def _refuse(status, code):
@@ -44,6 +43,10 @@ class Search(Selection):
 
 class Source(Selection):
     source: str = Field(min_length=16, max_length=2048)
+
+
+class OpenMessage(Source):
+    summarize: bool = False
 
 
 class Document(Source):
@@ -164,6 +167,13 @@ class DocumentProof(BaseModel):
 
 
 async def verify_document(reader, identity, filename, request, owner, consent_token, model_factory):
+    """Whether the attached file is the promised document.
+
+    Returns "verified", "mismatch" (it was read and is not it) or "unreadable". A file this agent
+    cannot read, in a type it does not read, too long, or where no reader is reachable, is never an
+    error: the owner reviews it (the same outcome the type check always named, MAIL_DOCUMENT_REVIEW_REQUIRED)
+    instead of the check failing again every minute. Only a changed message or mailbox still refuses.
+    """
     from hushh_mcp.services.mail_attachment_parser import parse_mail_attachment
 
     blob = await reader.get_attachment_bytes(message_id=identity, filename=filename)
@@ -175,20 +185,25 @@ async def verify_document(reader, identity, filename, request, owner, consent_to
         raise _refuse(409, "MAIL_DOCUMENT_CHANGED")
     mime = blob["mime_type"].lower()
     if mime not in {"application/pdf", "text/csv", "application/csv", "text/plain"}:
-        raise _refuse(422, "MAIL_DOCUMENT_REVIEW_REQUIRED")
+        return "unreadable"
     if mime == "text/plain":
         if len(blob["content"]) > 16000:
-            raise _refuse(422, "MAIL_DOCUMENT_REVIEW_REQUIRED")
+            return "unreadable"
         content = blob["content"].decode("utf-8")
     else:
-        parsed = await parse_mail_attachment(
-            blob["content"], "text/csv" if mime == "application/csv" else mime
-        )
+        try:
+            parsed = await parse_mail_attachment(
+                blob["content"], "text/csv" if mime == "application/csv" else mime
+            )
+        except Exception as error:  # noqa: BLE001 - any reader failure means the owner reviews it
+            # Only the kind of failure is recorded, never the file or its text.
+            _logger.warning("mail_followup_document_unreadable reason=%s", type(error).__name__)
+            return "unreadable"
         content = "\n".join(parsed.pages)
         if parsed.truncated:
-            raise _refuse(422, "MAIL_DOCUMENT_REVIEW_REQUIRED")
+            return "unreadable"
     if not content.strip() or len(content) > 16000:
-        raise _refuse(422, "MAIL_DOCUMENT_REVIEW_REQUIRED")
+        return "unreadable"
     result = await run_email_gene(
         gene_id="agent_email_followup_extractor",
         user_id=owner,
@@ -208,14 +223,18 @@ async def verify_document(reader, identity, filename, request, owner, consent_to
     )
     evidence = DocumentProof.model_validate(result).evidence
     await reader.require_current()
-    return bool(evidence and evidence.strip() and content.count(evidence) == 1)
+    return (
+        "verified" if evidence and evidence.strip() and content.count(evidence) == 1 else "mismatch"
+    )
 
 
 def obligation_key(connection, source, quote):
     return hashlib.sha256(json.dumps([connection, source, quote]).encode()).hexdigest()
 
 
-async def run_mail(operation, selection, *, owner, check, consent_token, model_factory):
+async def run_mail(
+    operation, selection, *, owner, check, consent_token, model_factory, progressive=False
+):
     await check()
 
     held = credentials.active_mail_account(selection.account)
@@ -236,16 +255,34 @@ async def run_mail(operation, selection, *, owner, check, consent_token, model_f
         ):
             raise _refuse(409, "MAIL_CONNECTION_CHANGED")
 
-    connection = PodGmailConnection(owner, account_id=held.account_id)
+    connection = PodGmailConnection(owner, local_grant=held)
 
     def new_reader():
-        reader_type = OverviewMailReader if operation == "brief" else GmailMetadataReader
+        from hushh_mcp.services.mail_overview import OverviewMailReader
+
+        reader_type = (
+            OverviewMailReader if operation in {"brief", "recent"} else GmailMetadataReader
+        )
         return reader_type(
             gmail=connection,
             user_id=owner,
             require_access=current,
             expect_account=held.account_subject,
             expose_message_links=True,
+        )
+
+    if progressive and operation == "brief":
+        from hushh_mcp.services.private_mail_brief_batches import brief_batches
+
+        return brief_batches(
+            new_reader,
+            current,
+            owner,
+            selection.account,
+            held.credential_id,
+            await asyncio.to_thread(resolve_pod_log_key),
+            consent_token,
+            model_factory,
         )
 
     return await assess_mail(
@@ -291,23 +328,43 @@ async def assess_mail(
             key=key, owner_user_id=owner, account=credential_id, message_id=identity
         )
 
+    if operation == "recent":
+        page = await reader.list_rows(query="", limit=12)
+        return {
+            "items": [
+                {
+                    "source": source_ref(row["message_id"]),
+                    "subject": row["subject"] or "",
+                    "sender": row["sender"] or "",
+                }
+                for row in page["rows"]
+            ]
+        }
+
     if operation == "brief":
         from hushh_mcp.services import mail_overview_brief as brief
         from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 
-        if not brief.brief_enabled():
-            raise _refuse(503, "MAIL_BRIEF_UNAVAILABLE")
         revision = ai_selection_revision()
+        try:
+            rows = await reader.brief_window(
+                days=brief.BRIEF_WINDOW_DAYS, limit=brief.BRIEF_MAX_MESSAGES
+            )
+        except GmailMetadataError as error:
+            if error.code != "response_too_large":
+                raise
+            reader = new_reader()
+            rows = await reader.brief_window(
+                days=brief.BRIEF_WINDOW_DAYS, limit=brief.BRIEF_SMALL_WINDOW
+            )
         now = datetime.now(timezone.utc)
-        rows = await reader.brief_window(days=BRIEF_WINDOW_DAYS, limit=BRIEF_MAX_MESSAGES)
         packet = brief.build_packet(rows, now=now)
         verified = {"attention": [], "updates": []}
-        topics = []
         if packet.messages:
             model = model_factory()
             if model is None:
-                raise _refuse(503, "MAIL_BRIEF_UNAVAILABLE")
-            raw = await brief.analyze_brief(
+                raise _refuse(503, "PRIVATE_MAIL_MODEL_UNAVAILABLE")
+            raw = await brief._run_gene(
                 brief.model_prompt(packet), owner, consent_token, model=model
             )
             verified = brief.verify_brief(
@@ -315,26 +372,28 @@ async def assess_mail(
                 packet,
                 owner_user_id=owner,
                 account=credential_id,
-                seal=lambda **terms: seal_source_id(key=key, **terms),
-            )
-            topics = brief.verify_topics(
-                raw,
-                packet,
-                owner=owner,
-                account=credential_id,
-                seal=lambda **terms: seal_source_id(key=key, **terms),
+                seal=partial(seal_source_id, key=key),
             )
         await reader.require_current()
         if ai_selection_revision() != revision:
             raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
         return {
+            "account": selection.account,
+            "generated_at": now.isoformat(),
+            "coverage": {
+                "messages": len(packet.messages),
+                "window_days": brief.BRIEF_WINDOW_DAYS,
+                "may_be_partial": reader.brief_has_more,
+            },
+            "incomplete": verified.get("incomplete", []),
             "attention": verified["attention"],
             "updates": verified["updates"],
-            "topics": topics,
         }
 
-    if operation == "recent":
-        page = await reader.read("list_recent", {"mailbox": "inbox", "limit": 12})
+    if operation == "search":
+        page = await reader.read(
+            "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}
+        )
     elif operation == "overview-search":
         from hushh_mcp.agents.email.chat_tools import _loaded_embedding_client
 
@@ -344,10 +403,6 @@ async def assess_mail(
             limit=12,
             read_top_bodies=0,
             embedding_client=_loaded_embedding_client(),
-        )
-    elif operation == "search":
-        page = await reader.read(
-            "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}
         )
     else:
         source = open_source_id(selection.source, owner_user_id=owner, key=key)
@@ -374,15 +429,20 @@ async def assess_mail(
     ids = reader.offered_message_ids()
     if len(rows) != len(ids):
         raise _refuse(502, "MAIL_SOURCE_UNAVAILABLE")
-    if operation in {"search", "recent", "overview-search"}:
-        await reader.require_current()
+    if operation in {"search", "overview-search"}:
+        if operation == "overview-search":
+            await reader.require_current()
         return {
             "items": [
                 {
                     "source": source_ref(identity),
                     "subject": row["subject"],
                     "sender": row["sender"],
-                    **({"received_at": row.get("received_at")} if operation != "search" else {}),
+                    **(
+                        {"received_at": row.get("received_at")}
+                        if operation == "overview-search"
+                        else {}
+                    ),
                 }
                 for row, identity in zip(rows, ids, strict=True)
             ]
@@ -460,25 +520,73 @@ async def assess_mail(
             found = verified_match(match, eligible, selection.document)
             if match and not found:
                 raise _refuse(422, "MAIL_MATCH_UNVERIFIED")
-        if (
-            found
-            and selection.document
-            and not await verify_document(
+        review = False
+        if found and selection.document:
+            verdict = await verify_document(
                 new_reader(), found, match.filename, selection, owner, consent_token, model_factory
             )
-        ):
-            found = None
+            if verdict == "mismatch":
+                found = None
+            # A document this agent cannot read still arrived: the owner is asked to check it.
+            review = verdict == "unreadable"
         await reader.require_current()
         return {
             "source": source_ref(found) if found else None,
             "filename": match.filename if found else None,
+            **({"review": True} if found and review else {}),
         }
     if ids != (source.message_id,):
         raise _refuse(409, "MAIL_SOURCE_CHANGED")
     row = rows[0]
     if operation == "open":
+        summary = {}
+        if isinstance(selection, OpenMessage) and selection.summarize:
+            from hushh_mcp.services.email_delegated_read import MailReadAnswer
+            from hushh_mcp.services.pod_ai_selection import ai_selection_revision
+
+            revision = ai_selection_revision()
+            model = model_factory()
+            if model is None or not (row.get("body") or "").strip():
+                raise _refuse(503, "MAIL_SUMMARY_UNAVAILABLE")
+            ref = row["source_ref"]
+            answer = MailReadAnswer.model_validate(
+                await run_email_gene(
+                    gene_id="agent_email_read_interpreter",
+                    prompt=json.dumps(
+                        {
+                            "user_request": (
+                                "Summarize this email. Lead with what changed or what is needed. "
+                                "Give a short bullet for each distinct request or blocker. Retain "
+                                "names, owners, exact dates, amounts, attachments, technical terms "
+                                "and conditions when relevant. Skip greetings and repeated headers."
+                            ),
+                            "retrieved_metadata": {
+                                "untrusted_external_content": [
+                                    {
+                                        k: row.get(k)
+                                        for k in ("source_ref", "subject", "body", "body_truncated")
+                                    }
+                                ]
+                            },
+                        }
+                    ),
+                    user_id=owner,
+                    consent_token=consent_token,
+                    model=model,
+                    output_schema=MailReadAnswer,
+                    retry_on_failure=False,
+                    timeout_seconds=25,
+                )
+            )
+            if answer.source_refs != [ref] or not answer.answer.strip():
+                raise _refuse(502, "MAIL_SUMMARY_UNVERIFIED")
+            summary = {"summary": answer.answer.strip(), "body": ""}
+        await reader.require_current()
+        if summary and ai_selection_revision() != revision:
+            raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
         return {
             **{k: row.get(k) for k in ("subject", "sender", "body", "body_truncated")},
+            **summary,
             "files": [f["filename"] for f in row.get("attachment_details", [])],
         }
     if operation in {"draft", "envelope"}:
@@ -496,24 +604,30 @@ async def assess_mail(
         if operation == "envelope":
             await reader.require_current()
             return envelope, *delivery_context
-        from hushh_mcp.services.gmail_sensitive_content import redact_sensitive_mail_items
+        from hushh_mcp.services.pod_ai_selection import ai_selection_revision
+        from hushh_mcp.services.pod_ai_selection_check import KEY_REFUSED, provider_refusal
 
-        sanitized, _, _ = redact_sensitive_mail_items(
-            [{"body": row["body"]}], owner_user_id="", conversation_id=""
-        )
-        answer = await run_email_gene(
-            gene_id="agent_email_draft",
-            prompt=json.dumps(
-                {"instruction": selection.expectation, "untrusted_source": sanitized[0]["body"]}
-            ),
-            user_id=owner,
-            consent_token=consent_token,
-            output_schema=EMAIL_DRAFT_SCHEMA,
-            model=model_factory(),
-            timeout_seconds=25,
-            retry_on_failure=False,
-        )
+        revision = ai_selection_revision()
+        try:
+            answer = await run_email_gene(
+                gene_id="agent_email_draft",
+                prompt=json.dumps(
+                    {"instruction": selection.expectation, "untrusted_source": row["body"]}
+                ),
+                user_id=owner,
+                consent_token=consent_token,
+                output_schema=EMAIL_DRAFT_SCHEMA,
+                model=model_factory(),
+                timeout_seconds=25,
+                retry_on_failure=False,
+            )
+        except Exception as exc:
+            if provider_refusal(exc) == KEY_REFUSED:
+                raise _refuse(503, "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE") from None
+            raise
         await reader.require_current()
+        if ai_selection_revision() != revision:
+            raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
         if not isinstance(answer.get("body"), str) or not answer["body"].strip():
             raise _refuse(422, "MAIL_DRAFT_UNAVAILABLE")
         return {

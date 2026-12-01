@@ -112,7 +112,7 @@ export async function checkMailFollowup(
   }
 
   const result = await tasks.updateMail(session, task, {
-    received: { source: found.source, filename: found.filename },
+    received: { source: found.source, filename: found.filename, ...(found.review ? { review: true } : {}) },
   }, current, ensureGrant);
   ensureCurrent();
   if (!result.success) throw new Error("The task changed. Reopen Follow-ups.");
@@ -149,6 +149,19 @@ async function deliverDueReminder(
   if (pending) notify(pending, sessionSignal);
 }
 
+async function prepareDueDraft(
+  session: TodoWriteParams, task: TodoItem, box: FollowupMailbox, signal: AbortSignal,
+) {
+  const item = task.mailFollowup;
+  if (!item?.draftPlan || item.draft || item.received || Date.parse(item.draftPlan.dueAt) > Date.now()) return;
+  const epoch = snapshotVaultSessionEpoch();
+  const current = () => !signal.aborted && isVaultSessionEpochCurrent(epoch);
+  const verify = () => requireCurrentGrant(box, signal);
+  await verify();
+  const draft = await mail.draft(box, item.source, item.draftPlan.instruction, signal);
+  if (current()) await tasks.updateMail(session, task, { draft }, current, verify);
+}
+
 async function checkWatchedTasks(
   session: TodoWriteParams, signal: AbortSignal, sessionSignal: AbortSignal, notify: ReminderNotice,
 ) {
@@ -156,7 +169,7 @@ async function checkWatchedTasks(
   const { tasks: saved } = await tasks.load(session);
   signal.throwIfAborted();
   const watched = saved.filter((task) =>
-    task.sourceAgent === "gmail" && task.status === "pending" && task.mailFollowup?.watching,
+    task.sourceAgent === "gmail" && task.status === "pending" && (task.mailFollowup?.watching || task.mailFollowup?.draftPlan),
   );
   if (!watched.length) return false;
 
@@ -186,7 +199,11 @@ async function checkWatchedTasks(
       signal.throwIfAborted();
       try {
         const fulfilled = await checkMailFollowup(session, task, box, scheduler, signal);
-        if (!fulfilled) await deliverDueReminder(session, task, box, signal, sessionSignal, notify);
+        if (!fulfilled) {
+          await deliverDueReminder(session, task, box, signal, sessionSignal, notify);
+          signal.throwIfAborted();
+          await prepareDueDraft(session, task, box, signal);
+        }
       } catch {
         signal.throwIfAborted();
         // Leave the task pending: grant, revision or provider errors can be retried.
@@ -202,7 +219,7 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
   const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, snapshotVaultSessionEpoch);
   useEffect(() => {
     let disposed = false;
-    let nextIdleCheckAt = 0;
+    let noWatches = false;
     let changeVersion = 0;
     let flight: AbortController | undefined;
     let sessionScope = new AbortController();
@@ -235,13 +252,13 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       }
     }
     function refresh() {
-      if (disposed || flight || Date.now() < nextIdleCheckAt || document.visibilityState === "hidden" || !isVaultSessionEpochCurrent(epoch)) return;
+      if (disposed || flight || noWatches || document.visibilityState === "hidden" || !isVaultSessionEpochCurrent(epoch)) return;
       const controller = new AbortController();
       flight = controller;
       const started = changeVersion;
       void checkWatchedTasks({ userId, vaultKey, vaultOwnerToken }, controller.signal, sessionScope.signal, notify)
         .then((hasWatches) => {
-          if (!controller.signal.aborted && started === changeVersion) nextIdleCheckAt = hasWatches ? 0 : Date.now() + 5 * 60_000;
+          if (!controller.signal.aborted && started === changeVersion) noWatches = !hasWatches;
         })
         .catch(() => { /* No side effects on read failure. Retry on next tick. */ })
         .finally(() => { if (flight === controller) flight = undefined; });
@@ -259,7 +276,7 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
     }
     function wake() {
       changeVersion += 1;
-      nextIdleCheckAt = 0;
+      noWatches = false;
       refresh();
     }
     function onVisibility() {
@@ -277,7 +294,6 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
     const timer = window.setInterval(refresh, 60_000);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, retireSessionScope);
-    window.addEventListener("online", wake);
     window.addEventListener("pageshow", wake);
     window.addEventListener("pagehide", retireSessionScope);
     refresh();
@@ -289,7 +305,6 @@ export function MailFollowupsSessionWatch({ session }: { session: TodoWriteParam
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener(PRIVATE_MAIL_GRANTS_CHANGED, retireSessionScope);
-      window.removeEventListener("online", wake);
       window.removeEventListener("pageshow", wake);
       window.removeEventListener("pagehide", retireSessionScope);
     };

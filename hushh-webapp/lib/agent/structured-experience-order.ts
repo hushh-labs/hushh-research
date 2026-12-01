@@ -1,4 +1,30 @@
 import type { AgentStructuredExperience } from "./agui-structured-experiences";
+import { connectorReadNeedsConnection } from "./connector-read-receipt";
+
+type StructuredExperienceItem = { id: string; experience: AgentStructuredExperience };
+
+export function chatStructuredExperienceItems(message: {
+  structuredExperiences?: StructuredExperienceItem[];
+  structuredExperience?: AgentStructuredExperience | null;
+}): StructuredExperienceItem[] {
+  if (message.structuredExperiences?.length) return message.structuredExperiences;
+  return message.structuredExperience
+    ? [{ id: "legacy-structured-experience", experience: message.structuredExperience }]
+    : [];
+}
+
+export function latestMailQuickActionId(items: readonly StructuredExperienceItem[]): string | undefined {
+  return items.findLast(({ experience }) =>
+    experience.type === "one.connector_read.v1" && experience.connector === "mail" &&
+    experience.status === "ok" && Boolean(experience.liveSources?.length))?.id;
+}
+
+export function latestConnectorActionId(items: readonly StructuredExperienceItem[]): string | undefined {
+  return items.findLast(({ experience }) =>
+    experience.type === "one.workspace_connector_setup.v1" ||
+    (experience.type === "one.connector_read.v1" && connectorReadNeedsConnection(experience.status))
+  )?.id;
+}
 
 /**
  * One secure card per person in a turn. One may both list and show what a

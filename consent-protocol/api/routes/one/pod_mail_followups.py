@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from api.routes.one.pod_todo_sources import _admit, _door, _refuse, private_workspace_model
 from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+from hushh_mcp.services.mail_overview import MailOverviewError
 from hushh_mcp.services.pod_mail_followups import (
     Document,
+    OpenMessage,
     Search,
     Selection,
     Source,
@@ -26,26 +30,26 @@ router = APIRouter(prefix="/api/one/pod/gmail/followups", route_class=PrivateNoS
 
 
 MailOperation = Literal[
+    "brief",
+    "recent",
     "account",
     "search",
+    "overview-search",
+    "thread",
     "open",
     "track",
     "check",
     "draft",
     "document",
-    "recent",
-    "overview-search",
-    "thread",
-    "brief",
 ]
 REQUEST_TYPES: dict[MailOperation, type[Selection]] = {
+    "brief": Selection,
+    "recent": Selection,
     "account": Selection,
     "search": Search,
-    "recent": Selection,
     "overview-search": Search,
     "thread": Source,
-    "brief": Selection,
-    "open": Source,
+    "open": OpenMessage,
     "track": Track,
     "check": Tracked,
     "draft": Track,
@@ -59,15 +63,15 @@ async def mail_followups(
     authorization: str | None = Header(default=None),
     x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
 ):
-    door = await _door(x_consent_token, authorization)
-    owner = await _admit(door)
-
-    async def check():
-        if await _admit(door) != owner:
-            raise _refuse(403, "POD_OWNER_CHANGED")
-
     try:
         async with asyncio.timeout(45):
+            door = await _door(x_consent_token, authorization)
+            owner = await _admit(door)
+
+            async def check():
+                if await _admit(door) != owner:
+                    raise _refuse(403, "POD_OWNER_CHANGED")
+
             data = bytearray()
             async for chunk in request.stream():
                 if len(data) + len(chunk) > 32768:
@@ -77,6 +81,7 @@ async def mail_followups(
                 selection = REQUEST_TYPES[operation].model_validate_json(data)
             except ValidationError:
                 raise _refuse(422, "INVALID_MAIL_REQUEST") from None
+            stream = operation == "brief" and request.headers.get("accept") == "text/event-stream"
             result = await run_mail(
                 operation,
                 selection,
@@ -84,16 +89,55 @@ async def mail_followups(
                 check=check,
                 consent_token=door["consent_token"],
                 model_factory=private_workspace_model,
+                **({"progressive": True} if stream else {}),
             )
+            if stream:
+                return StreamingResponse(brief_events(result), media_type="text/event-stream")
             return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
     except HTTPException:
         raise
+    except MailOverviewError as exc:
+        logging.getLogger(__name__).warning(
+            "private_mail_read operation=%s code=%s", operation, exc.code
+        )
+        raise _refuse(exc.status_code, exc.code) from None
+    except TimeoutError:
+        logging.getLogger(__name__).warning(
+            "private_mail_read operation=%s code=deadline", operation
+        )
+        raise _refuse(503, "MAIL_FOLLOWUP_UNAVAILABLE") from None
     except GmailMetadataError as exc:
         if exc.code == "retryable":
+            logging.getLogger(__name__).warning(
+                "private_mail_read operation=%s code=provider_unavailable", operation
+            )
             raise _refuse(503, "MAIL_FOLLOWUP_UNAVAILABLE") from None
         raise _refuse(409, "MAIL_" + exc.code.upper()) from None
     except Exception:
+        logging.getLogger(__name__).warning(
+            "private_mail_read operation=%s code=unexpected", operation
+        )
         raise _refuse(503, "MAIL_FOLLOWUP_UNAVAILABLE") from None
+
+
+async def brief_events(batches):
+    try:
+        async for batch in batches:
+            yield f"event: brief\ndata: {json.dumps(batch)}\n\n"
+    except Exception as exc:
+        code = "MAIL_FOLLOWUP_UNAVAILABLE"
+        if isinstance(exc, GmailMetadataError):
+            code = "MAIL_" + exc.code.upper()
+        elif isinstance(exc, MailOverviewError):
+            code = exc.code
+        elif isinstance(exc, HTTPException) and exc.status_code in {401, 403, 409}:
+            code = "MAIL_CONNECTION_CHANGED"
+        logging.getLogger(__name__).warning(
+            "private_mail_read operation=brief_stream code=%s", code
+        )
+        yield f"event: error\ndata: {json.dumps({'code': code})}\n\n"
+    finally:
+        await batches.aclose()
 
 
 def register(operation: MailOperation) -> None:

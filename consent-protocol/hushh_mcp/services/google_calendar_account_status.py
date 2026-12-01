@@ -8,6 +8,18 @@ from typing import Any, Callable, Literal, Protocol
 
 from hushh_mcp.services.google_oauth_attempt import connection_generation
 
+# The most Google accounts any Calendar runtime may connect. A runtime that
+# supports fewer reports its own smaller ``account_limit`` in status.
+CALENDAR_ACCOUNT_LIMIT = 5
+
+
+def calendar_account_capacity(status: dict[str, Any] | None) -> int:
+    """Accounts this runtime admits: its advertised limit, never above the ceiling."""
+    advertised = (status or {}).get("account_limit")
+    if isinstance(advertised, bool) or not isinstance(advertised, int) or advertised < 1:
+        return CALENDAR_ACCOUNT_LIMIT
+    return min(advertised, CALENDAR_ACCOUNT_LIMIT)
+
 
 class CalendarAccountStatusOwner(Protocol):
     async def status(self, *, user_id: str, service: Literal["calendar"]) -> dict[str, Any]: ...
@@ -151,5 +163,5 @@ async def calendar_accounts_status(
         # Legacy top-level fields describe the default grant. Other accounts
         # cannot act through its authorization.
         "accounts": accounts,
-        "account_limit": 5,
+        "account_limit": CALENDAR_ACCOUNT_LIMIT,
     }

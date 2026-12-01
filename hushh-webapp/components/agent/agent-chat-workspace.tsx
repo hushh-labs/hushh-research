@@ -21,8 +21,10 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
+  useTransition,
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
 } from "react";
@@ -138,6 +140,7 @@ import { useFeedAttentionTurn } from "@/lib/agent/use-feed-attention-turn";
 import {
   AudioLines,
   ChevronDown,
+  ChevronLeft,
   Cloud,
   KeyRound,
   Laptop,
@@ -246,6 +249,7 @@ import {
 import calendarType from "@/components/calendar/calendar-presentation.module.css";
 import { SelectionChip } from "@/components/agent/selection-chip";
 import { AgentFollowUpSuggestions, visibleFollowUps } from "@/components/agent/agent-follow-up-suggestions";
+import { chatStructuredExperienceItems, latestConnectorActionId, latestMailQuickActionId } from "@/lib/agent/structured-experience-order";
 import { PuppyOneSurface } from "@/components/agent/puppy-one-surface";
 import { isPuppyLiveOnBuild } from "@/lib/one/owner-cloud";
 import {
@@ -410,8 +414,26 @@ import { CalendarInvitationChat } from "@/components/calendar/calendar-invitatio
 import { attendanceResultMessage } from "@/components/calendar/calendar-invitation-actions";
 import { runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
 import { runGmailTodoDirective } from "@/lib/agent/gmail-todo-directive-runtime";
-import { createSourceBoundEmailReply, openPreparedEmailReview } from "@/lib/chat/email-draft-review";
+import {
+  createSourceBoundEmailReply,
+  hasUnsentMailText,
+  mailHandoffCard,
+  openPreparedEmailReview,
+} from "@/lib/chat/email-draft-review";
 import { buildPendingEmailDraftContext } from "@/lib/chat/email-agent-contract";
+import { MailOverviewError } from "@/lib/mail/mail-overview-client";
+import { createMailReplyBindings } from "@/lib/mail/mail-reply-binding";
+import { useMailReplyRenewal } from "@/lib/mail/use-mail-reply-renewal";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { commitEmailMemorySave, parseEmailMemorySaveDirective, projectEmailMemoryMdFromRam, type EmailMemoryCommitReceipt } from "@/lib/chat/email-memory-bridge";
 import {
   GMAIL_MAILBOX_ACTION_COPY,
@@ -1498,6 +1520,15 @@ export function AgentChatWorkspace({
   // operation is requested while the vault is locked.
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   const [emailDraftOpen, setEmailDraftOpen] = useState(false);
+  const [openingOnboardingRoute, startOnboardingNavigation] = useTransition();
+  const onboardingRouteLaunching = useRef(false);
+  useLayoutEffect(() => {
+    if (!openingOnboardingRoute) onboardingRouteLaunching.current = false;
+  }, [openingOnboardingRoute]);
+  const [settledLocationReview, setSettledLocationReview] = useState<string | null>(null);
+  const markLocationReviewFinished = useCallback((proposalId: string, finished: boolean) => {
+    setSettledLocationReview((current) => finished ? proposalId : current === proposalId ? null : current);
+  }, []);
   const [isEmailDrafting, setIsEmailDrafting] = useState(false);
   const [emailDraftInstruction, setEmailDraftInstruction] = useState("");
   const [emailDraftAutoDraft, setEmailDraftAutoDraft] = useState(false);
@@ -1521,6 +1552,30 @@ export function AgentChatWorkspace({
   const [gmailKycEmailDraftEnvelope, setGmailKycEmailDraftEnvelope] = useState<
     { to: string; subject: string } | null
   >(null);
+  // True only while a draft that Mail's Overview opened is on screen: it is
+  // what offers the way back to the Overview.
+  const [mailReturn, setMailReturn] = useState(false);
+  // Asked before Back to Mail throws away words the person has written.
+  const [leaveMailPrompt, setLeaveMailPrompt] = useState(false);
+  useEffect(() => {
+    if (!emailDraftOpen) {
+      setMailReturn(false);
+      setLeaveMailPrompt(false);
+    }
+  }, [emailDraftOpen]);
+  // Keeps a reply that Mail's Overview opened on the exact original email while
+  // it is written. Its reference is short-lived; the stable source id renews it
+  // without touching what the person typed. Memory only, dropped with the owner.
+  const [mailReplyBindings] = useState(() => createMailReplyBindings());
+  const [, refreshMailReply] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => () => mailReplyBindings.clear(), [applicationOwnerId, mailReplyBindings]);
+  useMailReplyRenewal({
+    bindings: mailReplyBindings,
+    reference: emailDraftOpen ? (emailDraftInitialValue?.sourceMailRef ?? null) : null,
+    ownerId: applicationOwnerId ?? null,
+    vaultOwnerToken: vaultOwnerToken ?? null,
+    onRenewed: refreshMailReply,
+  });
   // The open draft card's current value, read when a chat turn actually runs
   // so a follow-up ("add Priya to cc") revises what is on screen right now.
   // Refs, not state: a keystroke in the card must not re-render the workspace.
@@ -1581,6 +1636,11 @@ export function AgentChatWorkspace({
   const [goalPlanReview, setGoalPlanReview] = useState<{
     proposal: GoalPlanInput; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
+  const [goalEditorOpen, setGoalEditorOpen] = useState(false);
+  const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
+  const [settledGoalReview, setSettledGoalReview] = useState<typeof goalPlanReview>(null);
+  const [settledScheduleReview, setSettledScheduleReview] = useState<typeof fileScheduleReview>(null);
+  const [settledConnectorMessage, setSettledConnectorMessage] = useState<{ localId: string; serverId?: string } | null>(null);
   const planningCredentials = useMemo(() => applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
     ? { userId: applicationOwnerId, vaultKey, vaultOwnerToken } : null,
   [applicationOwnerId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
@@ -3075,6 +3135,14 @@ export function AgentChatWorkspace({
     setEmailDraftInitialValue(null);
     setEmailDraftOptions({});
     setEmailDraftAnchorMessageId(null);
+    setMailReturn(false);
+    setLeaveMailPrompt(false);
+    setSettledConnectorMessage(null);
+    setSettledLocationReview(null);
+    setSettledGoalReview(null);
+    setSettledScheduleReview(null);
+    setGoalEditorOpen(false);
+    setScheduleEditorOpen(false);
     setGmailKycReplyRequest(null);
     setGmailKycEmailDraftWorkflowId(null);
     setGmailKycEmailDraftEnvelope(null);
@@ -3254,6 +3322,14 @@ export function AgentChatWorkspace({
     setEmailDraftInitialValue(null);
     setEmailDraftOptions({});
     setEmailDraftAnchorMessageId(null);
+    setMailReturn(false);
+    setLeaveMailPrompt(false);
+    setSettledConnectorMessage(null);
+    setSettledLocationReview(null);
+    setSettledGoalReview(null);
+    setSettledScheduleReview(null);
+    setGoalEditorOpen(false);
+    setScheduleEditorOpen(false);
     setGmailKycReplyRequest(null);
     setGmailKycEmailDraftWorkflowId(null);
     setGmailKycEmailDraftEnvelope(null);
@@ -3432,6 +3508,13 @@ export function AgentChatWorkspace({
     if (started === "blocked") toast.info(OAUTH_WINDOW_BLOCKED_COPY);
   };
 
+  const settleConnectorMessage = (directive: NonNullable<typeof pendingSpecialistDirective>) => {
+    const localId = directive.sourceAssistantMessageId;
+    const serverId = directive.sourceAssistantServerMessageId ??
+      messagesRef.current.find(message => message.id === localId)?.serverMessageId;
+    setSettledConnectorMessage({ localId, serverId });
+  };
+
   /**
    * Runs a connect requested by a specialist card. The card stays visible and
    * cancellable while Google's window is open; on success it is cleared, as
@@ -3439,11 +3522,16 @@ export function AgentChatWorkspace({
    */
   const runDirectiveConnect = (kind: "gmail_read" | "gmail_modify" | "gmail_compose" | "gmail_settings" | "calendar", accountId = "default") => {
     const owner = user;
+    const sourceDirective = pendingSpecialistDirective;
     if (!owner?.uid || !applicationOwnerId) return;
     const ownerId = applicationOwnerId;
     const originConversation = conversationIdRef.current;
     const isCurrent = () => workspaceOwnerIdRef.current === ownerId &&
       (kind !== "calendar" || conversationIdRef.current === originConversation);
+    const ownsDirective = (pending: typeof pendingSpecialistDirectiveRef.current) =>
+      Boolean(sourceDirective) &&
+      pending?.sourceAssistantMessageId === sourceDirective?.sourceAssistantMessageId &&
+      pending?.directive === sourceDirective?.directive;
     const started = directiveConnect.start(
       kind,
       (controls) =>
@@ -3506,14 +3594,24 @@ export function AgentChatWorkspace({
         }
         // Cancel already dismissed the card and said so.
         if (cancelled || !isCurrent()) return;
+        const pending = pendingSpecialistDirectiveRef.current;
         if (outcome === "connected") {
-          setPendingSpecialistDirective(null);
+          if (pending && ownsDirective(pending)) {
+            settleConnectorMessage(pending);
+            setPendingSpecialistDirective(current => ownsDirective(current) ? null : current);
+          } else if (!sourceDirective) {
+            setPendingSpecialistDirective(null);
+          }
           toast.success(kind === "calendar" ? "Calendar access updated." : inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
           if (kind === "calendar") calendarChatRecoveryRef.current();
         } else if (outcome === "failed") {
-          toast.error(inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
+          if (!sourceDirective || (pending && ownsDirective(pending))) {
+            toast.error(inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
+          }
         } else {
-          toast.info(inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
+          if (!sourceDirective || (pending && ownsDirective(pending))) {
+            toast.info(inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
+          }
         }
       },
     );
@@ -3851,6 +3949,36 @@ export function AgentChatWorkspace({
       consumeHandoff(handoff.id);
       return;
     }
+    if (handoff.reason === "user_requested" && handoff.mailCompose) {
+      if (!hasChatAccess) {
+        consumedHandoffIdRef.current = null;
+        if (user) setVaultDialogOpen(true);
+        else router.push(ROUTES.LOGIN);
+        return;
+      }
+      const card = mailHandoffCard(handoff.mailCompose, applicationOwnerId);
+      if (!card) {
+        consumeHandoff(handoff.id);
+        return;
+      }
+      const shouldSkipInitialHistoryLoad = historyLoadKeyRef.current === null;
+      handleCreateNewChat();
+      skipInitialHistoryLoadRef.current = shouldSkipInitialHistoryLoad;
+      // Straight into the existing reviewed card. Nothing here can send.
+      setGmailKycReplyRequest(null);
+      setGmailKycEmailDraftWorkflowId(null);
+      setGmailKycEmailDraftEnvelope(null);
+      if (card.binding) mailReplyBindings.register(card.binding);
+      setEmailDraftInstruction(card.instruction);
+      setEmailDraftInitialValue(card.draft);
+      setEmailDraftAutoDraft(false);
+      setEmailDraftGmailSend(null);
+      setEmailDraftAnchorMessageId(null);
+      setMailReturn(true);
+      setEmailDraftOpen(true);
+      consumeHandoff(handoff.id);
+      return;
+    }
     if (handoff.reason === "user_requested" && emailDraftInstruction) {
       if (!hasChatAccess) {
         consumedHandoffIdRef.current = null;
@@ -3932,6 +4060,7 @@ export function AgentChatWorkspace({
     recoveryCheckedForUid,
     handleCreateNewChat,
     hasChatAccess,
+    mailReplyBindings,
     router,
     localCrmEnabled,
     user,
@@ -7368,6 +7497,8 @@ export function AgentChatWorkspace({
               emailDraftCardValueRef.current,
               pendingEmailDraftFrameRef.current.envelope,
               pendingEmailDraftFrameRef.current.sourceBound,
+              // A renewed reply reference, so a follow-up turn never carries an expired one.
+              (ref) => mailReplyBindings.resolve(ref)?.envelope.sourceMailRef ?? ref,
             )
           : null,
         screenContext: (() => {
@@ -10030,6 +10161,8 @@ export function AgentChatWorkspace({
     pendingSpecialistDirective.directive.payload.type === "calendar.connect"
       ? pendingSpecialistDirective
       : null;
+  const hasConnectorDirective = Boolean(calendarConnectDirective ||
+    pendingSpecialistDirective?.delegateAgentId === "agent_email" && pendingSpecialistDirective.directive.payload.type === "gmail.connect");
   const calendarConnectAnchorId = calendarConnectDirective
     ? messages.find(message => message.role === "assistant" && (
         message.id === calendarConnectDirective.sourceAssistantMessageId ||
@@ -10045,6 +10178,7 @@ export function AgentChatWorkspace({
       : undefined;
   const cancelCalendarDirective = () => {
     directiveConnect.cancel();
+    if (calendarConnectDirective) settleConnectorMessage(calendarConnectDirective);
     setPendingSpecialistDirective(null);
     setCalendarSlot(null);
     toast.info("Calendar change cancelled. Nothing was changed.", { className: calendarType.toast });
@@ -10089,7 +10223,9 @@ export function AgentChatWorkspace({
   });
   const visibleMessages = dedupeAdjacentAgentMessages(
     messages.map(message => message.receiptPrivate && (message.receiptPrivate.ownerId !== applicationOwnerId || !isVaultUnlocked || !vaultKey || message.receiptPrivate.vaultEpoch !== vaultSessionEpoch || message.receiptPrivate.conversationId !== conversationId || message.receiptPrivate.expiresAt <= Date.now()) ? redactReceiptAnswer(message) : message).filter((message) => {
-      if (message.id === "agent-greeting") return false;
+      if (message.id === "agent-greeting" || (
+        message.role === "user" && !message.attachments?.length && isSilentConnectorContinuationPrompt(message.text)
+      )) return false;
       if (isEmptySettledAssistantMessage(message, liveNativeVisual)) {
         return false;
       }
@@ -10112,14 +10248,110 @@ export function AgentChatWorkspace({
     ? locationReviewActionForLegacyDirective(pendingSpecialistDirective) : null;
   const latestLocationProposalMessageId = visibleMessages.findLast((message) => message.locationChatProposal)?.id;
   const latestLocationAnswer = visibleMessages.findLast(message => message.role === "assistant");
+  const latestVisibleMessage = visibleMessages.at(-1);
+  const latestItems = latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : [];
+  const showGoalReview = areGoalsAvailable() && goalPlanReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
+    goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
+    messages.some(message => message.role === "assistant" && message.id === goalPlanReview.assistantId);
+  const showScheduleReview = areScheduledTasksAvailable() && fileScheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
+    fileScheduleReview.ownerId === planningCredentials.userId && fileScheduleReview.epoch === vaultSessionEpoch &&
+    messages.some(message => message.id === fileScheduleReview.assistantId);
+  const activeLocationProposal = locationChatReviewEnabled
+    ? visibleMessages.findLast(message => message.id === latestLocationProposalMessageId &&
+        (!message.restoredFromHistory || locationSetupReturn?.outcome === "completed" &&
+          locationSetupReturn.proposal.id === message.locationChatProposal?.id))
+    : undefined;
+  const locationNeedsReview = Boolean(activeLocationProposal?.locationChatProposal &&
+    !activeLocationProposal.receiptRedacted &&
+    activeLocationProposal.locationChatProposal.id !== settledLocationReview &&
+    !(locationSetupReturn?.outcome === "cancelled" &&
+      locationSetupReturn.proposal.id === activeLocationProposal.locationChatProposal.id));
+  const pendingReview = showGoalReview && goalEditorOpen ? "goal"
+    : showScheduleReview && scheduleEditorOpen ? "schedule"
+    : pendingMcpReviews.length ? "mcp"
+    : emailDraftOpen ? "email"
+    : pendingSpecialistDirective ? "specialist"
+    : pendingAppAction && !pendingAppActionDuplicatesAskCard ? "app"
+    : locationNeedsReview ? "location"
+    : showGoalReview && settledGoalReview !== goalPlanReview ? "goal"
+    : showScheduleReview && settledScheduleReview !== fileScheduleReview ? "schedule"
+    : null;
+  const hasSpecificReply = Boolean(
+    latestItems.some(({ experience }) => {
+      switch (experience.type) {
+        case "one.person_selection.v1":
+          return experience.candidates.length > 0;
+        case "one.information_request_review.v1":
+          return experience.phase === "draft" && experience.status === "awaiting_review";
+        case "one.turn_location_permission.v1":
+        case "one.scope_discovery.v1":
+        case "one.document_request_review.v1":
+        case "one.drive_share_review.v1":
+        case "one.drive_bulk_share_review.v1":
+        case "one.finance_stock_preview.v1":
+          return true;
+        default:
+          return false;
+      }
+    }),
+  );
+  const responseActionBusy = isChatLoading || isStreaming || specialistBusy || appActionBusy ||
+    directiveConnectWaiting || activeFrontendToolCount > 0 || activePkmToolCount > 0 ||
+    emailDraftSaveState === "saving" || emailDeliveryHistory.some(item => item.status === "sending");
+  const hasActiveReview = Boolean(pendingReview || hasSpecificReply || activeActionRun?.phase === "awaiting_confirmation");
+  const connectorMessageSettled = settledConnectorMessage && latestVisibleMessage && (
+    latestVisibleMessage.id === settledConnectorMessage.localId ||
+    Boolean(settledConnectorMessage.serverId &&
+      (latestVisibleMessage.id === settledConnectorMessage.serverId || latestVisibleMessage.serverMessageId === settledConnectorMessage.serverId))
+  );
+  const connectorActionId = hasChatAccess && latestVisibleMessage?.role === "assistant" && latestVisibleMessage.status === "done" &&
+    !latestVisibleMessage.renderAsPlainAssistantMessage && !latestVisibleMessage.locationChatText &&
+    !latestVisibleMessage.locationChatProposal && !redactedAnswerIds.has(latestVisibleMessage.id) && !connectorMessageSettled
+    ? latestConnectorActionId(latestItems) : undefined;
+  // A review can carry the approved scope and resume the interrupted turn. Its
+  // receipt stays visible, while only the review offers the next action.
+  const activeConnectorActionId = !hasActiveReview && !responseActionBusy ? connectorActionId ?? null : null;
+  // An answer with its own next step owns the prompt space before generic suggestions.
+  const responseControls = hasActiveReview || connectorActionId !== undefined ? "request"
+    : !chatOnboarding.resolved && chatOnboarding.turns.length ? "onboarding"
+    : latestVisibleMessage?.role === "assistant" && latestVisibleMessage.status === "done"
+      ? hasChatAccess && latestMailQuickActionId(latestItems) ? "mail" : "follow-ups"
+      : !hasStartedConversation ? chatOnboarding.dailyTip ? "tip" : "starters"
+      : null;
+  const responseScope = useMemo(
+    () => ({
+      owner: applicationOwnerId,
+      conversationId,
+      vaultSessionEpoch,
+      responseControls,
+      messageId: latestVisibleMessage?.id,
+      activeConnectorActionId,
+    }),
+    [applicationOwnerId, conversationId, vaultSessionEpoch, responseControls, latestVisibleMessage?.id, activeConnectorActionId],
+  );
+  const latestResponseScope = useRef(responseScope);
+  latestResponseScope.current = responseScope;
+  const submittingResponseScope = useRef<typeof responseScope | null>(null);
   const renderChatOnboarding = (slot: Parameters<typeof ChatOnboardingTurns>[0]["slot"]) => (
     <ChatOnboardingTurns
-      controller={chatOnboarding}
+      controller={{
+        ...chatOnboarding,
+        activeControlTurnId: responseControls === "onboarding" ? chatOnboarding.activeControlTurnId : null,
+        busy: chatOnboarding.busy || openingOnboardingRoute || responseActionBusy,
+        isActiveTurn: (turn) => latestResponseScope.current === responseScope &&
+          responseControls === "onboarding" && !onboardingRouteLaunching.current && !calendarChatRecoveryBusy.current &&
+          !responseActionBusy && chatOnboarding.isActiveTurn(turn),
+        onChip: (turn, chipId) => {
+          if (latestResponseScope.current === responseScope && responseControls === "onboarding" &&
+            !onboardingRouteLaunching.current && !calendarChatRecoveryBusy.current && !responseActionBusy)
+            chatOnboarding.onChip(turn, chipId);
+        },
+      }}
       slot={slot}
       onCompletionShown={revealOnboardingStarters}
-      completion={!hasStartedConversation && !voiceActive && !isPuppySurface && hasChatAccess && isVaultUnlocked ? (
+      completion={responseControls === "starters" && !voiceActive && !isPuppySurface && hasChatAccess && isVaultUnlocked ? (
         <AgentPromptSuggestions prompts={welcomePrompts}
-          disabled={recoveryInspectionPending || isVoiceConnecting || isChatLoading || isStreaming}
+          disabled={recoveryInspectionPending || isVoiceConnecting || responseActionBusy}
           onPromptSelect={handleWelcomePromptSelect} />
       ) : undefined}
       gmailConnected={Boolean(onboardingGmail.status?.connected &&
@@ -10132,11 +10364,14 @@ export function AgentChatWorkspace({
           <AgentBubble message={message} animateEntrance={!initialMessageIds.has(message.id)} />
         </>
       )}
-      onConnect={(action, trigger) =>
-        action.kind === "connector"
-          ? openConnectorSurface(action.provider, trigger)
-          : router.push(action.href)
-      }
+      onConnect={(action, trigger) => {
+        if (action.kind === "connector") {
+          openConnectorSurface(action.provider, trigger);
+          return;
+        }
+        onboardingRouteLaunching.current = true;
+        startOnboardingNavigation(() => router.push(action.href));
+      }}
     />
   );
   const trailingSpecialistLoadingMessages = pendingSpecialistDirective
@@ -10195,10 +10430,44 @@ export function AgentChatWorkspace({
       visibleMessages.some(
         (message) => message.id === emailDraftAnchorMessageId),
   );
+  // A reply that came from Mail's Overview resolves to its newest reference and
+  // envelope; the text the person has written lives in the card, untouched. A
+  // renewal never changes the recipient the person reviewed unless they are told.
+  const emailDraftReply = (() => {
+    const heldRef = emailDraftInitialValue?.sourceMailRef;
+    const mailReply = heldRef ? mailReplyBindings.resolve(heldRef) : null;
+    const envelope: EmailDraft | null =
+      mailReply && emailDraftInitialValue
+        ? {
+            ...emailDraftInitialValue,
+            to: mailReply.envelope.to,
+            subject: mailReply.envelope.subject,
+            sourceMailRef: mailReply.envelope.sourceMailRef,
+          }
+        : emailDraftInitialValue;
+    return {
+      sourceMailRef: mailReply?.envelope.sourceMailRef ?? heldRef,
+      envelope,
+      renewal:
+        heldRef && mailReply
+          ? {
+              renew: async (token: string) => {
+                const owner = workspaceOwnerIdRef.current;
+                if (!owner) throw new MailOverviewError("auth_missing");
+                return mailReplyBindings.renew(heldRef, {
+                  ownerId: owner,
+                  vaultOwnerToken: token,
+                  adoptChanged: true,
+                });
+              },
+            }
+          : undefined,
+    };
+  })();
   const renderEmailDraftCard = () => {
     if (!emailDraftOpen) return null;
     const workflowId = gmailKycEmailDraftWorkflowId;
-    const sourceMailRef = emailDraftInitialValue?.sourceMailRef;
+    const { sourceMailRef, envelope: replyEnvelope, renewal: replyRenewal } = emailDraftReply;
     const draftOwnerId = workspaceOwnerIdRef.current;
     const draftScope = emailScopeRef.current;
     const isDraftScopeCurrent = () => emailScopeRef.current === draftScope &&
@@ -10228,7 +10497,7 @@ export function AgentChatWorkspace({
           onDeliveryPrepared={(actionId, attemptId) => {
             if (isDraftScopeCurrent()) handleEmailDeliveryPrepared(actionId, attemptId);
           }}
-          sourceBoundEnvelope={sourceMailRef ? emailDraftInitialValue : gmailKycEmailDraftEnvelope}
+          sourceBoundEnvelope={sourceMailRef ? replyEnvelope : gmailKycEmailDraftEnvelope}
           primaryAction={emailDraftOptions.primaryAction}
           initialScheduledSendAt={emailDraftOptions.scheduledSendAt}
           initialScheduledSendDisplay={emailDraftOptions.scheduledSendDisplay}
@@ -10240,11 +10509,49 @@ export function AgentChatWorkspace({
           gmailSend={workflowId || sourceMailRef ? null : emailDraftGmailSend}
           onEnableGmailSend={() => handleEnableGmailSend()}
           enablingGmailSend={gmailSendConnect.pending?.key === "gmail_send"}
-          sourceBoundReply={createSourceBoundEmailReply({ workflowId, sourceMailRef, envelope: emailDraftInitialValue })}
+          sourceBoundReply={createSourceBoundEmailReply({
+            workflowId, sourceMailRef, envelope: replyEnvelope, renewal: replyRenewal,
+          })}
         />
       </div>
     );
   };
+  // Offered only while a draft that Mail's Overview opened is on screen.
+  const renderMailReturn = () =>
+    mailReturn && emailDraftOpen ? (
+      <div className="pt-2">
+        <button
+          type="button"
+          onClick={() =>
+            hasUnsentMailText(
+              emailDraftCardValueRef.current,
+              // What the card opened with is not the person's words until they change it.
+              emailDraftInitialValue?.body ?? (emailDraftAutoDraft ? "" : emailDraftInstruction),
+            )
+              ? setLeaveMailPrompt(true)
+              : router.push(ROUTES.GMAIL)
+          }
+          className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-[color:var(--app-accent)] focus-visible:rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--app-accent)]"
+        >
+          <ChevronLeft aria-hidden="true" className="size-4" />
+          Back to Mail
+        </button>
+        <AlertDialog open={leaveMailPrompt} onOpenChange={setLeaveMailPrompt}>
+          <AlertDialogContent className="w-[calc(100%-1rem)] sm:max-w-md">
+            <AlertDialogHeader>
+              <AlertDialogTitle>Leave this reply?</AlertDialogTitle>
+              <AlertDialogDescription>
+                It hasn&apos;t been sent, and what you&apos;ve written won&apos;t be saved.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep writing</AlertDialogCancel>
+              <AlertDialogAction onClick={() => router.push(ROUTES.GMAIL)}>Leave</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    ) : null;
   const latestRetryableAssistantId =
     [...visibleMessages]
       .reverse()
@@ -10258,9 +10565,6 @@ export function AgentChatWorkspace({
   const latestTranscriptMessageId = visibleMessages.findLast((message) => !message.ephemeral)?.id;
   const latestFinanceMessageIdRef = useRef(latestTranscriptMessageId);
   latestFinanceMessageIdRef.current = latestTranscriptMessageId;
-  const responseActionBusy = isChatLoading || isStreaming || specialistBusy || appActionBusy ||
-    directiveConnectWaiting || activeFrontendToolCount > 0 || activePkmToolCount > 0 ||
-    emailDraftSaveState === "saving" || emailDeliveryHistory.some(item => item.status === "sending");
   const retryPresentationRef = useRef({
     messages,
     retryableMessageId: latestRetryableAssistantId,
@@ -10462,7 +10766,9 @@ export function AgentChatWorkspace({
     }
   }, [applicationOwnerId, hasChatAccess]);
   const submitSuggestedPrompt = (prompt: string) => {
-    if (!prompt.trim() || recoveryInspectionPending || isVoiceConnecting || voiceActive || isChatLoading || isStreaming) return;
+    if (latestResponseScope.current !== responseScope || submittingResponseScope.current === responseScope ||
+      !prompt.trim() || recoveryInspectionPending || isVoiceConnecting || voiceActive || responseActionBusy) return;
+    submittingResponseScope.current = responseScope;
     transcriptUserScrollRef.current = false;
     scrollToSubmittedTurnRef.current = true;
     setInput("");
@@ -10478,9 +10784,23 @@ export function AgentChatWorkspace({
       onRefused: () => {
         setInput((current) => current || prompt);
       },
+    }).then((accepted) => {
+      if (!accepted && submittingResponseScope.current === responseScope) submittingResponseScope.current = null;
+    }, () => {
+      if (submittingResponseScope.current === responseScope) submittingResponseScope.current = null;
     });
   };
   const handleWelcomePromptSelect = submitSuggestedPrompt;
+  const renderChatWelcome = (briefPrompt: string | null) => (
+    <AgentWelcomePanel
+      name={displayName}
+      prompts={responseControls === "starters"
+        ? briefPrompt && !welcomePrompts.includes(briefPrompt) ? [...welcomePrompts, briefPrompt] : welcomePrompts
+        : []}
+      disabled={recoveryInspectionPending || isVoiceConnecting || responseActionBusy}
+      onPromptSelect={handleWelcomePromptSelect}
+    />
+  );
   const handlePromptDraftSelect = useCallback((prompt: string) => {
     pendingDriveSearchSelectionRef.current = null;
     setPendingDriveSearchSelection(null);
@@ -11184,8 +11504,8 @@ export function AgentChatWorkspace({
     activeMcpReview?.activityMessageId && visibleMessageIdSet.has(activeMcpReview.activityMessageId),
   );
   const renderMcpReviewCardItem = (review: McpChatReview) => (
+    <div key={review.reference.directiveId} hidden={pendingReview !== "mcp"}>
     <McpCallReviewCard
-      key={review.reference.directiveId}
       review={review}
       vaultOwnerToken={vaultOwnerToken || ""}
       onActivityOutcome={(outcome) => {
@@ -11215,10 +11535,11 @@ export function AgentChatWorkspace({
         else ids.delete(review.reference.directiveId);
       }}
     />
+    </div>
   );
 
   const canRenderPendingAppAction = Boolean(
-    pendingAppAction && !pendingAppActionDuplicatesAskCard,
+    pendingReview === "app" && pendingAppAction,
   );
   const pendingAppActionAnchored = Boolean(
     canRenderPendingAppAction &&
@@ -11233,16 +11554,7 @@ export function AgentChatWorkspace({
     node === null ? null : anchored ? (host ? createPortal(node, host) : null) : node;
 
   const canRenderGoalPlanReview = Boolean(
-    areGoalsAvailable() &&
-      goalPlanReview &&
-      planningCredentials &&
-      isCanonicalChatRoute &&
-      !isPuppySurface &&
-      goalPlanReview.ownerId === planningCredentials.userId &&
-      goalPlanReview.epoch === vaultSessionEpoch &&
-      messages.some(
-        (message) => message.role === "assistant" && message.id === goalPlanReview.assistantId,
-      ),
+    showGoalReview && goalPlanReview && planningCredentials,
   );
   const goalPlanIsAnchored = Boolean(
     canRenderGoalPlanReview &&
@@ -11254,20 +11566,16 @@ export function AgentChatWorkspace({
       <ChatGoalPlanCard
         key={goalPlanReview.assistantId}
         proposal={goalPlanReview.proposal}
+        hidden={pendingReview !== "goal"}
+        onSettled={() => setSettledGoalReview(goalPlanReview)}
+        onEditorOpenChange={setGoalEditorOpen}
         credentials={planningCredentials}
         onDismiss={() => setGoalPlanReview(null)}
       />
     ) : null;
 
   const canRenderFileScheduleReview = Boolean(
-    areScheduledTasksAvailable() &&
-      fileScheduleReview &&
-      planningCredentials &&
-      isCanonicalChatRoute &&
-      !isPuppySurface &&
-      fileScheduleReview.ownerId === planningCredentials.userId &&
-      fileScheduleReview.epoch === vaultSessionEpoch &&
-      messages.some((message) => message.id === fileScheduleReview.assistantId),
+    showScheduleReview && fileScheduleReview && planningCredentials,
   );
   const fileScheduleIsAnchored = Boolean(
     canRenderFileScheduleReview &&
@@ -11279,6 +11587,9 @@ export function AgentChatWorkspace({
       <ChatFileScheduleCard
         key={fileScheduleReview.assistantId}
         proposal={fileScheduleReview.proposal}
+        hidden={pendingReview !== "schedule"}
+        onSettled={() => setSettledScheduleReview(fileScheduleReview)}
+        onEditorOpenChange={setScheduleEditorOpen}
         credentials={planningCredentials}
         onDismiss={() => setFileScheduleReview(null)}
       />
@@ -11322,9 +11633,6 @@ export function AgentChatWorkspace({
       data-one-chat-surface
     >
       {transitionDialog}
-      <AgentPersonSelectionContext.Provider value={hasChatAccess && !isStreaming
-        ? (handle, name, sourceTool) => enqueuePrompt(personSelectionPrompt(sourceTool, name), handle)
-        : null}>
       <CustomConnectorChatContext.Provider value={customConnectorChat}>
       <AgentConnectorContinuationContext.Provider
         value={hasChatAccess && !isStreaming
@@ -11845,21 +12153,14 @@ export function AgentChatWorkspace({
               ) : !hasStartedConversation && !voiceActive ? (
                 !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed) ? (
                   <>
-                    <AgentWelcomePanel
-                      name={displayName}
-                      prompts={welcomePrompts}
-                      disabled={recoveryInspectionPending || isVoiceConnecting || isChatLoading || isStreaming}
-                      onPromptSelect={handleWelcomePromptSelect}
-                    />
-                    {!isPuppySurface ? (
+                    {isPuppySurface ? renderChatWelcome(null) : (
                       <ChatAuxiliarySectionErrorBoundary section="mail-attention" resetKey={applicationOwnerId}>
-                        <MailAttentionStack onAskOne={handleWelcomePromptSelect}
-                          briefDisabled={recoveryInspectionPending || isVoiceConnecting || isChatLoading || isStreaming}
+                        <MailAttentionStack renderWelcome={renderChatWelcome}
                           onEmpty={() => composerTextareaRef.current?.focus()}
                           onOpenItem={(item) => router.push(buildGmailWorkspaceRoute(item.source === "receipt" ? "receipts" : "kyc"))} />
                       </ChatAuxiliarySectionErrorBoundary>
-                    ) : null}
-                    {chatOnboarding.dailyTip ? (
+                    )}
+                    {responseControls === "tip" && chatOnboarding.dailyTip ? (
                       <ChatAuxiliarySectionErrorBoundary section="daily-tip" resetKey={chatOnboarding.dailyTip}>
                         <ChatOnboardingDailyTip
                           tip={chatOnboarding.dailyTip}
@@ -11963,6 +12264,14 @@ export function AgentChatWorkspace({
                     && !message.structuredExperiences?.length
                     && !message.streamEvents?.length
                     && (message.id === calendarConnectAnchorId || message.id === specialistDirectiveAnchorId) ? null : (
+                    <AgentPersonSelectionContext.Provider value={hasChatAccess && !responseActionBusy &&
+                      !pendingReview && message.id === latestVisibleMessage?.id &&
+                      responseControls === "request"
+                      ? (handle, name, sourceTool) => {
+                          if (latestResponseScope.current === responseScope)
+                            enqueuePrompt(personSelectionPrompt(sourceTool, name), handle);
+                        }
+                      : null}>
                     <AgentBubble
                       message={message}
                       animateEntrance={!initialMessageIds.has(message.id)}
@@ -12068,7 +12377,10 @@ export function AgentChatWorkspace({
                           });
                         }
                       }}
-                      onOpenConnections={openConnectorSurface}
+                      onOpenConnections={(provider, trigger) => {
+                        if (latestResponseScope.current === responseScope) openConnectorSurface(provider, trigger);
+                      }}
+                      activeConnectorActionId={message.id === latestVisibleMessage?.id ? activeConnectorActionId : null}
                       onCompileDriveNotes={hasChatAccess && message.status === "done"
                         ? (query, window) => void compileOwnerDriveNotes(
                           message.id, query, window,
@@ -12078,9 +12390,8 @@ export function AgentChatWorkspace({
                         ? () => void downloadCompiledDriveNotes(message.id)
                         : undefined}
                       onMailQuickAction={
-                        hasChatAccess &&
-                        message.status === "done" &&
-                        message.id === visibleMessages.at(-1)?.id &&
+                        responseControls === "mail" &&
+                        message.id === latestVisibleMessage?.id &&
                         !responseActionBusy &&
                         !recoveryInspectionPending &&
                         !isVoiceConnecting &&
@@ -12111,7 +12422,7 @@ export function AgentChatWorkspace({
                         handleReportMessage(message.serverMessageId ?? message.id, reason)
                       }
                       onRetry={
-                        message.id === latestRetryableAssistantId
+                        message.id === latestRetryableAssistantId && activeConnectorActionId === null && !hasConnectorDirective
                           ? () => handleRetryAssistantResponse(message.id)
                           : undefined
                       }
@@ -12373,6 +12684,7 @@ export function AgentChatWorkspace({
                         }
                       }}
                     />
+                    </AgentPersonSelectionContext.Provider>
                   )}
                   {(
                     emailDeliveryTimeline.itemsAfterMessage.get(message.id) ??
@@ -12395,7 +12707,7 @@ export function AgentChatWorkspace({
                   ))}
                   <AgentFollowUpSuggestions
                     suggestions={visibleFollowUps(
-                      message, visibleMessages.at(-1)?.id, isChatLoading || isStreaming,
+                      message, responseControls === "follow-ups" ? latestVisibleMessage?.id : undefined, responseActionBusy,
                     )}
                     disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive || isChatLoading || isStreaming}
                     onSelect={submitSuggestedPrompt}
@@ -12415,6 +12727,8 @@ export function AgentChatWorkspace({
                       proposal={resumedLocation ? returnedLocation.proposal : message.locationChatProposal}
                       onUnlock={() => setVaultDialogOpen(true)}
                       allowReview={message.id === latestLocationProposalMessageId && (!locationConversation || Boolean(liveLocationConversation))}
+                      paused={Boolean(locationNeedsReview && message.id === activeLocationProposal?.id && pendingReview !== "location")}
+                      onReviewFinished={markLocationReviewFinished}
                       sendHost={liveLocationConversation && latestLocationAnswer &&
                         (latestLocationAnswer.locationReplyFor ?? latestLocationAnswer.locationChatProposal?.id) === message.locationChatProposal.id
                         ? locationSendHost : null}
@@ -12429,14 +12743,14 @@ export function AgentChatWorkspace({
                       onConversationText={locationConversation || resumedLocation ? writeLocationConversationText : undefined}
                     />
                   ) : null}
-                  {calendarConnectDirective && message.id === calendarConnectAnchorId
+                  {pendingReview === "specialist" && calendarConnectDirective && message.id === calendarConnectAnchorId
                     ? renderCalendarConnectCard(calendarConnectDirective)
                     : null}
                   {specialistDirectiveIsAnchored && message.id === specialistDirectiveAnchorId ? (
                     <div ref={setSpecialistAnchorHost} />
                   ) : null}
-                  {message.id === emailDraftAnchorMessageId
-                    ? renderEmailDraftCard()
+                  {message.id === emailDraftAnchorMessageId && emailDraftIsAnchored
+                    ? <div hidden={pendingReview !== "email"}>{renderEmailDraftCard()}</div>
                     : null}
                   {walletWidgets
                     .filter((widget) => widget.anchorMessageId === message.id)
@@ -12480,7 +12794,7 @@ export function AgentChatWorkspace({
                 ? renderMcpReviewCardItem(activeMcpReview)
                 : null}
 
-              {pendingAppAction && !pendingAppActionDuplicatesAskCard ? (
+              {pendingReview === "app" && pendingAppAction ? (
                 portalIfAnchored(
                   pendingAppActionAnchored,
                   appActionAnchorHost,
@@ -12524,7 +12838,7 @@ export function AgentChatWorkspace({
               {canRenderFileScheduleReview && !fileScheduleIsAnchored
                 ? renderFileScheduleCardItem()
                 : null}
-              {pendingSpecialistDirective && !calendarConnectDirective ? (
+              {pendingReview === "specialist" && pendingSpecialistDirective && !calendarConnectDirective ? (
                 portalIfAnchored(
                   specialistDirectiveIsAnchored,
                   specialistAnchorHost,
@@ -13101,6 +13415,9 @@ export function AgentChatWorkspace({
                     cancelWhileBusy={directiveConnectWaiting}
                     onCancel={() => {
                       directiveConnect.cancel();
+                      if (pendingSpecialistDirective.directive.payload.type === "gmail.connect") {
+                        settleConnectorMessage(pendingSpecialistDirective);
+                      }
                       setPendingSpecialistDirective(null);
                       toast.info("Gmail change cancelled. Nothing was changed.");
                     }}
@@ -13341,11 +13658,18 @@ export function AgentChatWorkspace({
                     message={message}
                     animateEntrance={!initialMessageIds.has(message.id)}
                     onOpenConnections={openConnectorSurface}
+                    activeConnectorActionId={null}
                     retryDisabled={isChatLoading || isStreaming}
                   />
                 </Fragment>
               ))}
-              {!emailDraftIsAnchored ? renderEmailDraftCard() : null}
+              {!emailDraftIsAnchored ? renderMailReturn() : null}
+              {!emailDraftIsAnchored && emailDraftOpen ? (
+                <div hidden={pendingReview !== "email"}>{renderEmailDraftCard()}</div>
+              ) : null}
+              {pendingReview === "specialist" && calendarConnectDirective &&
+                (!calendarConnectAnchorId || !visibleMessageIds.includes(calendarConnectAnchorId))
+                ? renderCalendarConnectCard(calendarConnectDirective) : null}
               {emailDeliveryTimeline.trailingItems.map((item) => (
                 <EmailDeliveryHistoryCard
                   key={item.id}
@@ -13708,7 +14032,6 @@ export function AgentChatWorkspace({
       </AgentConsentContinuationContext.Provider>
       </AgentConnectorContinuationContext.Provider>
       </CustomConnectorChatContext.Provider>
-      </AgentPersonSelectionContext.Provider>
     </div>
   );
 }

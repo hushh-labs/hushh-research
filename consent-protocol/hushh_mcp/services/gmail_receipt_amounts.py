@@ -18,7 +18,7 @@ _MONEY = r"([₹€£$]|Rs\.?)?\s*(" + NUMBER + ")"
 TOTAL = re.compile(
     r"\b(grand\s+total|order\s+total|invoice\s+total|total\s+amount|"
     r"total\s+(?:paid|charged)|amount\s+(?:paid|charged|due)|payment\s+(?:total|received)|"
-    r"total)\b\s*(?:is\s*)?[:=-]?\s*(?:(INR|USD|EUR|GBP)\s*)?"
+    r"total)\b\s*(?:is\s*)?[:=|-]?\s*(?:(INR|USD|EUR|GBP)\s*)?"
     + _MONEY
     + r"(?![0-9])(?:\s*(INR|USD|EUR|GBP))?",
     re.I,
@@ -26,6 +26,14 @@ TOTAL = re.compile(
 SUFFIX_TOTAL = re.compile(
     r"(?<![\w.,])(?:(INR|USD|EUR|GBP)\s*)?" + _MONEY + r"(?:\s*(INR|USD|EUR|GBP))?\s+(Paid|Due)\b",
     re.I,
+)
+# A receipt can state its transaction in prose. Keep the whole labelled phrase
+# as evidence, and require a currency. A bare price or estimate is insufficient.
+TRANSACTION_TOTAL = re.compile(
+    r"(?:\b(?:received\s+payment\s+of|refunded|received|invoice\s+[A-Z0-9][A-Z0-9-]{2,40}\s+for)"
+    r"|(?:^|(?<=[.!?\n]))\s*paid)\s+"
+    r"(INR|USD|EUR|GBP|Rs\.?|[₹€£$])\s*(" + NUMBER + r")(?![\d,]|\.\d)",
+    re.I | re.M,
 )
 _SYMBOL_CURRENCY = {"₹": "INR", "€": "EUR", "£": "GBP", "RS": "INR", "RS.": "INR"}
 
@@ -43,4 +51,4 @@ def receipt_currency(
     return explicit or symbol_currency or None
 
 
-__all__ = ["NUMBER", "SUFFIX_TOTAL", "TOTAL", "receipt_currency"]
+__all__ = ["NUMBER", "SUFFIX_TOTAL", "TOTAL", "TRANSACTION_TOTAL", "receipt_currency"]

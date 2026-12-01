@@ -228,8 +228,12 @@ def test_recovery_workflow_joins_images_and_preserves_ordinary_migrations():
     assert "restoration_database.py prepare" in gate["run"]
     assert gate["run"].index("restoration_database.py prepare") < gate["run"].index("db/migrate.py")
     assert "else\n" in gate["run"] and "--migration-mode replay" in gate["run"]
-    for step_id in ("deploy-drive-worker", "promote-traffic", "pause-drive-worker", "classify"):
-        assert "maintenance_required" in json.dumps(steps[ids[step_id]])
+    for step_id in ("deploy-drive-worker", "promote-traffic", "pause-drive-worker"):
+        condition = steps[ids[step_id]]["if"]
+        assert "drive-mode.outputs.active" in condition
+        assert "maintenance_required" not in condition
+        assert "document-mode.outputs.configured" not in condition
+    assert "DRIVE_ENABLED" in steps[ids["classify"]]["run"]
     assert "--production-restoration" in steps[ids["activate-account-deletion"]]["run"]
     assert "restoration_operation.py verify" in steps[ids["phone-rollback-qualified"]]["run"]
 

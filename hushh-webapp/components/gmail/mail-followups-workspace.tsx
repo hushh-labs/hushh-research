@@ -25,10 +25,10 @@ import {
   snapshotVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 
+import type { FollowupAction } from "./mail-followups-screen";
 import { MailFollowupsBoard } from "./mail-followups-board";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
-import type { MailboxScope } from "@/lib/mail/use-mailbox-scope";
 
 function AllMailBoard({
   mail,
@@ -43,7 +43,7 @@ function AllMailBoard({
   session: TodoWriteParams;
   onTrack: () => void;
   onBack: () => void;
-  onTask: (id: string, action: "evidence" | "plan", account: string) => void;
+  onTask: (id: string, action: FollowupAction, account: string) => void;
 }) {
   const [data, setData] = useState<{
     boxes: FollowupMailbox[];
@@ -86,7 +86,8 @@ function AllMailBoard({
           mailboxes={data.boxes}
           tasks={data.tasks}
           onTrack={onTrack}
-          onEvidence={(item) => onTask(item.key, "evidence", item.account)}
+          onEvidence={(item, explain) => onTask(item.key, explain ? "explain" : "evidence", item.account)}
+          onDraft={(task) => onTask(task.mailFollowup!.key, "draft", task.mailFollowup!.account)}
           onAction={(task) =>
             onTask(task.mailFollowup!.key, "plan", task.mailFollowup!.account)
           }
@@ -106,27 +107,21 @@ export function MailFollowupsWorkspace({
   session,
   onBack,
   confirmTransition,
-  scope,
 }: {
   session: TodoWriteParams;
   onBack: () => void;
-  scope?: MailboxScope;
   confirmTransition: (
     terms: GoogleConnectorTransitionReview,
   ) => Promise<boolean>;
 }) {
   const mail = MailFollowupsService;
-  const [localAccounts, setAccounts] = useState<PrivateMailAccount[]>();
-  const accounts = scope?.accounts ?? localAccounts;
+  const [accounts, setAccounts] = useState<PrivateMailAccount[]>();
   const [handoff, setHandoff] = useState<{
     key: string;
-    action: "evidence" | "plan";
+    action: FollowupAction;
   }>();
   const [pickTrack, setPickTrack] = useState(false);
-  const [localChoice, setChoice] = useState<string>();
-  const choice = scope?.selectedId ?? localChoice;
-  const choose = scope?.choose ?? setChoice;
-  const controlled = Boolean(scope);
+  const [choice, setChoice] = useState<string>();
   const [disconnect, setDisconnect] = useState<PrivateMailAccount>();
   const [revision, refresh] = useState(0);
   const [error, setError] = useState("");
@@ -141,7 +136,6 @@ export function MailFollowupsWorkspace({
   }, []);
   const current = () => mounted.current && isVaultSessionEpochCurrent(epoch);
   useEffect(() => {
-    if (controlled) return;
     let live = true;
     const controller = new AbortController();
     privateMailAccounts()
@@ -174,14 +168,12 @@ export function MailFollowupsWorkspace({
       live = false;
       controller.abort();
     };
-  }, [controlled, revision, epoch, mail]);
+  }, [revision, epoch, mail]);
   const active = accounts?.filter((account) => account.capabilities.read);
   const all = choice === "all" && Boolean(active?.length);
-  const selected = controlled
-    ? active?.find((account) => account.accountId === choice)
-    : active?.find((account) => account.accountId === choice) ??
-      active?.find((account) => account.isDefault) ??
-      active?.[0];
+  const selected =
+    choice ? active?.find((account) => account.accountId === choice)
+      : active?.find((account) => account.isDefault) ?? active?.[0];
   async function add() {
     setBusy(true);
     try {
@@ -192,7 +184,10 @@ export function MailFollowupsWorkspace({
         confirmLegacyTransition: confirmTransition,
       });
       if (!current()) return;
-      if (outcome.ok) refresh((n) => n + 1);
+      if (outcome.ok || (outcome.code === "MAIL_ACCOUNT_ALREADY_CONNECTED" && outcome.accountId)) {
+        if (outcome.accountId) setChoice(outcome.accountId);
+        refresh((n) => n + 1);
+      }
       else if (outcome.code === "PHONE_HANDOFF_REQUIRED")
         requestGoogleConnectorPhoneHandoff("gmail", undefined, false, true);
       else setError(connectRefusalMessage(outcome.code, "Mail"));
@@ -224,7 +219,6 @@ export function MailFollowupsWorkspace({
   }
   return (
     <section aria-label="Mail follow-up workspace">
-      {!controlled ? (
       <div className="flex flex-wrap items-center justify-between gap-2">
         <select
           aria-label="Choose mailbox"
@@ -257,7 +251,6 @@ export function MailFollowupsWorkspace({
           </MailActionButton>
         )}
       </div>
-      ) : null}
       {disconnect && (
         <div role="group" aria-label="Confirm disconnect">
           <p>Disconnect {disconnect.email || "this mailbox"}?</p>
@@ -290,7 +283,7 @@ export function MailFollowupsWorkspace({
             onTrack={() => setPickTrack(true)}
             onTask={(key, action, account) => {
               setHandoff({ key, action });
-              choose(account);
+              setChoice(account);
             }}
           />
           {pickTrack && (
@@ -304,8 +297,8 @@ export function MailFollowupsWorkspace({
           key={selected.credentialId}
           account={selected.accountId}
           connection={selected.credentialId}
+          verifiedAddress={selected.email ?? undefined}
           session={session}
-          onBack={onBack}
         />
       ) : (
         <>
@@ -313,7 +306,7 @@ export function MailFollowupsWorkspace({
           {!error && (
             <p role="status">
               {accounts
-                ? "Connect a mailbox to track a conversation."
+                ? active?.length ? "Choose a mailbox to continue." : "Connect a mailbox to track a conversation."
                 : "Loading mailboxes…"}
             </p>
           )}

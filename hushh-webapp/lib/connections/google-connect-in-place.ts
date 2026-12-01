@@ -236,7 +236,7 @@ export function connectGmailInPlace(
           if (!connection) return 'not_connected';
           if (!current()) return 'stale';
           const status = await GmailReceiptsService.getStatus({ idToken: await owner.getIdToken(), userId: input.applicationOwnerId, force: true });
-          return settle(status, current);
+          return current() && status.connected && (purpose === "read" || purpose === "full" || granted(status)) ? "connected" : "not_connected";
         }
         if (purpose === 'modify' || purpose === 'compose' || purpose === 'settings') return 'not_connected';
         const idToken = await owner.getIdToken();

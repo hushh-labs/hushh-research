@@ -157,6 +157,7 @@ from hushh_mcp.one_adk.feed_attention import (
     feed_attention_instruction,
 )
 from hushh_mcp.one_adk.finance_chat_cards import (
+    STATE_PORTFOLIO_SWITCH_ENABLED,
     show_market_gainers,
     show_portfolio_card,
     show_portfolio_upload,
@@ -1153,6 +1154,13 @@ def _compose_one_instruction_parts(
             identity_instruction += (
                 " For portfolio holdings, allocation, performance or sources, call "
                 "show_portfolio_card."
+            )
+        if state_getter(STATE_PORTFOLIO_SWITCH_ENABLED):
+            identity_instruction += (
+                " To switch the active portfolio or choose another saved statement or linked "
+                'brokerage portfolio, call show_portfolio_card with section "switch". '
+                "Ask the person to pick the source in the card. The selection is saved only "
+                "after the person confirms in the card, which reports the result."
             )
 
     mail_admitted = (
@@ -2468,7 +2476,7 @@ async def open_gmail_email_draft(
         try:
             send_at_utc = resolve_send_at(cleaned_schedule, owner_zone=tz_name, now=now_utc)
         except ScheduleTimeError as exc:
-            return {"status": "invalid_schedule_time", "message": exc.message}
+            return {"status": "invalid_schedule_time", "message": exc.spoken}
         scheduled_iso = send_at_utc.isoformat()
         scheduled_display = format_schedule_echo(send_at_utc, tz_name, now=now_utc)
         action_mode = "schedule"

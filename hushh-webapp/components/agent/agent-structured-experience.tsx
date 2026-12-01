@@ -39,6 +39,7 @@ import { SensitiveCodeRevealCard } from "@/components/agent/sensitive-code-revea
 import { ExperienceShell } from "@/components/agent/agent-experience-shell";
 import { FinanceStockPreviewCard } from "@/components/agent/finance-stock-preview-card";
 import { FinancePortfolioCard } from "@/components/agent/finance-portfolio-card";
+import { FinancePortfolioSwitchCard } from "@/components/agent/finance-portfolio-switch-card";
 import { FinancePortfolioUploadCard } from "@/components/agent/finance-portfolio-upload-card";
 import { FinanceTopGainersCard } from "@/components/agent/finance-top-gainers-card";
 import { CustomConnectorProbeCard } from "@/components/agent/custom-connector-probe-card";
@@ -126,6 +127,7 @@ export function AgentStructuredExperienceView(props: {
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
+  allowConnectorAction?: boolean;
   onInformationRequestSubmitted?: (receipt: InformationRequestSubmissionReceipt) => Promise<void>;
   onCompileDriveNotes?: (query: string, window: DriveOwnerCompileWindow) => void;
   onDownloadDriveNotes?: () => void;
@@ -152,6 +154,7 @@ function AgentStructuredExperienceBody({
   allowFinancePreviewStart,
   onConfirmFinanceAnalysis,
   onOpenConnections,
+  allowConnectorAction = true,
   onInformationRequestSubmitted,
   onCompileDriveNotes,
   onDownloadDriveNotes,
@@ -164,6 +167,7 @@ function AgentStructuredExperienceBody({
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
+  allowConnectorAction?: boolean;
   onInformationRequestSubmitted?: (receipt: InformationRequestSubmissionReceipt) => Promise<void>;
   onCompileDriveNotes?: (query: string, window: DriveOwnerCompileWindow) => void;
   onDownloadDriveNotes?: () => void;
@@ -177,6 +181,9 @@ function AgentStructuredExperienceBody({
     case "one.finance_top_gainers.v1":
       return <FinanceTopGainersCard historical={experience.historical} />;
     case "one.finance_portfolio.v1":
+      if (experience.section === "switch") {
+        return <FinancePortfolioSwitchCard allowSwitch={allowPortfolioUpload && !experience.historical} />;
+      }
       return <FinancePortfolioCard section={experience.section} conversationId={conversationId} />;
     case "one.finance_portfolio_upload.v1":
       return <FinancePortfolioUploadCard offerId={experience.offerId} allowUpload={allowPortfolioUpload && !experience.historical} />;
@@ -189,11 +196,11 @@ function AgentStructuredExperienceBody({
         ))}
       </div>;
     case "one.connector_read.v1":
-      return <ConnectorReadReceipt experience={experience} onOpenConnections={onOpenConnections}
+      return <ConnectorReadReceipt experience={experience} onOpenConnections={allowConnectorAction ? onOpenConnections : undefined}
         onCompileDriveNotes={onCompileDriveNotes} onDownloadDriveNotes={onDownloadDriveNotes}
         driveCompilation={driveCompilation} onMailQuickAction={onMailQuickAction} />;
     case "one.workspace_connector_setup.v1":
-      return <WorkspaceConnectorSetupCard experience={experience} onOpenConnections={onOpenConnections} />;
+      return <WorkspaceConnectorSetupCard experience={experience} onOpenConnections={onOpenConnections} allowAction={allowConnectorAction} />;
     case "one.turn_location_permission.v1":
       return <TurnLocationPermissionCard experience={experience} />;
     case "one.mail_brief.v1": case "one.receipt_setup.v1": return <MailChatCard experience={experience} />;

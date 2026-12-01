@@ -215,6 +215,27 @@ describe("shared page/chat Invitations with real typed transport", () => {
     expect(mutations()[0]?.[0]).toBe("/api/one/calendar/attendance/confirm");
   });
 
+  it("names the other account's conflict, the calendars checked and the next free opening", async () => {
+    const base = mock.apiFetch.getMockImplementation()!;
+    const checked = (account_id: string, account_email: string, invited: boolean) => ({ account_id, account_email, invited, status: "checked", calendars: [{ id: "primary", name: "Personal" }], unchecked_calendars: [] });
+    mock.apiFetch.mockImplementation(async (path: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if (!path.endsWith("/review") || body.response_status !== "accepted") return base(path, init);
+      return response({ review_id: "review-id", review_token: "memory-only-review", title: pending.title, start: pending.start, end: pending.end, response_status: "accepted", recipient: null, subject: null, message: null, rescheduling_link: null, sender_label: null, expires_at: "2030-10-14T09:00:00Z",
+        conflicts: [{ title: "Board meeting", start: pending.start, end: pending.end, account_id: "second", account_email: "second@example.test" }], unchecked_calendars: ["third:work"],
+        availability: { state: "busy", complete: false, checked_at: "2030-10-14T08:00:00Z", accounts: [checked("default", "owner@example.test", true), { ...checked("third", "third@example.test", false), status: "incomplete", unchecked_calendars: [{ id: "work", name: "Work" }] }, checked("second", "second@example.test", false)], suggested_openings: [{ start_at: "2030-10-14T12:00:00Z", end_at: "2030-10-14T12:45:00Z" }] } });
+    });
+    render(view());
+    fireEvent.click(await screen.findByRole("button", { name: "Open invitation: Client Sync" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept", exact: true }));
+    expect(await screen.findByText(/Board meeting · .* · second@example\.test/)).toBeInTheDocument();
+    expect(screen.getByText(/Next time free on all your accounts/)).toBeInTheDocument();
+    expect(screen.getByText("Calendars checked")).toBeInTheDocument();
+    expect(screen.getByText(/Not fully checked: Work/)).toBeInTheDocument();
+    expect(screen.queryByText(/No conflicts on/)).not.toBeInTheDocument();
+    expect(mutations()).toHaveLength(0);
+  });
+
   it("lets a locked workspace owner accept without a vault capability or Mail authority", async () => {
     mock.token = null;
     render(view({ workspaceLayout: true }));

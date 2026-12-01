@@ -1,0 +1,442 @@
+"""ADK-native batched receipt extractor runner with per-batch isolation and pooling.
+
+Uses google-adk 2.15.0 primitives (``SequentialAgent``, ``ParallelAgent``,
+``LlmAgent(mode="single_turn")``, ``BasePlugin``, ``App``, ``Runner``) from
+``google.adk.agents`` without importing ``google.adk.workflow`` or any agent module.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+import os
+import secrets
+import uuid
+from collections import OrderedDict
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from google.adk.agents import LlmAgent, ParallelAgent, SequentialAgent
+from google.adk.agents.context_cache_config import ContextCacheConfig
+from google.adk.agents.run_config import RunConfig, StreamingMode
+from google.adk.apps import App
+from google.adk.models.google_llm import Gemini
+from google.adk.models.llm_response import LlmResponse
+from google.adk.plugins.base_plugin import BasePlugin
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
+
+from hushh_mcp.hushh_adk.context import HushhContext
+from hushh_mcp.hushh_adk.events import bounded_adk_events
+from hushh_mcp.hushh_adk.manifest import AgentSubagentConfig
+from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+from hushh_mcp.hushh_adk.single_turn import (
+    SingleTurnDecodeError,
+    SingleTurnEmptyResponseError,
+    _decode,
+)
+from hushh_mcp.hushh_adk.telemetry import private_telemetry
+from hushh_mcp.hushh_adk.turn import SpecialistAdkCallLimitError, _close_runner
+from hushh_mcp.operons.mail.receipt_fencing import (
+    BatchBranchResult,
+    batch_extractor_enabled,
+    build_batch_prompt,
+    receipt_batch_size,
+    scope_model_input,
+    split_candidate_batches,
+    validate_and_unscope_batch,
+)
+from hushh_mcp.runtime_providers import build_managed_regional_gemini_adk_model
+from hushh_mcp.runtime_providers.gemini_config import (
+    build_generate_content_config,
+    resolve_fleet_model_name,
+    thinking_config_for,
+)
+from hushh_mcp.runtime_providers.json_schema import bind_validated_output_schema
+
+_logger = logging.getLogger(__name__)
+_MAX_PARALLEL_BATCHES = 3
+_POOL_MAX_SIZE = 8
+_MAX_ACTIVE_INVOCATIONS = 512
+_APP_ACCEPTS_CONTEXT_CACHE = "context_cache_config" in inspect.signature(App).parameters
+
+
+def receipt_context_cache_config(model: Any) -> ContextCacheConfig | None:
+    """Enable ADK context caching strictly where the transport supports /cachedContents."""
+    if not _APP_ACCEPTS_CONTEXT_CACHE:
+        return None
+    if os.getenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", "").strip().lower() in {"1", "true", "yes"}:
+        return None
+    if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("HUSHH_ADK_CONTEXT_CACHE_FORCE_TEST") != "1":
+        return None
+    from hushh_mcp.runtime_settings import pod_sentinel_model_enabled
+
+    if pod_sentinel_model_enabled() and os.getenv("SENTINEL_CONTEXT_CACHE_ENABLED") != "1":
+        return None
+    supports_gemini_cache = (isinstance(model, str) and model.startswith("gemini-")) or (
+        type(model) is Gemini and not getattr(model, "use_interactions_api", False)
+    )
+    if not supports_gemini_cache:
+        return None
+    params = inspect.signature(ContextCacheConfig).parameters
+    kwargs: dict[str, Any] = {
+        "min_tokens": 2048,
+        "ttl_seconds": 1800,
+        "cache_intervals": 10,
+        "create_http_options": types.HttpOptions(timeout=5000),
+    }
+    return ContextCacheConfig(**{k: v for k, v in kwargs.items() if k in params})
+
+
+@dataclass
+class _InvocationState:
+    limit: int
+    calls: int = 0
+    last_progress: float | None = None
+    errors: dict[str, BaseException] | None = None
+
+    def record_error(self, agent_name: str, error: BaseException) -> None:
+        if self.errors is None:
+            self.errors = {}
+        self.errors[agent_name] = error
+
+
+class InvocationBudgetPlugin(BasePlugin):
+    """Per-invocation budget, branch prompt routing, and error isolation for pooled Runners."""
+
+    def __init__(self) -> None:
+        super().__init__(name="hushh_receipt_batch_budget")
+        self._runs: OrderedDict[str, _InvocationState] = OrderedDict()
+
+    def register(self, run_key: str, *, limit: int) -> None:
+        while len(self._runs) >= _MAX_ACTIVE_INVOCATIONS:
+            self._runs.popitem(last=False)
+        self._runs[run_key] = _InvocationState(limit=max(1, limit))
+
+    def state_for(self, run_key: str) -> _InvocationState | None:
+        return self._runs.get(run_key)
+
+    def clear(self, run_key: str) -> _InvocationState | None:
+        return self._runs.pop(run_key, None)
+
+    def _run_key(self, callback_context: Any) -> str:
+        state = getattr(callback_context, "state", None)
+        if state is not None:
+            run_key = state.get("_batch_run_key")
+            if isinstance(run_key, str) and run_key:
+                return run_key
+        return str(getattr(callback_context, "invocation_id", "") or "")
+
+    def _ensure_state(self, run_key: str) -> _InvocationState:
+        state = self._runs.get(run_key)
+        if state is None:
+            self.register(run_key, limit=_MAX_PARALLEL_BATCHES)
+            state = self._runs[run_key]
+        return state
+
+    async def before_model_callback(self, *, callback_context: Any, llm_request: Any):
+        state = self._ensure_state(self._run_key(callback_context))
+        if state.calls >= state.limit:
+            raise SpecialistAdkCallLimitError("Receipt batch model-call budget exhausted")
+        state.calls += 1
+        agent_name = str(getattr(callback_context, "agent_name", "") or "")
+        branch_prompt = callback_context.state.get(f"batch_prompt_{agent_name}")
+        if isinstance(branch_prompt, str) and branch_prompt:
+            llm_request.contents = [
+                types.Content(role="user", parts=[types.Part.from_text(text=branch_prompt)])
+            ]
+        return None
+
+    async def after_model_callback(self, *, callback_context: Any, llm_response: Any):
+        state = self._runs.get(self._run_key(callback_context))
+        if state is not None:
+            state.last_progress = asyncio.get_running_loop().time()
+        return None
+
+    async def on_model_error_callback(
+        self, *, callback_context: Any, llm_request: Any, error: Exception
+    ) -> LlmResponse | None:
+        state = self._ensure_state(self._run_key(callback_context))
+        agent_name = str(getattr(callback_context, "agent_name", "") or "")
+        state.record_error(agent_name, error)
+        state.last_progress = asyncio.get_running_loop().time()
+        return LlmResponse(
+            content=types.Content(role="model", parts=[types.Part.from_text(text="")])
+        )
+
+
+@dataclass(frozen=True)
+class _PooledBatchRunner:
+    app_name: str
+    runner: Runner
+    session_service: InMemorySessionService
+    plugin: InvocationBudgetPlugin
+    worker_names: tuple[str, ...]
+
+
+_RUNNER_POOL: OrderedDict[tuple[str, str, int, bool], _PooledBatchRunner] = OrderedDict()
+
+
+def clear_receipt_runner_pool() -> None:
+    """Clear pooled ADK runners (for tests or controlled shutdown)."""
+    _RUNNER_POOL.clear()
+
+
+def _create_workers(
+    *,
+    gene: AgentSubagentConfig,
+    output_schema: Any,
+    resolved_model: Any,
+    model_name: str,
+    worker_names: tuple[str, ...],
+) -> list[LlmAgent]:
+    instruction = str(gene.system_instruction or "").strip()
+    if not instruction:
+        raise ValueError("Receipt batch extractor instruction is required")
+    gen_config = build_generate_content_config(
+        types,
+        model_name,
+        response_mime_type="application/json",
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        max_output_tokens=gene.performance.max_output_tokens,
+        thinking_config=thinking_config_for(model_name, gene.model.thinking_level, types),
+    )
+    return [
+        LlmAgent(
+            name=name,
+            description=gene.description,
+            instruction=instruction,
+            model=resolved_model,
+            mode="single_turn",
+            include_contents="none",
+            disallow_transfer_to_parent=True,
+            disallow_transfer_to_peers=True,
+            tools=[],
+            output_schema=output_schema,
+            generate_content_config=gen_config,
+        )
+        for name in worker_names
+    ]
+
+
+def _build_batch_runner(
+    *,
+    gene: AgentSubagentConfig,
+    output_schema: Any,
+    worker_count: int,
+    model: Any | None,
+) -> tuple[_PooledBatchRunner, bool]:
+    configured_model = resolve_fleet_model_name(gene.model.name)
+    poolable = model is None
+    resolved_model = (
+        build_managed_regional_gemini_adk_model(configured_model) if model is None else model
+    )
+    model_name = (
+        resolved_model
+        if isinstance(resolved_model, str)
+        else str(getattr(resolved_model, "model", "") or configured_model)
+    )
+    cache_cfg = receipt_context_cache_config(resolved_model)
+    pool_key = (configured_model, str(gene.id), worker_count, cache_cfg is not None)
+    if poolable and pool_key in _RUNNER_POOL:
+        _RUNNER_POOL.move_to_end(pool_key)
+        return _RUNNER_POOL[pool_key], True
+
+    worker_names = tuple(f"receipt_batch_worker_{idx}" for idx in range(worker_count))
+    workers = _create_workers(
+        gene=gene,
+        output_schema=output_schema,
+        resolved_model=resolved_model,
+        model_name=model_name,
+        worker_names=worker_names,
+    )
+    sub_agents = (
+        workers
+        if worker_count == 1
+        else [ParallelAgent(name="receipt_batch_fanout", sub_agents=workers)]
+    )
+    root_agent = SequentialAgent(name="receipt_batch_pipeline", sub_agents=sub_agents)
+    plugin = InvocationBudgetPlugin()
+    app_name = f"hushh_receipt_batch_{worker_count}"
+    app_kwargs: dict[str, Any] = {
+        "name": app_name,
+        "root_agent": root_agent,
+        "plugins": [plugin, *product_activity_plugins("agent_email")],
+    }
+    if cache_cfg is not None:
+        app_kwargs["context_cache_config"] = cache_cfg
+    session_service = InMemorySessionService()
+    bundle = _PooledBatchRunner(
+        app_name=app_name,
+        runner=Runner(app=App(**app_kwargs), session_service=session_service),
+        session_service=session_service,
+        plugin=plugin,
+        worker_names=worker_names,
+    )
+    if poolable:
+        while len(_RUNNER_POOL) >= _POOL_MAX_SIZE:
+            _RUNNER_POOL.popitem(last=False)
+        _RUNNER_POOL[pool_key] = bundle
+    return bundle, poolable
+
+
+def _decode_branch_results(
+    *,
+    branch_meta: Sequence[tuple[str, list[str], dict[str, dict[str, Any]]]],
+    raw_outputs: dict[str, str],
+    branch_errors: dict[str, BaseException],
+    run_error: BaseException | None,
+    output_schema: Any,
+) -> list[BatchBranchResult]:
+    results: list[BatchBranchResult] = []
+    for worker_name, refs, evidences_by_ref in branch_meta:
+        refs_tuple = tuple(refs)
+        branch_exc = branch_errors.get(worker_name) or (
+            run_error if worker_name not in raw_outputs else None
+        )
+        if branch_exc is not None:
+            kind = "timeout" if isinstance(branch_exc, TimeoutError) else "unavailable"
+            results.append(BatchBranchResult(refs_tuple, None, branch_exc, kind))
+            continue
+        raw_text = raw_outputs.get(worker_name, "").strip()
+        if not raw_text:
+            err = SingleTurnEmptyResponseError("single-turn agent returned an empty response")
+            results.append(BatchBranchResult(refs_tuple, None, err, "empty_response"))
+            continue
+        try:
+            decoded = _decode(raw_text, output_schema)
+        except SingleTurnDecodeError as decode_err:
+            results.append(BatchBranchResult(refs_tuple, None, decode_err, decode_err.stage))
+            continue
+        except ValueError as val_err:
+            results.append(BatchBranchResult(refs_tuple, None, val_err, "invalid_json"))
+            continue
+        results.append(validate_and_unscope_batch(decoded, refs, evidences_by_ref))
+    return results
+
+
+async def run_receipt_batches(
+    *,
+    gene: AgentSubagentConfig,
+    output_schema: Any,
+    candidates: Sequence[tuple[str, dict[str, Any], dict[str, Any]]],
+    user_id: str,
+    consent_token: str,
+    model: Any | None = None,
+    timeout_seconds: float = 25.0,
+    target_batch_size: int | None = None,
+) -> list[BatchBranchResult]:
+    """Run receipt candidates through ADK ParallelAgent batch workers with isolation."""
+    if not candidates:
+        return []
+    if not str(user_id or "").strip() or not str(consent_token or "").strip():
+        raise ValueError("Receipt batch authority is required")
+
+    chunks = split_candidate_batches(candidates, target_batch_size=target_batch_size)
+    worker_count = len(chunks)
+    bundle, is_pooled = _build_batch_runner(
+        gene=gene, output_schema=output_schema, worker_count=worker_count, model=model
+    )
+    session_id = f"rcpt_batch_{uuid.uuid4().hex}"
+    session_state: dict[str, Any] = {"_batch_run_key": session_id}
+    branch_meta: list[tuple[str, list[str], dict[str, dict[str, Any]]]] = []
+    for idx, chunk in enumerate(chunks):
+        worker_name = bundle.worker_names[idx]
+        scoped_items = [(ref, scope_model_input(ref, mi)) for ref, _ev, mi in chunk]
+        session_state[f"batch_prompt_{worker_name}"] = build_batch_prompt(
+            scoped_items, secrets.token_hex(6)
+        )
+        branch_meta.append(
+            (worker_name, [ref for ref, _, _ in chunk], {ref: ev for ref, ev, _ in chunk})
+        )
+
+    bundle.plugin.register(session_id, limit=worker_count)
+    await bundle.session_service.create_session(
+        app_name=bundle.app_name, user_id=user_id, session_id=session_id, state=session_state
+    )
+    raw_outputs: dict[str, str] = {}
+    run_error: BaseException | None = None
+
+    def _last_progress() -> float | None:
+        st = bundle.plugin.state_for(session_id)
+        return st.last_progress if st is not None else None
+
+    with (
+        HushhContext(user_id=user_id, consent_token=consent_token),
+        bind_validated_output_schema(output_schema),
+    ):
+        try:
+            source = bundle.runner.run_async(
+                user_id=user_id,
+                session_id=session_id,
+                new_message=types.Content(
+                    role="user", parts=[types.Part.from_text(text="Assess receipt batch.")]
+                ),
+                run_config=RunConfig(
+                    max_llm_calls=worker_count,
+                    streaming_mode=StreamingMode.NONE,
+                    telemetry=private_telemetry(),
+                ),
+            )
+            async for event in bounded_adk_events(
+                source,
+                first_event_timeout_s=timeout_seconds,
+                between_event_timeout_s=timeout_seconds,
+                total_timeout_s=timeout_seconds,
+                progress_timestamp=_last_progress,
+            ):
+                if (
+                    event.author in bundle.worker_names
+                    and event.is_final_response()
+                    and event.content
+                ):
+                    text = "".join(
+                        part.text
+                        for part in (event.content.parts or [])
+                        if isinstance(part.text, str) and not part.thought
+                    )
+                    if text:
+                        raw_outputs[event.author] = text
+        except BaseException as exc:
+            run_error = exc
+        finally:
+            inv_snapshot = bundle.plugin.clear(session_id)
+            try:
+                await bundle.session_service.delete_session(
+                    app_name=bundle.app_name, user_id=user_id, session_id=session_id
+                )
+            except Exception:  # noqa: BLE001 - best-effort cleanup
+                pass
+            if not is_pooled:
+                try:
+                    await _close_runner(bundle.runner)
+                except Exception:  # noqa: BLE001 - never mask caller result/error
+                    _logger.warning("receipt_batch_runner.close_failed")
+
+    if isinstance(run_error, asyncio.CancelledError):
+        raise run_error
+    return _decode_branch_results(
+        branch_meta=branch_meta,
+        raw_outputs=raw_outputs,
+        branch_errors=(inv_snapshot.errors or {}) if inv_snapshot is not None else {},
+        run_error=run_error,
+        output_schema=output_schema,
+    )
+
+
+__all__ = [
+    "BatchBranchResult",
+    "InvocationBudgetPlugin",
+    "batch_extractor_enabled",
+    "build_batch_prompt",
+    "clear_receipt_runner_pool",
+    "receipt_batch_size",
+    "receipt_context_cache_config",
+    "run_receipt_batches",
+    "scope_model_input",
+    "split_candidate_batches",
+    "validate_and_unscope_batch",
+]

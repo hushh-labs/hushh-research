@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from hushh_mcp.services.google_calendar_account_status import CALENDAR_ACCOUNT_LIMIT
+
 
 class CalendarDay(BaseModel):
     date: str = Field(min_length=10, max_length=10)
@@ -143,7 +145,7 @@ class CalendarPublicOptions(BaseModel):
 class CalendarBoardDay(CalendarDay):
     duration_minutes: Literal[15, 30, 60] = 30
     calendar_overrides_by_account: dict[str, dict[str, StrictBool]] | None = Field(
-        default=None, max_length=3
+        default=None, max_length=CALENDAR_ACCOUNT_LIMIT
     )
 
 

@@ -1,5 +1,16 @@
 import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 
+/** Ceiling any runtime may advertise. A runtime that admits fewer reports a smaller `account_limit`. */
+export const CALENDAR_ACCOUNT_LIMIT = 5;
+
+/** Accounts this runtime admits: its advertised limit, never above the shared ceiling. */
+export function calendarAccountLimit(status: Pick<GoogleCalendarStatus, "account_limit">): number {
+  const advertised = status.account_limit;
+  return typeof advertised === "number" && Number.isInteger(advertised) && advertised >= 1
+    ? Math.min(advertised, CALENDAR_ACCOUNT_LIMIT)
+    : CALENDAR_ACCOUNT_LIMIT;
+}
+
 /** An account inventory is authoritative; its absence supports legacy default only. */
 export function calendarAccountStatus(status: GoogleCalendarStatus, accountId = "default") {
   if (Array.isArray(status.accounts)) {

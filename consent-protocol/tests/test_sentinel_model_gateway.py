@@ -356,6 +356,94 @@ def test_sentinel_stateless_model_surrogate_survives_proxy_restart_and_ha_replic
         sentinel_b.stop()
 
 
+def _discard(*replicas: SentinelProxyRuntime) -> None:
+    """These replicas never serve, so their sockets are closed without waiting on a serve loop."""
+    for replica in replicas:
+        for server in (replica.proxy_server, replica.control_server, replica.model_gateway_server):
+            server.server_close()
+
+
+def _replica(clock: dict[str, int]) -> SentinelProxyRuntime:
+    ctrl_token = "ctrl-sentinel-ha-ip-reuse-01234567"
+    return SentinelProxyRuntime(
+        hmac_key=b"S" * 32,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        vertex_token_provider=lambda: "ya29.ha_token",
+        clock_s=lambda: clock["ts"],
+    )
+
+
+def test_a_reused_pod_ip_never_fails_the_new_lease_on_a_replica_that_missed_the_release() -> None:
+    """Control calls reach one replica, so the other keeps its old IP record when a pod IP is reused."""
+    clock = {"ts": 1_700_000_000}
+    replica_a, replica_b = _replica(clock), _replica(clock)
+    ip = "10.111.128.130"
+    try:
+        # The first owner's lease was announced to both replicas; its release reached only A.
+        for replica in (replica_a, replica_b):
+            replica.set_lease_policy("lease_old", {}, owner_id="owner_old", pod_ip=ip)
+        replica_a.delete_lease("lease_old")
+
+        # Hours later the pod IP is reused by a new owner. The policy and the token both go to A.
+        clock["ts"] += 3 * 3600
+        replica_a.set_lease_policy("lease_new", {}, owner_id="owner_new", pod_ip=ip)
+        token, _ = replica_a.mint_model_surrogate(
+            lease_id="lease_new", owner_id="owner_new", ttl_seconds=3600
+        )
+
+        # The pod's calls land on either replica. Both must accept it, every time.
+        for _ in range(3):
+            assert replica_a.authorize_model_surrogate(token, client_ip=ip).lease_id == "lease_new"
+            assert replica_b.authorize_model_surrogate(token, client_ip=ip).lease_id == "lease_new"
+    finally:
+        _discard(replica_a, replica_b)
+
+
+def test_a_token_minted_on_a_replica_that_never_saw_the_pod_is_bound_to_the_pod_by_the_gateway() -> (
+    None
+):
+    """Policy and token are requested together and may land on different replicas."""
+    clock = {"ts": 1_700_000_000}
+    replica_a, replica_b = _replica(clock), _replica(clock)
+    ip = "10.111.128.131"
+    try:
+        replica_a.set_lease_policy("lease_split", {}, owner_id="owner_split", pod_ip=ip)
+        token, _ = replica_b.mint_model_surrogate(
+            lease_id="lease_split", owner_id="owner_split", ttl_seconds=3600, pod_ip=ip
+        )
+        assert replica_a.authorize_model_surrogate(token, client_ip=ip).lease_id == "lease_split"
+        assert replica_b.authorize_model_surrogate(token, client_ip=ip).lease_id == "lease_split"
+        # Bound to the pod: any other address is refused on both replicas.
+        for replica in (replica_a, replica_b):
+            with pytest.raises(SentinelEgressError) as other:
+                replica.authorize_model_surrogate(token, client_ip="10.111.128.200")
+            assert other.value.code == MODEL_SURROGATE_IP_MISMATCH
+    finally:
+        _discard(replica_a, replica_b)
+
+
+def test_an_older_lease_token_is_still_refused_once_a_newer_lease_owns_the_ip() -> None:
+    """The newest lease owns an address. An older token presented from it is a mismatch."""
+    clock = {"ts": 1_700_000_000}
+    replica = _replica(clock)
+    ip = "10.111.128.132"
+    try:
+        replica.set_lease_policy("lease_first", {}, owner_id="owner_first", pod_ip=ip)
+        old_token, _ = replica.mint_model_surrogate(
+            lease_id="lease_first", owner_id="owner_first", ttl_seconds=3600
+        )
+        clock["ts"] += 600
+        replica.set_lease_policy("lease_second", {}, owner_id="owner_second", pod_ip=ip)
+        with pytest.raises(SentinelEgressError) as stale:
+            replica.authorize_model_surrogate(old_token, client_ip=ip)
+        assert stale.value.code == MODEL_SURROGATE_IP_MISMATCH
+    finally:
+        _discard(replica)
+
+
 def test_sentinel_model_gateway_aborts_upstream_when_client_disconnects() -> None:
     """Client disconnect immediately aborts upstream consumption and logs an abort audit."""
     started = threading.Event()

@@ -258,6 +258,28 @@ def _owner():
     return SimpleNamespace(owner="owner-a", authority=authority, claims={})
 
 
+async def test_location_conversation_requires_a_capable_owner_chat(monkeypatch):
+    from hushh_mcp.one_adk.location_chat_proposal import (
+        STATE_LOCATION_CHAT_CONVERSATION,
+        STATE_LOCATION_CHAT_REVIEW,
+    )
+
+    monkeypatch.delenv("ONE_MAIN_CHAT_LOCATION_ENABLED", raising=False)
+    card = {
+        "screenContext": {"route": {"pathname": "/?locationSetupReturn=example"}},
+        "locationChatReview": True,
+    }
+    for props, review, conversation in (
+        (card, True, False),
+        ({**card, "locationChatConversation": True}, True, True),
+        ({**card, "locationChatConversation": "true"}, True, False),
+        ({"locationChatConversation": True}, False, False),
+    ):
+        state, _ = pod_agent_chat.trusted_state(_turn(**props), _owner())
+        assert state[STATE_LOCATION_CHAT_REVIEW] is review
+        assert state[STATE_LOCATION_CHAT_CONVERSATION] is conversation
+
+
 def test_browser_activity_door_requires_owner_observation_and_accepts_ids_only(monkeypatch):
     from api.routes.one import pod_browser
     from hushh_mcp.one_adk import browser_activity_history

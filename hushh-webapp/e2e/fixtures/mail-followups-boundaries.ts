@@ -11,8 +11,6 @@ let accounts = ["a", "b", "c"].map((id) => ({
   credentialId: "slot-" + id,
   email: id + "@example.test",
   isDefault: id === "a",
-  provider: "google",
-  status: "connected",
   capabilities: { read: true },
 }));
 export const PRIVATE_MAIL_GRANTS_CHANGED = "one:private-mail-grants-changed";
@@ -123,8 +121,11 @@ if (fixture.journey === "board") {
 export const TODO_LIST_PKM_DOMAIN = "one_todos";
 export const TodoListPkmService = {
   load: async () => ({ tasks }),
-  trackMail: async (_: unknown, item: MailFollowup) => {
-    if (!tasks.some((r) => r.id === item.key)) tasks = [...tasks, row(item)];
+  trackMail: async (session: { userId: string }, item: MailFollowup) => {
+    if (!tasks.some((r) => r.id === item.key))
+      tasks = [...tasks, row({ ...item, watching: item.watching ?? true })];
+    // Like the real write: other open surfaces, and the session watch, hear about the new Task.
+    dispatchLocalPkmDomainChanged({ userId: session.userId, domain: TODO_LIST_PKM_DOMAIN, dataVersion: null, updatedAt: null, operation: "stored" });
     return { success: true };
   },
   updateMail: async (
@@ -140,7 +141,8 @@ export const TodoListPkmService = {
             mailFollowup: {
               ...t.mailFollowup!,
               ...change,
-              ...(change.received ? { watching: false } : {}),
+              ...(change.draft ? { draftPlan: undefined } : {}),
+              ...(change.received ? { watching: false, draftPlan: undefined, draft: undefined } : {}),
             },
           }
         : t,
@@ -165,10 +167,15 @@ export const MailFollowupsService = {
     }
     return { account, connection, address: account + "@example.test" };
   },
-  brief: async () => ({ attention: [], updates: [], topics: [] }),
-  recent: async () => ({ items: [] }),
-  searchOverview: async () => ({ items: [] }),
-  thread: async () => ({ truncated: false, items: [] }),
+  recent: async (box: FollowupMailbox) => ({
+    items: [
+      {
+        source: finding(box.account).source,
+        subject: "Signed agreement",
+        sender: "Lab contact",
+      },
+    ],
+  }),
   search: async (box: FollowupMailbox) => ({
     items: [
       {
@@ -211,14 +218,4 @@ export const MailFollowupsService = {
       body: "Draft for " + box.address,
     };
   },
-};
-
-
-export const privateTopicsSchema = { parse: (value: unknown[]) => value };
-
-// Tests of the Follow-ups board must not dispatch Mail replies.
-export const PrivateMailReplyService = {
-  prepare: async () => { throw new Error("No reply in this fixture."); },
-  send: async () => { throw new Error("No reply in this fixture."); },
-  status: async () => { throw new Error("No reply in this fixture."); },
 };
