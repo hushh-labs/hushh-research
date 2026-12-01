@@ -57,6 +57,7 @@ class BrowserTaskLifecycle:
             task.processing_approved = True
             if task.closed or task.closing is not None or self._draining():
                 return
+            initial_launch = task.control is None
             if task.control is None:
                 async with asyncio.timeout(30):
                     executor = await self._launcher.launch(
@@ -76,6 +77,21 @@ class BrowserTaskLifecycle:
                 await task.control.initialize()
                 if self._credentials_factory is not None:
                     task.control.credentials = self._credentials_factory(task)
+            if initial_launch and task.request.start_paused:
+                from .contracts import BrowserAction
+
+                seed_url = task.request.allowed_origins[0] if task.request.allowed_origins else None
+                seed_action = BrowserAction(
+                    operation="navigate" if seed_url else "observe",
+                    url=seed_url,
+                    sequence=task.control.next_sequence,
+                    control_epoch=task.control.control_epoch,
+                )
+                await task.control.execute(seed_action, actor="agent")
+                await task.control.take_control()
+                task.phase, task.code = "needs_owner", "BROWSER_AGENT_HALTED"
+                await self._checkpoint(task)
+                return
             await task.control.require_model_observation()
             task.phase, task.code = "running", None
             task.notify_observers()

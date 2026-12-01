@@ -277,7 +277,7 @@ export type AgentChatStreamHandlers = {
   onNativeOutput?: (output: import("@/lib/a2ui/native-adk-visual-stream").NativeAdkTurnOutput) => void;
   onGoalPlanProposal?: (proposal: GoalPlanInput) => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
-  onBrowserTaskCreated?: () => void;
+  onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
   onReceiptPrivate?: (kind?: "portfolio" | "account") => void;
   /** At most once per turn: receipts need Gmail connected, or a sync on this device. */
@@ -2803,7 +2803,7 @@ async function streamAgentChatAttempt(input: {
       }
       if (toolName === "start_browser_task") {
         const result = browserTaskProgress(event.content, input.userId);
-        if (result.accepted) handlers.onBrowserTaskCreated?.();
+        if (result.accepted) handlers.onBrowserTaskCreated?.(result.taskId);
         emitToolResult({ ...toolPayload(event.toolCallId, toolName, {}), ...result.event });
         return;
       }

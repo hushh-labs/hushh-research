@@ -15,6 +15,19 @@ export type ComputerUsePhase =
   | "unavailable" | "running" | "needs_owner"
   | "outcome_uncertain" | "completed" | "cancelled";
 
+export type BrowserLoginCaptureOffer = Readonly<{
+  canSaveLogin: true;
+  origin: string;
+  usernameHint: string;
+  expiresAt: number;
+}>;
+
+export type ClaimedBrowserLogin = Readonly<{
+  origin: string;
+  username: string;
+  password: string;
+}>;
+
 export type ComputerUseSnapshot = Readonly<{
   binding: ComputerUseBinding;
   phase: ComputerUsePhase;
@@ -31,6 +44,7 @@ export type ComputerUseSnapshot = Readonly<{
   activityReceipt?: import("@/lib/agent/compact-activity-receipt").CompactActivityReceipt;
   authorizationExpiresAt?: number;
   credentialRequest?: Readonly<{ operationId: string; handle: "owner_selection"; origin: string; leaseKey: import("@/lib/pkm/website-credential-lease").BrowserLoginLeaseKey }>;
+  loginCapture?: BrowserLoginCaptureOffer;
   /** Owner-only task result; never insert into One's transcript or telemetry. */
   summary?: string;
   review?: ComputerUseReview;
@@ -62,6 +76,7 @@ export type ComputerUseFrame = Readonly<{
 }>;
 
 export type ManualBrowserInput =
+  | { operation: "navigate"; url: string }
   | { operation: "resize"; width: number; height: number }
   | { operation: "click"; x: number; y: number }
   | { operation: "drag"; x: number; y: number; destination_x: number; destination_y: number }
@@ -78,6 +93,8 @@ export type ComputerUseSessionReceipt =
 export interface ComputerUseTransport {
   useTransientCredential?(binding: ComputerUseBinding, handle: string, operationId: string, epoch: number, payload: TransientCredentialUse, signal: AbortSignal): Promise<ComputerUseSnapshot>;
   prepareCredential?(binding: ComputerUseBinding, handle: string, operationId: string, epoch: number, selection: BrowserLoginSelection, signal: AbortSignal): Promise<ComputerUseSnapshot>;
+  claimCapturedLogin?(binding: ComputerUseBinding, signal: AbortSignal): Promise<ClaimedBrowserLogin>;
+  dismissCapturedLogin?(binding: ComputerUseBinding, signal: AbortSignal): Promise<ComputerUseSnapshot>;
   saveDownload?(binding: ComputerUseBinding, id: string, name: string, parent: string,
     signal: AbortSignal): Promise<{ fileId: string; bytes: number; sha256: string }>;
   read(binding: ComputerUseBinding, signal: AbortSignal): Promise<ComputerUseSnapshot>;

@@ -180,3 +180,106 @@ async def test_prefix_token_store_projection_caches_tail_and_rejects_foreign_pre
     log_b = PodCommitLog(store_b, DEK, owner_id=OWNER)
     with pytest.raises(PodLogTampered):
         await OwnerRecoveryProjection(owner=OWNER).replay(log_b)
+
+
+async def test_legacy_v1_checkpoint_upgrades_in_place_and_retains_browser_tasks(
+    tmp_path, monkeypatch
+):
+    from dataclasses import asdict
+
+    from hushh_mcp.services.pod_commit_log import PodLogCursor
+    from hushh_mcp.services.pod_memory_replay import _location
+
+    log = log_at(tmp_path)
+    first = await log.append("pod_config_v1", {"hushh_id": OWNER})
+    await log.append("browser_task_v1", {"request_id": "req_browser_1", "snapshot": {"seq": 1}})
+    head = json.loads(await log._store.get(log.HEAD))
+    # Write a legacy schema-less v1 checkpoint missing browser_task_v1.
+    legacy_payload = {
+        "kind": KEY,
+        "owner": OWNER,
+        "location": _location(log),
+        "cursor": asdict(PodLogCursor(head["seq"], head["key"], head["sha"])),
+        "records": [first],
+    }
+    await log._store.put(KEY, log._seal(legacy_payload))
+
+    upgraded = await OwnerRecoveryProjection(owner=OWNER).replay(log)
+    assert [row["kind"] for row in upgraded] == ["pod_config_v1", "browser_task_v1"]
+
+    # Subsequent restart reads only the tail (0 historical record fetches when unchanged).
+    reads: list[str] = []
+    original_get = log._store.get
+
+    async def spy_get(key: str):
+        reads.append(key)
+        return await original_get(key)
+
+    monkeypatch.setattr(log._store, "get", spy_get)
+    warm = await OwnerRecoveryProjection(owner=OWNER).replay(log)
+    assert [row["kind"] for row in warm] == ["pod_config_v1", "browser_task_v1"]
+    assert reads == []
+
+
+async def test_dispatch_journal_seeds_from_recovery_projection_without_cold_record_reads(
+    tmp_path, monkeypatch
+):
+    from hushh_mcp.services import pod_session_authority
+    from hushh_mcp.services.pod_browser.contracts import BrowserBinding, BrowserRefused
+    from hushh_mcp.services.pod_browser.dispatch_journal import BrowserDispatchJournal
+
+    log = log_at(tmp_path)
+    for idx in range(5):
+        await log.append("conversation_event_v1", {"seq": idx})
+    bound = BrowserBinding(
+        owner_id=OWNER,
+        pod_id="pod",
+        incarnation="inc_1",
+        task_id="browser_" + "1" * 32,
+        environment="development",
+        expires_at=9_999_999_999,
+    )
+    seed_journal = BrowserDispatchJournal(log, key=b"J" * 32, owner_id=OWNER, pod_id="pod")
+    commit = seed_journal.commitment(bound, "action", {"seq": 1})
+    await seed_journal.begin(bound, "action", commit)
+    await seed_journal.settle(bound, "action", commit, uncertain=False)
+
+    projection = OwnerRecoveryProjection(owner=OWNER)
+    await projection.replay(log)
+
+    class _ActiveAuthority:
+        recovery_projection = projection
+
+        async def require_held(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        pod_session_authority, "active_session_authority", lambda: _ActiveAuthority()
+    )
+
+    record_reads: list[str] = []
+    head_reads = 0
+    original_get = log._store.get
+    original_get_gen = log._store.get_with_generation
+
+    async def spy_get(key: str):
+        if key.startswith("records/"):
+            record_reads.append(key)
+        return await original_get(key)
+
+    async def spy_get_gen(key: str):
+        nonlocal head_reads
+        if key == log.HEAD:
+            head_reads += 1
+        return await original_get_gen(key)
+
+    monkeypatch.setattr(log._store, "get", spy_get)
+    monkeypatch.setattr(log._store, "get_with_generation", spy_get_gen)
+
+    warm_journal = BrowserDispatchJournal(log, key=b"J" * 32, owner_id=OWNER, pod_id="pod")
+    for _ in range(10):
+        await warm_journal.require_settled(bound, lane="network")
+    assert record_reads == []
+    assert head_reads <= 2
+    with pytest.raises(BrowserRefused, match="ACTION_REPLAY"):
+        await warm_journal.begin(bound, "action", commit)

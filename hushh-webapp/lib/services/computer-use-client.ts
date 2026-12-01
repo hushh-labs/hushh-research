@@ -279,7 +279,12 @@ export class ComputerUseClient {
   }
 
   async start(
-    input: { requestId: string; goal: string; allowedOrigins: string[] },
+    input: {
+      requestId: string;
+      goal: string;
+      allowedOrigins: string[];
+      startPaused?: boolean;
+    },
     signal: AbortSignal,
   ): Promise<ComputerUseSnapshot> {
     return boundedOwnerRequest(signal, (request) =>
@@ -288,7 +293,12 @@ export class ComputerUseClient {
   }
 
   private async startTask(
-    input: { requestId: string; goal: string; allowedOrigins: string[] },
+    input: {
+      requestId: string;
+      goal: string;
+      allowedOrigins: string[];
+      startPaused?: boolean;
+    },
     signal: AbortSignal,
   ): Promise<ComputerUseSnapshot> {
     if (!this.available || !this.admission || !this.incarnation)
@@ -307,6 +317,7 @@ export class ComputerUseClient {
         goal: input.goal,
         allowed_origins: input.allowedOrigins,
         fields: [],
+        ...(input.startPaused ? { start_paused: true } : {}),
       }),
     });
     if (!response.ok) throw new Error("BROWSER_TASK_UNAVAILABLE");

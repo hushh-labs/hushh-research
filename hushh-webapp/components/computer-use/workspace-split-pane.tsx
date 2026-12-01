@@ -130,6 +130,7 @@ export function WorkspaceSplitPaneSurface({
   onOpenReview,
   onSaveDownload,
   downloadPending = false,
+  loginCaptureBanner,
   extraTabs = [],
   showMobileHeaderClose = false,
   defaultTab = "browser",
@@ -144,12 +145,14 @@ export function WorkspaceSplitPaneSurface({
   onOpenReview?: () => void;
   onSaveDownload?: (downloadId: string) => void;
   downloadPending?: boolean;
+  loginCaptureBanner?: ReactNode;
   extraTabs?: readonly WorkspaceExtraTab[];
   showMobileHeaderClose?: boolean;
   defaultTab?: WorkspacePaneTabId;
 }) {
   const [activeTab, setActiveTab] = useState<string>(defaultTab);
   const domain = extractVerifiedDomain(snapshot);
+  const [urlDraft, setUrlDraft] = useState<string>("");
   const stateLabel = humanStateLabel(snapshot);
   const subtitle = domain ? `${stateLabel} · ${domain}` : stateLabel;
   const activeStreaming = verified && isComputerUseActivelyStreaming(snapshot);
@@ -231,7 +234,53 @@ export function WorkspaceSplitPaneSurface({
 
       {activeTab === "browser" ? (
         <div role="tabpanel" aria-label="Browser view" className="flex min-h-0 flex-col gap-3">
-          {domain ? (
+          {loginCaptureBanner}
+          {snapshot?.controlOwner === "owner" && canPreview ? (
+            <form
+              className="flex min-w-0 items-center gap-2 rounded-full border border-[color:var(--app-separator)] bg-foreground/[0.03] px-3 py-1.5 text-xs"
+              aria-label="Browser address bar"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const trimmed = urlDraft.trim();
+                const candidate = trimmed
+                  ? /^https?:\/\//i.test(trimmed)
+                    ? trimmed
+                    : `https://${trimmed}`
+                  : domain
+                    ? `https://${domain}`
+                    : "";
+                if (!candidate) return;
+                void controller.input({ operation: "navigate", url: candidate }).catch(() => undefined);
+              }}
+            >
+              <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <input
+                type="text"
+                inputMode="url"
+                data-testid="browser-address-input"
+                aria-label="Website address (HTTPS)"
+                placeholder={domain ? `https://${domain}` : "Enter https:// website..."}
+                value={urlDraft}
+                onChange={(event) => setUrlDraft(event.target.value)}
+                className="min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+              />
+              <button
+                type="submit"
+                data-testid="browser-address-go"
+                className="shrink-0 rounded-full bg-foreground/[0.08] px-2.5 py-1 font-sans text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.14]"
+              >
+                Go
+              </button>
+              <Link
+                href="/one/pkm"
+                onClick={() => onClose()}
+                data-testid="browser-saved-logins-shortcut"
+                className="shrink-0 font-sans font-medium text-primary underline-offset-4 hover:underline"
+              >
+                Saved logins
+              </Link>
+            </form>
+          ) : domain ? (
             <div
               className="flex min-w-0 items-center justify-between gap-2 rounded-full border border-[color:var(--app-separator)] bg-foreground/[0.03] px-3 py-1.5 text-xs text-muted-foreground"
               aria-label="Verified website"
@@ -253,16 +302,29 @@ export function WorkspaceSplitPaneSurface({
           {canPreview ? (
             <>
               {!activeStreaming && snapshot?.phase === "needs_owner" ? (
-                <p className="text-xs text-muted-foreground" role="status">
-                  Live preview paused while waiting for you. Select Take control to sign in
-                  privately with agent observation off.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-foreground/[0.03] px-3 py-2 text-xs text-muted-foreground">
+                  <p role="status">
+                    {snapshot.review && onOpenReview
+                      ? "Action paused for your confirmation. Review the request or take control."
+                      : "Live preview paused while waiting for you. Select Take control to sign in privately with agent observation off."}
+                  </p>
+                  {snapshot.review && onOpenReview ? (
+                    <ShellActionSurface variant="pill" className="min-h-9 shrink-0" onClick={onOpenReview}>
+                      Review request
+                    </ShellActionSurface>
+                  ) : null}
+                </div>
               ) : null}
               <ComputerUsePreview controller={controller} />
             </>
           ) : (
-            <div className="rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] p-4 text-sm text-muted-foreground">
-              {snapshot?.summary || statusMessage}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] p-4 text-sm text-muted-foreground">
+              <span>{snapshot?.summary || statusMessage}</span>
+              {snapshot?.review && onOpenReview ? (
+                <ShellActionSurface variant="pill" className="min-h-9 shrink-0" onClick={onOpenReview}>
+                  Review request
+                </ShellActionSurface>
+              ) : null}
             </div>
           )}
         </div>

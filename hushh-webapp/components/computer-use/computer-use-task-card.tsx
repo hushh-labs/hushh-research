@@ -20,6 +20,7 @@ import { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
 import { ComputerUseReview } from "./computer-use-review";
 import { ComputerUseSessions } from "./computer-use-sessions";
 import { ComputerUseCredentials } from "./computer-use-credentials";
+import { ComputerUseLoginCapture } from "./computer-use-login-capture";
 import {
   extractVerifiedDomain,
   useWorkspaceSplitPaneHost,
@@ -114,14 +115,18 @@ export function ComputerUseTaskCard({
   transport,
   route = "/",
   openReviewSignal = 0,
+  autoOpen = false,
   onDownloadSaved,
   onTerminalSnapshot,
   onSnapshotChange,
+  onLaunchBrowser,
+  onDismiss,
 }: {
   binding: ComputerUseBinding;
   transport: ComputerUseTransport;
   route?: string;
   openReviewSignal?: number;
+  autoOpen?: boolean;
   onDownloadSaved?: (receipt: {
     fileId: string;
     name: string;
@@ -130,6 +135,8 @@ export function ComputerUseTaskCard({
   }) => void;
   onTerminalSnapshot?: (snapshot: ComputerUseSnapshot) => void;
   onSnapshotChange?: (snapshot: ComputerUseSnapshot) => void;
+  onLaunchBrowser?: () => void;
+  onDismiss?: () => void;
 }) {
   const { ownerId, podId, incarnation, taskId, environment } = binding;
   const controller = useMemo(() => new ComputerUseTaskController({ ownerId, podId, incarnation, taskId, environment }, transport),
@@ -142,6 +149,7 @@ export function ComputerUseTaskCard({
   const cardRef = useRef<HTMLElement>(null);
   const lastOpenSignalRef = useRef(openReviewSignal);
   const openedTaskRef = useRef<string | null>(null);
+  const autoOpenedRef = useRef(false);
   const taskIdentity = JSON.stringify([ownerId, podId, incarnation, taskId, environment]);
   const genericReviewOpen = Boolean(reviewId && state.snapshot?.review?.id === reviewId && state.snapshot.review.purpose !== "credential_fill");
   useBackLayer(route, genericReviewOpen ? 4 : open ? 3 : 0, () => {
@@ -264,12 +272,23 @@ export function ComputerUseTaskCard({
     else setOpen(true);
   }, [openReviewSignal, snapshot]);
   const usable = state.verified && snapshot?.capability === "ready" && !isComputerUseTerminal(snapshot.phase);
+  const isTerminal = Boolean(state.verified && snapshot && isComputerUseTerminal(snapshot.phase));
   const canPreview =
     usable
     && !snapshot?.credentialEntryActive
     && snapshot?.code !== "BROWSER_WAITING_FOR_WORKER"
     && snapshot?.review?.purpose !== "model_process"
-    && Boolean(snapshot?.approvedOrigins?.length || !snapshot?.review);
+    && Boolean(
+      snapshot?.approvedOrigins?.length
+      || snapshot?.review?.destination
+      || snapshot?.review?.origins?.length
+      || !snapshot?.review,
+    );
+  useEffect(() => {
+    if (!autoOpen || autoOpenedRef.current || !canPreview) return;
+    autoOpenedRef.current = true;
+    setOpen(true);
+  }, [autoOpen, canPreview]);
   const verifiedDomain = extractVerifiedDomain(snapshot);
   const canHaltInPlace =
     usable
@@ -308,7 +327,9 @@ export function ComputerUseTaskCard({
       loading: labels[action][0], success: labels[action][1],
       error: "Couldn’t confirm that change. Check the browser before continuing.",
     });
-    void operation.catch(() => undefined);
+    void operation.catch(() => {
+      void controller.refresh().catch(() => undefined);
+    });
   }, [controller]);
 
   const saveDownloadById = useCallback((downloadId: string): void => {
@@ -332,30 +353,68 @@ export function ComputerUseTaskCard({
 
   const controls = useMemo(() => (
     <div className="flex flex-wrap items-center gap-2" aria-busy={state.pending}>
-      {snapshot?.controlOwner === "owner" ? (
-        <ShellActionSurface variant="pill" className="min-h-11" disabled={!usable || state.pending || Boolean(snapshot?.review) || snapshot.goalCompleted} onClick={() => control("resume")}>
-          {snapshot.goalCompleted ? "Task finished" : "Resume agent"}
+      {!state.verified ? (
+        <ShellActionSurface
+          variant="pill"
+          className="min-h-11"
+          disabled={state.pending}
+          onClick={() => {
+            void controller
+              .refresh()
+              .catch(() => morphyToast.error("Browser is unavailable. Try again in a moment."));
+          }}
+        >
+          Check again
+        </ShellActionSurface>
+      ) : isTerminal && onLaunchBrowser ? (
+        <ShellActionSurface
+          variant="pill"
+          className="min-h-11"
+          disabled={state.pending}
+          onClick={onLaunchBrowser}
+        >
+          Launch browser
         </ShellActionSurface>
       ) : (
-        <ShellActionSurface variant="pill" className="min-h-11" disabled={!canPreview || state.pending} onClick={() => control("takeover")}>
-          Take control
-        </ShellActionSurface>
+        <>
+          {snapshot?.controlOwner === "owner" ? (
+            <ShellActionSurface variant="pill" className="min-h-11" disabled={!usable || state.pending || Boolean(snapshot?.review) || snapshot.goalCompleted} onClick={() => control("resume")}>
+              {snapshot.goalCompleted ? "Task finished" : "Resume agent"}
+            </ShellActionSurface>
+          ) : (
+            <ShellActionSurface variant="pill" className="min-h-11" disabled={!usable || state.pending || Boolean(snapshot?.credentialEntryActive) || snapshot?.code === "BROWSER_WAITING_FOR_WORKER" || snapshot?.review?.purpose === "model_process"} onClick={() => control("takeover")}>
+              Take control
+            </ShellActionSurface>
+          )}
+          {canHaltInPlace ? (
+            <ShellActionSurface variant="pill" className="min-h-11" disabled={state.pending} onClick={() => control("halt")}>
+              Stop
+            </ShellActionSurface>
+          ) : (
+            <ShellActionSurface variant="pill" className="min-h-11" disabled={!usable} onClick={() => control("cancel")}>
+              {snapshot?.controlOwner === "owner" ? "Close" : "Stop"}
+            </ShellActionSurface>
+          )}
+          {usable && snapshot?.controlOwner === "owner" && !snapshot.publicResearchOnly && snapshot.rememberedSessionsAvailable
+            && snapshot.approvedOrigins?.length ? (
+              <ComputerUseSessions key={snapshot.controlEpoch} controller={controller} snapshot={snapshot} pending={state.pending} />
+            ) : null}
+        </>
       )}
-      {canHaltInPlace ? (
-        <ShellActionSurface variant="pill" className="min-h-11" disabled={state.pending} onClick={() => control("halt")}>
-          Stop
-        </ShellActionSurface>
-      ) : (
-        <ShellActionSurface variant="pill" className="min-h-11" disabled={!usable} onClick={() => control("cancel")}>
-          {snapshot?.controlOwner === "owner" ? "Close" : "Stop"}
-        </ShellActionSurface>
-      )}
-      {usable && snapshot?.controlOwner === "owner" && !snapshot.publicResearchOnly && snapshot.rememberedSessionsAvailable
-        && snapshot.approvedOrigins?.length ? (
-          <ComputerUseSessions key={snapshot.controlEpoch} controller={controller} snapshot={snapshot} pending={state.pending} />
-        ) : null}
     </div>
-  ), [canHaltInPlace, canPreview, control, controller, snapshot, state.pending, usable]);
+  ), [canHaltInPlace, control, controller, isTerminal, onLaunchBrowser, snapshot, state.pending, state.verified, usable]);
+
+  const loginCaptureNode = useMemo(
+    () =>
+      snapshot?.loginCapture ? (
+        <ComputerUseLoginCapture
+          controller={controller}
+          snapshot={snapshot}
+          pending={state.pending}
+        />
+      ) : null,
+    [controller, snapshot, state.pending],
+  );
 
   const renderSplitPaneContent = useCallback(
     (showMobileHeaderClose: boolean) => (
@@ -370,10 +429,11 @@ export function ComputerUseTaskCard({
         onOpenReview={snapshot?.review && snapshot.review.purpose !== "credential_fill" ? () => setReviewId(snapshot.review?.id ?? null) : undefined}
         onSaveDownload={saveDownloadById}
         downloadPending={state.pending}
+        loginCaptureBanner={loginCaptureNode}
         showMobileHeaderClose={showMobileHeaderClose}
       />
     ),
-    [canPreview, controller, controls, message, saveDownloadById, snapshot, state.pending, state.verified],
+    [canPreview, controller, controls, loginCaptureNode, message, saveDownloadById, snapshot, state.pending, state.verified],
   );
 
   useEffect(() => {
@@ -449,11 +509,34 @@ export function ComputerUseTaskCard({
             Stop
           </ShellActionSurface>
         ) : null}
-        {!state.verified ? (
+        {!state.verified && !open ? (
           <ShellActionSurface variant="pill" className="min-h-11" disabled={state.pending}
             onClick={() => { void controller.refresh().catch(() => morphyToast.error("Browser is unavailable. Try again in a moment.")); }}>
             Check again
           </ShellActionSurface>
+        ) : !state.verified ? null : isTerminal && onLaunchBrowser ? (
+          <>
+            <ShellActionSurface
+              variant="pill"
+              data-testid="browser-launch-new"
+              className="min-h-11"
+              disabled={state.pending}
+              onClick={onLaunchBrowser}
+            >
+              Launch browser
+            </ShellActionSurface>
+            {onDismiss && !snapshot?.loginCapture ? (
+              <ShellActionSurface
+                variant="pill"
+                data-testid="browser-dismiss-terminal"
+                className="min-h-11"
+                disabled={state.pending}
+                onClick={onDismiss}
+              >
+                Dismiss
+              </ShellActionSurface>
+            ) : null}
+          </>
         ) : (
           <ShellActionSurface variant="pill" className="min-h-11" disabled={!canPreview}
             onClick={() => setOpen(true)} aria-expanded={open}>
@@ -462,6 +545,7 @@ export function ComputerUseTaskCard({
         )}
         </div>
       </div>
+      {!open ? loginCaptureNode : null}
       {!open && canPreview && snapshot && (snapshot.phase === "running" || snapshot.controlOwner === "owner") ? (
         <InlineBrowserThumbnail controller={controller} snapshot={snapshot} onOpen={() => setOpen(true)} />
       ) : null}
@@ -511,8 +595,10 @@ export function ComputerUseTaskCard({
       ))}
       {usable && snapshot?.review && snapshot.review.purpose !== "credential_fill" ? (
         <div className="flex flex-wrap items-center gap-2">
-          <ShellActionSurface variant="pill" className="min-h-11" disabled={state.pending}
-            onClick={() => setReviewId(snapshot.review?.id ?? null)}>Review request</ShellActionSurface>
+          {!open ? (
+            <ShellActionSurface variant="pill" className="min-h-11" disabled={state.pending}
+              onClick={() => setReviewId(snapshot.review?.id ?? null)}>Review request</ShellActionSurface>
+          ) : null}
           <ComputerUseReview review={snapshot.review} pending={state.pending}
             open={reviewId === snapshot.review.id} onClose={() => setReviewId(null)} onConfirm={confirmReview} />
         </div>

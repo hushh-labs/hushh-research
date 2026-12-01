@@ -362,7 +362,7 @@ class PrefixTokenObjectStore:
             bearer_token if bearer_token is not None else (os.getenv(PREFIX_BEARER_TOKEN_ENV) or "")
         ).strip()
         default_hub_url = ""
-        if token_provider is None and not static_token:
+        if token_provider is None and bearer_token is None:
             from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
                 PodHubClient,
                 hub_base_url,
@@ -423,10 +423,17 @@ class PrefixTokenObjectStore:
                     return hit[0]
         if self._token_provider is None:
             raise PodMultiCloudStorageForbidden("prefix object store bearer token unavailable")
-        try:
-            fresh_token, ttl_seconds = self._token_provider()
-        except Exception:  # noqa: BLE001
-            raise PodMultiCloudStorageError("hub storage token broker unreachable") from None
+        fresh_token: Any = None
+        ttl_seconds: Any = 0
+        for attempt in range(2):
+            try:
+                fresh_token, ttl_seconds = self._token_provider()
+                break
+            except Exception:  # noqa: BLE001
+                if attempt == 0:
+                    time.sleep(_TRANSIENT_RETRY_BACKOFF_SECONDS)
+                    continue
+                raise PodMultiCloudStorageError("hub storage token broker unreachable") from None
         cleaned = str(fresh_token or "").strip()
         if not cleaned or len(cleaned) > 16384:
             raise PodMultiCloudStorageError("hub storage token broker returned invalid token")

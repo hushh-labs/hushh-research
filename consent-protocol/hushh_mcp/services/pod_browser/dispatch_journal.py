@@ -8,6 +8,7 @@ the broker requests needed to finish that same navigation.
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Literal
 
 from pydantic import Field
@@ -46,6 +47,8 @@ class BrowserDispatchJournal:
         self._cursor = None
         self._records: dict[tuple[BrowserBinding, Lane, str], DispatchRecord] = {}
         self._lock = asyncio.Lock()
+        self._projection_seeded = False
+        self._last_refresh_mono = 0.0
 
     def commitment(self, binding: BrowserBinding, lane: Lane, terms: dict) -> str:
         self._binding(binding)
@@ -57,18 +60,13 @@ class BrowserDispatchJournal:
         if (binding.owner_id, binding.pod_id) != (self._owner, self._pod):
             raise BrowserRefused("BROWSER_BINDING_REFUSED")
 
-    async def _refresh(self) -> None:
-        records = []
-
-        def collect(record: dict) -> None:
-            if record["kind"] == KIND:
-                records.append(record)
-                if len(records) > 30000:
-                    raise BrowserRefused("BROWSER_DISPATCH_HISTORY_LIMIT")
-
-        cursor = await self._log.fold_since(self._cursor, collect)
-        projection = dict(self._records)
-        for row in reversed(records):
+    def _apply_ordered_rows(
+        self,
+        ordered_rows: list[dict],
+        base: dict[tuple[BrowserBinding, Lane, str], DispatchRecord],
+    ) -> dict[tuple[BrowserBinding, Lane, str], DispatchRecord]:
+        projection = dict(base)
+        for row in ordered_rows:
             try:
                 item = DispatchRecord.model_validate(row["payload"])
                 self._binding(item.binding)
@@ -83,8 +81,37 @@ class BrowserDispatchJournal:
                     raise BrowserRefused("BROWSER_DISPATCH_HISTORY_LIMIT")
             except (ValueError, KeyError, TypeError):
                 raise BrowserRefused("BROWSER_DISPATCH_LOG_INVALID") from None
+        return projection
+
+    async def _refresh(self) -> None:
+        if self._cursor is None:
+            from hushh_mcp.services.pod_recovery_projection import replay_owner_records_with_cursor
+
+            recovered = await replay_owner_records_with_cursor(self._log)
+            if recovered is not None:
+                all_records, cursor = recovered
+                dispatch_rows = [row for row in all_records if row.get("kind") == KIND]
+                if len(dispatch_rows) > 30000:
+                    raise BrowserRefused("BROWSER_DISPATCH_HISTORY_LIMIT")
+                projection = self._apply_ordered_rows(dispatch_rows, {})
+                self._records, self._cursor = projection, cursor
+                self._projection_seeded = True
+                self._last_refresh_mono = time.monotonic()
+                return
+
+        records = []
+
+        def collect(record: dict) -> None:
+            if record["kind"] == KIND:
+                records.append(record)
+                if len(records) > 30000:
+                    raise BrowserRefused("BROWSER_DISPATCH_HISTORY_LIMIT")
+
+        cursor = await self._log.fold_since(self._cursor, collect)
+        projection = self._apply_ordered_rows(list(reversed(records)), self._records)
         # An incomplete/tampered replay never publishes a partial projection.
         self._records, self._cursor = projection, cursor
+        self._last_refresh_mono = time.monotonic()
 
     def _require_settled(self, task_id: str, lane: Lane | None) -> None:
         if any(
@@ -99,7 +126,12 @@ class BrowserDispatchJournal:
         """Old incarnations' abandoned intents for this task also block continuation."""
         self._binding(binding)
         async with self._lock:
-            await self._refresh()
+            if not (
+                self._projection_seeded
+                and self._cursor is not None
+                and (time.monotonic() - self._last_refresh_mono) < 1.0
+            ):
+                await self._refresh()
             self._require_settled(binding.task_id, lane)
 
     async def begin(self, binding: BrowserBinding, lane: Lane, commitment: str) -> None:
@@ -117,6 +149,7 @@ class BrowserDispatchJournal:
                         item.model_dump(mode="json"),
                         expected_seq=self._cursor.seq if self._cursor else 0,
                     )
+                    self._last_refresh_mono = 0.0
                     return
                 except PodLogConflict:
                     continue  # Recompute against the new verified log head.
@@ -148,6 +181,7 @@ class BrowserDispatchJournal:
                         item.model_dump(mode="json"),
                         expected_seq=self._cursor.seq if self._cursor else 0,
                     )
+                    self._last_refresh_mono = 0.0
                     return
                 except PodLogConflict:
                     continue

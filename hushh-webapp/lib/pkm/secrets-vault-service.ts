@@ -323,6 +323,60 @@ export class SecretsVaultService {
     return result.success;
   }
 
+  static async importCsvWebsiteLogins(
+    context: SecretsVaultContext,
+    rows: readonly WebsiteLoginInput[],
+  ): Promise<{ created: number; updated: number }> {
+    const unlocked = requireUnlocked(context);
+    const checkedRows = rows.map((row) => websiteLoginInput(row));
+    if (!checkedRows.length) return { created: 0, updated: 0 };
+    let created = 0;
+    let updated = 0;
+    const result = await writeItems({
+      context: unlocked,
+      beforeEffect: context.beforeEffect,
+      confirmation: { confirmedByUser: true, source: "secrets_vault", surface: "web" },
+      mutate: (items) => {
+        created = 0;
+        updated = 0;
+        const existingByKey = new Map<string, string>();
+        for (const [id, raw] of Object.entries(items)) {
+          const parsed = parseWebsiteCredentialItem(id, raw);
+          if (parsed) {
+            existingByKey.set(`${parsed.credential.origin}\u0000${parsed.credential.username}`, id);
+          }
+        }
+        for (const checked of checkedRows) {
+          const lookupKey = `${checked.boundOrigins[0]!}\u0000${checked.username}`;
+          const matchedId = existingByKey.get(lookupKey);
+          if (matchedId) {
+            const old = parseWebsiteCredentialItem(matchedId, items[matchedId]);
+            const mergedOrigins = websiteLoginInput({
+              ...checked,
+              boundOrigins: [
+                ...new Set([...checked.boundOrigins, ...(old?.bound_origins ?? [])]),
+              ].slice(0, 16),
+              ...(old?.totp_secret ? { totpSecret: old.totp_secret } : {}),
+            });
+            items[matchedId] = buildWebsiteCredentialItem(mergedOrigins, old ?? undefined);
+            updated += 1;
+            continue;
+          }
+          let id = `sec_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+          while (items[id]) {
+            id = `sec_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+          }
+          items[id] = buildWebsiteCredentialItem(checked);
+          existingByKey.set(lookupKey, id);
+          created += 1;
+        }
+        return items;
+      },
+    });
+    if (!result.success) throw new WebsiteCredentialError("WEBSITE_CSV_IMPORT_UNCONFIRMED");
+    return { created, updated };
+  }
+
   static async removeWebsiteLogin(context: SecretsVaultContext, selected: WebsiteLoginSummary): Promise<boolean> {
     const unlocked = requireUnlocked(context);
     const result = await writeItems({ context: unlocked, beforeEffect: context.beforeEffect,
