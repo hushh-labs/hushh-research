@@ -341,6 +341,13 @@ export function connectGmailInPlace(
   );
 }
 
+/** Only the two names the native plugins understand, each once, in a stable order. */
+function nativeMailScopes(scopes: unknown): { mailScopes?: Array<"read" | "send"> } {
+  if (!Array.isArray(scopes)) return {};
+  const wanted = (["read", "send"] as const).filter((name) => scopes.includes(name));
+  return wanted.length > 0 ? { mailScopes: wanted } : {};
+}
+
 /** Calendar setup keeps scheduling, meeting files and optional Mail in one consent. */
 export function connectCalendarInPlace(
   request: ConnectControls & {
@@ -442,6 +449,7 @@ export function connectCalendarInPlace(
           ...(start.include_guest_photos ? { includeGuestPhotos: true } : {}),
           ...(start.include_meeting_files ? { includeMeetingFiles: true } : {}),
           ...(start.include_mail_access ? { includeMailAccess: true } : {}),
+          ...(start.include_mail_access ? nativeMailScopes(start.mail_scopes) : {}),
           ...(resolvedLoginHint ? { loginHint: resolvedLoginHint } : {}),
           ...(forceAccountPicker ? { forceSelectAccount: true } : {}),
         });

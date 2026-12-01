@@ -37,6 +37,8 @@ type OAuthStart = {
   redirect_uri: string;
   expires_at: string;
 };
+export type NativeMailScope = "read" | "send";
+
 type NativeOAuthStart = {
   configured: boolean;
   server_client_id: string;
@@ -47,6 +49,8 @@ type NativeOAuthStart = {
   include_guest_photos?: boolean;
   include_meeting_files?: boolean;
   include_mail_access?: boolean;
+  /** Only the Mail scopes this owner's Mail does not hold yet. Absent means the whole pair. */
+  mail_scopes?: NativeMailScope[];
 };
 
 import type { CalendarEventTime, CalendarEventSummary, CalendarEventsResponse } from "@/lib/calendar/calendar-event-types";
