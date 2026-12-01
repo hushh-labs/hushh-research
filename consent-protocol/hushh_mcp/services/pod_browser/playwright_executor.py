@@ -11,6 +11,7 @@ import base64
 import hashlib
 import time
 from typing import TYPE_CHECKING, Protocol, cast
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from playwright.async_api import (
@@ -40,6 +41,42 @@ from .session_state import RememberedState
 
 class BrowserFetchPort(Protocol):
     async def fetch(self, request: BrowserRequest) -> BrowserResponse: ...
+
+
+_TELEMETRY_BEACON_HOSTS = frozenset(
+    {
+        "cloudflareinsights.com",
+        "static.cloudflareinsights.com",
+        "stats.wp.com",
+        "www.google-analytics.com",
+        "analytics.google.com",
+        "region1.google-analytics.com",
+    }
+)
+_TELEMETRY_BEACON_PATH_PREFIXES = (
+    "/cdn-cgi/rum",
+    "/gen_204",
+    "/generate_204",
+    "/client_204",
+    "/g/collect",
+    "/j/collect",
+    "/ccm/collect",
+)
+
+
+def _is_telemetry_beacon_url(raw_url: str) -> bool:
+    try:
+        parsed = urlsplit(raw_url)
+    except Exception:
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    path = parsed.path or ""
+    if host in _TELEMETRY_BEACON_HOSTS:
+        return True
+    return any(
+        path == prefix or path.startswith(f"{prefix}/")
+        for prefix in _TELEMETRY_BEACON_PATH_PREFIXES
+    )
 
 
 _WEBAUTHN_REJECT_INIT_SCRIPT = """
@@ -140,8 +177,11 @@ class PlaywrightExecutor:
                 self._credential_targets is None
                 and resource_type != "Document"
                 and request.get("method") not in {"GET", "HEAD"}
-                and self._active_operation
-                in {"navigate", "observe", "scroll", "hover", "wait", "resize"}
+                and (
+                    self._active_operation
+                    in {"navigate", "observe", "scroll", "hover", "wait", "resize"}
+                    or _is_telemetry_beacon_url(str(request.get("url") or ""))
+                )
             ):
                 raise BrowserRefused("BROWSER_BACKGROUND_BEACON_BLOCKED")
             if (
@@ -390,6 +430,12 @@ class PlaywrightExecutor:
             if owner_scope and action.operation in {"click", "keys", "navigate"}:
                 await self._inspect_owner_login(page, pre_action=True)
             await perform_action(page, action, timeout_ms, self._navigate_with_download)
+            if (
+                owner_scope
+                and self._pending_owner_login is not None
+                and action.operation in {"click", "keys"}
+            ):
+                await asyncio.sleep(0.05)
             await self._settle_requests()
             await self._redirects.wait_for_document(
                 page, scope.remaining() * 1000 if scope is not None else timeout_ms
@@ -410,43 +456,58 @@ class PlaywrightExecutor:
                     else SAFE_PAUSED_PNG
                 )
             else:
-                shot_timeout = scope.remaining() * 1000 if scope is not None else 10000
-                try:
-                    png = await page.screenshot(type="png", timeout=shot_timeout)
-                    self._last_safe_png = (vp_width, vp_height, png)
-                except Exception:
-                    wait_load = getattr(page, "wait_for_load_state", None)
-                    if callable(wait_load):
-                        try:
-                            await wait_load(
-                                "domcontentloaded",
-                                timeout=min(
-                                    3000.0,
-                                    max(500.0, scope.remaining() * 1000 if scope else 3000.0),
-                                ),
-                            )
-                        except Exception:
-                            pass
-                    await asyncio.sleep(0.1)
-                    await self._settle_requests()
-                    password_focused = (
-                        await self._inspect_owner_login(page, pre_action=False)
-                        if owner_scope
-                        else False
-                    )
-                    if password_focused:
-                        from .login_capture import SAFE_PAUSED_PNG
-
-                        png = (
-                            self._last_safe_png[2]
-                            if self._last_safe_png is not None
-                            and self._last_safe_png[:2] == (vp_width, vp_height)
-                            else SAFE_PAUSED_PNG
+                png: bytes | None = None
+                last_shot_exc: Exception | None = None
+                for retry_idx, backoff_s in enumerate((0.0, 0.12, 0.25, 0.45)):
+                    if retry_idx > 0:
+                        wait_load = getattr(page, "wait_for_load_state", None)
+                        if callable(wait_load):
+                            try:
+                                await wait_load(
+                                    "domcontentloaded",
+                                    timeout=min(
+                                        2500.0,
+                                        max(400.0, scope.remaining() * 1000 if scope else 2500.0),
+                                    ),
+                                )
+                            except Exception:
+                                pass
+                        await asyncio.sleep(backoff_s)
+                        await self._settle_requests()
+                        password_focused = (
+                            await self._inspect_owner_login(page, pre_action=False)
+                            if owner_scope
+                            else False
                         )
-                    else:
-                        retry_timeout = scope.remaining() * 1000 if scope is not None else 10000
-                        png = await page.screenshot(type="png", timeout=retry_timeout)
+                        if password_focused:
+                            from .login_capture import SAFE_PAUSED_PNG
+
+                            png = (
+                                self._last_safe_png[2]
+                                if self._last_safe_png is not None
+                                and self._last_safe_png[:2] == (vp_width, vp_height)
+                                else SAFE_PAUSED_PNG
+                            )
+                            break
+                    shot_timeout = scope.remaining() * 1000 if scope is not None else 10000
+                    try:
+                        png = await page.screenshot(type="png", timeout=shot_timeout)
                         self._last_safe_png = (vp_width, vp_height, png)
+                        break
+                    except Exception as shot_exc:
+                        last_shot_exc = shot_exc
+                if png is None:
+                    if (
+                        not page.is_closed()
+                        and not self._uncertain
+                        and self._last_safe_png is not None
+                        and self._last_safe_png[:2] == (vp_width, vp_height)
+                    ):
+                        png = self._last_safe_png[2]
+                    elif last_shot_exc is not None:
+                        raise last_shot_exc
+                    else:
+                        raise BrowserRefused("BROWSER_ACTION_FAILED")
             await self._settle_requests()
             if self._uncertain:
                 raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN")
