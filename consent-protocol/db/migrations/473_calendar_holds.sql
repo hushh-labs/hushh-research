@@ -1,4 +1,7 @@
-BEGIN;
+-- SPDX-License-Identifier: Apache-2.0
+-- SPDX-FileCopyrightText: 2026 Hushh
+--
+-- Migration 473: temporary private busy holds for approved alternative meeting times.
 -- Temporary private busy holds for approved alternative meeting times.
 -- Identifiers, times and states only: no titles, guest or organizer addresses
 -- (a digest recognises the organizer), messages, drafts or credentials.
@@ -31,4 +34,3 @@ CREATE INDEX IF NOT EXISTS calendar_holds_due
 CREATE INDEX IF NOT EXISTS calendar_holds_owner ON calendar_holds (user_id, account_id, state);
 COMMENT ON TABLE calendar_holds IS 'Temporary private busy holds for offered meeting times: ids, times and states only. One row per approved review; removed on account deletion.';
 SELECT install_account_deletion_write_guards();
-COMMIT;

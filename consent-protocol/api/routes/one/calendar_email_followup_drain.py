@@ -132,7 +132,10 @@ async def _settle_holds(limit: int) -> dict[str, int]:
                 return default.calendar
             return account_schedule(account_id).calendar
 
-        return await drain_due_holds(db=default.db, service_for=calendar_for, limit=limit * 5)
+        settled: dict[str, int] = await drain_due_holds(
+            db=default.db, service_for=calendar_for, limit=limit * 5
+        )
+        return settled
     except Exception as exc:
         logger.warning("calendar_holds.drain_deferred error_type=%s", type(exc).__name__)
         return {"owners": 0, "failed": 1}

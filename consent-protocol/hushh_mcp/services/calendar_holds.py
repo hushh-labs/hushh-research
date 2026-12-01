@@ -79,7 +79,8 @@ def organizer_digest(email: str) -> str:
 def _when(value: Any) -> datetime:
     if isinstance(value, datetime):
         return value if value.tzinfo else value.replace(tzinfo=UTC)
-    return instant(str(value).replace(" ", "T", 1) if " " in str(value) else str(value))
+    parsed: datetime = instant(str(value).replace(" ", "T", 1))
+    return parsed
 
 
 def _iso(value: datetime) -> str:
