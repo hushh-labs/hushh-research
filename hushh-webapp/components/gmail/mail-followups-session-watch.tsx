@@ -58,6 +58,53 @@ async function requireCurrentGrant(box: FollowupMailbox, signal: AbortSignal) {
     throw new Error("Mailbox access changed.");
 }
 
+/** The scheduled email that belongs to this exact follow-up is cancelled, once, before it is settled. */
+async function cancelScheduledSend(
+  session: TodoWriteParams,
+  task: TodoItem,
+  scheduler: PodScheduledTasksClient,
+  signal: AbortSignal,
+  ensureCurrent: () => void,
+  ensureGrant: () => Promise<void>,
+) {
+  const item = task.mailFollowup;
+  if (!item?.scheduleId) return;
+  const saved = await tasks.load(session);
+  ensureCurrent();
+  if (!saved.tasks.some((row) => row.id === task.id && row.revision === task.revision &&
+    row.status === "pending" && row.mailFollowup?.scheduleId === item.scheduleId))
+    throw new Error("The task changed. Reopen Follow-ups.");
+  const status = await scheduler.status(signal);
+  ensureCurrent();
+  const scheduled = status.tasks.find(
+    (row) => row.id === item.scheduleId && row.capability === MAIL_FOLLOWUP_TEMPLATE,
+  );
+  if (!scheduled) throw new Error("Could not verify the scheduled follow-up.");
+  if (scheduled.state === "cancelling")
+    throw new Error("Mail is waiting for cancellation to finish.");
+  if (scheduled.state !== "completed" && scheduled.state !== "cancelled") {
+    await ensureGrant();
+    const updated = await scheduler.control(scheduled, "cancel", signal);
+    ensureCurrent();
+    if (updated.state !== "cancelled")
+      throw new Error("Mail is waiting for cancellation to finish.");
+  }
+}
+
+function sessionGuards(box: FollowupMailbox, signal: AbortSignal) {
+  const epoch = snapshotVaultSessionEpoch();
+  const current = () => !signal.aborted && isVaultSessionEpochCurrent(epoch);
+  const ensureCurrent = () => {
+    if (!current()) throw new DOMException("Session changed", "AbortError");
+  };
+  async function ensureGrant() {
+    ensureCurrent();
+    await requireCurrentGrant(box, signal);
+    ensureCurrent();
+  }
+  return { current, ensureCurrent, ensureGrant };
+}
+
 export async function checkMailFollowup(
   session: TodoWriteParams,
   task: TodoItem,
@@ -70,46 +117,28 @@ export async function checkMailFollowup(
   if (!item || task.status !== "pending") return false;
   if (item.account !== box.account || item.connection !== box.connection)
     throw new Error("Mailbox changed.");
+  // A file already waiting for the owner's review is not read again. The owner decides.
+  if (item.arrived) return false;
 
-  const epoch = snapshotVaultSessionEpoch();
-  const current = () => !signal.aborted && isVaultSessionEpochCurrent(epoch);
-  const ensureCurrent = () => {
-    if (!current()) throw new DOMException("Session changed", "AbortError");
-  };
+  const { current, ensureCurrent, ensureGrant } = sessionGuards(box, signal);
   ensureCurrent();
   const found = await client.check(box, item, signal);
   ensureCurrent();
-  if (!found.source) return false;
-  async function ensureGrant() {
-    ensureCurrent();
-    await requireCurrentGrant(box, signal);
-    ensureCurrent();
+  if (!found.source) {
+    // A file arrived that could not be read here: the promise is not settled. It is noted on the
+    // task, still open, for the owner to review. Only a task that is being watched is written to.
+    if (found.arrived && (item.watching || item.draftPlan)) {
+      await ensureGrant();
+      const noted = await tasks.updateMail(session, task, { arrived: found.arrived }, current, ensureGrant);
+      ensureCurrent();
+      if (!noted.success) throw new Error("The task changed. Reopen Follow-ups.");
+    }
+    return false;
   }
   await ensureGrant();
 
   // A scheduled outgoing email, if there is one, belongs to this exact watch.
-  if (item.scheduleId) {
-    const saved = await tasks.load(session);
-    ensureCurrent();
-    if (!saved.tasks.some((row) => row.id === task.id && row.revision === task.revision &&
-      row.status === "pending" && row.mailFollowup?.scheduleId === item.scheduleId))
-      throw new Error("The task changed. Reopen Follow-ups.");
-    const status = await scheduler.status(signal);
-    ensureCurrent();
-    const scheduled = status.tasks.find(
-      (row) => row.id === item.scheduleId && row.capability === MAIL_FOLLOWUP_TEMPLATE,
-    );
-    if (!scheduled) throw new Error("Could not verify the scheduled follow-up.");
-    if (scheduled.state === "cancelling")
-      throw new Error("Mail is waiting for cancellation to finish.");
-    if (scheduled.state !== "completed" && scheduled.state !== "cancelled") {
-      await ensureGrant();
-      const updated = await scheduler.control(scheduled, "cancel", signal);
-      ensureCurrent();
-      if (updated.state !== "cancelled")
-        throw new Error("Mail is waiting for cancellation to finish.");
-    }
-  }
+  await cancelScheduledSend(session, task, scheduler, signal, ensureCurrent, ensureGrant);
 
   const result = await tasks.updateMail(session, task, {
     received: { source: found.source, filename: found.filename, ...(found.review ? { review: true } : {}) },
@@ -117,6 +146,29 @@ export async function checkMailFollowup(
   ensureCurrent();
   if (!result.success) throw new Error("The task changed. Reopen Follow-ups.");
   return true;
+}
+
+/**
+ * The owner opened the file that could not be read here and says it is the right one. That
+ * confirmation, and nothing else, completes the follow-up. Its scheduled email is cancelled first.
+ */
+export async function confirmArrivedMailFollowup(
+  session: TodoWriteParams,
+  task: TodoItem,
+  box: FollowupMailbox,
+  scheduler: PodScheduledTasksClient,
+  signal: AbortSignal,
+) {
+  const item = task.mailFollowup;
+  if (!item?.arrived || task.status !== "pending") throw new Error("Document unavailable.");
+  if (item.account !== box.account || item.connection !== box.connection)
+    throw new Error("Mailbox changed.");
+  const { current, ensureCurrent, ensureGrant } = sessionGuards(box, signal);
+  await ensureGrant();
+  await cancelScheduledSend(session, task, scheduler, signal, ensureCurrent, ensureGrant);
+  const result = await tasks.updateMail(session, task, { confirmArrived: true }, current, ensureGrant);
+  ensureCurrent();
+  if (!result.success) throw new Error("The task changed. Reopen Follow-ups.");
 }
 
 type ReminderNotice = (task: TodoItem, sessionSignal: AbortSignal) => void;
@@ -153,7 +205,7 @@ async function prepareDueDraft(
   session: TodoWriteParams, task: TodoItem, box: FollowupMailbox, signal: AbortSignal,
 ) {
   const item = task.mailFollowup;
-  if (!item?.draftPlan || item.draft || item.received || Date.parse(item.draftPlan.dueAt) > Date.now()) return;
+  if (!item?.draftPlan || item.draft || item.received || item.arrived || Date.parse(item.draftPlan.dueAt) > Date.now()) return;
   const epoch = snapshotVaultSessionEpoch();
   const current = () => !signal.aborted && isVaultSessionEpochCurrent(epoch);
   const verify = () => requireCurrentGrant(box, signal);

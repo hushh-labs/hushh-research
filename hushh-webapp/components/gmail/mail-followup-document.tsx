@@ -29,7 +29,10 @@ export function MailFollowupDocument({
   onDraft: () => void;
   onEmail: () => void;
 }) {
-  const filename = item.received?.filename ?? "";
+  // A file that was read and confirmed has `received`; one that could not be read is `arrived`
+  // and the follow-up stays open until the owner confirms it.
+  const unsettled = !item.received && Boolean(item.arrived);
+  const filename = item.received?.filename ?? item.arrived?.filename ?? "";
   const reviewed = Boolean(item.reviewed);
   const step = reviewed
     ? { label: "Draft reply", run: onDraft, state: "Reviewed" }
@@ -44,7 +47,7 @@ export function MailFollowupDocument({
       </p>
       <h3 className={styles.heading}>{title}</h3>
       <p className={styles.sub}>
-        {item.received?.review
+        {unsettled || item.received?.review
           ? `${item.participant} sent a file. One could not read it, so check it is the right one.`
           : `${item.participant} sent the document.`}
       </p>
