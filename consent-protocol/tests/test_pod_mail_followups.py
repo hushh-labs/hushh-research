@@ -194,6 +194,23 @@ async def test_a_file_that_cannot_be_read_here_completes_for_the_owner_to_review
 
 
 @pytest.mark.asyncio
+async def test_the_real_reader_is_not_configured_in_a_uat_pod_so_the_owner_reviews(monkeypatch):
+    """A claimed UAT pod gets HUSHH_DEPLOY_ENV and ENVIRONMENT from activation and nothing sets the
+    attachment worker origin, so the real parser refuses before any network call. Before this was
+    handled, that refusal reached the route as an unknown error and the check answered 503."""
+    from hushh_mcp.services.mail_attachment_parser import parse_mail_attachment
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.delenv("HUSHH_EMAIL_ATTACHMENT_WORKER_ORIGIN", raising=False)
+    result = await _check_with_attachment(
+        monkeypatch, mime="application/pdf", parser=parse_mail_attachment
+    )
+    assert result["source"] and result["filename"] == "agreement.pdf"
+    assert result["review"] is True
+
+
+@pytest.mark.asyncio
 async def test_a_file_type_that_is_not_read_completes_for_the_owner_to_review(monkeypatch):
     parser = AsyncMock()
     result = await _check_with_attachment(
