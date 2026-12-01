@@ -103,10 +103,12 @@ export type CalendarInvitationAvailability = {
   accounts: { account_id: string; account_email: string | null; invited: boolean; status: "checked" | "incomplete" | "unavailable"; reason_code?: string; calendars: { id: string; name: string }[]; unchecked_calendars: { id: string; name: string }[] }[];
   suggested_openings: { start_at: string; end_at: string }[];
 };
-export type CalendarAttendanceReview = { exact_time?: boolean; response_status?: "accepted" | "declined" | "tentative"; calendar_id?: string; conflicts?: (CalendarEventSummary & { account_id?: string; account_email?: string })[]; unchecked_calendars?: string[]; availability?: CalendarInvitationAvailability | null; openings?: CalendarOpening[]; review_id: string; review_token: string; title: string; start?: CalendarEventTime; end?: CalendarEventTime; recipient: string | null; subject: string | null; message: string | null; rescheduling_link: string | null; sender_label: string | null; expires_at: string };
-export type CalendarAttendanceResult = { calendar: "accepted" | "declined" | "tentative" | "failed" | "unknown"; email: "not_sent" | "sent" | "failed" | "unknown"; calendar_error: string | null; email_error: string | null };
+export type CalendarHold = { hold_id: string; state: "creating" | "active" | "releasing" | "uncertain" | "released" | "expired" | "confirmed" | "failed"; reason: string | null; calendar_id: string; start_at: string; end_at: string; expires_at: string };
+const HOLD_STATES = ["creating", "active", "releasing", "uncertain", "released", "expired", "confirmed", "failed"];
+export type CalendarAttendanceReview = { exact_time?: boolean; /** Present only when a private hold of the offered time was requested. */ hold?: { hours: number }; response_status?: "accepted" | "declined" | "tentative"; calendar_id?: string; conflicts?: (CalendarEventSummary & { account_id?: string; account_email?: string })[]; unchecked_calendars?: string[]; availability?: CalendarInvitationAvailability | null; openings?: CalendarOpening[]; review_id: string; review_token: string; title: string; start?: CalendarEventTime; end?: CalendarEventTime; recipient: string | null; subject: string | null; message: string | null; rescheduling_link: string | null; sender_label: string | null; expires_at: string };
+export type CalendarAttendanceResult = { hold?: CalendarHold; calendar: "accepted" | "declined" | "tentative" | "failed" | "unknown"; email: "not_sent" | "sent" | "failed" | "unknown"; calendar_error: string | null; email_error: string | null };
 export type CalendarWindowParams = { vaultOwnerToken: string; date: string; timeZone: string; startTime: string; endTime: string; durationMinutes: 15 | 30 | 60 };
-type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean };
+type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean; hold?: boolean };
 
 /** Typed transport for the Calendar API. Components never call fetch directly. */
 export class GoogleCalendarService {
@@ -407,7 +409,7 @@ export class GoogleCalendarService {
   }
 
   private static attendanceReviewBody(params: Omit<AttendanceReviewInput, "vaultOwnerToken">) {
-    return { ...this.windowBody(params), ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), event_id: params.eventId, calendar_id: params.calendarId || "primary", offer_times: params.offerTimes, send_message: params.sendMessage ?? false, mail_only_retry: params.mailOnlyRetry ?? false, exact_time: params.exactTime ?? false, message: params.message, compose_message: params.composeMessage ?? false, ...(params.declineReason?.trim() ? { decline_reason: params.declineReason.trim() } : {}), ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}), ...(params.responseStatus ? { response_status: params.responseStatus } : {}) };
+    return { ...this.windowBody(params), ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}), event_id: params.eventId, calendar_id: params.calendarId || "primary", offer_times: params.offerTimes, send_message: params.sendMessage ?? false, mail_only_retry: params.mailOnlyRetry ?? false, exact_time: params.exactTime ?? false, message: params.message, compose_message: params.composeMessage ?? false, ...(params.hold ? { hold: true } : {}), ...(params.declineReason?.trim() ? { decline_reason: params.declineReason.trim() } : {}), ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}), ...(params.responseStatus ? { response_status: params.responseStatus } : {}) };
   }
 
   static reviewAttendance(params: AttendanceReviewInput): Promise<CalendarAttendanceReview> {
@@ -444,8 +446,22 @@ export class GoogleCalendarService {
   }
 
   private static validatedAttendanceResult(result: CalendarAttendanceResult): CalendarAttendanceResult {
-    if (!result || !["accepted", "declined", "tentative", "failed", "unknown"].includes(result.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(result.email)) throw new GoogleCalendarError("Calendar did not confirm the outcome. Check Calendar and Sent Mail before retrying.", "calendar_invalid_response", 502);
+    if (!result || !["accepted", "declined", "tentative", "failed", "unknown"].includes(result.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(result.email) || (result.hold !== undefined && !HOLD_STATES.includes(result.hold?.state))) throw new GoogleCalendarError("Calendar did not confirm the outcome. Check Calendar and Sent Mail before retrying.", "calendar_invalid_response", 502);
     return result;
+  }
+
+  /** The owner's open holds for one account, brought up to date first (expired holds are removed). */
+  static async holds(params: { firebaseIdToken: string; accountId?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<{ holds: CalendarHold[]; hold_hours: number }> {
+    const result = await scheduleRequest<{ holds: CalendarHold[]; hold_hours: number }>("holds", null, { ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
+    if (!result || !Array.isArray(result.holds) || result.holds.some(hold => !HOLD_STATES.includes(hold?.state))) throw new GoogleCalendarError("Holds could not be checked.", "calendar_invalid_response", 502);
+    return result;
+  }
+
+  /** Withdraw a hold. It stays listed until Google confirms the event is gone. */
+  static async releaseHold(params: { firebaseIdToken: string; holdId: string; accountId?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarHold> {
+    const result = await scheduleRequest<{ hold: CalendarHold }>("holds/release", null, { hold_id: params.holdId, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
+    if (!result?.hold || !HOLD_STATES.includes(result.hold.state)) throw new GoogleCalendarError("The hold could not be checked. Check your calendar before trying again.", "calendar_invalid_response", 502);
+    return result.hold;
   }
 
   static async confirmAttendance(params: { firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; vaultOwnerToken: string; accountId?: string; reviewId: string; reviewToken: string }): Promise<CalendarAttendanceResult> {
