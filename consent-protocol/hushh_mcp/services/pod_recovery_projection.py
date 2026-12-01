@@ -18,7 +18,7 @@ from hushh_mcp.services.pod_memory_replay import _location
 from hushh_mcp.services.pod_object_version import ABSENT
 
 KEY = "projections/owner-recovery-v1.bin"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_RECORDS = 10_000
 MAX_BYTES = 8 * 1024 * 1024
 INTERVAL = 64
@@ -46,6 +46,7 @@ def record_kinds() -> set[str]:
         "browser_task_v1",
         "browser_task_closed_v1",
         "browser_dispatch_v1",
+        "browser_session_v1",
         "pod_upgrade_fence",
         "pod_upgrade_idle",
         "pod_upgrade_release",
@@ -83,7 +84,10 @@ class OwnerRecoveryProjection:
             not isinstance(value, dict)
             or set(value) not in valid_keys
             or any(value.get(k) != v for k, v in binding.items())
-            or ("schema" in value and value.get("schema") != SCHEMA_VERSION)
+            or (
+                "schema" in value
+                and (type(value["schema"]) is not int or not 1 <= value["schema"] <= SCHEMA_VERSION)
+            )
             or not isinstance(value["cursor"], dict)
             or set(value["cursor"]) != {"seq", "key", "sha"}
             or not isinstance(value["records"], list)

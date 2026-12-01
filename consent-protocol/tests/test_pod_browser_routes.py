@@ -823,3 +823,86 @@ async def test_start_paused_and_post_takeover_login_capture_one_time_claim(monke
             assert all(byte == 0 for byte in second_capture.password)
         finally:
             await fixture.runtime.drain()
+
+
+async def test_connected_browser_executor_harvests_and_wipes_worker_captured_login():
+    import socket
+
+    from hushh_mcp.services.pod_browser.connected_executor import (
+        ConnectedBrowserExecutor,
+        ConnectedBrowserWorker,
+    )
+    from hushh_mcp.services.pod_browser.contracts import BrowserNetworkPermit
+    from hushh_mcp.services.pod_browser.login_capture import TransientCapturedLogin
+    from hushh_mcp.services.pod_browser.network import BrowserNetworkBroker
+    from tests.helpers.pod_browser import Executor, binding
+
+    class _AllowAuthority:
+        async def check_binding(self, _b):
+            return None
+
+        async def check_no_pending_dispatch(self, _b):
+            return None
+
+        async def authorize_request(self, _b, _req, _commit):
+            return BrowserNetworkPermit(effect_receipt_required=False)
+
+        async def authorize_credential_request(self, _b, _req, _commit, _cred):
+            return BrowserNetworkPermit(effect_receipt_required=True)
+
+        async def journal_dispatch(self, _b, _req, _commit):
+            return None
+
+        async def settle_dispatch(self, _b, _req, _commit, *, uncertain):
+            return None
+
+    class _CaptureDriver(Executor):
+        def __init__(self) -> None:
+            super().__init__()
+            self.pending = TransientCapturedLogin.create(
+                origin="https://practicetestautomation.com",
+                username="student",
+                password="SYNTHETIC_IPC_PASSWORD",  # noqa: S106
+            )
+
+        def take_ready_owner_login(self, *, promote_pending: bool = False):
+            if not promote_pending or self.pending is None:
+                return None
+            ready = self.pending
+            self.pending = None
+            return ready
+
+    bound = binding()
+    broker = BrowserNetworkBroker(
+        binding=bound,
+        allowed_origins=frozenset({"https://practicetestautomation.com"}),
+        authority=_AllowAuthority(),
+        open_public_web=True,
+    )
+    parent_sock, child_sock = socket.socketpair()
+    driver = _CaptureDriver()
+    worker_capture = driver.pending
+    worker = ConnectedBrowserWorker(bound)
+    worker_task = asyncio.create_task(worker.serve(child_sock, driver))
+    executor = await ConnectedBrowserExecutor.connect(
+        parent_sock, binding=bound, broker=broker, terminate=lambda: asyncio.sleep(0)
+    )
+    try:
+        assert await executor.harvest_owner_login(promote_pending=False) is None
+        harvested = await executor.harvest_owner_login(promote_pending=True)
+        assert harvested is not None
+        assert harvested.origin == "https://practicetestautomation.com"
+        assert worker_capture is not None
+        assert all(byte == 0 for byte in worker_capture.password)
+        claimed = harvested.claim_once()
+        assert claimed == {
+            "origin": "https://practicetestautomation.com",
+            "username": "student",
+            "password": "SYNTHETIC_IPC_PASSWORD",
+        }
+        assert all(byte == 0 for byte in harvested.password)
+        assert await executor.harvest_owner_login(promote_pending=True) is None
+    finally:
+        await executor.close()
+        worker_task.cancel()
+        await asyncio.gather(worker_task, return_exceptions=True)

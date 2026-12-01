@@ -57,6 +57,7 @@ class ScheduleTimeError(ValueError):
         super().__init__(code)
         self.code = code
         self.spoken = spoken
+        self.message = spoken
 
 
 def owner_zone(name: str | None) -> ZoneInfo:

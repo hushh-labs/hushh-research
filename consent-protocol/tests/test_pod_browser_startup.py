@@ -267,14 +267,20 @@ async def test_confidential_sandbox_gcp_ace_from_environment_resident_inpod_and_
     dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile.pod").read_text(
         encoding="utf-8"
     )
+    inpod_dockerfile = (
+        Path(__file__).resolve().parents[1] / "browser_runtime" / "Dockerfile.inpod"
+    ).read_text(encoding="utf-8")
     for required_copy in (
         "playwright_credentials.py",
         "playwright_secret_cleanup.py",
+        "login_capture.py",
         "credential_transient.py",
         "pod_sealed_envelope.py",
         "browser_runtime/credential_probe.py",
     ):
         assert required_copy in dockerfile
+    assert "login_capture.py" in inpod_dockerfile
+    assert "from hushh_mcp.services.pod_browser.login_capture import" in dockerfile
 
 
 async def test_playwright_hardening_and_sentinel_connect_open_public_web(monkeypatch, tmp_path):

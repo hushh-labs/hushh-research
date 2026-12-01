@@ -1789,17 +1789,32 @@ async def test_open_gmail_email_draft_to_self_schedule_and_credential_warning(mo
     assert res_self["primary_action"] == "save_draft"
     assert "credential_warning" not in res_self
 
-    # Outbound credential detection warning + schedule send mode
+    # Outbound credential detection warning + schedule send mode (relative to live clock)
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    tomorrow_ist = (datetime.now(ZoneInfo("Asia/Kolkata")).date() + timedelta(days=1)).isoformat()
     res_warn = await agent_tree.open_gmail_email_draft(
         request="Send credentials tomorrow",
         tool_context=ctx,
         to="dev@example.com",
         subject="Access",
         body="Here is password: SuperSecret99!",
-        scheduled_send_at="2026-12-01T09:00:00",
+        scheduled_send_at=f"{tomorrow_ist}T09:00:00",
     )
     assert res_warn["status"] == "draft_opened"
     assert res_warn["primary_action"] == "schedule"
-    assert res_warn["scheduled_send_at"].startswith("2026-12-01T03:30:00")
+    assert res_warn["scheduled_send_at"].startswith(f"{tomorrow_ist}T03:30:00")
     assert res_warn["credential_warning"] is True
     assert "password" in res_warn["credential_categories"]
+
+    res_past = await agent_tree.open_gmail_email_draft(
+        request="Send credentials in the past",
+        tool_context=ctx,
+        to="dev@example.com",
+        subject="Access",
+        body="Body",
+        scheduled_send_at="2020-01-01T09:00:00",
+    )
+    assert res_past["status"] == "invalid_schedule_time"
+    assert "already passed" in res_past["message"]
