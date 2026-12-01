@@ -599,3 +599,37 @@ async def test_draft_model_authorization_is_distinct_from_mailbox_access(monkeyp
     assert error.value.status_code == 503
     assert error.value.detail["code"] == "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE"
     reader.reply_source.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_overview_thread_retains_selected_source_after_thread_truncation():
+    selected = row("mail:1", "The selected message.", "2026-11-19T11:00:00Z")
+    selection = mail.Source(**{key: REQUEST[key] for key in ("account", "connection", "source")})
+    bounded = SimpleNamespace(
+        read_threads=AsyncMock(
+            return_value={"untrusted_external_content": [selected], "truncated": True}
+        ),
+        offered_message_ids=lambda: ("not-selected",),
+    )
+    exact = SimpleNamespace(
+        read_threads=AsyncMock(
+            return_value={"untrusted_external_content": [selected], "truncated": False}
+        ),
+        offered_message_ids=lambda: ("abcd",),
+        require_current=AsyncMock(),
+    )
+    readers = iter((bounded, exact))
+    result = await mail.assess_mail(
+        "thread",
+        selection,
+        owner="owner",
+        new_reader=lambda: next(readers),
+        credential_id=selection.connection,
+        key_resolver=lambda: KEY,
+        owner_address=None,
+        consent_token=None,
+        model_factory=None,
+    )
+    assert result["truncated"] is True
+    assert result["items"][0]["body"] == "The selected message."
+    exact.read_threads.assert_awaited_once_with(message_ids=["abcd"], whole_thread=False)
