@@ -2468,7 +2468,7 @@ async def open_gmail_email_draft(
         try:
             send_at_utc = resolve_send_at(cleaned_schedule, owner_zone=tz_name, now=now_utc)
         except ScheduleTimeError as exc:
-            return {"status": "invalid_schedule_time", "message": exc.message}
+            return {"status": "invalid_schedule_time", "message": exc.spoken}
         scheduled_iso = send_at_utc.isoformat()
         scheduled_display = format_schedule_echo(send_at_utc, tz_name, now=now_utc)
         action_mode = "schedule"
