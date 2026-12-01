@@ -439,13 +439,21 @@ class SandboxEdgeGatewayManager:
                     )
                 )
             if has_surrogate:
-                ttl = max(3600, min(7200, int(self.idle_timeout_s * 2)))
+                ttl = max(14400, min(28800, int(self.idle_timeout_s * 8)))
+                surrogate_kwargs: dict[str, Any] = {
+                    "lease_id": lease_id,
+                    "owner_id": hushh_id,
+                    "ttl_seconds": ttl,
+                }
+                if (
+                    "pod_ip"
+                    in inspect.signature(self.sentinel_control.mint_model_surrogate).parameters
+                ):
+                    surrogate_kwargs["pod_ip"] = endpoint.pod_ip
                 sentinel_tasks.append(
                     asyncio.to_thread(
                         self.sentinel_control.mint_model_surrogate,
-                        lease_id=lease_id,
-                        owner_id=hushh_id,
-                        ttl_seconds=ttl,
+                        **surrogate_kwargs,
                     )
                 )
             if sentinel_tasks:
@@ -671,20 +679,25 @@ class SandboxEdgeGatewayManager:
                     if (
                         self.sentinel_control is not None
                         and hasattr(self.sentinel_control, "set_lease_policy_with_ip")
-                        and (now_s - existing.last_sentinel_sync_s) >= 30.0
+                        and (renewed_in_place or (now_s - existing.last_sentinel_sync_s) >= 30.0)
                     ):
+                        policy_params = inspect.signature(
+                            self.sentinel_control.set_lease_policy_with_ip
+                        ).parameters
                         sync_kwargs: dict[str, Any] = {
                             "lease_id": existing.lease_id,
                             "owner_id": clean_id,
                             "pod_ip": existing.pod_ip,
                         }
-                        if (
-                            "domain_rules"
-                            in inspect.signature(
-                                self.sentinel_control.set_lease_policy_with_ip
-                            ).parameters
-                        ):
+                        if "domain_rules" in policy_params:
                             sync_kwargs["domain_rules"] = self._build_lease_domain_rules()
+                        if (
+                            "surrogate_ttl_seconds" in policy_params
+                            and existing.surrogate_expires_at_s > now_s
+                        ):
+                            sync_kwargs["surrogate_ttl_seconds"] = max(
+                                60, int(existing.surrogate_expires_at_s - now_s)
+                            )
                         with contextlib.suppress(Exception):
                             await asyncio.to_thread(
                                 self.sentinel_control.set_lease_policy_with_ip,
@@ -696,7 +709,7 @@ class SandboxEdgeGatewayManager:
 
             claim_shutdown_s = self._claim_shutdown_seconds()
             surrogate_ttl = (
-                max(3600, min(7200, int(self.idle_timeout_s * 2)))
+                max(14400, min(28800, int(self.idle_timeout_s * 8)))
                 if self.sentinel_control is not None
                 and hasattr(self.sentinel_control, "mint_model_surrogate")
                 else 0

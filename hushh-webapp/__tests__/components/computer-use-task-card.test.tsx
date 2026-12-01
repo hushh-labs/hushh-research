@@ -1375,3 +1375,61 @@ it("anchors Browser cards inline at their turn message and hides unanchored term
     transportSpy.mockRestore();
   }
 });
+
+it("keeps unanchored outcome_uncertain and prior-incarnation tasks out of BrowserTasksTimelineProvider new chats", async () => {
+  publishValidatedAuthSessionOwner("owner");
+  const uncertainBinding = { ...binding, taskId: "browser_" + "3".repeat(32) };
+  const priorIncarnationBinding = {
+    ...binding,
+    incarnation: "old_incarnation",
+    taskId: "browser_" + "4".repeat(32),
+  };
+  const tasksSpy = vi.spyOn(ComputerUseClient.prototype, "tasks").mockResolvedValue([
+    { binding: uncertainBinding, phase: "outcome_uncertain", current: true },
+    { binding: priorIncarnationBinding, phase: "outcome_uncertain", current: false },
+  ]);
+  const direct = transport();
+  const transportSpy = vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+  const reviewCount = vi.fn();
+
+  try {
+    const view = render(
+      <BrowserTasksTimelineProvider
+        enabled
+        ownerId="owner"
+        conversationKey="draft"
+        taskMessageAnchors={{}}
+        visibleMessageIds={["msg-new-turn-1"]}
+        refreshKey={1}
+        route="/one"
+        onReviewCountChange={reviewCount}
+      >
+        <div data-testid="new-chat-row-1">
+          <p>Turn 1 in new chat</p>
+          <BrowserTasksMessageSlot messageId="msg-new-turn-1" />
+        </div>
+        <div data-testid="new-chat-fallback">
+          <BrowserTasksFallbackSlot />
+        </div>
+      </BrowserTasksTimelineProvider>,
+    );
+
+    await waitFor(() => expect(tasksSpy).toHaveBeenCalled());
+    await waitFor(() => expect(reviewCount).toHaveBeenLastCalledWith(0));
+    expect(within(screen.getByTestId("new-chat-row-1")).queryByLabelText("Browser task")).toBeNull();
+    expect(
+      within(screen.getByTestId("new-chat-row-1")).queryByLabelText("Interrupted browser task"),
+    ).toBeNull();
+    expect(
+      within(screen.getByTestId("new-chat-fallback")).queryByLabelText("Browser task"),
+    ).toBeNull();
+    expect(
+      within(screen.getByTestId("new-chat-fallback")).queryByLabelText("Interrupted browser task"),
+    ).toBeNull();
+    expect(direct.read).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    tasksSpy.mockRestore();
+    transportSpy.mockRestore();
+  }
+});
