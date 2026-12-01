@@ -388,3 +388,61 @@ async def test_private_chat_memory_maps_only_verified_owner_and_commits_new_even
     with pytest.raises(PermissionError):
         await memory.search_memory(app_name="one", user_id="foreign-owner", query="synthetic")
     service.search_memory.assert_not_awaited()
+
+
+async def test_resolve_pod_memory_service_reuses_matching_owner_recovery_projection(monkeypatch):
+    import base64
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import pod_memory_service as pms_mod
+
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_ID", "ha1_owner")
+    monkeypatch.setenv("HUSSH_POD_MEMORY_KEY", base64.b64encode(b"M" * 32).decode("ascii"))
+    monkeypatch.setenv("POD_AGENT_MEMORY_ENABLED", "1")
+
+    cold_log = SimpleNamespace(
+        _owner_id="ha1_owner",
+        require_open=AsyncMock(),
+        replay=AsyncMock(return_value=[]),
+    )
+    warm_log = SimpleNamespace(
+        _owner_id="ha1_owner",
+        require_open=AsyncMock(),
+        replay=AsyncMock(side_effect=AssertionError("cold replay should be bypassed")),
+    )
+    warm_projection = SimpleNamespace(replay=AsyncMock(return_value=[]))
+    monkeypatch.setattr(pms_mod, "_resolve_log", lambda **_kw: cold_log)
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_memory_bank.resolve_memory_bank_service", lambda: None
+    )
+
+    # Matching owner authority reuses warm recovery_projection + warm log.
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_session_authority.active_session_authority",
+        lambda: SimpleNamespace(
+            store=SimpleNamespace(_log=warm_log),
+            recovery_projection=warm_projection,
+        ),
+    )
+    svc = pms_mod.resolve_pod_memory_service()
+    assert svc is not None
+    assert await svc.fact_index(limit=10) == []
+    warm_projection.replay.assert_awaited_once_with(warm_log)
+    cold_log.replay.assert_not_awaited()
+
+    # Negative control: foreign authority log owner never leaks into this owner's memory service.
+    foreign_projection = SimpleNamespace(replay=AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_session_authority.active_session_authority",
+        lambda: SimpleNamespace(
+            store=SimpleNamespace(_log=SimpleNamespace(_owner_id="ha1_other")),
+            recovery_projection=foreign_projection,
+        ),
+    )
+    svc_foreign = pms_mod.resolve_pod_memory_service()
+    assert svc_foreign is not None
+    assert await svc_foreign.fact_index(limit=10) == []
+    foreign_projection.replay.assert_not_awaited()
+    cold_log.replay.assert_awaited_once()

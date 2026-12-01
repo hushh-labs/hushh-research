@@ -9,6 +9,7 @@ checks cannot contain a compromised process in that container.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from collections.abc import Awaitable, Callable
 from typing import Protocol
@@ -28,6 +29,8 @@ from .contracts import (
 )
 from .downloads import BrowserDownloads
 from .origin import public_origin as public_origin
+
+logger = logging.getLogger(__name__)
 
 _MAX_OPEN_WEB_ORIGINS = 256
 
@@ -110,20 +113,22 @@ class BrowserNetworkBroker:
                 proxy_headers.append(("X-Hussh-Lease-Id", lease_id))
             if owner_id:
                 proxy_headers.append(("X-Hussh-Owner-Id", owner_id))
-            self._pool: httpcore.AsyncConnectionInterface = httpcore.AsyncHTTPProxy(
-                proxy_url=resolved_proxy,
-                proxy_headers=proxy_headers or None,
-                ssl_context=httpcore.default_ssl_context(),
-                max_connections=4,
-                max_keepalive_connections=0,
-                retries=0,
+            self._pool: httpcore.AsyncConnectionPool | httpcore.AsyncHTTPProxy = (
+                httpcore.AsyncHTTPProxy(
+                    proxy_url=resolved_proxy,
+                    proxy_headers=proxy_headers or None,
+                    ssl_context=httpcore.default_ssl_context(),
+                    max_connections=24,
+                    max_keepalive_connections=12,
+                    retries=2,
+                )
             )
         else:
             self._pool = httpcore.AsyncConnectionPool(
                 ssl_context=httpcore.default_ssl_context(),
                 network_backend=PublicNetworkBackend(),
-                max_connections=4,
-                max_keepalive_connections=0,
+                max_connections=24,
+                max_keepalive_connections=12,
                 retries=0,
             )
         self._closed = False
@@ -268,7 +273,7 @@ class BrowserNetworkBroker:
                 # retains its independent fifteen-second execution deadline.
                 async with asyncio.timeout(15):
                     response = await self._dispatch(request, commitment, permit)
-                    if credential_proof is not None:
+                    if credential_proof is not None and credential is not None:
                         credential.response(request, credential_proof, response)
                     return response
         except BaseException as exc:
@@ -289,7 +294,13 @@ class BrowserNetworkBroker:
                 dispatched = True
                 self._pending_effects += 1
             await self._authority.check_binding(self._binding)
-            if self._credential_check is not None:
+            post_auth_static_subresource = (
+                not dispatched
+                and request.method in {"GET", "HEAD"}
+                and self._credential_authority is not None
+                and bool(getattr(self._credential_authority, "completed", False))
+            )
+            if self._credential_check is not None and not post_auth_static_subresource:
                 await self._credential_check()
             # Takeover/Stop can win any awaited review or ledger operation.
             # Check live authority after the last await, immediately before IO.
@@ -329,6 +340,12 @@ class BrowserNetworkBroker:
         except BaseException as exc:
             if dispatched:
                 self._uncertain = True
+                logger.warning(
+                    "pod_browser.network.dispatch_uncertain reason=%s code=%s method=%s",
+                    type(exc).__name__,
+                    exc.code if isinstance(exc, BrowserRefused) else "",
+                    request.method,
+                )
                 try:
                     async with asyncio.timeout(5):
                         await self._authority.settle_dispatch(

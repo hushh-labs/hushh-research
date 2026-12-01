@@ -41,6 +41,7 @@ function sourceOf(relativePath: string): string {
  * width contract below re-checked at the same time.
  */
 const SHEET_CONSUMERS = [
+  "components/a2ui/a2ui-surface-view.tsx",
   "components/agent/agent-attachment-composer.tsx",
   "components/agent/agent-connections-drawer.tsx",
   "components/agent/agent-get-app-prompt.tsx",
@@ -67,7 +68,6 @@ const SHEET_CONSUMERS = [
   "components/one-location/redesign/circles/named-circle-flows.tsx",
   "components/profile/profile-avatar-editor.tsx",
   "components/todos/todo-add-item-sheet.tsx",
-  "components/todos/todo-list-page.tsx",
   "components/todos/todo-task-sources.tsx",
   "components/ui/sidebar.tsx",
   "lib/morphy-ux/ui/task-surfaces.tsx",

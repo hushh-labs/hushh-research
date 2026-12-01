@@ -303,6 +303,31 @@ Terminal `decision` events from `/api/kai/analyze/stream` include:
 
 These fields are additive to the canonical decision payload and mirrored in `raw_card` where applicable.
 
+### Active portfolio reads in Chat
+
+An unlocked owner session can answer from the active saved statement or linked
+portfolio through the existing device-side portfolio read. Updated clients
+advertise expanded reads and receive up to 64 holdings plus counts for the
+whole saved portfolio. The counts distinguish investment rows, grouped
+positions, and distinct tickers when every position has a known ticker.
+Clients without the expanded contract keep the 40-row response. Detailed
+holdings are used for the authorized turn and omitted from durable receipts.
+
+Dev native Finance capability version 2 accepts `portfolioContext: true` on
+a fresh, keyed `finance-dev` turn. An admitted portfolio tool call emits a
+`portfolio_context` SSE event carrying only the closed query and a short-lived
+request ID. The browser resolves the current vault selection and posts the
+result to `/api/one/pod/agent-chat/portfolio-context` using the same pod session
+and chat key. The return binds the owner, trusted app, thread, run, and query.
+It accepts one result within the live turn and limits submissions to 64 KiB.
+For allocation, native Sandbox runtimes can include `allocationValues: true`
+in the event. The browser then returns each saved bucket value and the same
+portfolio total used by the Allocation card. The runtime verifies currency,
+positive values, and consistency with the supplied percentages. Clients that
+do not negotiate this field continue to return only bucket names and percentages.
+The private answer is available live. Reopening Chat restores a receipt and
+the next question can read the current active portfolio through a fresh tool call.
+
 ### Portfolio Import Stream Terminal Diagnostics (V2)
 
 Terminal payload from `POST /api/kai/portfolio/import/stream` now includes:
@@ -358,15 +383,54 @@ or information authority.
 
 ## Private-agent scheduled tasks
 
-An activated Dev or UAT Confidential Sandbox can advertise `files_via_schedule`
+`POST /api/one/pod/tasks` accepts `once`, `daily`, `weekly`, and `monthly` in
+`repeat`. Weekly schedules may include `weekdays`, a sorted list of distinct
+integers from Monday (`0`) to Sunday (`6`). The first run must fall on one of
+the selected days in the schedule timezone. Omitting `weekdays` preserves the
+weekly cadence anchored at the first run. Monthly schedules use the first run's
+local date and skip months that lack that date. Each recurring schedule has an
+explicit authorization end time. Recurring schedules skip elapsed runs on resume.
+An owner can confirm `skip_next` on a scheduled recurring task via
+`POST /api/one/pod/tasks/control`. The new delivery revision fences the skipped
+occurrence before the next eligible run is offered.
+`run_now` confirms a distinct due-now occurrence while retaining the recurring
+schedule's regular due time. It requires at least one minute before the next
+regular run. Clients use `run_now_available` and `run_now_pending` to display
+the action and the delivery state.
+
+`GET /api/one/pod/tasks` advertises `repeat_modes` when scheduling is available.
+Its task records include an optional `weekdays` selection and up to
+five `recent_runs` per task, newest first, from the sealed schedule journal.
+Each history row contains an occurrence identifier, state, and timestamps.
+Task terms, grants, and worker credentials remain private to the agent.
+Dev Tasks can confirm one-time or recurring `agent_one.execute_task.v1` runs
+with `parameters: {goal}` through the same create contract. Repeat choices
+follow the advertised modes. Recurring confirmation includes the repeat pattern
+and the explicit authorization end time. Model work uses the private agent's
+existing permissions and approval gates.
+`GET /api/one/pod/tasks?result_for=<schedule_id>&occurrence_id=<run_id>` on Dev
+returns the validated `{result: {outcome, summary}}` for a retained terminal
+occurrence with an exact checkpoint binding. The admitted owner must have
+`pod.status` and `pkm.read`. This response is private and no-store. It never
+includes the underlying model session, instructions, or grants.
+When one connector action is parked for owner approval, the schedule exposes
+`review_available`. On Dev, Tasks can call `POST /api/one/pod/tasks/review`
+with `schedule_id`, `revision`, and `occurrence_id` to obtain the
+exact action preview. The owner confirms the preview through the private
+connector confirmation contract. `POST /api/one/pod/tasks/continue` requires
+the pending handle, exact revision and occurrence, and the resulting approval
+receipt. Both schedule requests require `pod.act` and `pkm.read`.
+Session-only lockdown pauses a due offline occurrence before its claim. An
+interrupted active claim requires review. The owner can explicitly resume a
+paused schedule after turning off lockdown.
+
+An activated Dev Confidential Sandbox can advertise `files_via_schedule`
 when its schedule worker is configured and the owner has a current action grant.
 This flag applies to reviewed Files schedules. The normal Files background queue
 still has its own availability and consent rules. The signed Sandbox publishes
 only the schedule identifier, revision, occurrence identifier and due time to
 the Hub. The queue delivers the identifiers to the owner's Sandbox, where the
 worker verifies the sealed schedule, current Files consent and approved AI binding.
-
----
 
 ## Response Format
 

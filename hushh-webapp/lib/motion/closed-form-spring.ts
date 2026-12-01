@@ -151,6 +151,149 @@ export function runClosedFormSpring(params: {
   };
 }
 
+/**
+ * Drives a closed-form damped harmonic spring directly on the browser's GPU
+ * compositor thread via the Web Animations API (`element.animate` on
+ * `transform` only), eliminating per-frame main-thread rAF callbacks while
+ * preserving exact C1 position + velocity continuity when interrupted.
+ */
+export function runCompositorTransformSpring(params: {
+  element: HTMLElement | null;
+  from: number;
+  to: number;
+  options?: ClosedFormSpringOptions;
+  formatTransform: (value: number, velocity: number) => string;
+  onUpdate?: (value: number, velocity: number) => void;
+  onComplete?: () => void;
+}): SpringDriverHandle {
+  const { element, from, to, options, formatTransform, onUpdate, onComplete } = params;
+  const reduced =
+    typeof window === "undefined" ||
+    (typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  if (!element || reduced) {
+    if (element) element.style.transform = formatTransform(to, 0);
+    onUpdate?.(to, 0);
+    onComplete?.();
+    return {
+      cancel: () => undefined,
+      getState: () => ({ value: to, velocity: 0, running: false }),
+    };
+  }
+
+  if (typeof element.animate !== "function") {
+    return runClosedFormSpring({
+      from,
+      to,
+      options,
+      onUpdate: (val, vel) => {
+        element.style.transform = formatTransform(val, vel);
+        onUpdate?.(val, vel);
+      },
+      onComplete,
+    });
+  }
+
+  const T = Math.max(0.06, options?.visualDuration ?? 0.28);
+  const maxDurationSec = T * 2.6;
+  const sampleSteps = 48;
+  let settleSec = maxDurationSec;
+  for (let i = 1; i <= sampleSteps; i += 1) {
+    const t = (maxDurationSec * i) / sampleSteps;
+    if (sampleClosedFormSpring(from, to, t, options).done) {
+      settleSec = t;
+      break;
+    }
+  }
+
+  const keyframes: Keyframe[] = [];
+  for (let i = 0; i <= sampleSteps; i += 1) {
+    const t = (settleSec * i) / sampleSteps;
+    const sample =
+      i === sampleSteps
+        ? { value: to, velocity: 0, done: true }
+        : sampleClosedFormSpring(from, to, t, options);
+    keyframes.push({
+      transform: formatTransform(sample.value, sample.velocity),
+    });
+  }
+
+  const startedAt = performance.now();
+  let running = true;
+  let settledValue = from;
+  let settledVelocity = options?.initialVelocity ?? 0;
+
+  element.style.transform = keyframes[0]!.transform as string;
+  let animation: Animation | null = null;
+  try {
+    animation = element.animate(keyframes, {
+      duration: Math.max(16, Math.round(settleSec * 1000)),
+      easing: "linear",
+      fill: "none",
+    });
+  } catch {
+    return runClosedFormSpring({
+      from,
+      to,
+      options,
+      onUpdate: (val, vel) => {
+        element.style.transform = formatTransform(val, vel);
+        onUpdate?.(val, vel);
+      },
+      onComplete,
+    });
+  }
+
+  const readCurrentSample = () => {
+    if (!running) {
+      return { value: settledValue, velocity: settledVelocity };
+    }
+    const currentMs =
+      animation && typeof animation.currentTime === "number"
+        ? animation.currentTime
+        : performance.now() - startedAt;
+    const sample = sampleClosedFormSpring(
+      from,
+      to,
+      Math.max(0, currentMs / 1000),
+      options,
+    );
+    return { value: sample.value, velocity: sample.velocity };
+  };
+
+  animation.onfinish = () => {
+    if (!running) return;
+    running = false;
+    settledValue = to;
+    settledVelocity = 0;
+    element.style.transform = formatTransform(to, 0);
+    onUpdate?.(to, 0);
+    onComplete?.();
+  };
+
+  return {
+    cancel: () => {
+      if (!running) return;
+      const snap = readCurrentSample();
+      running = false;
+      settledValue = snap.value;
+      settledVelocity = snap.velocity;
+      element.style.transform = formatTransform(snap.value, snap.velocity);
+      try {
+        animation?.cancel();
+      } catch {
+        // Ignore already cancelled animations.
+      }
+      onUpdate?.(snap.value, snap.velocity);
+    },
+    getState: () => {
+      const snap = readCurrentSample();
+      return { value: snap.value, velocity: snap.velocity, running };
+    },
+  };
+}
+
 /** Rolling 80ms pointer velocity estimator (returns px/second). */
 export function createPointerVelocityTracker() {
   const samples: Array<{ x: number; t: number }> = [];

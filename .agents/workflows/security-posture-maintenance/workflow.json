@@ -50,6 +50,7 @@
   "handoff_chain": [
     "security-audit",
     "repo-operations",
+    "dependency-security-hygiene",
     "skill-authoring",
     "docs-governance"
   ],

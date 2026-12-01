@@ -14,20 +14,26 @@ export type PortfolioContextRequest = {
   section: "holdings" | "allocation" | "performance";
   source: "active" | "last_card";
   ticker?: string;
+  detail?: "expanded";
 };
 
 const TICKER = /^[A-Z0-9][A-Z0-9.-]{0,15}$/;
 const MAX_CARD_REFERENCES = 16;
 const REFERENCE_TTL_MS = 30 * 60 * 1000;
-const MAX_ANSWER_POSITIONS = 40;
+const MAX_LEGACY_POSITIONS = 40;
+const MAX_EXPANDED_POSITIONS = 64;
 
 export function parsePortfolioContextRequest(value: unknown): PortfolioContextRequest | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { section, source, ticker, ...extra } = value as Record<string, unknown>;
+  const { section, source, ticker, detail, ...extra } = value as Record<string, unknown>;
   if (Object.keys(extra).length || (source !== "active" && source !== "last_card")) return null;
   if (section !== "holdings" && section !== "allocation" && section !== "performance") return null;
   if ("ticker" in value && (section !== "holdings" || typeof ticker !== "string" || !TICKER.test(ticker))) return null;
-  return { section, source, ...(typeof ticker === "string" ? { ticker } : {}) };
+  if ("detail" in value && detail !== "expanded") return null;
+  return {
+    section, source, ...(typeof ticker === "string" ? { ticker } : {}),
+    ...(detail === "expanded" ? { detail } : {}),
+  };
 }
 
 type PortfolioSource = {
@@ -104,7 +110,8 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
     knownNumber(portfolio.account_summary?.ending_value) !== null || model.hero.totalValue > 0;
   // Match the chart's saved allocation rows, including an authored allocation
   // mix supplied with the statement, and its portfolio-value denominator.
-  const allocation = currency && model.quality.allocationReady &&
+  const allocation = currency && (!statementCurrency || statementCurrency === currency) &&
+      model.quality.allocationReady &&
       model.allocation.length <= 6 && model.hero.totalValue > 0
     ? model.allocation.filter(row => Number.isFinite(row.value) && row.value > 0)
       .map(row => ({ ...row, percent: row.value / model.hero.totalValue * 100 }))
@@ -144,7 +151,7 @@ function portfolioFacts(resource: KaiFinancialResource, source: PortfolioSource,
   return {
     as_of, date_kind, currency,
     positions: positions.map(({ facts }) => facts),
-    allocation: allocation?.map(({ name, percent }) => ({ bucket: name, percent })) ?? null,
+    allocation: allocation?.map(({ name, percent, value }) => ({ bucket: name, percent, value })) ?? null,
     performance,
   };
 }
@@ -180,6 +187,7 @@ export async function readPortfolioContext(
   session: { userId: string; vaultKey: string; vaultOwnerToken: string; threadId: string },
   request: PortfolioContextRequest,
   isCurrent: () => boolean,
+  { allocationValues = false }: { allocationValues?: boolean } = {},
 ) {
   const reference = request.source === "last_card"
     ? cardReferences.get(referenceKey(session.userId, session.threadId)) : undefined;
@@ -204,7 +212,10 @@ export async function readPortfolioContext(
 
   const result = { status: "ok", source: source.kind, selection: request.source, ...metadata };
   if (request.section === "allocation") {
-    return allocation?.length ? { ...result, allocation } : unavailable("section_unavailable");
+    if (!allocation?.length || performance.value === null) return unavailable("section_unavailable");
+    return allocationValues
+      ? { ...result, allocation, allocation_total: performance.value }
+      : { ...result, allocation: allocation.map(({ bucket, percent }) => ({ bucket, percent })) };
   }
   if (request.section === "performance") {
     return performance.value !== null || performance.unrealized_gain !== null || performance.history_available
@@ -213,6 +224,18 @@ export async function readPortfolioContext(
   const matched = request.ticker ? positions.filter(position => position.ticker === request.ticker) : positions;
   return {
     ...result,
-    holdings: { positions: matched.slice(0, MAX_ANSWER_POSITIONS), total_count: positions.length, matched_count: matched.length },
+    holdings: {
+      positions: matched.slice(0, request.detail === "expanded" ? MAX_EXPANDED_POSITIONS : MAX_LEGACY_POSITIONS),
+      total_count: positions.length,
+      matched_count: matched.length,
+      ...(request.detail === "expanded" ? {
+        investment_rows: (portfolio.holdings ?? []).filter(
+          row => !("pending_delete" in row && row.pending_delete === true),
+        ).length,
+        unique_tickers: positions.every(row => row.ticker !== null)
+          ? new Set(positions.map(row => row.ticker)).size
+          : null,
+      } : {}),
+    },
   };
 }

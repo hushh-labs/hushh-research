@@ -50,6 +50,7 @@ from hushh_mcp.services.pkm_answer_payment_service import (
     valid_answer_price_cents,
 )
 from hushh_mcp.services.pkm_answer_receiving_queries import (
+    ACTIVE_RECIPIENT_KEY_FOR_USER,
     ANSWERABLE_WITH_RECIPIENT,
     PARTICIPANT_STATE,
     STAGE_RECIPIENT_DELIVERY,
@@ -60,10 +61,97 @@ logger = logging.getLogger(__name__)
 
 MIN_QUESTION_CHARS = 8
 MAX_QUESTION_CHARS = 2000
+VALID_ENGAGEMENT_MODES = frozenset({"immediate", "owner_deferred"})
+VALID_FORMAT_PREFERENCES = frozenset({"pdf", "structured", "either"})
+VAULT_BLOB_TERMS_KEY = "_vault_blob_terms"
+
+_KNOWN_INSTITUTIONS: tuple[tuple[str, str], ...] = (
+    ("charles schwab", "Charles Schwab"),
+    ("schwab", "Charles Schwab"),
+    ("fidelity", "Fidelity"),
+    ("vanguard", "Vanguard"),
+    ("interactive brokers", "Interactive Brokers"),
+    ("ibkr", "Interactive Brokers"),
+    ("morgan stanley", "Morgan Stanley"),
+    ("e*trade", "E*TRADE"),
+    ("etrade", "E*TRADE"),
+    ("robinhood", "Robinhood"),
+    ("coinbase", "Coinbase"),
+    ("jpmorgan", "JPMorgan Chase"),
+    ("chase", "Chase"),
+    ("bank of america", "Bank of America"),
+    ("merrill", "Merrill"),
+    ("wealthfront", "Wealthfront"),
+    ("betterment", "Betterment"),
+    ("altruist", "Altruist"),
+)
+
+
+def infer_institution_from_question(question: str | None) -> str:
+    """Derive a clean custodian/institution display label from the request text."""
+    lowered = str(question or "").lower()
+    for needle, canonical in _KNOWN_INSTITUTIONS:
+        if needle in lowered:
+            return canonical
+    return "Brokerage"
 
 
 class AnswerRequestError(RuntimeError):
     """Safe error code. Never carries SQL, credentials or PKM values."""
+
+
+def _validate_engagement_mode(value: str | None) -> str:
+    mode = "immediate" if value is None else str(value).strip()
+    if mode not in VALID_ENGAGEMENT_MODES:
+        raise AnswerRequestError("invalid_engagement_mode")
+    return mode
+
+
+def _validate_format_preference(value: str | None) -> str:
+    pref = "either" if value is None else str(value).strip()
+    if pref not in VALID_FORMAT_PREFERENCES:
+        raise AnswerRequestError("invalid_format_preference")
+    return pref
+
+
+def _validate_offered_amount_cents(value: int | None) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not (0 <= value <= 1_000_000):
+        raise AnswerRequestError("invalid_price")
+    return value
+
+
+def _validate_vault_blob_ref(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise AnswerRequestError("invalid_vault_blob")
+    file_id = str(value.get("fileId") or "").strip()
+    file_name = str(value.get("fileName") or "").strip()
+    sha256 = str(value.get("sha256") or "").strip().lower()
+    raw_bytes = value.get("bytes")
+    institution = str(value.get("institution") or "").strip()[:120]
+    scope_label = str(
+        value.get("scopeLabel")
+        or (f"Brokerage Statements - {institution}" if institution else "Vault Documents")
+    ).strip()[:160]
+    if (
+        not (1 <= len(file_id) <= 128)
+        or not (1 <= len(file_name) <= 255)
+        or len(sha256) != 64
+        or any(ch not in "0123456789abcdef" for ch in sha256)
+        or isinstance(raw_bytes, bool)
+        or not isinstance(raw_bytes, int)
+        or not (1 <= raw_bytes <= 50 * 1024 * 1024)
+    ):
+        raise AnswerRequestError("invalid_vault_blob")
+    return {
+        "fileId": file_id,
+        "fileName": file_name,
+        "sha256": sha256,
+        "bytes": raw_bytes,
+        "institution": institution or None,
+        "scopeLabel": scope_label,
+    }
 
 
 def _optional_period_date(value: str | None) -> str | None:
@@ -235,6 +323,10 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         period_start: str | None = None,
         period_end: str | None = None,
         client_request_id: str | None = None,
+        engagement_mode: str = "immediate",
+        format_preference: str = "either",
+        offered_amount_cents: int | None = None,
+        remind_monthly: bool = False,
     ) -> dict[str, Any]:
         text_question = canonical_question(question)
         if client_request_id is not None:
@@ -250,6 +342,13 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             raise AnswerRequestError("invalid_period")
         if period_start and period_end and period_start > period_end:
             raise AnswerRequestError("invalid_period")
+        mode = _validate_engagement_mode(engagement_mode)
+        pref = _validate_format_preference(format_preference)
+        offered = _validate_offered_amount_cents(offered_amount_cents)
+        remind = bool(remind_monthly)
+        initial_status = (
+            "awaiting_owner_engagement" if mode == "owner_deferred" else "pending_resolution"
+        )
 
         started = time.monotonic()
 
@@ -259,8 +358,13 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 connection.execute(
                     text(
                         """INSERT INTO pkm_answer_requests
-                       (request_id, owner_user_id, requester_user_id, question, period_start, period_end)
-                       VALUES (COALESCE(CAST(:retry_id AS UUID), gen_random_uuid()), :owner, :requester, :question, :start, :end)
+                       (request_id, owner_user_id, requester_user_id, question,
+                        period_start, period_end, status, engagement_mode,
+                        format_preference, offered_amount_cents, remind_monthly)
+                       VALUES (COALESCE(CAST(:retry_id AS UUID), gen_random_uuid()),
+                               :owner, :requester, :question, :start, :end, :status,
+                               :engagement_mode, :format_preference, :offered_amount_cents,
+                               :remind_monthly)
                        ON CONFLICT (request_id) DO NOTHING
                        RETURNING request_id"""
                     ),
@@ -271,6 +375,11 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                         "question": text_question,
                         "start": period_start,
                         "end": period_end,
+                        "status": initial_status,
+                        "engagement_mode": mode,
+                        "format_preference": pref,
+                        "offered_amount_cents": offered,
+                        "remind_monthly": remind,
                     },
                 )
                 .mappings()
@@ -307,17 +416,260 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 user_id=owner_user_id,
                 event_type="answer_request_received",
                 request_id=request_id,
-                status="pending_resolution",
+                status=initial_status,
             )
             return request_id
 
         request_id = await self._transaction(insert)
         logger.info(
-            "answer.lifecycle request=%s stage=request_create duration_ms=%.2f",
+            "answer.lifecycle request=%s stage=request_create mode=%s status=%s duration_ms=%.2f",
             request_id,
+            mode,
+            initial_status,
             (time.monotonic() - started) * 1000,
         )
+        if mode == "owner_deferred":
+            return {
+                "requestId": request_id,
+                "status": initial_status,
+                "engagementMode": mode,
+            }
         return {"requestId": request_id}
+
+    async def engage_by_owner(
+        self,
+        *,
+        request_id: str,
+        owner_user_id: str,
+        requester_name: str = "Your connection",
+        institution_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Explicit owner tap on Check with One unlocks intelligence from 0-token arrival."""
+        from hushh_mcp.one_adk.morphy_a2ui import build_fulfillment_choice_surface
+
+        def engage(connection):
+            row = self._row(
+                connection,
+                """SELECT request_id, owner_user_id, requester_user_id, question, status,
+                          format_preference, offered_amount_cents
+                   FROM pkm_answer_requests
+                   WHERE request_id = :request AND owner_user_id = :owner FOR UPDATE""",
+                {"request": request_id, "owner": owner_user_id},
+            )
+            if row is None:
+                raise AnswerRequestError("request_unavailable")
+            if row["status"] != "awaiting_owner_engagement":
+                raise AnswerRequestError("request_not_engageable")
+            self._require_active_connection(connection, owner_user_id, row["requester_user_id"])
+            recipient_key = self._row(
+                connection,
+                ACTIVE_RECIPIENT_KEY_FOR_USER,
+                {"requester": row["requester_user_id"]},
+            )
+            connection.execute(
+                text(
+                    """UPDATE pkm_answer_requests
+                       SET status = 'pending_resolution',
+                           updated_at = clock_timestamp()
+                       WHERE request_id = :request"""
+                ),
+                {"request": request_id},
+            )
+            return {
+                "question": row["question"],
+                "format_preference": row["format_preference"] or "either",
+                "offered_amount_cents": row["offered_amount_cents"],
+                "recipient_key": (
+                    {
+                        "keyId": recipient_key["key_id"],
+                        "publicKeyJwk": recipient_key["public_key_jwk"],
+                        "algorithm": recipient_key["algorithm"],
+                    }
+                    if recipient_key
+                    else None
+                ),
+            }
+
+        details = await self._transaction(engage)
+        fmt = details["format_preference"]
+        if fmt not in ("pdf", "structured", "either"):
+            fmt = "either"
+        resolved_institution = (
+            institution_name.strip()[:120]
+            if isinstance(institution_name, str) and institution_name.strip()
+            else infer_institution_from_question(details["question"])
+        )
+        return {
+            "accepted": True,
+            "requestId": request_id,
+            "status": "pending_resolution",
+            "institutionName": resolved_institution,
+            "recipientKey": details["recipient_key"],
+            "fulfillmentSurface": build_fulfillment_choice_surface(
+                request_id=request_id,
+                requester_name=requester_name,
+                institution_name=resolved_institution,
+                format_preference=fmt,
+            ),
+        }
+
+    async def stage_vault_blob_release(
+        self,
+        *,
+        owner_user_id: str,
+        request_id: str,
+        vault_blob_ref: dict[str, Any],
+        release_price_cents: int = 0,
+        remind_monthly: bool = False,
+        envelope: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Bind an owner-encrypted Vault Blob PDF to an open-ended request for $0 or paid release.
+
+        Enforces Single-Allow Zero-Knowledge Escrow: both free ($0) and priced (>$0)
+        releases require a real ECDH-P256-AES256-GCM envelope sealed against an active
+        marketplace recipient key owned by the requester, so $0 unlocks immediately and
+        >$0 unlocks atomically on verified Stripe settlement with zero second owner click.
+        """
+        blob = _validate_vault_blob_ref(vault_blob_ref)
+        if isinstance(release_price_cents, bool) or not isinstance(release_price_cents, int):
+            raise AnswerRequestError("invalid_price")
+        if release_price_cents != 0 and not valid_answer_price_cents(release_price_cents):
+            raise AnswerRequestError("invalid_price")
+
+        if not isinstance(envelope, dict):
+            raise AnswerRequestError("invalid_envelope")
+        for required_key in (
+            "recipientKeyId",
+            "ciphertext",
+            "iv",
+            "senderEphemeralPublicKeyJwk",
+        ):
+            if not envelope.get(required_key):
+                raise AnswerRequestError("invalid_envelope")
+        if not isinstance(envelope.get("senderEphemeralPublicKeyJwk"), dict):
+            raise AnswerRequestError("invalid_envelope")
+        if any(key in envelope for key in ("plaintext", "answer", "value")):
+            raise AnswerRequestError("invalid_envelope")
+        if envelope.get("algorithm", "ECDH-P256-AES256-GCM") != "ECDH-P256-AES256-GCM":
+            raise AnswerRequestError("invalid_envelope")
+
+        def write(connection):
+            row = self._row(
+                connection,
+                """SELECT request_id, owner_user_id, requester_user_id, question, status
+                   FROM pkm_answer_requests
+                   WHERE request_id = :request AND owner_user_id = :owner FOR UPDATE""",
+                {"request": request_id, "owner": owner_user_id},
+            )
+            if row is None:
+                raise AnswerRequestError("request_unavailable")
+            if row["status"] not in {
+                "awaiting_owner_engagement",
+                "pending_resolution",
+                "awaiting_owner",
+            }:
+                raise AnswerRequestError("request_not_approvable")
+            self._require_active_connection(connection, owner_user_id, row["requester_user_id"])
+
+            recipient = self._row(
+                connection,
+                """SELECT key_id FROM marketplace_recipient_keys
+                   WHERE user_id = :requester AND key_id = :key AND status = 'active' FOR SHARE""",
+                {"requester": row["requester_user_id"], "key": str(envelope["recipientKeyId"])},
+            )
+            if recipient is None:
+                raise AnswerRequestError("invalid_envelope")
+
+            terms_digest = compute_terms_digest(
+                owner_user_id=owner_user_id,
+                requester_user_id=row["requester_user_id"],
+                question=row["question"],
+                scopes=[f"vault_blob:{blob['sha256']}"],
+                amount_cents=release_price_cents,
+            )
+            next_status = "answered" if release_price_cents == 0 else "approved"
+            connection.execute(
+                text(
+                    """UPDATE pkm_answer_requests
+                       SET status = :status,
+                           amount_cents = :amount,
+                           terms_digest = :digest,
+                           approved_at = clock_timestamp(),
+                           answered_at = CASE WHEN :status = 'answered' THEN clock_timestamp() ELSE answered_at END,
+                           vault_blob_ref = CAST(:blob AS JSONB),
+                           remind_monthly = :remind,
+                           updated_at = clock_timestamp()
+                       WHERE request_id = :request"""
+                ),
+                {
+                    "request": request_id,
+                    "status": next_status,
+                    "amount": release_price_cents,
+                    "digest": terms_digest,
+                    "blob": json.dumps(blob),
+                    "remind": bool(remind_monthly),
+                },
+            )
+            revisions = {
+                "vault_blob_sha256": blob["sha256"],
+                VAULT_BLOB_TERMS_KEY: terms_digest,
+            }
+            connection.execute(
+                text(
+                    """INSERT INTO pkm_answer_deliveries
+                       (request_id, recipient_key_id, ciphertext, iv,
+                        sender_ephemeral_public_key_jwk, algorithm, source_revisions,
+                        has_content, source_kind, vault_blob_ref)
+                       VALUES (:request, :key_id, :ciphertext, :iv,
+                               CAST(:pub AS JSONB), 'ECDH-P256-AES256-GCM',
+                               CAST(:revisions AS JSONB), TRUE, 'vault_blob',
+                               CAST(:blob AS JSONB))
+                       ON CONFLICT (request_id) DO UPDATE SET
+                         recipient_key_id = EXCLUDED.recipient_key_id,
+                         ciphertext = EXCLUDED.ciphertext,
+                         iv = EXCLUDED.iv,
+                         sender_ephemeral_public_key_jwk = EXCLUDED.sender_ephemeral_public_key_jwk,
+                         source_revisions = EXCLUDED.source_revisions,
+                         has_content = TRUE,
+                         source_kind = 'vault_blob',
+                         vault_blob_ref = EXCLUDED.vault_blob_ref"""
+                ),
+                {
+                    "request": request_id,
+                    "key_id": str(envelope["recipientKeyId"]),
+                    "ciphertext": str(envelope["ciphertext"]),
+                    "iv": str(envelope["iv"]),
+                    "pub": json.dumps(envelope["senderEphemeralPublicKeyJwk"]),
+                    "revisions": json.dumps(revisions),
+                    "blob": json.dumps(blob),
+                },
+            )
+            self._feed(
+                connection,
+                user_id=row["requester_user_id"],
+                event_type=(
+                    "answer_delivered"
+                    if next_status == "answered"
+                    else "answer_request_payment_ready"
+                ),
+                request_id=request_id,
+                status=next_status,
+            )
+            return {
+                "requestId": request_id,
+                "status": next_status,
+                "amountCents": release_price_cents,
+                "termsDigest": terms_digest,
+                "vaultBlobRef": blob,
+                "remindMonthly": bool(remind_monthly),
+                "monthlyReminderPrompt": (
+                    f"Remind me monthly to refresh {blob['scopeLabel']} ({blob['fileName']})."
+                    if remind_monthly
+                    else None
+                ),
+            }
+
+        return await self._transaction(write)
 
     async def resolve_pending(self, *, request_id: str | None = None, max_jobs: int = 1) -> None:
         """Claim durable pending rows. Fast wakeups and the existing drain share leases."""
@@ -519,18 +871,23 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         """Questions awaiting this owner's review, with the resolved scopes.
 
         Carries `resolutionMode` so unresolved questions offer retry or decline.
-        Pricing requires the exact scopes accepted from the semantic resolver.
+        Also includes `awaiting_owner_engagement` zero-token arrivals with an
+        inline Morphy-One A2UI arrival surface.
         """
+        from hushh_mcp.one_adk.morphy_a2ui import build_owner_arrival_surface
 
         def read(connection):
             rows = (
                 connection.execute(
                     text(
                         """SELECT request_id, requester_user_id, question, period_start,
-                              period_end, resolution_mode, resolution_skipped_reason,
+                              period_end, status, engagement_mode, format_preference,
+                              offered_amount_cents, remind_monthly, vault_blob_ref,
+                              resolution_mode, resolution_skipped_reason,
                               created_at
                        FROM pkm_answer_requests
-                       WHERE owner_user_id = :owner AND status IN ('awaiting_owner', 'pending_resolution')
+                       WHERE owner_user_id = :owner
+                         AND status IN ('awaiting_owner_engagement', 'awaiting_owner', 'pending_resolution')
                        ORDER BY created_at"""
                     ),
                     {"owner": owner_user_id},
@@ -551,22 +908,68 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     .mappings()
                     .all()
                 )
-                out.append(
-                    {
-                        "requestId": str(row["request_id"]),
-                        "requesterUserId": row["requester_user_id"],
-                        "question": row["question"],
-                        "periodStart": row["period_start"].isoformat()
-                        if row["period_start"]
-                        else None,
-                        "periodEnd": row["period_end"].isoformat() if row["period_end"] else None,
-                        "resolutionMode": row["resolution_mode"],
-                        "resolutionSkippedReason": row["resolution_skipped_reason"],
-                        "proposedScopes": [
-                            {"scope": entry["scope"], "label": entry["label"]} for entry in scopes
-                        ],
-                    }
+                identity = (
+                    self._row(
+                        connection,
+                        """SELECT display_name FROM actor_identity_cache
+                           WHERE user_id = :uid LIMIT 1""",
+                        {"uid": row["requester_user_id"]},
+                    )
+                    or {}
                 )
+                requester_name = str(identity.get("display_name") or "Connected person")
+                engagement_mode = str(row.get("engagement_mode") or "immediate")
+                format_pref = str(row.get("format_preference") or "either")
+                offered_cents = row.get("offered_amount_cents")
+                recipient_key = self._row(
+                    connection,
+                    ACTIVE_RECIPIENT_KEY_FOR_USER,
+                    {"requester": row["requester_user_id"]},
+                )
+                entry: dict[str, Any] = {
+                    "requestId": str(row["request_id"]),
+                    "requesterUserId": row["requester_user_id"],
+                    "requesterDisplayName": requester_name,
+                    "question": row["question"],
+                    "status": row["status"],
+                    "engagementMode": engagement_mode,
+                    "formatPreference": format_pref,
+                    "offeredAmountCents": offered_cents,
+                    "remindMonthly": bool(row.get("remind_monthly")),
+                    "vaultBlobRef": row.get("vault_blob_ref"),
+                    "institutionName": infer_institution_from_question(row["question"]),
+                    "recipientKey": (
+                        {
+                            "keyId": recipient_key["key_id"],
+                            "publicKeyJwk": recipient_key["public_key_jwk"],
+                            "algorithm": recipient_key["algorithm"],
+                        }
+                        if recipient_key
+                        else None
+                    ),
+                    "periodStart": row["period_start"].isoformat() if row["period_start"] else None,
+                    "periodEnd": row["period_end"].isoformat() if row["period_end"] else None,
+                    "resolutionMode": row["resolution_mode"],
+                    "resolutionSkippedReason": row["resolution_skipped_reason"],
+                    "proposedScopes": [
+                        {"scope": item["scope"], "label": item["label"]} for item in scopes
+                    ],
+                }
+                if (
+                    engagement_mode == "owner_deferred"
+                    and row["status"] == "awaiting_owner_engagement"
+                ):
+                    fmt_val = (
+                        format_pref if format_pref in ("pdf", "structured", "either") else "either"
+                    )
+                    entry["arrivalSurface"] = build_owner_arrival_surface(
+                        request_id=str(row["request_id"]),
+                        requester_name=requester_name,
+                        question=row["question"],
+                        format_preference=fmt_val,
+                        offered_amount_cents=int(offered_cents or 0),
+                    )
+                out.append(entry)
             return out
 
         return await self._transaction(read)
@@ -726,18 +1129,29 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     .mappings()
                     .all()
                 )
-                result["coverage"] = {
-                    "included": [
-                        {"scope": entry["scope"], "label": entry["label"]}
-                        for entry in scopes
-                        if entry["approved"]
-                    ],
-                    "notIncluded": [
-                        {"scope": entry["scope"], "label": entry["label"]}
-                        for entry in scopes
-                        if not entry["approved"]
-                    ],
-                }
+                blob_ref = row.get("vault_blob_ref")
+                if not scopes and isinstance(blob_ref, dict):
+                    scope_label = str(blob_ref.get("scopeLabel") or "Vault Document").strip()
+                    file_name = str(blob_ref.get("fileName") or "PDF").strip()
+                    label = f"{scope_label} ({file_name})"[:160]
+                    result["coverage"] = {
+                        "included": [{"scope": "attr.financial.statements", "label": label}],
+                        "notIncluded": [],
+                    }
+                    result["answerSourceKind"] = row.get("delivery_source_kind") or "vault_blob"
+                else:
+                    result["coverage"] = {
+                        "included": [
+                            {"scope": entry["scope"], "label": entry["label"]}
+                            for entry in scopes
+                            if entry["approved"]
+                        ],
+                        "notIncluded": [
+                            {"scope": entry["scope"], "label": entry["label"]}
+                            for entry in scopes
+                            if not entry["approved"]
+                        ],
+                    }
             return result
 
         return await self._transaction(read)
@@ -1123,8 +1537,8 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 connection,
                 """SELECT d.recipient_key_id, d.ciphertext, d.iv,
                           d.sender_ephemeral_public_key_jwk, d.algorithm,
-                          d.source_revisions, d.has_content,
-                          r.request_id, r.status, r.terms_digest
+                          d.source_revisions, d.has_content, d.source_kind, d.vault_blob_ref,
+                          r.request_id, r.status, r.terms_digest, r.amount_cents
                    FROM pkm_answer_deliveries d
                    JOIN pkm_answer_requests r ON r.request_id = d.request_id
                    WHERE d.request_id = :request AND r.requester_user_id = :requester
@@ -1139,7 +1553,11 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             # it, staging would hand away the answer for free.
             if row["status"] != "answered":
                 raise AnswerRequestError("answer_unavailable")
-            PkmAnswerPaymentService.require_paid_answer(connection, row)
+            is_free_vault_blob = (
+                row.get("amount_cents") == 0 and row.get("source_kind") == "vault_blob"
+            )
+            if not is_free_vault_blob:
+                PkmAnswerPaymentService.require_paid_answer(connection, row)
             return row
 
         row = await self._transaction(read)
@@ -1152,9 +1570,11 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             "sourceRevisions": {
                 key: value
                 for key, value in row["source_revisions"].items()
-                if key not in {COMPOSITION_RECEIPT_KEY, COMPOSITION_TERMS_KEY}
+                if key not in {COMPOSITION_RECEIPT_KEY, COMPOSITION_TERMS_KEY, VAULT_BLOB_TERMS_KEY}
             },
             "hasContent": row["has_content"],
+            "sourceKind": row.get("source_kind") or "pkm_answer",
+            "vaultBlobRef": row.get("vault_blob_ref"),
         }
 
     # --------------------------------------------------------------- cancel

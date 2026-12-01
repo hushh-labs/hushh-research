@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { A2uiCatalogMatrixSpecimen } from "./a2ui-catalog-matrix-specimen";
+import { HoldingsSurfaceSpecimen } from "./holdings-surface-specimen";
 import {
   ArrowUpRight,
   Cloud,
@@ -28,6 +30,7 @@ import { cn } from "@/lib/utils";
 
 type PreviewFrameWidth = "full" | "drawer" | "mobile";
 type PreviewSurfaceTheme = "system" | "light" | "dark";
+type PreviewAccentMode = "blue" | "gold";
 
 const SAMPLE_HOLDINGS_MARKDOWN = `### Shared Brokerage Holdings · Kushal Trivedi
 
@@ -102,8 +105,23 @@ function SpecimenSection({
 export function ReferenceStorybook() {
   const [frameWidth, setFrameWidth] = useState<PreviewFrameWidth>("full");
   const [surfaceTheme, setSurfaceTheme] = useState<PreviewSurfaceTheme>("system");
+  const [accentMode, setAccentMode] = useState<PreviewAccentMode>("blue");
   const [autoSave, setAutoSave] = useState(true);
   const [lastAction, setLastAction] = useState<string | null>(null);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const previous = root.getAttribute("data-accent");
+    if (accentMode === "gold") {
+      root.setAttribute("data-accent", "gold");
+    } else {
+      root.removeAttribute("data-accent");
+    }
+    return () => {
+      if (previous) root.setAttribute("data-accent", previous);
+      else root.removeAttribute("data-accent");
+    };
+  }, [accentMode]);
 
   const frameClass =
     frameWidth === "mobile"
@@ -182,6 +200,27 @@ export function ReferenceStorybook() {
                 </Button>
               ))}
             </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11.5px] font-medium text-muted-foreground">
+                Accent
+              </span>
+              {(
+                [
+                  { id: "blue", label: "iOS Blue" },
+                  { id: "gold", label: "Molten Gold" },
+                ] as const
+              ).map((opt) => (
+                <Button
+                  key={opt.id}
+                  size="xs"
+                  data-testid={`storybook-accent-${opt.id}`}
+                  variant={accentMode === opt.id ? "default" : "outline"}
+                  onClick={() => setAccentMode(opt.id)}
+                >
+                  {opt.label}
+                </Button>
+              ))}
+            </div>
           </div>
 
           {lastAction ? (
@@ -195,6 +234,22 @@ export function ReferenceStorybook() {
           ) : null}
 
           <div className={cn("space-y-10", frameClass, surfaceThemeClass)}>
+            <SpecimenSection
+              eyebrow="A2UI · Morphy-One Standard"
+              title="46-Primitive Catalog, Semantic Bridge & 3 Golden Journeys"
+              description="Domain-agnostic Google A2UI v1.0 catalog (hussh.ai:morphy-one/v1) wired directly onto official shadcn/ui + Morphy primitives with closed semantic tokens, client-sealed secretRef custody, and batched snapshot/act bridge."
+            >
+              <A2uiCatalogMatrixSpecimen onActionLog={setLastAction} />
+            </SpecimenSection>
+
+            <SpecimenSection
+              eyebrow="A2UI"
+              title="Holdings"
+              description="A read-only portfolio card with rows updated through the A2UI data model."
+            >
+              <HoldingsSurfaceSpecimen />
+            </SpecimenSection>
+
             {/* Specimen 1: Global Button Density & Hairline Geometry */}
             <SpecimenSection
               eyebrow="01 · Controls & Density"

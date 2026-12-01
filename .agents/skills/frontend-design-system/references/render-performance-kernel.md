@@ -54,6 +54,20 @@ rule set a surface inherits when it is built.
     chunks inside bounded React error boundaries, and handles `ChunkLoadError`
     skew with a guarded one-shot reload so no single malformed record or deploy
     rollout wedges `GlobalError`.
+15. Retains the four primary signed-in workspaces (`Chat`, `One`, `Connect`,
+    `Feed`) and admitted Profile drawer DOM inside React 19 `<Activity>`
+    boundaries (`components/app-ui/retained-primary-tab-deck.tsx` and
+    `components/app-ui/profile-pane.tsx`) with per-workspace CSS layout
+    containment (`contain: layout style`), immediate teardown on vault relock or
+    owner switch, and `stripTransientOverlaySearchString` query isolation so
+    opening or closing drawers never re-renders covered workspaces.
+16. Drives spring indicators on the GPU compositor thread via the Web Animations
+    API (`runCompositorTransformSpring` in `lib/motion/closed-form-spring.ts`)
+    rather than per-frame JavaScript `requestAnimationFrame` loops during route
+    commits, retains Next.js 16 client router segments (`staleTimes`) to avoid
+    redundant `?_rsc=` trips on `/one/*` drill-ins, and verifies `?perf=1`
+    frame pacing against the local runtime + Floci stack before promoting to
+    `dev`.
 
 ## Proving it
 

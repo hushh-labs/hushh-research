@@ -3,11 +3,13 @@ import {
   FINANCE_PORTFOLIO_UPLOAD_EXPERIENCE_TYPE,
   FINANCE_STOCK_PREVIEW_EXPERIENCE_TYPE,
   FINANCE_TOP_GAINERS_EXPERIENCE_TYPE,
+  NATIVE_FINANCE_RECEIPT_TYPE,
   parseFinancePortfolio,
   parseFinancePortfolioUpload,
   parseFinanceStockPreview,
   parseFinanceTopGainers,
   parseFinanceToolResult,
+  parseNativeFinanceReceipt,
   type FinanceCardExperience,
 } from "./finance-chat-experiences";
 import { asRecord, parseRecord, unwrapToolResult } from "./tool-result-envelope";
@@ -49,6 +51,7 @@ export type PersonSelectionExperience = {
   candidatesIncomplete?: boolean;
 };
 export const INFORMATION_REQUEST_REVIEW_EXPERIENCE_TYPE = "one.information_request_review.v1" as const;
+export const OPEN_ENDED_ASK_EXPERIENCE_TYPE = "one.open_ended_ask.v1" as const;
 export const DOCUMENT_REQUEST_REVIEW_EXPERIENCE_TYPE = "one.document_request_review.v1" as const;
 export const DRIVE_SHARE_REVIEW_EXPERIENCE_TYPE = "one.drive_share_review.v1" as const;
 export const DRIVE_BULK_SHARE_REVIEW_EXPERIENCE_TYPE = "one.drive_bulk_share_review.v1" as const;
@@ -161,6 +164,17 @@ export type InformationRequestReviewExperience = {
   requestId: string | null;
   status: "awaiting_review" | "pending" | "mixed" | "cancelled" | "granted" | "denied" | "expired" | "revoked";
   fields: Array<ReviewField & { status?: InformationRequestItemStatus }>;
+};
+
+export type OpenEndedAskExperience = {
+  type: typeof OPEN_ENDED_ASK_EXPERIENCE_TYPE;
+  personRef: string;
+  displayName: string;
+  question: string;
+  purpose: string;
+  formatPreference: "pdf" | "structured" | "either";
+  offeredAmountCents: number;
+  surface: unknown;
 };
 
 export type DocumentRequestReviewExperience = {
@@ -279,6 +293,7 @@ export type AgentStructuredExperience =
   | CustomConnectorProbeExperience
   | ScopeDiscoveryExperience
   | InformationRequestReviewExperience
+  | OpenEndedAskExperience
   | DocumentRequestReviewExperience
   | DriveShareReviewExperience
   | DriveBulkShareReviewExperience
@@ -817,6 +832,7 @@ const EXPERIENCE_REGISTRY: Record<string, ExperienceParser> = {
   [FINANCE_PORTFOLIO_UPLOAD_EXPERIENCE_TYPE]: parseFinancePortfolioUpload,
   [FINANCE_TOP_GAINERS_EXPERIENCE_TYPE]: parseFinanceTopGainers,
   [FINANCE_STOCK_PREVIEW_EXPERIENCE_TYPE]: parseFinanceStockPreview,
+  [NATIVE_FINANCE_RECEIPT_TYPE]: parseNativeFinanceReceipt,
   [SHARED_WITH_ME_CARD_EXPERIENCE_TYPE]: parseSharedWithMeCard,
   [SCOPE_DISCOVERY_EXPERIENCE_TYPE]: parseScopeDiscovery,
   [INFORMATION_REQUEST_REVIEW_EXPERIENCE_TYPE]: parseInformationRequestReview,
@@ -955,6 +971,31 @@ export function parseAgentToolResultExperience(
     if (Array.isArray(result?.proposed) || Array.isArray(asRecord(result?.proposal)?.proposed)) {
       const discovery = parseScopeDiscovery({ ...result, status: "ok" });
       if (discovery?.proposal) return discovery;
+    }
+    const openEnded = asRecord(result?.openEndedAsk);
+    if (openEnded && (result?.status === "nothing_requestable" || result?.status === "needs_clarification")) {
+      const personRef = boundedString(openEnded.personRef, 128);
+      const displayName = boundedString(openEnded.displayName, 120);
+      const question = boundedString(openEnded.question, 2000);
+      const purpose = boundedString(openEnded.purpose, 400) ?? "To review requested information";
+      const fmtRaw = openEnded.formatPreference;
+      const formatPreference =
+        fmtRaw === "pdf" || fmtRaw === "structured" || fmtRaw === "either" ? fmtRaw : "either";
+      if (personRef && PUBLIC_PERSON_REF_PATTERN.test(personRef) && displayName && question && openEnded.surface) {
+        return {
+          type: OPEN_ENDED_ASK_EXPERIENCE_TYPE,
+          personRef,
+          displayName,
+          question,
+          purpose,
+          formatPreference,
+          offeredAmountCents:
+            typeof openEnded.offeredAmountCents === "number" && Number.isFinite(openEnded.offeredAmountCents)
+              ? Math.max(0, Math.round(openEnded.offeredAmountCents))
+              : 0,
+          surface: openEnded.surface,
+        };
+      }
     }
     return parseInformationRequestProposal(content);
   }

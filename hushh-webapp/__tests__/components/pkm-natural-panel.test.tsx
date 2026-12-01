@@ -496,6 +496,15 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     expect(screen.queryByText("One hasn’t saved anything yet.")).toBeNull();
   });
 
+  it("keeps known scopes usable while their saved details are still loading", async () => {
+    vi.mocked(PkmDomainResourceService.getManyStaleFirst).mockImplementationOnce(
+      () => new Promise(() => {}),
+    );
+    render(<PkmNaturalPanel view="home" />);
+    expect(await screen.findByTestId("memory-category-financial")).toBeEnabled();
+    expect(screen.queryByText("Opening Memory…")).toBeNull();
+  });
+
   it("shows Memory knowledge hub and Scopes categories without home search or Recently learned rows", async () => {
     await openMainScreen();
 

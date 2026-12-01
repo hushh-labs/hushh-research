@@ -20,6 +20,7 @@ from hushh_mcp.services.pod_mail_followups import (
     OpenMessage,
     Search,
     Selection,
+    Source,
     Track,
     Tracked,
     run_mail,
@@ -29,13 +30,25 @@ router = APIRouter(prefix="/api/one/pod/gmail/followups", route_class=PrivateNoS
 
 
 MailOperation = Literal[
-    "brief", "recent", "account", "search", "open", "track", "check", "draft", "document"
+    "brief",
+    "recent",
+    "account",
+    "search",
+    "overview-search",
+    "thread",
+    "open",
+    "track",
+    "check",
+    "draft",
+    "document",
 ]
 REQUEST_TYPES: dict[MailOperation, type[Selection]] = {
     "brief": Selection,
     "recent": Selection,
     "account": Selection,
     "search": Search,
+    "overview-search": Search,
+    "thread": Source,
     "open": OpenMessage,
     "track": Track,
     "check": Tracked,

@@ -14,6 +14,7 @@ import {
   AgentAttachmentDraftTray,
   AgentAttachmentLeadingControls,
 } from "@/components/agent/agent-attachment-composer";
+import { validDockEvent } from "@/lib/capacitor/native-dock";
 
 describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
   beforeEach(() => {
@@ -21,14 +22,12 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
   });
 
   it("never renders an outside quick-camera button beside + and opens an anchored Popover on desktop", async () => {
-    const onDrive = vi.fn();
     render(
       <AgentAttachmentLeadingControls
         vaultUnlocked={true}
         attachmentCount={0}
         onSelectLocalFiles={vi.fn()}
         onSelectOneFile={vi.fn()}
-        onOpenGoogleDrive={onDrive}
       />,
     );
 
@@ -43,12 +42,10 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
     expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-device")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
-    const driveRow = screen.getByTestId("attach-source-google-drive");
-    expect(driveRow).toBeInTheDocument();
-    expect(driveRow.querySelector('[data-connector-brand="drive"]')).not.toBeNull();
+    expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();
   });
 
-  it("opens a bottom Sheet with grouped-card rows on mobile", async () => {
+  it("opens a bottom Sheet with grouped-card rows on mobile without Google Drive", async () => {
     viewport.mobile = true;
     render(
       <AgentAttachmentLeadingControls
@@ -56,7 +53,6 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
         attachmentCount={0}
         onSelectLocalFiles={vi.fn()}
         onSelectOneFile={vi.fn()}
-        onOpenGoogleDrive={vi.fn()}
       />,
     );
 
@@ -69,7 +65,7 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
     expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-device")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
-    expect(screen.getByTestId("attach-source-google-drive")).toBeInTheDocument();
+    expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();
   });
 
   it("exports uniform ComposerAttachmentChip used by both Drive selections and staged attachments", async () => {
@@ -127,5 +123,54 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
     expect(draftChip).toHaveTextContent("64%");
     await waitFor(() => expect(draftChip.className).toContain("rounded-[14px]"));
     expect(driveChip.className).toContain("rounded-[14px]");
+  });
+
+  it("wires native dock attach action via openSignal without rendering a duplicate trigger", async () => {
+    viewport.mobile = true;
+    const { rerender } = render(
+      <AgentAttachmentLeadingControls
+        hideTrigger
+        openSignal={0}
+        vaultUnlocked={true}
+        attachmentCount={0}
+        onSelectLocalFiles={vi.fn()}
+        onSelectOneFile={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId("agent-chat-attach-trigger")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-chat-attach-sheet")).not.toBeInTheDocument();
+
+    rerender(
+      <AgentAttachmentLeadingControls
+        hideTrigger
+        openSignal={1}
+        vaultUnlocked={true}
+        attachmentCount={0}
+        onSelectLocalFiles={vi.fn()}
+        onSelectOneFile={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByTestId("agent-chat-attach-sheet")).toBeInTheDocument();
+    expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();
+    expect(
+      validDockEvent({
+        documentId: "doc-1",
+        ownerEpoch: "epoch-1",
+        revision: 1,
+        updateSequence: 1,
+        sequence: 1,
+        editRevision: 0,
+        editorRevision: 0,
+        privacyGeneration: 0,
+        context: "conv-1",
+        kind: "action",
+        action: "attach",
+        text: "",
+        selectionStart: 0,
+        selectionEnd: 0,
+      }),
+    ).toBe(true);
   });
 });

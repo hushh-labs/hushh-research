@@ -144,10 +144,19 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
             return row
 
         row = await self._transaction(read)
+        is_vault_blob = row.get("staged_source_kind") == "vault_blob"
         prepared = bool(
             row["staged_has_content"]
             and row["staged_recipient_active"]
-            and self._has_composed_answer({"source_revisions": row["staged_revisions"]}, row)
+            and self._has_prepared_stage(
+                {
+                    "has_content": row["staged_has_content"],
+                    "source_revisions": row["staged_revisions"],
+                    "source_kind": row.get("staged_source_kind"),
+                    "vault_blob_ref": row.get("staged_vault_blob_ref"),
+                },
+                row,
+            )
         )
         return {
             "requestStatus": row["request_status"],
@@ -158,7 +167,7 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
             if row["request_status"] == "approved"
             and prepared
             and answer_payments_enabled()
-            and answer_composer_enabled()
+            and (is_vault_blob or answer_composer_enabled())
             else None,
             "paidAt": row["paid_at"].isoformat() if row["paid_at"] else None,
             "refundedAt": row["refunded_at"].isoformat() if row["refunded_at"] else None,
@@ -200,6 +209,27 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
             return False
 
     @staticmethod
+    def _has_prepared_vault_blob(staged, request) -> bool:
+        if staged.get("source_kind") != "vault_blob" or not staged.get("has_content"):
+            return False
+        blob = staged.get("vault_blob_ref")
+        revisions = staged.get("source_revisions") or {}
+        if not isinstance(blob, dict) or not isinstance(revisions, dict):
+            return False
+        sha = blob.get("sha256")
+        if not isinstance(sha, str) or len(sha) != 64:
+            return False
+        return revisions.get("vault_blob_sha256") == sha and revisions.get(
+            "_vault_blob_terms"
+        ) == request.get("terms_digest")
+
+    @classmethod
+    def _has_prepared_stage(cls, staged, request) -> bool:
+        if staged.get("source_kind") == "vault_blob":
+            return cls._has_prepared_vault_blob(staged, request)
+        return cls._has_composed_answer(staged, request)
+
+    @staticmethod
     def _require_prepared_answer(connection, request) -> None:
         staged = (
             connection.execute(
@@ -209,13 +239,17 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
             .mappings()
             .first()
         )
+        if (
+            staged is None or staged.get("source_kind") != "vault_blob"
+        ) and not answer_composer_enabled():
+            raise AnswerPaymentError("composer_not_enabled")
         if staged is None:
             raise AnswerPaymentError("answer_not_ready")
         if not staged["has_content"]:
             raise AnswerPaymentError("answer_not_found")
         if not all(staged.get(field) for field in ("ciphertext", "iv", "recipient_key_id")):
             raise AnswerPaymentError("answer_not_ready")
-        if not PkmAnswerPaymentService._has_composed_answer(staged, request):
+        if not PkmAnswerPaymentService._has_prepared_stage(staged, request):
             raise AnswerPaymentError("answer_not_ready")
 
     def _retire_session(self, session_id: str, key: str) -> str:
@@ -341,9 +375,8 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
             decision = self._checkout_decision(request, order)
             # Recovering an idempotency key can create a new provider session
             # when an old reservation never reached Stripe. Even returning an
-            # existing payable URL must first prove a complete Gemini stage.
-            if not answer_composer_enabled():
-                raise AnswerPaymentError("composer_not_enabled")
+            # existing payable URL must first prove a complete Gemini stage
+            # (or a verified owner-sealed Vault Blob stage).
             self._require_prepared_answer(connection, request)
             return request, order, decision
 
@@ -397,8 +430,6 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
                 connection, fresh_request["owner_user_id"], requester_user_id
             )
             again = self._checkout_decision(fresh_request, fresh_order)
-            if not answer_composer_enabled():
-                raise AnswerPaymentError("composer_not_enabled")
             self._require_prepared_answer(connection, fresh_request)
             if (fresh_order["stripe_mode"] if fresh_order else answer_stripe_mode()) != order_mode:
                 raise AnswerPaymentError("payment_mode_mismatch")
@@ -875,7 +906,7 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
             if (
                 staged is not None
                 and staged["has_content"]
-                and self._has_composed_answer(staged, request)
+                and self._has_prepared_stage(staged, request)
             ):
                 moved = connection.execute(
                     text(

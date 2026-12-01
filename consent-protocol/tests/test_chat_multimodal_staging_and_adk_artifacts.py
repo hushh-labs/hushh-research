@@ -12,7 +12,13 @@ from typing import Any
 import pytest
 from google.genai import types as genai_types
 
-from hushh_mcp.one_adk.agui_factory import build_authenticated_agui
+from api.routes.one.pod_native_chat_request import NativePodChatRequest
+from hushh_mcp.one_adk.chat_adk_app import build_chat_adk_app
+from hushh_mcp.one_adk.morphy_a2ui import (
+    ONE_A2UI_CATALOG_ID,
+    build_deliverable_preview_surface,
+    validate_surface_message,
+)
 from hushh_mcp.one_adk.multimodal_attachments import (
     STATE_CHAT_ATTACHMENTS,
     PodMultimodalAttachmentPlugin,
@@ -157,7 +163,7 @@ async def test_staged_attachment_is_hidden_from_root_until_o1_promoted() -> None
 
 
 @pytest.mark.asyncio
-async def test_write_generated_deliverable() -> None:
+async def test_write_generated_deliverable_and_validated_a2ui_preview_card() -> None:
     library = _make_library()
     csv_bytes = b"ticker,shares,value\nAAPL,10,2300\nNVDA,5,700\n"
     staged = await write_generated_deliverable(
@@ -170,6 +176,25 @@ async def test_write_generated_deliverable() -> None:
     )
     assert staged["state"] == "ready"
     assert staged["chatStaging"]["scope"] == "generated_deliverable"
+
+    surface = build_deliverable_preview_surface(
+        file_id=staged["id"],
+        file_name=staged["name"],
+        mime_type="text/csv",
+        byte_size=len(csv_bytes),
+        summary="2 holdings exported",
+        thread_id="thread-99",
+        promoted=False,
+    )
+    validated = validate_surface_message(surface)
+    assert validated["createSurface"]["catalogId"] == ONE_A2UI_CATALOG_ID
+    comps = {node["id"]: node for node in validated["createSurface"]["components"]}
+    assert comps["document_tile"]["component"] == "DocumentPreviewTile"
+    intents = [a["intent"] for a in comps["actions"]["actions"]]
+    assert intents == [
+        f"deliverable.download:{staged['id']}",
+        f"deliverable.save_to_files:{staged['id']}",
+    ]
 
 
 @pytest.mark.asyncio
@@ -272,20 +297,26 @@ async def test_multimodal_plugin_injects_perception_and_workspace_lanes_once(
     assert mounted_files[0].read_bytes() == b"acct,usd\nchecking,1200\n"
 
 
-def test_turn_attachment_validation_enforces_limits() -> None:
-    valid = validate_turn_attachments(
-        [
-            {
-                "fileId": "a" * 32,
-                "name": "photo.jpg",
-                "mimeType": "image/jpeg",
-                "byteSize": 2048,
-                "source": "camera",
-            }
-        ]
+def test_native_pod_chat_request_accepts_attachment_only_and_enforces_limits() -> None:
+    req = NativePodChatRequest.model_validate(
+        {
+            "transport": "native-adk-v1",
+            "threadId": "thread-1",
+            "runId": "run-1",
+            "attachments": [
+                {
+                    "fileId": "a" * 32,
+                    "name": "photo.jpg",
+                    "mimeType": "image/jpeg",
+                    "byteSize": 2048,
+                    "source": "camera",
+                }
+            ],
+        }
     )
-    assert len(valid) == 1
-    assert valid[0]["lane"] == "perception"
+    assert req.message is None
+    assert len(req.attachments) == 1
+    assert req.attachments[0].lane == "perception"
 
     # Reject > 10 attachments.
     with pytest.raises(ValueError):
@@ -293,7 +324,7 @@ def test_turn_attachment_validation_enforces_limits() -> None:
             [
                 {
                     "fileId": f"{i:032x}",
-                    "name": f"{i}.png",
+                    "name": f"f{i}.png",
                     "mimeType": "image/png",
                     "byteSize": 100,
                 }
@@ -329,15 +360,14 @@ def test_turn_attachment_validation_enforces_limits() -> None:
         )
 
 
-def test_build_authenticated_agui_wires_multimodal_plugin() -> None:
+def test_build_chat_adk_app_wires_multimodal_plugin_and_optional_compaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from google.adk.agents import LlmAgent
-    from google.adk.sessions import InMemorySessionService
 
     agent = LlmAgent(name="one", model="gemini-2.5-flash", instruction="Test")
-    agui = build_authenticated_agui(
-        agent,
-        InMemorySessionService(),
-        app_name="one",
-        user_id_extractor=lambda _input: "owner",
-    )
-    assert any(isinstance(p, PodMultimodalAttachmentPlugin) for p in agui._app.plugins)
+    monkeypatch.setenv("HUSHH_ADK_EVENTS_COMPACTION_FORCE_TEST", "1")
+    app = build_chat_adk_app(agent, app_name="one")
+    assert any(isinstance(p, PodMultimodalAttachmentPlugin) for p in app.plugins)
+    assert app.events_compaction_config is not None
+    assert app.events_compaction_config.compaction_interval == 12

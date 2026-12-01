@@ -20,6 +20,8 @@ from hushh_mcp.services.pod_object_version import ABSENT
 # A v1 cursor can be past mailbox records that v1 never retained.
 LEGACY_KEY = "projections/owner-recovery-v1.bin"
 KEY = "projections/owner-recovery-v2.bin"
+SCHEMA_VERSION = 4
+MIN_STARTUP_SCHEMA_VERSION = 3
 MAX_RECORDS = 10_000
 MAX_BYTES = 8 * 1024 * 1024
 INTERVAL = 64
@@ -47,6 +49,10 @@ def record_kinds() -> set[str]:
         AUTHORITY_TRUST_KIND,
         AUTHORITY_TOMBSTONE_KIND,
         *MEMORY_RECORD_KINDS,
+        "browser_task_v1",
+        "browser_task_closed_v1",
+        "browser_dispatch_v1",
+        "browser_session_v1",
         "pod_upgrade_fence",
         "pod_upgrade_idle",
         "pod_upgrade_release",
@@ -63,22 +69,36 @@ class OwnerRecoveryProjection:
     def __init__(self, *, owner: str, max_records: int = MAX_RECORDS, max_bytes: int = MAX_BYTES):
         self.owner, self.max_records, self.max_bytes = owner, max_records, max_bytes
         self._sealed: bytes | None = None
+        self._cursor: PodLogCursor | None = None
         self._generation = ABSENT
         self._loaded = False
         self._uncached = False
         self._saved_seq = 0
+        self._schema = 0
         self._lock = asyncio.Lock()
 
-    def _decode(self, log, blob: bytes | None, binding: dict) -> tuple[Any, list]:
+    @property
+    def schema_version(self) -> int:
+        return self._schema
+
+    def _decode(self, log, blob: bytes | None, binding: dict) -> tuple[Any, list, int]:
         if blob is None:
-            return None, []
+            return None, [], SCHEMA_VERSION
         if len(blob) > self.max_bytes:
             raise PodLogTampered("Owner recovery projection exceeds its bound.")
         value = log._unseal(blob)
+        valid_keys = (
+            {*binding, "cursor", "records"},
+            {*binding, "schema", "cursor", "records"},
+        )
         if (
             not isinstance(value, dict)
-            or set(value) != {*binding, "cursor", "records"}
+            or set(value) not in valid_keys
             or any(value.get(k) != v for k, v in binding.items())
+            or (
+                "schema" in value
+                and (type(value["schema"]) is not int or not 1 <= value["schema"] <= SCHEMA_VERSION)
+            )
             or not isinstance(value["cursor"], dict)
             or set(value["cursor"]) != {"seq", "key", "sha"}
             or not isinstance(value["records"], list)
@@ -98,7 +118,13 @@ class OwnerRecoveryProjection:
             ):
                 raise PodLogTampered("Owner recovery projection records invalid.")
             previous = row["seq"]
-        return cursor, value["records"]
+        raw_schema = value.get("schema")
+        # Schema 3 already covers every startup, authority, config, memory, and
+        # Browser task/dispatch record kind. Never discard a valid schema-3
+        # anchor during pod startup, which must stay inside the 25s lease budget.
+        if type(raw_schema) is not int or raw_schema < MIN_STARTUP_SCHEMA_VERSION:
+            return None, [], SCHEMA_VERSION
+        return cursor, value["records"], raw_schema
 
     async def recover(self, log: Any, *, force_save: bool = False) -> list[dict] | None:
         if log._owner_id != self.owner:
@@ -117,7 +143,7 @@ class OwnerRecoveryProjection:
                     )
                 except ObjectReadTooLarge:
                     raise PodLogTampered("Owner recovery projection exceeds its bound.") from None
-            anchor, records = self._decode(log, blob, binding)
+            anchor, records, effective_schema = self._decode(log, blob, binding)
             saved_seq = self._saved_seq if self._loaded else anchor.seq if anchor else 0
             tail: list[dict] = []
             size = len(json.dumps(records, ensure_ascii=False).encode())
@@ -139,14 +165,28 @@ class OwnerRecoveryProjection:
                 return None
             records.extend(reversed(tail))
             if cursor is None:
+                self._cursor, self._schema = None, SCHEMA_VERSION
                 return records
-            sealed = log._seal({**binding, "cursor": asdict(cursor), "records": records})
+            sealed = log._seal(
+                {
+                    **binding,
+                    "schema": effective_schema,
+                    "cursor": asdict(cursor),
+                    "records": records,
+                }
+            )
             if len(sealed) > self.max_bytes:
-                self._uncached, self._sealed = True, None
+                self._uncached, self._sealed, self._cursor = True, None, None
                 return None
             # Publish no partial replay. A fresh caller must also hold its lease.
-            self._sealed, self._generation, self._loaded = sealed, generation, True
-            if force_save or blob is None or cursor.seq - saved_seq >= INTERVAL:
+            self._sealed, self._cursor, self._generation, self._loaded, self._schema = (
+                sealed,
+                cursor,
+                generation,
+                True,
+                effective_schema,
+            )
+            if force_save or blob is None or anchor is None or cursor.seq - saved_seq >= INTERVAL:
                 await log.require_open()
                 try:
                     written = await log._store.put_if_generation(KEY, sealed, generation)
@@ -167,6 +207,12 @@ class OwnerRecoveryProjection:
         records = await self.recover(log)
         return await log.replay() if records is None else records
 
+    async def replay_with_cursor(self, log: Any) -> tuple[list[dict], PodLogCursor | None] | None:
+        records = await self.recover(log)
+        if records is None:
+            return None
+        return records, self._cursor
+
 
 async def replay_owner_records(log: Any) -> list[dict]:
     """Existing lifecycle readers may share only their current owner's projection."""
@@ -180,3 +226,23 @@ async def replay_owner_records(log: Any) -> list[dict]:
     records = await projection.replay(log)
     await authority.require_held()
     return records
+
+
+async def replay_owner_records_with_cursor(
+    log: Any,
+    *,
+    min_schema: int = MIN_STARTUP_SCHEMA_VERSION,
+) -> tuple[list[dict], PodLogCursor | None] | None:
+    """Return projection-verified owner records and cursor when active."""
+    from hushh_mcp.services.pod_session_authority import active_session_authority
+
+    authority = active_session_authority()
+    projection = getattr(authority, "recovery_projection", None)
+    if projection is None or getattr(log, "_owner_id", None) != getattr(projection, "owner", None):
+        return None
+    await authority.require_held()
+    recovered = await projection.replay_with_cursor(log)
+    await authority.require_held()
+    if recovered is None or getattr(projection, "schema_version", 0) < min_schema:
+        return None
+    return recovered
