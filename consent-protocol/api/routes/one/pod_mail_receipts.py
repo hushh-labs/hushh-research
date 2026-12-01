@@ -49,7 +49,7 @@ class ReceiptRead(BaseModel):
         pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
     )
     page: int = Field(default=1, ge=1, le=50)
-    per_page: int = Field(default=6, ge=1, le=6)
+    per_page: int = Field(default=6, ge=1, le=24)
     cursor: str | None = Field(default=None, max_length=16384)
     checkpoint: str | None = Field(default=None, max_length=8192)
     incremental: bool = False

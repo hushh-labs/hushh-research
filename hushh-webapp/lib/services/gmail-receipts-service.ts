@@ -24,7 +24,8 @@ import {
   GMAIL_RECEIPTS_API_TEMPLATES,
 } from "@/lib/services/kai-profile-api-paths";
 
-const MAX_LIVE_RECEIPTS_PER_PAGE = 6;
+const MAX_LIVE_RECEIPTS_PER_PAGE = 24;
+const DEFAULT_LIVE_RECEIPTS_PER_PAGE = 18;
 
 // SHORT (1 min) TTL: fast enough to still reflect a just-completed OAuth
 // connect (callers that need guaranteed-fresh data, like the OAuth return
@@ -580,9 +581,15 @@ function parseLiveReceiptScanResponse(
   if (!isRecord(payload) || !Array.isArray(payload.items)) {
     throw invalidLiveReceiptResponse();
   }
+  // Rolling-deploy skew safety: accept a narrower server page cap (e.g. older
+  // pods capped at 6 when the client requests 18) without allowing widening.
+  if (!isIntegerInRange(payload.per_page, 1, Math.min(expected.perPage, MAX_LIVE_RECEIPTS_PER_PAGE))) {
+    throw invalidLiveReceiptResponse();
+  }
+  const effectivePerPage = payload.per_page as number;
   if ((payload.checkpoint != null && (typeof payload.checkpoint !== "string" || !/^grc1_[A-Za-z0-9_-]{39,8100}$/.test(payload.checkpoint))) ||
       (payload.sync_mode != null && !["bootstrap", "delta"].includes(String(payload.sync_mode))) ||
-      (payload.unavailable_events != null && (!Array.isArray(payload.unavailable_events) || payload.unavailable_events.length > 6 || !payload.unavailable_events.every(value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value))))) throw invalidLiveReceiptResponse();
+      (payload.unavailable_events != null && (!Array.isArray(payload.unavailable_events) || payload.unavailable_events.length > effectivePerPage || !payload.unavailable_events.every(value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value))))) throw invalidLiveReceiptResponse();
   const rollover = ["bootstrap", "delta"].includes(String(payload.sync_mode)) && payload.page === 50 &&
     payload.has_more === true && typeof payload.next_cursor === "string" && payload.next_cursor.length > 0 && payload.checkpoint == null;
   const items = payload.items.map(parseLiveReceiptItem);
@@ -591,22 +598,22 @@ function parseLiveReceiptScanResponse(
   const evidenceCounts = isRecord(coverage) ? coverage.evidence_counts : null;
   if (
     payload.page !== expected.page ||
-    payload.per_page !== expected.perPage ||
     payload.returned_count !== items.length ||
+    items.length > effectivePerPage ||
     typeof payload.has_more !== "boolean" ||
     !isRecord(coverage) ||
     coverage.source !== "gmail_live" ||
-    !isIntegerInRange(coverage.listed_count, 0, MAX_LIVE_RECEIPTS_PER_PAGE) ||
+    !isIntegerInRange(coverage.listed_count, 0, effectivePerPage) ||
     !isIntegerInRange(
       coverage.candidate_count,
       0,
-      MAX_LIVE_RECEIPTS_PER_PAGE,
+      effectivePerPage,
     ) ||
-    !isIntegerInRange(coverage.matched_count, 0, MAX_LIVE_RECEIPTS_PER_PAGE) ||
+    !isIntegerInRange(coverage.matched_count, 0, effectivePerPage) ||
     !isIntegerInRange(coverage.pages_scanned, 1, expected.page) ||
-    !isIntegerInRange(coverage.max_messages, 1, MAX_LIVE_RECEIPTS_PER_PAGE) ||
-    coverage.max_messages !== expected.perPage ||
-    ![10, 50].includes(Number(coverage.max_pages)) ||
+    !isIntegerInRange(coverage.max_messages, 1, effectivePerPage) ||
+    coverage.max_messages !== effectivePerPage ||
+    !isIntegerInRange(coverage.max_pages, 1, 50) ||
     (coverage.max_pages === 50 && payload.has_more && !payload.next_cursor) ||
     (payload.next_cursor != null && (typeof payload.next_cursor !== "string" || payload.next_cursor.length > 8192)) ||
     typeof coverage.reached_limit !== "boolean" ||
@@ -619,12 +626,12 @@ function parseLiveReceiptScanResponse(
     !isIntegerInRange(
       rejectionCounts.missing_receipt_signal,
       0,
-      MAX_LIVE_RECEIPTS_PER_PAGE,
+      effectivePerPage,
     ) ||
     !isIntegerInRange(
       rejectionCounts.extractor_not_receipt,
       0,
-      MAX_LIVE_RECEIPTS_PER_PAGE,
+      effectivePerPage,
     ) ||
     rejectionCounts.missing_receipt_signal +
       rejectionCounts.extractor_not_receipt +
@@ -650,7 +657,7 @@ function parseLiveReceiptScanResponse(
     checkpoint: (payload.checkpoint ?? null) as string | null,
     unavailable_events: (payload.unavailable_events ?? []) as string[],
     page: expected.page,
-    per_page: expected.perPage,
+    per_page: effectivePerPage,
     returned_count: items.length,
     has_more: payload.has_more,
     coverage: coverage as unknown as GmailLiveReceiptScanCoverage,
@@ -1308,7 +1315,7 @@ export class GmailReceiptsService {
       1,
       Math.min(
         MAX_LIVE_RECEIPTS_PER_PAGE,
-        Math.trunc(params.perPage ?? MAX_LIVE_RECEIPTS_PER_PAGE),
+        Math.trunc(params.perPage ?? DEFAULT_LIVE_RECEIPTS_PER_PAGE),
       ),
     );
     try {
