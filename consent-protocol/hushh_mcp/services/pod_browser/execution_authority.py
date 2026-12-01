@@ -284,6 +284,10 @@ class PublicResearchNetworkAuthority:
         ):
             raise BrowserRefused("BROWSER_REQUEST_NOT_QUALIFIED")
         scope.remaining()
+        if self._policy.open_public_web and scope.actor == "owner":
+            if any(name.lower() == "proxy-authorization" for name, _ in request.headers):
+                raise BrowserRefused("BROWSER_REQUEST_NOT_QUALIFIED")
+            return BrowserNetworkPermit(effect_receipt_required=True)
         # HTTP verbs cannot establish whether a website changes records or
         # transmits private information. Only the explicit public read rules
         # above bypass review. Keep credential-bearing paths, queries, headers
