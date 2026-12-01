@@ -62704,12 +62704,17 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:route.kyc_requests",
+      "screens:screen:/one/kyc"
+    ],
     "breaking": [],
-    "changed": [],
+    "changed": [
+      "screens:screen:/one/gmail"
+    ],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "450b9e4b6e122eac",
     "migrated": [],
     "removed": []
   },
