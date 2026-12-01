@@ -17,7 +17,8 @@
  * Capacitor.isNativePlatform() checks — env(safe-area-inset-top)
  * evaluates correctly in both environments.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
+import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import { TopBarRouteAccessoryHost } from "./top-bar-route-accessory";
 import { visitFeedSearchRoute } from "@/lib/feed/feed-search-memory";
 import { openFeedSearch } from "@/lib/feed/feed-search-events";
@@ -404,9 +405,18 @@ export interface AppTopShellProps {
   model: TopShellRouteModel;
 }
 
-export function AppTopShell({ className, model }: AppTopShellProps) {
+export function AppTopShell(props: AppTopShellProps) {
+  return <MemoizedAppTopShell {...props} />;
+}
+
+const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }: AppTopShellProps) {
   const router = useRouter();
-  const searchParams = useSearchParams();
+  const rawSearchParams = useSearchParams();
+  const overlayFreeSearchString = stripTransientOverlaySearchString(rawSearchParams);
+  const searchParams = useMemo(
+    () => new URLSearchParams(overlayFreeSearchString),
+    [overlayFreeSearchString],
+  );
   const { isAuthenticated, user, userId, loading: authLoading, sessionVerificationRequired } = useAuth();
   const { isVaultUnlocked } = useVault();
   const { activePersona, riaCapability, riaEntryRoute, switchPersona } =
@@ -1320,4 +1330,4 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
       ) : null}
     </div>
   );
-}
+});

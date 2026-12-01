@@ -624,8 +624,21 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   // reads would land inside that frame. Wait out the enter beat instead and
   // sample the settled page.
   let routeSettleTimer: number | null = null;
+  let hadFullBleed = false;
   engineRequestSample = () => {
     bindScrollRoot();
+    const hasFullBleed = Boolean(
+      document.querySelector(`[${AMBIENT_CHROME_FULL_BLEED_ATTR}]`),
+    );
+    if (
+      root.dataset.ambientChromePrimed === "true" &&
+      !hasFullBleed &&
+      !hadFullBleed &&
+      Boolean(document.querySelector("[data-retained-tab-pane]"))
+    ) {
+      return;
+    }
+    hadFullBleed = hasFullBleed;
     if (routeSettleTimer !== null) window.clearTimeout(routeSettleTimer);
     routeSettleTimer = window.setTimeout(() => {
       routeSettleTimer = null;

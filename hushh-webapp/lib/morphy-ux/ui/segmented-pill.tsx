@@ -5,7 +5,7 @@ import * as React from "react";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import {
   createPointerVelocityTracker,
-  runClosedFormSpring,
+  runCompositorTransformSpring,
   type SpringDriverHandle,
 } from "@/lib/motion/closed-form-spring";
 import { cn } from "@/lib/utils";
@@ -172,58 +172,72 @@ export const SegmentedPill = React.forwardRef<
       slotPositionRef.current = activeIndex;
     }
 
-    const writeIndicatorTransform = React.useCallback(
+    const formatIndicatorTransform = React.useCallback(
       (slotPos: number, slotVel: number) => {
-        const indicator = indicatorRef.current;
-        if (!indicator) return;
         const stretch = Math.min(0.11, Math.abs(slotVel) * 0.016);
         const scaleX = 1 + stretch;
         const scaleY = 1 - stretch * 0.42;
-        indicator.style.transform =
-          stretch > 0.002
-            ? `translate3d(calc(${slotPos * 100}% + var(--segment-drag-x, 0px)), 0, 0) scale3d(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)}, 1)`
-            : `translate3d(calc(${slotPos * 100}% + var(--segment-drag-x, 0px)), 0, 0)`;
+        return stretch > 0.002
+          ? `translate3d(calc(${slotPos * 100}% + var(--segment-drag-x, 0px)), 0, 0) scale3d(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)}, 1)`
+          : `translate3d(calc(${slotPos * 100}% + var(--segment-drag-x, 0px)), 0, 0)`;
       },
       [],
     );
 
+    const writeIndicatorTransform = React.useCallback(
+      (slotPos: number, slotVel: number) => {
+        const indicator = indicatorRef.current;
+        if (!indicator) return;
+        indicator.style.transform = formatIndicatorTransform(slotPos, slotVel);
+      },
+      [formatIndicatorTransform],
+    );
+
     React.useLayoutEffect(() => {
       if (!liquidGlide) return;
-      const currentPos = slotPositionRef.current ?? activeIndex;
+      const previousSpring = springRef.current?.getState();
+      const currentPos = previousSpring?.running
+        ? previousSpring.value
+        : (slotPositionRef.current ?? activeIndex);
+      const initialVel = previousSpring?.running
+        ? previousSpring.velocity
+        : slotVelocityRef.current;
       if (
         Math.abs(currentPos - activeIndex) < 0.001 &&
-        Math.abs(slotVelocityRef.current) < 0.01
+        Math.abs(initialVel) < 0.01
       ) {
+        springRef.current?.cancel();
         slotPositionRef.current = activeIndex;
+        slotVelocityRef.current = 0;
         writeIndicatorTransform(activeIndex, 0);
         return;
       }
       springRef.current?.cancel();
-      springRef.current = runClosedFormSpring({
+      springRef.current = runCompositorTransformSpring({
+        element: indicatorRef.current,
         from: currentPos,
         to: activeIndex,
         options: {
-          visualDuration: 0.28,
-          bounce: 0.08,
-          initialVelocity: slotVelocityRef.current,
+          visualDuration: 0.24,
+          bounce: 0.06,
+          initialVelocity: initialVel,
           restDelta: 0.002,
           restSpeed: 0.04,
         },
+        formatTransform: formatIndicatorTransform,
         onUpdate: (pos, vel) => {
           slotPositionRef.current = pos;
           slotVelocityRef.current = vel;
-          writeIndicatorTransform(pos, vel);
         },
         onComplete: () => {
           slotPositionRef.current = activeIndex;
           slotVelocityRef.current = 0;
-          writeIndicatorTransform(activeIndex, 0);
         },
       });
       return () => {
         springRef.current?.cancel();
       };
-    }, [activeIndex, liquidGlide, writeIndicatorTransform]);
+    }, [activeIndex, formatIndicatorTransform, liquidGlide, writeIndicatorTransform]);
 
     React.useEffect(() => {
       if (previousValueRef.current === value) {
@@ -314,25 +328,25 @@ export const SegmentedPill = React.forwardRef<
         return;
       }
       springRef.current?.cancel();
-      springRef.current = runClosedFormSpring({
+      springRef.current = runCompositorTransformSpring({
+        element: indicatorRef.current,
         from: currentPos,
         to: activeIndex,
         options: {
-          visualDuration: 0.26,
-          bounce: 0.08,
+          visualDuration: 0.24,
+          bounce: 0.06,
           initialVelocity: slotVel,
           restDelta: 0.002,
           restSpeed: 0.04,
         },
+        formatTransform: formatIndicatorTransform,
         onUpdate: (pos, vel) => {
           slotPositionRef.current = pos;
           slotVelocityRef.current = vel;
-          writeIndicatorTransform(pos, vel);
         },
         onComplete: () => {
           slotPositionRef.current = activeIndex;
           slotVelocityRef.current = 0;
-          writeIndicatorTransform(activeIndex, 0);
         },
       });
     };

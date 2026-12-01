@@ -34,7 +34,13 @@ import { AzureReturnBootRecovery } from "@/components/connections/azure-return-b
 import { InitialContactsBridge } from "@/components/onboarding/initial-contacts-bridge";
 import { ReceiptDeviceSyncBridge } from "@/lib/mail/receipt-device-sync-bridge";
 import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
-import { VaultProvider } from "@/lib/vault/vault-context";
+import { VaultProvider, useVault } from "@/lib/vault/vault-context";
+import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
+import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
+import {
+  RetainedPrimaryTabDeck,
+  resolveRetainedPrimaryTabSlot,
+} from "@/components/app-ui/retained-primary-tab-deck";
 import { StepProgressProvider } from "@/lib/progress/step-progress-context";
 import { StepProgressBar } from "@/components/app-ui/step-progress-bar";
 import { CacheProvider } from "@/lib/cache/cache-context";
@@ -153,6 +159,7 @@ import {
 
 interface ProvidersProps {
   children: ReactNode;
+  enableRetainedPrimaryTabs?: boolean;
 }
 
 const ProvidersRootNavigationEffects = memo(
@@ -245,12 +252,13 @@ const AppDomainProviders = memo(function AppDomainProviders({
   );
 });
 
-function AppShellFrame({ children }: ProvidersProps) {
+function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: ProvidersProps) {
   const interfaceRevision = useInterfaceRevision();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { isAuthenticated, loading: authLoading, sessionVerificationRequired, userId } = useAuth();
+  const { isVaultUnlocked } = useVault();
   const profileReturnFocus = useRef<{ owner: string | null; target: HTMLElement } | null>(null);
   const [profilePaneResume, setProfilePaneResume] = useState<{
     ownerId: string | null;
@@ -271,10 +279,11 @@ function AppShellFrame({ children }: ProvidersProps) {
   // `pathname`, not `shellPathname`: this is where the person went, not what
   // the shell substituted for an unauthenticated render.
   const search = searchParams?.toString() ?? "";
+  const overlayFreeSearch = stripTransientOverlaySearchString(searchParams);
   useEffect(() => {
     const base = pathname || "/";
-    recordDestinationEntry(search ? `${base}?${search}` : base);
-  }, [pathname, search]);
+    recordDestinationEntry(overlayFreeSearch ? `${base}?${overlayFreeSearch}` : base);
+  }, [pathname, overlayFreeSearch]);
   // Native browser back (web only -- iOS/Android have their own handlers,
   // see components/app-ui/app-edge-back-gesture.tsx and
   // lib/navigation/android-back.ts) must resolve through the same shared
@@ -352,11 +361,10 @@ function AppShellFrame({ children }: ProvidersProps) {
     focusedLocationChromeFlow ||
     focusedConnectCircleChromeFlow;
   const topShellRouteProfile = useMemo(() => {
-    const query = searchParams?.toString() ?? "";
     return resolveTopShellRouteProfile(
-      query ? `${shellPathname}?${query}` : shellPathname,
+      overlayFreeSearch ? `${shellPathname}?${overlayFreeSearch}` : shellPathname,
     );
-  }, [searchParams, shellPathname]);
+  }, [overlayFreeSearch, shellPathname]);
   const topShellModel = topShellRouteProfile.model;
   const routeSwipeTabSet = useMemo(() => {
     if (
@@ -367,11 +375,10 @@ function AppShellFrame({ children }: ProvidersProps) {
       return topShellModel.tabs;
     }
 
-    const query = searchParams?.toString() ?? "";
     return resolveRiaRouteTabSet(
-      query ? `${shellPathname}?${query}` : shellPathname,
+      overlayFreeSearch ? `${shellPathname}?${overlayFreeSearch}` : shellPathname,
     );
-  }, [searchParams, shellPathname, topShellModel]);
+  }, [overlayFreeSearch, shellPathname, topShellModel]);
   const topShellMetrics = useMemo(
     () => ({
       shellVisible: topShellModel.mode !== "hidden",
@@ -401,6 +408,31 @@ function AppShellFrame({ children }: ProvidersProps) {
   const isPublicStandaloneRoute = isFoundationRoute && pathname !== ROUTES.HOME;
   const isCanonicalChatRoute = shellPathname === "/" && isAuthenticated;
   const normalizedShellPathname = normalizeStaticExportPathname(shellPathname || "/");
+  const rootRedirectTarget = searchParams?.get("redirect") || "";
+  const hasExplicitRootRedirect = Boolean(
+    rootRedirectTarget && rootRedirectTarget !== ROUTES.HOME,
+  );
+  const rootInviteMarkers = searchParams?.getAll("invite") ?? [];
+  const isRootOneInvitation =
+    rootInviteMarkers.length === 1 &&
+    rootInviteMarkers[0] === "one" &&
+    !rootRedirectTarget;
+  const retainedDeckEnabled =
+    enableRetainedPrimaryTabs &&
+    isAuthenticated &&
+    !authLoading &&
+    !sessionVerificationRequired &&
+    isVaultUnlocked &&
+    !customNativePresentationEnabled();
+  const activeRetainedSlot = resolveRetainedPrimaryTabSlot(
+    normalizedShellPathname,
+    {
+      enabled: retainedDeckEnabled,
+      isPublicKnowledgeWorkspace,
+      hasExplicitRootRedirect,
+      isOneInvitation: isRootOneInvitation,
+    },
+  );
   const isChatSurfaceRoute =
     isCanonicalChatRoute ||
     normalizedShellPathname === ROUTES.HOME ||
@@ -576,17 +608,20 @@ function AppShellFrame({ children }: ProvidersProps) {
         isAuthenticated &&
         !authLoading &&
         (pathname === ROUTES.HOME || routeLayout.route === ROUTES.ONE_MESSAGES),
+      retainedChatHeightScoped: retainedDeckEnabled && activeRetainedSlot !== null,
       includeComposerHeight: routeLayout.route === ROUTES.ONE_MESSAGES,
       voiceSlotSuppressed: productionVoiceSlotSuppressed,
       hidden: bottomChromeHidden,
     }),
     [
+      activeRetainedSlot,
       bottomChromeHidden,
       hideBottomNavigation,
       isAuthenticated,
       authLoading,
       pathname,
       productionVoiceSlotSuppressed,
+      retainedDeckEnabled,
       routeLayout.route,
     ],
   );
@@ -625,7 +660,7 @@ function AppShellFrame({ children }: ProvidersProps) {
   // shell selection is the navigation key: click, swipe, history, and direct
   // query entry all reset the one shared app scroll root consistently.
   useScrollReset(topShellScrollResetKey, {
-    enabled: true,
+    enabled: activeRetainedSlot === null,
     behavior: "auto",
   });
 
@@ -718,6 +753,11 @@ function AppShellFrame({ children }: ProvidersProps) {
     [pathname, profilePaneResumeLocation],
   );
 
+  const retainedDeckEnabledRef = useRef(retainedDeckEnabled);
+  retainedDeckEnabledRef.current = retainedDeckEnabled;
+  const activeRetainedSlotRef = useRef(activeRetainedSlot);
+  activeRetainedSlotRef.current = activeRetainedSlot;
+
   useEffect(() => {
     const handleInternalNavigation = (event: Event) => {
       const customEvent = event as CustomEvent<InternalAppNavigationRequest>;
@@ -730,10 +770,55 @@ function AppShellFrame({ children }: ProvidersProps) {
       const scroll = customEvent.detail?.scroll ?? false;
       // Route programmatic navigations through the shared exit -> enter envelope
       // so they crossfade exactly like /one -> /one/* link clicks instead of
-      // hard-cutting on exit.
+      // hard-cutting on exit. Peer switches between the 4 retained primary tabs
+      // commit synchronously via History pushState/replaceState on Frame 0 with
+      // zero server RSC round-trips while keeping drill-in router trees intact.
       beginRouteTransition(
         href,
         () => {
+          if (
+            retainedDeckEnabledRef.current &&
+            activeRetainedSlotRef.current !== null &&
+            typeof window !== "undefined"
+          ) {
+            try {
+              const targetUrl = new URL(href, window.location.origin);
+              const normalizedTargetPath = normalizeStaticExportPathname(
+                targetUrl.pathname || "/",
+              );
+              const targetRedirect =
+                targetUrl.searchParams.get("redirect") || "";
+              const targetInvite = targetUrl.searchParams.getAll("invite");
+              const targetSlot = resolveRetainedPrimaryTabSlot(
+                normalizedTargetPath,
+                {
+                  enabled: true,
+                  isPublicKnowledgeWorkspace:
+                    targetUrl.pathname === ROUTES.WELCOME &&
+                    ["research", "blog", "developers"].includes(
+                      targetUrl.searchParams.get("tab") ?? "",
+                    ),
+                  hasExplicitRootRedirect: Boolean(
+                    targetRedirect && targetRedirect !== ROUTES.HOME,
+                  ),
+                  isOneInvitation:
+                    targetInvite.length === 1 &&
+                    targetInvite[0] === "one" &&
+                    !targetRedirect,
+                },
+              );
+              if (targetSlot !== null) {
+                if (replace) {
+                  window.history.replaceState(null, "", href);
+                } else {
+                  window.history.pushState(null, "", href);
+                }
+                return;
+              }
+            } catch {
+              // Fall back to router navigation on malformed URL.
+            }
+          }
           if (replace) {
             router.replace(href, { scroll });
             return;
@@ -768,10 +853,22 @@ function AppShellFrame({ children }: ProvidersProps) {
   }, [router]);
 
   // Shell geometry mirrored onto <html>: changed values only, restored on
-  // unmount (lib/navigation/root-shell-mirror.ts explains why).
+  // unmount (lib/navigation/root-shell-mirror.ts explains why). While moving
+  // among the 4 retained primary tabs, each retained pane scopes its own top
+  // and bottom custom properties locally so <html> never triggers a full-tree
+  // custom-property style recalculation in WebKit/Blink on peer tab switches.
   const rootMirrorRef = useRef<RootShellMirror | null>(null);
+  const rootMirrorSeededForRetainedDeckRef = useRef(false);
   useEffect(() => {
     if (typeof document === "undefined") return;
+    if (activeRetainedSlot !== null) {
+      if (rootMirrorSeededForRetainedDeckRef.current) {
+        return;
+      }
+      rootMirrorSeededForRetainedDeckRef.current = true;
+    } else {
+      rootMirrorSeededForRetainedDeckRef.current = false;
+    }
     rootMirrorRef.current ??= createRootShellMirror(document.documentElement);
     rootMirrorRef.current.apply(
       (key) =>
@@ -784,6 +881,7 @@ function AppShellFrame({ children }: ProvidersProps) {
       },
     );
   }, [
+    activeRetainedSlot,
     routeLayoutMode,
     signedInShellContentOffset.mode,
     signedInShellContentOffset.style,
@@ -899,58 +997,67 @@ function AppShellFrame({ children }: ProvidersProps) {
             >
               <ConsentNotificationProvider>
                 <ConsentSheetProvider>
-                  {/* Flex container for proper scroll behavior */}
-                  <div className="flex flex-col flex-1 min-h-0">
-                    {/* Main scroll container: extends under fixed bar so content can scroll behind it; padding clears bar height */}
-                    <div
-                      data-app-scroll-root="true"
-                      data-app-scroll-mode={
-                        isCanonicalChatRoute
-                          ? "fullscreen-flow"
-                          : hideGlobalChrome
-                            ? "hidden-shell"
-                            : shouldLockFullscreenRoot
-                              ? "fullscreen-flow"
-                              : "standard"
-                      }
-                      className={
-                        isCanonicalChatRoute
-                          ? "flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
-                          : hideGlobalChrome
-                            ? // Landing/onboarding flows retain a scroll tail for the fixed Agent Bar.
-                              "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance))] relative z-10 min-h-0"
-                            : shouldLockFullscreenRoot
-                              ? // Fullscreen flows keep chrome contract, but permit y-scroll for small devices.
-                                "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y relative z-10 min-h-0"
-                              : "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
-                      }
-                    >
-                      {!hideGlobalChrome &&
-                      !shouldLockFullscreenRoot &&
-                      !isCanonicalChatRoute ? (
-                        <div data-app-shell-top-spacer="true" aria-hidden />
-                      ) : null}
+                  <RetainedPrimaryTabDeck
+                    key={`${userId ?? "anon"}:${interfaceRevision}`}
+                    enabled={retainedDeckEnabled}
+                    activeSlot={activeRetainedSlot}
+                    showFeedNotificationBanner={showShellNotificationBanner}
+                    showNotificationPermissionDialog={showNotificationPermissionDialog}
+                  />
+                  {activeRetainedSlot === null ? (
+                    /* Flex container for proper scroll behavior */
+                    <div className="flex flex-col flex-1 min-h-0">
+                      {/* Main scroll container: extends under fixed bar so content can scroll behind it; padding clears bar height */}
                       <div
-                        data-app-shell-content="true"
+                        data-app-scroll-root="true"
+                        data-app-scroll-mode={
+                          isCanonicalChatRoute
+                            ? "fullscreen-flow"
+                            : hideGlobalChrome
+                              ? "hidden-shell"
+                              : shouldLockFullscreenRoot
+                                ? "fullscreen-flow"
+                                : "standard"
+                        }
                         className={
-                          isCanonicalChatRoute || shouldLockFullscreenRoot
-                            ? "min-h-0 h-full flex-1 flex flex-col"
-                            : "min-h-0"
+                          isCanonicalChatRoute
+                            ? "flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
+                            : hideGlobalChrome
+                              ? // Landing/onboarding flows retain a scroll tail for the fixed Agent Bar.
+                                "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance))] relative z-10 min-h-0"
+                              : shouldLockFullscreenRoot
+                                ? // Fullscreen flows keep chrome contract, but permit y-scroll for small devices.
+                                  "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y relative z-10 min-h-0"
+                                : "flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
                         }
                       >
-                        <RiaAwareTopShellRouteSwipe tabSet={routeSwipeTabSet}>
-                          <OnboardingJourneyGuard>
-                            <OneAppNotificationBanner
-                              enabled={showShellNotificationBanner}
-                              dialogEnabled={showNotificationPermissionDialog}
-                              pathname={normalizedShellPathname}
-                            />
-                            <MemoizedRouteContent>{children}</MemoizedRouteContent>
-                          </OnboardingJourneyGuard>
-                        </RiaAwareTopShellRouteSwipe>
+                        {!hideGlobalChrome &&
+                        !shouldLockFullscreenRoot &&
+                        !isCanonicalChatRoute ? (
+                          <div data-app-shell-top-spacer="true" aria-hidden />
+                        ) : null}
+                        <div
+                          data-app-shell-content="true"
+                          className={
+                            isCanonicalChatRoute || shouldLockFullscreenRoot
+                              ? "min-h-0 h-full flex-1 flex flex-col"
+                              : "min-h-0"
+                          }
+                        >
+                          <RiaAwareTopShellRouteSwipe tabSet={routeSwipeTabSet}>
+                            <OnboardingJourneyGuard>
+                              <OneAppNotificationBanner
+                                enabled={showShellNotificationBanner}
+                                dialogEnabled={showNotificationPermissionDialog}
+                                pathname={normalizedShellPathname}
+                              />
+                              <MemoizedRouteContent>{children}</MemoizedRouteContent>
+                            </OnboardingJourneyGuard>
+                          </RiaAwareTopShellRouteSwipe>
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  ) : null}
                 </ConsentSheetProvider>
               </ConsentNotificationProvider>
             </Suspense>
@@ -961,7 +1068,7 @@ function AppShellFrame({ children }: ProvidersProps) {
   );
 }
 
-export function Providers({ children }: ProvidersProps) {
+export function Providers({ children, enableRetainedPrimaryTabs = false }: ProvidersProps) {
   return (
     <>
       <ProvidersRootNavigationEffects />
@@ -991,7 +1098,7 @@ export function Providers({ children }: ProvidersProps) {
           <Suspense fallback={null}>
             <RenderPerfProfiler>
               <AppDomainProviders>
-                <AppShellFrame>{children}</AppShellFrame>
+                <AppShellFrame enableRetainedPrimaryTabs={enableRetainedPrimaryTabs}>{children}</AppShellFrame>
               </AppDomainProviders>
             </RenderPerfProfiler>
           </Suspense>

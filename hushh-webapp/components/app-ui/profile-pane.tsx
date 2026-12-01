@@ -2,6 +2,7 @@
 
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { ProfilePaneDrag } from "@/components/app-ui/profile-pane-drag";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { useNativePanelPresentation } from "@/lib/capacitor/native-panel-presentation";
@@ -20,7 +21,6 @@ import { usePathname, useSearchParams } from "next/navigation";
 
 import { ProfilePage } from "@/components/profile/profile-workspace-page";
 import { Skeleton } from "@/components/ui/skeleton";
-import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   PROFILE_PANE_SHOWN_EVENT,
@@ -94,16 +94,6 @@ function markProfilePane(name: string): void {
  *
  * Reduced motion has no slide to protect, so the page mounts at once.
  */
-function isProfileOwnerCacheWarm(owner?: string | null): boolean {
-  if (!owner) return false;
-  const cache = CacheService.getInstance();
-  return Boolean(
-    cache.peek(CACHE_KEYS.ACCOUNT_IDENTITY(owner)) ||
-      cache.peek(CACHE_KEYS.PERSONA_STATE(owner)) ||
-      cache.peek(CACHE_KEYS.PKM_METADATA(owner)),
-  );
-}
-
 function useProfilePaneFirstFramePainted(active: boolean, warm = false): boolean {
   const [painted, setPainted] = useState(() => warm || prefersReducedMotion());
   useEffect(() => {
@@ -175,28 +165,99 @@ function ProfilePaneShell() {
   );
 }
 
+const PROFILE_IDLE_PREWARM_DELAY_MS = 3200;
+
 /**
- * Lives inside the sheet's content, so it mounts with each open and unmounts
- * after each close: every open starts from the shell, and a close (or a move
- * between panels while open) never shows it again.
+ * Attaches the retained Profile DOM container into the open Sheet's scroll box
+ * after the Sheet's first slide frame has painted (so Sheet + Overlay + FocusScope
+ * never collide with attaching 280+ Profile DOM nodes on Frame 0).
  */
-function ProfilePaneBody({ active, warm, onWarmed, location, nativeControlsEligible }: {
-  active: boolean; warm: boolean; onWarmed: () => void; location: ProfilePaneLocation; nativeControlsEligible: boolean;
+function ProfilePaneBodySeat({
+  active,
+  retainedHost,
+  onAdmitted,
+}: {
+  active: boolean;
+  retainedHost: HTMLDivElement | null;
+  onAdmitted: () => void;
 }) {
-  const firstFramePainted = useProfilePaneFirstFramePainted(active, warm);
-  // Mounted once per open, inside the committed sheet content: the evidence a
-  // requested open is actually showing (voice settles on this, not the ask).
+  const firstFramePainted = useProfilePaneFirstFramePainted(active, false);
+  const seatRef = useRef<HTMLDivElement | null>(null);
+  const showRetained = firstFramePainted;
+
   useEffect(() => {
     window.dispatchEvent(new CustomEvent(PROFILE_PANE_SHOWN_EVENT));
   }, []);
-  useEffect(() => {
-    if (firstFramePainted) {
-      onWarmed();
-      markProfilePane("hushh:profile-pane-content");
-    }
-  }, [firstFramePainted, onWarmed]);
-  if (!firstFramePainted) return <ProfilePaneShell />;
-  return <ProfilePage presentation="pane" paneLocation={location} nativeControlsEligible={nativeControlsEligible} />;
+
+  useLayoutEffect(() => {
+    if (!firstFramePainted) return;
+    onAdmitted();
+    markProfilePane("hushh:profile-pane-content");
+  }, [firstFramePainted, onAdmitted]);
+
+  useLayoutEffect(() => {
+    const seat = seatRef.current;
+    if (!showRetained || !seat || !retainedHost) return;
+    seat.appendChild(retainedHost);
+    return () => {
+      if (retainedHost.parentNode === seat) {
+        seat.removeChild(retainedHost);
+      }
+    };
+  }, [retainedHost, showRetained]);
+
+  if (!showRetained) return <ProfilePaneShell />;
+  return <div ref={seatRef} className="contents" />;
+}
+
+const RetainedProfilePaneSurface = memo(function RetainedProfilePaneSurface({
+  location,
+}: {
+  location: ProfilePaneLocation;
+}) {
+  return (
+    <ProfilePage
+      presentation="pane"
+      paneLocation={location}
+      nativeControlsEligible={false}
+    />
+  );
+});
+
+function RetainedProfileActivityPortal({
+  active,
+  admitted,
+  location,
+  onHostChange,
+}: {
+  active: boolean;
+  admitted: boolean;
+  location: ProfilePaneLocation;
+  onHostChange: (host: HTMLDivElement | null) => void;
+}) {
+  const [host] = useState<HTMLDivElement | null>(() => {
+    if (typeof document === "undefined") return null;
+    const node = document.createElement("div");
+    node.className = "contents";
+    return node;
+  });
+
+  useLayoutEffect(() => {
+    onHostChange(host);
+    return () => {
+      host?.remove();
+      onHostChange(null);
+    };
+  }, [host, onHostChange]);
+
+  if (!admitted || !host) return null;
+
+  return createPortal(
+    <VoiceSurfaceActivityBoundary active={active}>
+      <RetainedProfilePaneSurface location={location} />
+    </VoiceSurfaceActivityBoundary>,
+    host,
+  );
 }
 
 type ProfilePaneProps = {
@@ -254,16 +315,46 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
   const titleRef = useRef<HTMLHeadingElement>(null);
   const { isVaultUnlocked } = useVault();
   const ownerScopeKey = owner ?? "__default__";
-  const warmedOwnerRef = useRef<string | null>(null);
-  if (!isVaultUnlocked) {
-    warmedOwnerRef.current = null;
+  const [admittedOwnerKey, setAdmittedOwnerKey] = useState<string | null>(null);
+  const [retainedHost, setRetainedHost] = useState<HTMLDivElement | null>(null);
+  if (!isVaultUnlocked && admittedOwnerKey !== null) {
+    setAdmittedOwnerKey(null);
   }
-  const markPaneWarmed = useCallback(() => {
-    warmedOwnerRef.current = ownerScopeKey;
+  const markPaneAdmitted = useCallback(() => {
+    setAdmittedOwnerKey((prev) => (prev === ownerScopeKey ? prev : ownerScopeKey));
   }, [ownerScopeKey]);
-  const isWarmOpen =
-    warmedOwnerRef.current === ownerScopeKey || isProfileOwnerCacheWarm(owner);
+  const isRetainedDomWarm = admittedOwnerKey === ownerScopeKey;
   const [previewing, setPreviewing] = useState(false);
+  useEffect(() => {
+    if (!isVaultUnlocked || isRetainedDomWarm || previewing || typeof window === "undefined") {
+      return;
+    }
+    let cancelled = false;
+    let idleHandle: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: IdleRequestCallback, opts?: IdleRequestOptions) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const timer = window.setTimeout(() => {
+      if (cancelled || document.visibilityState === "hidden") return;
+      const warmNow = () => {
+        if (cancelled || document.visibilityState === "hidden") return;
+        markPaneAdmitted();
+      };
+      if (typeof win.requestIdleCallback === "function") {
+        idleHandle = win.requestIdleCallback(warmNow, { timeout: 1200 });
+      } else {
+        warmNow();
+      }
+    }, PROFILE_IDLE_PREWARM_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (idleHandle !== null && typeof win.cancelIdleCallback === "function") {
+        win.cancelIdleCallback(idleHandle);
+      }
+    };
+  }, [isRetainedDomWarm, isVaultUnlocked, markPaneAdmitted, previewing]);
   useNativeNavigationBlocked(open && isVaultUnlocked, "profile-pane");
   useNativeNavigationBlocked(previewing && !open && isVaultUnlocked, "profile-drag");
   const presentationReady = useNativeFullWindowOverlayReady(open && isVaultUnlocked);
@@ -414,6 +505,13 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
 
   return (
     <>
+    <RetainedProfileActivityPortal
+      key={ownerScopeKey}
+      active={open && presentationReady}
+      admitted={isRetainedDomWarm || (open && presentationReady && prefersReducedMotion())}
+      location={location}
+      onHostChange={setRetainedHost}
+    />
     {!open ? <>
       <div ref={previewScrimRef} data-profile-preview-scrim hidden aria-hidden inert className="pointer-events-none fixed inset-0 z-(--z-sheet-overlay) bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)]" />
       <div ref={attachPreview} hidden aria-hidden inert data-profile-preview
@@ -528,7 +626,11 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
           className="profile-pane-scroll-root min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))] [-webkit-overflow-scrolling:touch]"
           data-profile-pane-scroll-root="true"
         >
-          <ProfilePaneBody active={open} warm={isWarmOpen} onWarmed={markPaneWarmed} location={location} nativeControlsEligible={false} />
+          <ProfilePaneBodySeat
+            active={open}
+            retainedHost={retainedHost}
+            onAdmitted={markPaneAdmitted}
+          />
         </div>
       </SheetContent>
     </Sheet>
