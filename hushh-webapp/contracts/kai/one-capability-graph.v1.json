@@ -62704,42 +62704,14 @@
     }
   ],
   "semantic_diff": {
-    "added": [
-      "actions:credentials.forget_browser"
-    ],
+    "added": [],
     "breaking": [],
-    "changed": [
-      "actions:credentials.add",
-      "actions:credentials.cancel",
-      "actions:credentials.edit",
-      "actions:credentials.refresh",
-      "actions:credentials.remove",
-      "actions:credentials.save",
-      "actions:credentials.share",
-      "actions:credentials.share_cancel",
-      "actions:credentials.share_confirm",
-      "actions:route.one_pkm_logins",
-      "screens:screen:/one/pkm/logins"
-    ],
+    "changed": [],
     "compatible": [],
-    "deprecated": [
-      "actions:credentials.add",
-      "actions:credentials.cancel",
-      "actions:credentials.edit",
-      "actions:credentials.refresh",
-      "actions:credentials.remove",
-      "actions:credentials.renew",
-      "actions:credentials.save",
-      "actions:credentials.share",
-      "actions:credentials.share_cancel",
-      "actions:credentials.share_confirm",
-      "actions:route.one_pkm_logins"
-    ],
-    "from_revision": "cf1cb84e4914c6e0",
+    "deprecated": [],
+    "from_revision": null,
     "migrated": [],
-    "removed": [
-      "actions:credentials.renew"
-    ]
+    "removed": []
   },
   "services": [
     {
