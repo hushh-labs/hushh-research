@@ -500,7 +500,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const reactionPickerTarget = useRef<string | null>(null);
   const [openReactionPicker, setOpenReactionPicker] = useState<string | null>(null);
   const reactionPending = useRef(new Set<string>());
-  const [activeMessageActions, setActiveMessageActions] = useState<string | null>(null);
+  const activeActionArticleRef = useRef<HTMLElement | null>(null);
+  const setActiveActionArticle = useCallback((next: HTMLElement | null) => {
+    const prev = activeActionArticleRef.current;
+    if (prev && prev !== next) {
+      prev.removeAttribute("data-actions-visible");
+    }
+    if (next) {
+      next.setAttribute("data-actions-visible", "true");
+    }
+    activeActionArticleRef.current = next;
+  }, []);
+  const setActiveMessageActions = useCallback((messageId: string | null) => {
+    if (!messageId) {
+      setActiveActionArticle(null);
+      return;
+    }
+    const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(messageId)
+      : messageId.replace(/["\\]/g, "\\$&");
+    const target = messageListRef.current?.querySelector<HTMLElement>(`article[data-chat-message="${escaped}"]`) ?? null;
+    setActiveActionArticle(target);
+  }, [setActiveActionArticle]);
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
   const [editingContent, setEditingContent] = useState("");
@@ -2193,24 +2214,20 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         data-chat-message={message.id}
                         data-message-role={message.senderIsViewer ? "user" : "peer"}
                         data-message-sent-at={message.createdAt}
-                        data-actions-visible={
-                          activeMessageActions === message.id ? "true" : undefined
-                        }
                         onPointerEnter={(event) => {
                           if (event.pointerType === "mouse" && !openMessageMenu &&
                             !window.matchMedia("(max-width: 767px), (hover: none)").matches) {
-                            setActiveMessageActions(message.id);
+                            setActiveActionArticle(event.currentTarget);
                           }
                         }}
-                        onFocusCapture={() => {
-                          if (!openMessageMenu) setActiveMessageActions(message.id);
+                        onFocusCapture={(event) => {
+                          if (!openMessageMenu) setActiveActionArticle(event.currentTarget);
                         }}
                         onBlurCapture={(event) => {
                           if (!openMessageMenu && !event.currentTarget.matches(":hover") &&
-                            !event.currentTarget.contains(event.relatedTarget)) {
-                            setActiveMessageActions((current) =>
-                              current === message.id ? null : current,
-                            );
+                            !event.currentTarget.contains(event.relatedTarget) &&
+                            activeActionArticleRef.current === event.currentTarget) {
+                            setActiveActionArticle(null);
                           }
                         }}
                         onPointerDownCapture={messageLongPress.resetClick}
@@ -2222,10 +2239,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         onPointerLeave={(event) => {
                           messageLongPress.cancel();
                           if (event.pointerType === "mouse" && !openMessageMenu &&
-                            !event.currentTarget.contains(document.activeElement)) {
-                            setActiveMessageActions((current) =>
-                              current === message.id ? null : current,
-                            );
+                            !event.currentTarget.contains(document.activeElement) &&
+                            activeActionArticleRef.current === event.currentTarget) {
+                            setActiveActionArticle(null);
                           }
                         }}
                         onContextMenu={(event) => {
