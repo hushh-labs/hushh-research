@@ -145,6 +145,8 @@ ALTER TABLE public.one_location_events
       'location_place_rating_updated',
       'location_place_rating_withdrawn',
       'location_emergency_override',
+      'location_sos_safe_stopped',
+      'location_sos_tested',
       'location_pause_timed',
       'location_geofence_created',
       'location_geofence_triggered',

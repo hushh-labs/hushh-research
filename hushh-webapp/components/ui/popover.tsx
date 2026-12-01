@@ -51,41 +51,36 @@ function PopoverContent({
   const contentRef = useNativeNavigationOverlayRef<HTMLDivElement>(ref)
   const nativePadding = useNativeOverlayCollisionPadding(collisionPadding)
   return (
-    <PopoverPrimitive.Portal>
-      {/*
-        Radix's Portal forwards its children through React.Children.only, so it
-        must receive exactly ONE React element. Passing the scrim and the
-        content as two JSX siblings (even with the scrim as `null`) produces a
-        children ARRAY and crashes every popover with
-        "React.Children.only expected to receive a single React element
-        child." Wrapping both in one Fragment keeps Portal's single-child
-        contract while still conditionally rendering the scrim.
-      */}
-      <>
+    <>
+      {/* Each portal needs a DOM-backed child so Radix Presence can observe
+          its exit animation. A Fragment drops that ref and snaps closed. */}
         {showBackdrop ? (
+          <PopoverPrimitive.Portal>
           <div
             ref={overlayRef}
             data-slot="popover-scrim"
             aria-hidden
             className="fixed inset-0 z-(--z-transient-scrim) touch-none bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)] [-webkit-backdrop-filter:var(--app-scrim-filter)]"
           />
+          </PopoverPrimitive.Portal>
         ) : null}
+      <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
           ref={contentRef}
           data-slot="popover-content"
-        data-typography-scope={typographyScope}
+          data-typography-scope={typographyScope}
           align={align}
           sideOffset={sideOffset}
           collisionPadding={nativePadding}
           className={cn(
-          typographyScope,
+            typographyScope,
             "bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[side=bottom]:data-[state=closed]:slide-out-to-top-2 data-[side=left]:data-[state=closed]:slide-out-to-right-2 data-[side=right]:data-[state=closed]:slide-out-to-left-2 data-[side=top]:data-[state=closed]:slide-out-to-bottom-2 z-(--z-transient) w-72 origin-(--radix-popover-content-transform-origin) rounded-md border p-4 shadow-md outline-hidden",
             className
           )}
           {...props}
         />
-      </>
-    </PopoverPrimitive.Portal>
+      </PopoverPrimitive.Portal>
+    </>
   )
 }
 

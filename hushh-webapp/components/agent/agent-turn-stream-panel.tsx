@@ -6,6 +6,11 @@ export { onePerPersonSharedCard } from "@/lib/agent/structured-experience-order"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
+  A2uiSurfaceView,
+  type A2uiAgentBridgeInstance,
+  type A2uiSurfaceActionHandler,
+} from "@/components/a2ui/a2ui-surface-view";
+import {
   AppStreamPanel,
   type AppStreamProgressItem,
 } from "@/components/app-ui/stream-progress-panel";
@@ -22,6 +27,7 @@ import {
 } from "@/lib/agent/drive-batch-progress";
 import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/connector-read-receipt";
 import type { AgentChatToolEvent, AgentSource } from "@/lib/services/agent-chat-client";
+import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
 import { resolveProductionTurnGoogleNote } from "@/lib/agent/production-visitor-posture";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
@@ -288,6 +294,17 @@ export type AgentTurnStreamPanelProps = {
     id: string;
     experience: AgentStructuredExperienceWithPresentation;
   }>;
+  /** Turn-local surfaces from an admitted stream. Keep these out of saved history. */
+  nativeSurfaces?: A2uiSurfaces;
+  /** Optional interactive action handler for Morphy-One A2UI surfaces. */
+  onA2uiSurfaceAction?: A2uiSurfaceActionHandler;
+  /** Optional follow-up prompt handler for A2UI FollowUpChips. */
+  onA2uiFollowUpPrompt?: (prompt: string) => void;
+  /** Optional Semantic Agent Bridge observer per mounted A2UI surface. */
+  onA2uiBridgeReady?: (surfaceId: string, bridge: A2uiAgentBridgeInstance) => void;
+  /** The live assistant message that may offer owner-controlled Finance actions. */
+  nativeFinanceActionMessageId?: string;
+  allowNativePortfolioRead?: boolean;
   activeConnectorActionId?: string | null;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
   onInformationRequestSubmitted?: (activityId: string, receipt: InformationRequestSubmissionReceipt) => Promise<void>;
@@ -454,6 +471,7 @@ export function driveBatchProgressToVisibleStreamEvent(
 export const CONSENT_ASK_EXPERIENCE_TYPES: ReadonlySet<string> = new Set([
   "one.scope_discovery.v1",
   "one.information_request_review.v1",
+  "one.open_ended_ask.v1",
   // One's one-line reply reads first, then the secure card it points to (C6).
   "one.shared_with_me_card.v1",
 ]);
@@ -475,8 +493,14 @@ export function AgentTurnStreamPanel({
   sources = [],
   structuredExperience = null,
   structuredExperiences = [],
-  onOpenConnections,
+  nativeSurfaces,
+  onA2uiSurfaceAction,
+  onA2uiFollowUpPrompt,
+  onA2uiBridgeReady,
+  nativeFinanceActionMessageId,
+  allowNativePortfolioRead = false,
   activeConnectorActionId,
+  onOpenConnections,
   onInformationRequestSubmitted,
   onCompileDriveNotes,
   onDownloadDriveNotes,
@@ -581,8 +605,20 @@ export function AgentTurnStreamPanel({
       responseText={responseText}
       response={response}
       structuredContent={
-        experienceItems.length > 0 ? (
+        experienceItems.length > 0 || nativeSurfaces?.size ? (
           <div className="space-y-3">
+            {nativeSurfaces && [...nativeSurfaces].map(([id, surface]) => (
+              <A2uiSurfaceView key={id} surfaceId={id} surface={surface}
+                allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
+                financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError
+                  ? JSON.stringify([nativeFinanceActionMessageId, id]) : undefined}
+                onConfirmFinanceAnalysis={nativeFinanceActionMessageId && !isStreaming && !isError
+                  ? onConfirmFinanceAnalysis : undefined}
+                onSurfaceAction={!isStreaming && !isError ? onA2uiSurfaceAction : undefined}
+                onFollowUpPrompt={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
+                onBridgeReady={onA2uiBridgeReady ? (bridge) => onA2uiBridgeReady(id, bridge) : undefined}
+                portfolioConversationId={allowNativePortfolioRead && !isError ? conversationId ?? undefined : undefined} />
+            ))}
             {experienceItems.map(({ id, experience }) => {
               const scopedCompilation = experience.type === "one.connector_read.v1" &&
                 experience.connector === "drive" && experience.ownerCompileQuery &&
@@ -593,7 +629,7 @@ export function AgentTurnStreamPanel({
                 key={id}
                 experience={experience}
                 conversationId={conversationId}
-                allowPortfolioChanges={!isStreaming && !isError}
+                  allowPortfolioUpload={!isStreaming && !isError}
                 allowFinancePreviewStart={allowFinancePreviewStart && !isStreaming && !isError}
                 onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
                 onOpenConnections={onOpenConnections}

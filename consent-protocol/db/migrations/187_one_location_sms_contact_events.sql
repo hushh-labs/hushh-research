@@ -52,6 +52,8 @@ ALTER TABLE one_location_events
       'location_sms_contact_added',
       'location_sms_contact_removed',
       'location_emergency_override',
+      'location_sos_safe_stopped',
+      'location_sos_tested',
       'location_pause_timed',
       'location_geofence_created',
       'location_geofence_triggered',

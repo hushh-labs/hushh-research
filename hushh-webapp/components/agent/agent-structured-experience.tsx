@@ -25,6 +25,7 @@ import { getAgentChatConsentOutcomes } from "@/lib/services/agent-chat-client";
 import { ConsentCardPhaseContext, RequesterProgressBody } from "@/components/agent/consent/requester-consent-card";
 import { AskProposalCard, type AskProposalDraft } from "@/components/agent/consent/ask-proposal-card";
 import { SharedWithYouCard } from "@/components/agent/consent/shared-with-you-card";
+import { DocumentRequestA2uiBridgeCard, OpenEndedAskA2uiView } from "@/components/agent/open-ended-fulfillment-card";
 import { AgentTranscriptRevealContext } from "@/components/agent/agent-transcript-reveal";
 import { humanSharedLabel, type SharedWithMeCardItem } from "@/lib/agent/agui-structured-experiences";
 import { isAccessEnded, joinLabels, parseRequestProgress, type RequestProgress } from "@/components/agent/consent/request-progress";
@@ -119,22 +120,20 @@ export type InformationRequestSubmissionReceipt = {
 
 export { AgentTranscriptRevealContext };
 
-type AgentStructuredExperienceViewProps = {
+export function AgentStructuredExperienceView(props: {
   experience: AgentStructuredExperience;
   conversationId?: string | null;
-  allowPortfolioChanges?: boolean;
+  allowPortfolioUpload?: boolean;
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
-  allowConnectorAction?: boolean;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
+  allowConnectorAction?: boolean;
   onInformationRequestSubmitted?: (receipt: InformationRequestSubmissionReceipt) => Promise<void>;
   onCompileDriveNotes?: (query: string, window: DriveOwnerCompileWindow) => void;
   onDownloadDriveNotes?: () => void;
   driveCompilation?: DriveCompilationUiState;
   onMailQuickAction?: (prompt: string) => void;
-};
-
-export function AgentStructuredExperienceView(props: AgentStructuredExperienceViewProps) {
+}) {
   if (!props.experience || typeof props.experience.type !== "string") {
     return null;
   }
@@ -151,7 +150,7 @@ export function AgentStructuredExperienceView(props: AgentStructuredExperienceVi
 function AgentStructuredExperienceBody({
   experience,
   conversationId,
-  allowPortfolioChanges,
+  allowPortfolioUpload,
   allowFinancePreviewStart,
   onConfirmFinanceAnalysis,
   onOpenConnections,
@@ -161,18 +160,33 @@ function AgentStructuredExperienceBody({
   onDownloadDriveNotes,
   driveCompilation,
   onMailQuickAction,
-}: AgentStructuredExperienceViewProps) {
+}: {
+  experience: AgentStructuredExperience;
+  conversationId?: string | null;
+  allowPortfolioUpload?: boolean;
+  allowFinancePreviewStart?: boolean;
+  onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
+  onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
+  allowConnectorAction?: boolean;
+  onInformationRequestSubmitted?: (receipt: InformationRequestSubmissionReceipt) => Promise<void>;
+  onCompileDriveNotes?: (query: string, window: DriveOwnerCompileWindow) => void;
+  onDownloadDriveNotes?: () => void;
+  driveCompilation?: DriveCompilationUiState;
+  onMailQuickAction?: (prompt: string) => void;
+}) {
   const selectPerson = useContext(AgentPersonSelectionContext);
   switch (experience.type) {
+    case "one.native_finance_receipt.v1":
+      return <p className="ui-text-row-description">{experience.label}</p>;
     case "one.finance_top_gainers.v1":
       return <FinanceTopGainersCard historical={experience.historical} />;
     case "one.finance_portfolio.v1":
       if (experience.section === "switch") {
-        return <FinancePortfolioSwitchCard allowSwitch={allowPortfolioChanges && !experience.historical} />;
+        return <FinancePortfolioSwitchCard allowSwitch={allowPortfolioUpload && !experience.historical} />;
       }
       return <FinancePortfolioCard section={experience.section} conversationId={conversationId} />;
     case "one.finance_portfolio_upload.v1":
-      return <FinancePortfolioUploadCard offerId={experience.offerId} allowUpload={allowPortfolioChanges && !experience.historical} />;
+      return <FinancePortfolioUploadCard offerId={experience.offerId} allowUpload={allowPortfolioUpload && !experience.historical} />;
     case "one.finance_stock_preview.v1":
       return <FinanceStockPreviewCard ticker={experience.ticker} allowStart={allowFinancePreviewStart} onConfirm={onConfirmFinanceAnalysis} />;
     case "one.shared_with_me_card.v1":
@@ -220,6 +234,8 @@ function AgentStructuredExperienceBody({
       return <ScopeDiscoveryView experience={experience} onInformationRequestSubmitted={onInformationRequestSubmitted} />;
     case "one.information_request_review.v1":
       return <InformationRequestReviewView experience={experience} />;
+    case "one.open_ended_ask.v1":
+      return <OpenEndedAskA2uiView experience={experience} />;
     case "one.document_request_review.v1":
       return <DocumentRequestReviewView experience={experience} />;
     case "one.drive_share_review.v1":
@@ -282,12 +298,34 @@ function StyleSettingsOfferView({ experience }: { experience: StyleSettingsOffer
 }
 
 function DocumentRequestReviewView({ experience }: { experience: DocumentRequestReviewExperience }) {
-  return <ExperienceShell experienceType={experience.type} label="Drive question" title={`Ask ${experience.personName} about their Drive`}
-    summary="Check the question, then send it." icon={<FileCheck2 className="size-5" />}><DocumentRequestButton
-      personRef={experience.personRef} personName={experience.personName}
-      draft={{clientRequestId: experience.clientRequestId, purpose: experience.purpose,
-        periodStart: experience.periodStart, periodEnd: experience.periodEnd}}
-    /></ExperienceShell>;
+  return (
+    <ExperienceShell
+      experienceType={experience.type}
+      label="Drive question"
+      title={`Ask ${experience.personName} about their Drive`}
+      summary="Check the question, then send it."
+      icon={<FileCheck2 className="size-5" />}
+    >
+      <DocumentRequestButton
+        personRef={experience.personRef}
+        personName={experience.personName}
+        draft={{
+          clientRequestId: experience.clientRequestId,
+          purpose: experience.purpose,
+          periodStart: experience.periodStart,
+          periodEnd: experience.periodEnd,
+        }}
+      />
+      <DocumentRequestA2uiBridgeCard
+        personRef={experience.personRef}
+        personName={experience.personName}
+        clientRequestId={experience.clientRequestId}
+        purpose={experience.purpose}
+        periodStart={experience.periodStart}
+        periodEnd={experience.periodEnd}
+      />
+    </ExperienceShell>
+  );
 }
 
 function sensitivityLabel(

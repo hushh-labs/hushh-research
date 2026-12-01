@@ -629,10 +629,11 @@ for (const filename of [
 // Legacy launchers need an opaque canvas, while adaptive launchers require a
 // transparent foreground and a separate solid background. Adaptive layers are
 // 108dp square (rather than the 48dp legacy size); keep the actual artwork in
-// the centered 66dp safe zone so circular, squircle, and rounded-square masks
-// neither crop nor double-shrink it. Baking a dark canvas into the foreground
-// would surface as an unintended black circle when a system surface applies
-// its own mask.
+// a centered 52dp optical footprint within the 66dp safe zone. The system
+// masks the 108dp layer into a smaller tile, so legacy tile proportions must
+// not be applied to the whole adaptive layer. Baking a dark canvas into the
+// foreground would surface as an unintended black circle when a system
+// surface applies its own mask.
 const androidLaunchers = [
   ["ldpi", 36, 20, 22],
   ["mdpi", 48, 26, 28],
@@ -650,7 +651,7 @@ for (const [density, size, markWidth, markHeight] of androidLaunchers) {
     ANDROID_APP_ICON_BACKGROUND,
   );
   const adaptiveCanvas = Math.round(size * 2.25);
-  const adaptiveMarkHeight = Math.round((62 / 108) * adaptiveCanvas);
+  const adaptiveMarkHeight = Math.round((52 / 108) * adaptiveCanvas);
   const adaptiveMarkWidth = Math.round(
     (trimmedMarkInfo.width / trimmedMarkInfo.height) * adaptiveMarkHeight,
   );

@@ -118,7 +118,9 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/plaid/vault/remove",
         "/api/one/pod/agent-chat",
         "/api/one/pod/agent-chat/capabilities",
+        "/api/one/pod/agent-chat/search",
         "/api/one/pod/agent-chat/browser-activity",
+        "/api/one/pod/agent-chat/portfolio-context",
         "/api/one/pod/agent-chat/migration/import",
         # The owner's ratings, and voice command proposals validated and
         # checkpointed in the agent (pod_command_proposals.py). Same owner app
@@ -133,8 +135,10 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/calendar/events",
         "/api/one/pod/gmail/todos",
         "/api/one/pod/gmail/followups/account",
-        "/api/one/pod/gmail/followups/brief",
         "/api/one/pod/gmail/followups/recent",
+        "/api/one/pod/gmail/followups/overview-search",
+        "/api/one/pod/gmail/followups/thread",
+        "/api/one/pod/gmail/followups/brief",
         "/api/one/pod/gmail/followups/search",
         "/api/one/pod/gmail/followups/open",
         "/api/one/pod/gmail/followups/track",
@@ -219,12 +223,14 @@ APP_SURFACE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"/api/one/pod/connectors/(?:gmail|calendar|drive|contacts)",
         r"/api/one/pod/connectors/gmail/accounts(?:/[a-f0-9]{32})?",
         r"/api/one/pod/connectors/gmail/accounts/[a-f0-9]{32}/receipts/(?:scan|detail|notice|notice-source)",
+        r"/api/one/pod/connectors/gmail/accounts/[a-f0-9]{32}/state/(?:tracking|topics)/(?:read|write)",
         r"/api/one/pod/circle-rules/rule_[a-z0-9][a-z0-9_-]{7,63}(?:/toggle)?",
         r"/api/one/pod/actions/(?:gcal|gmod|gdrv)_[A-Za-z0-9_-]{16,64}/confirm",
         r"/api/one/pod/actions/(?:gmod|gcal)_[A-Za-z0-9_-]{16,64}/status",
         r"/api/one/pod/browser/tasks/browser_[a-f0-9]{32}(?:/(?:frame|events|control|input|review|session))?",
         r"/api/one/pod/browser/tasks/browser_[a-f0-9]{32}/downloads/[a-f0-9]{32}",
         r"/api/one/pod/browser/tasks/browser_[a-f0-9]{32}/credentials(?:/(?:use|transient))?",
+        r"/api/one/pod/browser/tasks/browser_[a-f0-9]{32}/captured-login/(?:claim|dismiss)",
     )
 )
 

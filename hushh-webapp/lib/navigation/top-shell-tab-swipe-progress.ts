@@ -67,9 +67,18 @@ export function setTopShellTabSwipeState(
     const tabStrip = document.querySelector<HTMLElement>(
       `[data-top-shell-tab-set="${CSS.escape(tabSetId)}"]`,
     );
-    const styleOwner = tabStrip ?? document.documentElement;
-    if (styleOwner.style.getPropertyValue(variable) !== value) {
-      styleOwner.style.setProperty(variable, value);
+    const hiddenRetainedOwner =
+      !tabStrip &&
+      Boolean(
+        document.querySelector(
+          `[data-retained-tab-pane="${CSS.escape(tabSetId)}"][hidden]`,
+        ),
+      );
+    if (!hiddenRetainedOwner) {
+      const styleOwner = tabStrip ?? document.documentElement;
+      if (styleOwner.style.getPropertyValue(variable) !== value) {
+        styleOwner.style.setProperty(variable, value);
+      }
     }
   }
 

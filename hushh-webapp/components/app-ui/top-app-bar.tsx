@@ -17,7 +17,8 @@
  * Capacitor.isNativePlatform() checks — env(safe-area-inset-top)
  * evaluates correctly in both environments.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
+import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import { TopBarRouteAccessoryHost } from "./top-bar-route-accessory";
 import { visitFeedSearchRoute } from "@/lib/feed/feed-search-memory";
 import { openFeedSearch } from "@/lib/feed/feed-search-events";
@@ -404,9 +405,18 @@ export interface AppTopShellProps {
   model: TopShellRouteModel;
 }
 
-export function AppTopShell({ className, model }: AppTopShellProps) {
+export function AppTopShell(props: AppTopShellProps) {
+  return <MemoizedAppTopShell {...props} />;
+}
+
+const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }: AppTopShellProps) {
   const router = useRouter();
-  const searchParams = useSearchParams();
+  const rawSearchParams = useSearchParams();
+  const overlayFreeSearchString = stripTransientOverlaySearchString(rawSearchParams);
+  const searchParams = useMemo(
+    () => new URLSearchParams(overlayFreeSearchString),
+    [overlayFreeSearchString],
+  );
   const { isAuthenticated, user, userId, loading: authLoading, sessionVerificationRequired } = useAuth();
   const { isVaultUnlocked } = useVault();
   const { activePersona, riaCapability, riaEntryRoute, switchPersona } =
@@ -516,6 +526,12 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
   );
   const isOneDashboardRef = useRef(false);
   isOneDashboardRef.current = normalizedPathname === ROUTES.ONE_HOME;
+  const measuresPrimaryHeaderRef = useRef(false);
+  // A breadcrumb or an explicitly suppressed fallback owns the title at every
+  // scroll position. Measuring its page heading cannot change that output.
+  measuresPrimaryHeaderRef.current =
+    !topShellBreadcrumb?.suppressFallbackTitle &&
+    resolveTopShellTitleSlot(topShellBreadcrumb, null).kind === "none";
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -559,8 +575,12 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
     };
     const writeCollapse = (target: HTMLElement | CSSStyleDeclaration, progress: string, collapsePx: string) => {
       const style = target instanceof HTMLElement ? target.style : target;
-      style.setProperty("--top-chrome-progress", progress);
-      style.setProperty("--top-chrome-collapse-px", collapsePx);
+      if (style.getPropertyValue("--top-chrome-progress") !== progress) {
+        style.setProperty("--top-chrome-progress", progress);
+      }
+      if (style.getPropertyValue("--top-chrome-collapse-px") !== collapsePx) {
+        style.setProperty("--top-chrome-collapse-px", collapsePx);
+      }
     };
     const scheduleRootWrite = () => {
       window.clearTimeout(rootWriteTimer);
@@ -626,19 +646,20 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
       }
       // Every layout read happens before any write, so a scroll event never
       // forces a synchronous layout of its own.
-      const rowHeight = barRow?.getBoundingClientRect().height ?? 0;
-      const outOfView = isPrimaryHeaderOutOfView(header);
+      const rowHeight = topChromeProgress === 0 ? 0 : barRow?.getBoundingClientRect().height ?? 0;
+      const outOfView = measuresPrimaryHeaderRef.current && isPrimaryHeaderOutOfView(header);
       const nextProgress = String(topChromeProgress);
       const nextCollapsePx = `${Math.max(0, rowHeight * topChromeProgress)}px`;
+      if (consumers.length === 0 || consumers.some((element) => !element.isConnected)) {
+        collectConsumers();
+      }
+      // Newly mounted consumers receive the measured value after all layout reads.
+      for (const element of consumers) {
+        writeCollapse(element, nextProgress, nextCollapsePx);
+      }
       if (nextProgress !== lastWrittenProgress || nextCollapsePx !== lastWrittenCollapsePx) {
         lastWrittenProgress = nextProgress;
         lastWrittenCollapsePx = nextCollapsePx;
-        if (consumers.length === 0 || consumers.some((element) => !element.isConnected)) {
-          collectConsumers();
-        }
-        for (const element of consumers) {
-          writeCollapse(element, nextProgress, nextCollapsePx);
-        }
         scheduleRootWrite();
       }
       const fullyCollapsed = topChromeProgress >= 0.999;
@@ -662,12 +683,6 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
         '[data-slot="page-header"][data-page-primary="true"]',
       );
       collectConsumers();
-      // A newly registered consumer must receive the current value at once.
-      if (lastWrittenProgress !== null && lastWrittenCollapsePx !== null) {
-        for (const element of consumers) {
-          writeCollapse(element, lastWrittenProgress, lastWrittenCollapsePx);
-        }
-      }
       updateHeaderVisibility();
     };
 
@@ -727,11 +742,6 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
         }
         lastMutationCheckAt = now;
         collectConsumers();
-        if (lastWrittenProgress !== null && lastWrittenCollapsePx !== null) {
-          for (const element of consumers) {
-            writeCollapse(element, lastWrittenProgress, lastWrittenCollapsePx);
-          }
-        }
         updateHeaderVisibility();
       });
     };
@@ -1320,4 +1330,4 @@ export function AppTopShell({ className, model }: AppTopShellProps) {
       ) : null}
     </div>
   );
-}
+});

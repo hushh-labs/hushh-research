@@ -4182,6 +4182,17 @@ export class ApiService {
     );
   }
 
+  static async searchAgentChatHistory(data: {
+    query: string; cursor?: string; vaultOwnerToken: string; vaultKey: string; signal?: AbortSignal;
+  }): Promise<Response> {
+    return ApiService.agentChatRequest("/api/one/agent-chat/search", {
+      method: "POST", signal: data.signal,
+      headers: { Authorization: `Bearer ${data.vaultOwnerToken}`,
+        "Content-Type": "application/json", ...(await oneChatKeyHeaders(data.vaultKey)) },
+      body: JSON.stringify({ query: data.query, ...(data.cursor ? { cursor: data.cursor } : {}) }),
+    });
+  }
+
   static async getAgentChatHistory(data: {
     conversationId: string;
     vaultOwnerToken: string;
@@ -4189,10 +4200,12 @@ export class ApiService {
     vaultKey: string;
     limit?: number;
     before?: string;
+    transport?: "native-adk-v1";
   }): Promise<Response> {
     const query = new URLSearchParams();
     if (data.limit) query.set("limit", String(data.limit));
     if (data.before) query.set("before", data.before);
+    if (data.transport) query.set("transport", data.transport);
     const suffix = query.toString() ? `?${query.toString()}` : "";
     return ApiService.agentChatRequest(
       `/api/one/agent-chat/history/${encodeURIComponent(data.conversationId)}${suffix}`,

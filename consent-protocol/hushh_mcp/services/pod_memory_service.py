@@ -684,12 +684,30 @@ def resolve_pod_memory_service(*, replay_projection: Any = None) -> Optional[Any
             resolve_memory_bank_service,
         )
 
+        resolved_log = _resolve_log(log_key=log_key) if log_key is not None else _resolve_log()
+        effective_projection = replay_projection
+        if effective_projection is None and resolved_log is not None:
+            from hushh_mcp.services.pod_session_authority import (  # noqa: PLC0415
+                active_session_authority,
+            )
+
+            authority = active_session_authority()
+            auth_log = getattr(getattr(authority, "store", None), "_log", None)
+            auth_proj = getattr(authority, "recovery_projection", None)
+            if (
+                auth_proj is not None
+                and auth_log is not None
+                and getattr(auth_log, "_owner_id", None) == hushh_id
+            ):
+                resolved_log = auth_log
+                effective_projection = auth_proj
+
         return build_pod_memory_service(
             hushh_id=hushh_id,
             pod_key=pod_key,
-            log=_resolve_log(log_key=log_key) if log_key is not None else _resolve_log(),
+            log=resolved_log,
             bank=resolve_memory_bank_service(),
-            replay_projection=replay_projection,
+            replay_projection=effective_projection,
         )
     except Exception as exc:  # noqa: BLE001 -- preserve startup, never log custody details
         logger.warning("pod_memory.build_failed reason=%s", type(exc).__name__)

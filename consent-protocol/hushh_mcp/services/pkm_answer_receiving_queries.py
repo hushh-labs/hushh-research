@@ -6,6 +6,8 @@ reviewable across participant status, preparation, checkout and settlement.
 """
 
 PARTICIPANT_STATE = """SELECT r.owner_user_id, r.status, r.question,
+                   COALESCE(d.vault_blob_ref, r.vault_blob_ref) AS vault_blob_ref,
+                   d.source_kind AS delivery_source_kind,
                    EXISTS(SELECT 1 FROM marketplace_recipient_keys k
                      WHERE k.user_id=r.requester_user_id AND k.status='active'
                        AND k.key_id<>'' AND k.public_key_jwk IS NOT NULL
@@ -35,6 +37,8 @@ ANSWERABLE_WITH_RECIPIENT = """SELECT r.request_id, r.question, r.period_start, 
                        LEFT JOIN pkm_answer_payment_orders o ON o.request_id = r.request_id
                        LEFT JOIN pkm_answer_deliveries d ON d.request_id = r.request_id
                        WHERE r.owner_user_id = :owner
+                         AND r.vault_blob_ref IS NULL
+                         AND COALESCE(d.source_kind, 'pkm_answer') <> 'vault_blob'
                          AND (d.request_id IS NULL OR
                               (d.has_content AND (r.status='answering'
                                OR d.source_revisions->>'_composition_terms' IS DISTINCT FROM r.terms_digest
@@ -86,6 +90,13 @@ STAGE_RECIPIENT_DELIVERY = """INSERT INTO pkm_answer_deliveries
                                    AND previous_key.key_id=pkm_answer_deliveries.recipient_key_id
                                    AND previous_key.status='active')))"""
 
+ACTIVE_RECIPIENT_KEY_FOR_USER = """SELECT k.key_id, k.public_key_jwk, k.algorithm
+                   FROM marketplace_recipient_keys k
+                   WHERE k.user_id = :requester AND k.status = 'active'
+                     AND k.key_id <> '' AND k.public_key_jwk IS NOT NULL
+                     AND k.public_key_jwk <> '{}'::jsonb
+                   ORDER BY k.created_at DESC LIMIT 1"""
+
 PAYMENT_WITH_RECIPIENT_STATE = """SELECT r.status AS request_status, r.amount_cents, r.currency,
                           r.request_id, r.owner_user_id, r.terms_digest, r.composer_consent_digest,
                           r.answer_deadline_at, r.question,
@@ -94,6 +105,8 @@ PAYMENT_WITH_RECIPIENT_STATE = """SELECT r.status AS request_status, r.amount_ce
                           o.stripe_checkout_url, o.paid_at, o.refunded_at, o.refund_reason,
                           o.reconciliation_required, d.has_content AS staged_has_content,
                           d.source_revisions AS staged_revisions,
+                          d.source_kind AS staged_source_kind,
+                          d.vault_blob_ref AS staged_vault_blob_ref,
                           EXISTS(SELECT 1 FROM marketplace_recipient_keys k
                             WHERE k.user_id=r.requester_user_id
                               AND k.key_id=d.recipient_key_id AND k.status='active')
@@ -104,13 +117,14 @@ PAYMENT_WITH_RECIPIENT_STATE = """SELECT r.status AS request_status, r.amount_ce
                    WHERE r.request_id = :request AND r.requester_user_id = :requester"""
 
 PREPARED_ACTIVE_DELIVERY = """SELECT d.has_content, d.ciphertext, d.iv, d.recipient_key_id,
-                          d.source_revisions
+                          d.source_revisions, d.source_kind, d.vault_blob_ref
                     FROM pkm_answer_deliveries d
                     JOIN marketplace_recipient_keys k ON k.key_id=d.recipient_key_id
                       AND k.user_id=:requester AND k.status='active'
                     WHERE d.request_id=:request FOR SHARE OF d,k"""
 
-SETTLEMENT_ACTIVE_DELIVERY = """SELECT d.has_content, d.source_revisions FROM pkm_answer_deliveries d
+SETTLEMENT_ACTIVE_DELIVERY = """SELECT d.has_content, d.source_revisions, d.source_kind, d.vault_blob_ref
+                           FROM pkm_answer_deliveries d
                            JOIN marketplace_recipient_keys k ON k.key_id=d.recipient_key_id
                              AND k.user_id=:requester AND k.status='active'
                            WHERE d.request_id=:request FOR SHARE OF d,k"""

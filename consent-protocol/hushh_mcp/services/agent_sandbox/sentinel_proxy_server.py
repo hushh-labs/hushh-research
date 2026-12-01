@@ -476,6 +476,7 @@ class SentinelProxyRuntime:
         # can hold an older lease's record for an address a newer lease now uses.
         self._ip_bound_at_s: dict[str, int] = {}
         self._model_surrogates: dict[str, ModelSurrogateGrant] = {}
+        self._lease_surrogate_expiry_s: dict[str, int] = {}
         self._revoked_surrogates: set[str] = set()
         self._revoked_leases: set[str] = set()
         self._surrogate_signing_key = hashlib.sha256(
@@ -516,10 +517,12 @@ class SentinelProxyRuntime:
         *,
         owner_id: str | None = None,
         pod_ip: str | None = None,
+        surrogate_ttl_seconds: int | None = None,
     ) -> None:
+        clean_lease = str(lease_id).strip()
         clean_ip = _normalize_client_ip(pod_ip)
         with self._lock:
-            self._revoked_leases.discard(str(lease_id).strip())
+            self._revoked_leases.discard(clean_lease)
             current = dict(self._lease_policies.get(lease_id, {}))
             for host, mode in rules.items():
                 clean_host = str(host or "").strip().lower().rstrip(".")
@@ -530,6 +533,19 @@ class SentinelProxyRuntime:
                 resolved_owner = str(owner_id or "sandbox").strip() or "sandbox"
                 self._ip_leases[clean_ip] = (lease_id, resolved_owner)
                 self._ip_bound_at_s[clean_ip] = int(self._clock_s())
+            if clean_lease and surrogate_ttl_seconds is not None and int(surrogate_ttl_seconds) > 0:
+                clamped_ttl = max(60, min(28800, int(surrogate_ttl_seconds)))
+                lease_exp = int(self._clock_s()) + clamped_ttl
+                self._lease_surrogate_expiry_s[clean_lease] = max(
+                    self._lease_surrogate_expiry_s.get(clean_lease, 0), lease_exp
+                )
+                for grant in self._model_surrogates.values():
+                    if (
+                        not grant.revoked
+                        and grant.surrogate_token not in self._revoked_surrogates
+                        and grant.lease_id == clean_lease
+                    ):
+                        grant.expires_at_s = max(grant.expires_at_s, lease_exp)
 
     def lease_for_ip(self, client_ip: str | None) -> tuple[str, str] | None:
         clean_ip = _normalize_client_ip(client_ip)
@@ -630,14 +646,22 @@ class SentinelProxyRuntime:
         ttl_seconds: int = 3600,
         pod_ip: str | None = None,
     ) -> tuple[str, int]:
-        ttl = max(60, min(7200, int(ttl_seconds)))
+        ttl = max(60, min(28800, int(ttl_seconds)))
         issued_at_s = int(self._clock_s())
         expires_at_s = issued_at_s + ttl
         clean_lease = str(lease_id)
         clean_owner = str(owner_id)
+        explicit_ip = _normalize_client_ip(pod_ip)
         reused_token: str | None = None
         with self._lock:
             self._revoked_leases.discard(clean_lease)
+            if clean_lease:
+                self._lease_surrogate_expiry_s[clean_lease] = max(
+                    self._lease_surrogate_expiry_s.get(clean_lease, 0), expires_at_s
+                )
+            if explicit_ip and clean_lease:
+                self._ip_leases[explicit_ip] = (clean_lease, clean_owner)
+                self._ip_bound_at_s[explicit_ip] = issued_at_s
             for existing in self._model_surrogates.values():
                 if (
                     not existing.revoked
@@ -651,7 +675,7 @@ class SentinelProxyRuntime:
             if reused_token is None:
                 # The gateway names the pod it just placed. Another replica may hold its lease
                 # policy, so this replica's own record is only the fallback.
-                bound_ip = _normalize_client_ip(pod_ip) or next(
+                bound_ip = explicit_ip or next(
                     (ip for ip, pair in self._ip_leases.items() if pair[0] == clean_lease),
                     "",
                 )
@@ -683,6 +707,7 @@ class SentinelProxyRuntime:
         with self._lock:
             if clean_lease:
                 self._revoked_leases.add(clean_lease)
+                self._lease_surrogate_expiry_s.pop(clean_lease, None)
             self.gatekeeper.revoke_lease_surrogates(clean_lease)
             for grant in self._model_surrogates.values():
                 if grant.lease_id == clean_lease:
@@ -761,10 +786,13 @@ class SentinelProxyRuntime:
                     self._ip_leases[signed_ip] = (grant.lease_id, grant.owner_id)
                     self._ip_bound_at_s[signed_ip] = grant.issued_at_s
                 self._model_surrogates[token] = grant
+            effective_expires_at_s = max(
+                grant.expires_at_s, self._lease_surrogate_expiry_s.get(grant.lease_id, 0)
+            )
             if (
                 grant.revoked
                 or grant.lease_id in self._revoked_leases
-                or now_s >= grant.expires_at_s
+                or now_s >= effective_expires_at_s
             ):
                 raise SentinelEgressError(
                     MODEL_GATEWAY_AUTH_REQUIRED, "Expired or revoked model surrogate", status=401
@@ -1288,11 +1316,16 @@ class SentinelProxyRuntime:
                 owner_id = str(body.get("owner_id") or "sandbox").strip() or "sandbox"
                 pod_ip = str(body.get("pod_ip") or "").strip() or None
                 domain_rules = body.get("domain_rules") or {}
+                raw_surrogate_ttl = body.get("surrogate_ttl_seconds")
+                surrogate_ttl_seconds = (
+                    int(raw_surrogate_ttl) if raw_surrogate_ttl is not None else None
+                )
                 runtime.set_lease_policy(
                     lease_id,
                     domain_rules,
                     owner_id=owner_id,
                     pod_ip=pod_ip,
+                    surrogate_ttl_seconds=surrogate_ttl_seconds,
                 )
                 try:
                     runtime.audit_sink.append(

@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 
 import {
   AMBIENT_CHROME_IGNORE_ATTR,
@@ -15,7 +16,7 @@ import { cn } from "@/lib/utils";
 export function AmbientChromeController({ enabled }: { enabled: boolean }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const search = searchParams?.toString() ?? "";
+  const search = stripTransientOverlaySearchString(searchParams);
 
   useLayoutEffect(() => createAmbientChromeEngine(enabled), [enabled]);
 

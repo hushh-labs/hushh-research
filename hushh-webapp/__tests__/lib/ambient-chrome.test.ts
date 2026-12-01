@@ -94,6 +94,51 @@ describe("ambient chrome", () => {
     ).toBe(false);
   });
 
+  it("retires sampled contrast when top chrome disappears and restores it on return", () => {
+    vi.useFakeTimers();
+    const mask = document.createElement("div");
+    mask.setAttribute(AMBIENT_CHROME_MASK_ATTR, "top");
+    mask.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 80, height: 80, width: window.innerWidth }) as DOMRect;
+    const surface = document.createElement("main");
+    surface.style.backgroundColor = "rgb(245, 245, 247)";
+    surface.getBoundingClientRect = () =>
+      ({ width: window.innerWidth, height: 200 }) as DOMRect;
+    document.body.append(mask, surface);
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: vi.fn(() => [surface]),
+    });
+    let frame: FrameRequestCallback | undefined;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frame = callback;
+      return 1;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const sample = () => {
+      requestAmbientChromeSample();
+      vi.advanceTimersByTime(300);
+      frame!(performance.now());
+    };
+    const stop = createAmbientChromeEngine();
+    try {
+      expect(document.documentElement.getAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR)).toBe("light");
+      mask.remove();
+      sample();
+      expect(document.documentElement.hasAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR)).toBe(false);
+      document.body.append(mask);
+      mask.style.display = "none";
+      sample();
+      expect(document.documentElement.hasAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR)).toBe(false);
+      mask.style.display = "";
+      surface.style.backgroundColor = "rgb(18, 24, 36)";
+      sample();
+      expect(document.documentElement.getAttribute(AMBIENT_CHROME_TOP_SURFACE_ATTR)).toBe("dark");
+    } finally {
+      stop();
+    }
+  });
+
   it("uses the Foundation canvas before the document fallback", () => {
     const mask = document.createElement("div");
     mask.setAttribute(AMBIENT_CHROME_MASK_ATTR, "bottom");
@@ -253,6 +298,48 @@ describe("ambient chrome", () => {
     }
 
     expect(spring.settled).toBe(true);
+  });
+
+  it("shares reads across overlapping hits and depths without retaining stale paint", () => {
+    const mask = document.createElement("div");
+    mask.setAttribute(AMBIENT_CHROME_MASK_ATTR, "top");
+    mask.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 80, height: 80, width: window.innerWidth }) as DOMRect;
+    const scaffold = document.createElement("main");
+    scaffold.style.backgroundColor = "rgb(18, 24, 36)";
+    scaffold.getBoundingClientRect = () =>
+      ({ width: window.innerWidth, height: window.innerHeight }) as DOMRect;
+    const child = document.createElement("span");
+    scaffold.append(child);
+    document.body.append(mask, scaffold);
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: vi.fn(() => [child, scaffold, document.body]),
+    });
+    const reads = vi.spyOn(window, "getComputedStyle");
+    vi.useFakeTimers();
+    let frame: FrameRequestCallback | undefined;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frame = callback;
+      return 1;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const stop = createAmbientChromeEngine();
+    try {
+      expect(reads.mock.calls.filter(([node]) => node === scaffold)).toHaveLength(1);
+      expect(mask.style.getPropertyValue("--ambient-chrome-top-bg")).toBe("rgb(18, 24, 36)");
+
+      scaffold.style.backgroundColor = "rgb(240, 242, 246)";
+      reads.mockClear();
+      requestAmbientChromeSample();
+      vi.advanceTimersByTime(300);
+      frame!(performance.now());
+      expect(reads.mock.calls.filter(([node]) => node === scaffold)).toHaveLength(1);
+      expect(mask.style.getPropertyValue("--ambient-chrome-top-bg")).toBe("rgb(240, 242, 246)");
+      expect(mask.style.getPropertyValue("--ambient-chrome-top-fg")).toBe("#1d1d1f");
+    } finally {
+      stop();
+    }
   });
 
   it("accepts a declared full-bleed surface before falling back to a scaffold", () => {

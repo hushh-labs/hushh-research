@@ -67,7 +67,10 @@ async def start_browser_task(
     may list explicit public origins or be omitted when open public HTTPS
     browsing is qualified behind Sentinel. Select only exact non-secret
     field scopes/revisions already granted to the browser specialist; never
-    put a password, sign-in secret or provider key in the goal. Browser controls
+    put a raw password, sign-in secret or provider key in the goal. When the
+    owner asks to sign in using a saved website login, preserve that sign-in
+    intent in goal so the browser specialist invokes its saved-login hand
+    (owner Allow still gates any credential lease in the UI). Browser controls
     and private reviews are exclusively the authenticated owner's UI. This hand
     returns invocation metadata only, never website content, screenshots, owner
     values, private approval terms or an unapproved summary for One's model.
@@ -219,5 +222,11 @@ def _browser_tools_and_generation(
 
     from hushh_mcp.services.pod_browser.credential_tools import credential_tools
 
-    tools.extend(credential_tools(control, processing))
+    tools.extend(
+        credential_tools(
+            control,
+            processing,
+            normalize_virtual_coordinates=isinstance(model, Gemini),
+        )
+    )
     return tools, generation

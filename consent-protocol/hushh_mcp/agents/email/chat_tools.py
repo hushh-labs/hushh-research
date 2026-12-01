@@ -494,16 +494,11 @@ async def gmail_search_mail(
         primary_error_code = "retryable"
         result = {"untrusted_external_content": [], "coverage": {}}
 
-    items = list(result.get("untrusted_external_content") or [])
-    if items and extra_accounts:
-        try:
-            primary_email = str(
-                (primary_svc.get_status(user_id=user_id) or {}).get("google_email") or ""
-            ).strip()
-        except Exception:
-            primary_email = ""
+    raw_items = list(result.get("untrusted_external_content") or [])
+    if raw_items and extra_accounts:
+        primary_email = resolve_owner_gmail_address(user_id)
         if primary_email:
-            for item in items:
+            for item in raw_items:
                 if isinstance(item, dict) and "account_email" not in item:
                     item["account_email"] = primary_email
 
@@ -531,6 +526,7 @@ async def gmail_search_mail(
                     mailbox=target_mailbox,
                     limit=bounded_limit,
                     read_top_bodies=bounded_bodies,
+                    include_spam=bool(include_spam),
                     embedding_client=_loaded_embedding_client(),
                 )
                 for _, r in extra_tasks
@@ -546,13 +542,12 @@ async def gmail_search_mail(
                         tagged = dict(item)
                         if acct_email:
                             tagged["account_email"] = acct_email
-                        items.append(tagged)
+                        raw_items.append(tagged)
         if primary_error_code and not any_extra_succeeded:
             return _error_payload(primary_error_code, tool_context)
-        if len(items) > bounded_limit:
-            items.sort(key=lambda x: int(x.get("internal_date_ms") or 0), reverse=True)
-            items = items[:bounded_limit]
-    raw_items = items
+        if len(raw_items) > bounded_limit:
+            raw_items.sort(key=lambda x: int(x.get("internal_date_ms") or 0), reverse=True)
+            raw_items = raw_items[:bounded_limit]
     if not raw_items:
         return {
             "status": "no_match",
@@ -572,7 +567,8 @@ async def gmail_search_mail(
             ),
         }
 
-    items, reveal_experience, _ = redact_sensitive_mail_items(
+    items, reveal_experience, _ = await asyncio.to_thread(
+        redact_sensitive_mail_items,
         raw_items,
         owner_user_id=user_id,
         conversation_id=conversation_id,
@@ -699,7 +695,8 @@ async def gmail_read_thread(
             return _error_payload("retryable", tool_context)
 
         raw_items = list(result.get("untrusted_external_content") or [])
-        items, reveal_experience, _ = redact_sensitive_mail_items(
+        items, reveal_experience, _ = await asyncio.to_thread(
+            redact_sensitive_mail_items,
             raw_items,
             owner_user_id=user_id,
             conversation_id=conversation_id,
@@ -803,7 +800,8 @@ async def gmail_read_thread(
         return _error_payload("retryable", tool_context)
 
     raw_items = list(result.get("untrusted_external_content") or [])
-    items, reveal_experience, _ = redact_sensitive_mail_items(
+    items, reveal_experience, _ = await asyncio.to_thread(
+        redact_sensitive_mail_items,
         raw_items,
         owner_user_id=user_id,
         conversation_id=conversation_id,

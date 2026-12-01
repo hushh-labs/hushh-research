@@ -111,7 +111,7 @@ async def erase_session_site(
                         expected_seq=cursor.seq if cursor is not None else 0,
                     )
                 await check()
-                projection, _ = await refresh_projection(log, None, SessionProjection())
+                projection, _ = await refresh_projection(log, cursor, projection)
             except BrowserRefused:
                 raise
             except (PodLogConflict, RuntimeError):
@@ -149,6 +149,25 @@ class OwnerSessionCleanup:
         self._key = browser_custody_key(dek)
         self.mutations = SessionMutationState()
         self.lock = self.mutations.lock
+        self._warmup_task: asyncio.Task | None = None
+
+    async def warm_projection(self, *, delay_seconds: float = 2.0) -> None:
+        """Warm the sealed session projection after startup without blocking /health."""
+        try:
+            if delay_seconds > 0:
+                await asyncio.sleep(delay_seconds)
+            if not self._key:
+                return
+            async with self.mutations.lock:
+                if not self._key:
+                    return
+                await self._authority.require_held()
+                await self._log.require_open()
+                await refresh_projection(self._log, None, SessionProjection())
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
 
     async def _check(self, access: BrowserOwnerAccess) -> None:
         from hushh_mcp.services.pod_session_authority import (
@@ -212,10 +231,14 @@ class OwnerSessionCleanup:
 
     def close(self) -> None:
         self._key = b""
+        if self._warmup_task is not None and not self._warmup_task.done():
+            self._warmup_task.cancel()
 
 
 def install_session_cleanup(app, *, log, dek, logger, admission=None) -> None:
     """After authenticated recovery, including when Browser itself is disabled."""
+    import os
+
     from hushh_mcp.services.pod_session_authority import active_session_authority
     from hushh_mcp.services.pod_storage import resolve_pod_object_store
     from hushh_mcp.services.pod_upgrade_admission import ADMISSION, pod_incarnation
@@ -231,5 +254,9 @@ def install_session_cleanup(app, *, log, dek, logger, admission=None) -> None:
             admission=admission if admission is not None else ADMISSION,
         )
         app.state.browser_session_cleanup = cleanup
+        if os.getenv("HUSSH_POD_MODE", "").strip().lower() in {"1", "true"}:
+            cleanup._warmup_task = asyncio.create_task(
+                cleanup.warm_projection(), name="pod-browser-session-projection-warm"
+            )
     except Exception:
         logger.warning("pod.browser_session_cleanup_unavailable")

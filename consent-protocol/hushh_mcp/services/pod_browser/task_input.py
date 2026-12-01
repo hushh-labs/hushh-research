@@ -83,6 +83,7 @@ async def execute_owner_input(
     # Do not hold task metadata/review coordination while a website waits.
     try:
         await control.execute(action, actor="owner")
+        await runtime._harvest_owner_login(task, promote_pending=False)
     except BaseException:
         if not task.closed and task.closing is None:
             if control.outcome_uncertain:

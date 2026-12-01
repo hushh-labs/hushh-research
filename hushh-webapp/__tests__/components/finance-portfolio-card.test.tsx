@@ -1,11 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { FinancePortfolioCard } from "@/components/agent/finance-portfolio-card";
-import { FinancePortfolioSwitchCard } from "@/components/agent/finance-portfolio-switch-card";
+import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
+import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
 
 const state = vi.hoisted(() => ({ unlocked: false, resource: vi.fn(), remember: vi.fn(async () => undefined) }));
-const portfolioSources = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/kai/brokerage/use-portfolio-sources", () => ({ usePortfolioSources: portfolioSources }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner" }) }));
 vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ isVaultUnlocked: state.unlocked, vaultKey: "key", vaultOwnerToken: "token" }),
@@ -33,34 +32,41 @@ function toggleCard(label: string, open = true) {
   return details;
 }
 
-describe("Finance portfolio switch card", () => {
-  it("switches to a saved statement only after confirmation and keeps restored offers inactive", async () => {
-    state.unlocked = true;
-    const changeActiveStatementSnapshot = vi.fn(async () => undefined);
-    const changeActiveSource = vi.fn();
-    portfolioSources.mockClear().mockReturnValue({
-      activeSource: "plaid", availableSources: ["plaid", "statement"], canChangePortfolioSource: true,
-      statementSnapshots: [{ id: "statement", fileName: "November.pdf", label: "November.pdf" }],
-      changeActiveStatementSnapshot, changeActiveSource, reload: vi.fn(),
-    });
-
-    const card = render(<FinancePortfolioSwitchCard allowSwitch={false} />);
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(portfolioSources).not.toHaveBeenCalled();
-    card.rerender(<FinancePortfolioSwitchCard allowSwitch />);
-    const confirm = screen.getByRole("button", { name: "Use portfolio" });
-    expect(confirm).toBeDisabled();
-
-    fireEvent.change(screen.getByRole("combobox", { name: "Portfolio" }), { target: { value: "statement:statement" } });
-    expect(changeActiveStatementSnapshot).not.toHaveBeenCalled();
-    fireEvent.click(confirm);
-    expect(await screen.findByText("Active portfolio updated.")).toBeVisible();
-    expect(changeActiveStatementSnapshot).toHaveBeenCalledExactlyOnceWith("statement");
-    expect(changeActiveSource).not.toHaveBeenCalled();
-  });
-});
-
 describe("Finance portfolio card", () => {
+  it("resolves the unlocked owner's active statement for a native card and expands all 52 positions", async () => {
+    state.unlocked = true;
+    state.resource.mockClear();
+    mockPortfolio({
+      activeSource: "statement",
+      activeStatementSnapshotId: "active-statement",
+      activePortfolio: {
+        holdings: Array.from({ length: 52 }, (_, index) => ({
+          symbol: `HOLD${index + 1}`, name: `Saved holding ${index + 1}`,
+          quantity: 1, price: index + 1, market_value: index + 1, currency: "USD",
+        })),
+      },
+    });
+    const surface = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "saved", catalogId: ONE_A2UI_CATALOG,
+        components: [{ id: "root", component: "SavedPortfolio", section: "holdings" }],
+      },
+    }).get("saved")!;
+    const view = render(<A2uiSurfaceView surface={surface} />);
+    expect(screen.getByText("Saved portfolio requested.")).toBeVisible();
+    expect(state.resource).not.toHaveBeenCalled();
+    view.rerender(<A2uiSurfaceView surface={surface} portfolioConversationId="owner-thread" />);
+    await screen.findByText("Holdings");
+    toggleCard("Holdings");
+    const list = await screen.findByRole("list", { name: "Portfolio holdings" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 52 holdings" }));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(52);
+    expect(within(list).getByText("Saved holding 1")).toBeVisible();
+    expect(state.resource.mock.calls[0]?.[0]).toMatchObject({ userId: "owner" });
+  });
+
   it("blocks protected information while locked", () => {
     state.unlocked = false;
     state.resource.mockClear();

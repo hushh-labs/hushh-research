@@ -9,14 +9,15 @@ import {
   getActiveStatementSnapshotId,
   getFinancialCompatibilityView,
   getStatementSnapshotOptions,
+  getStoredActiveSource,
 } from "@/lib/kai/brokerage/financial-sources";
+import { resolveFinancePortfolio } from "@/lib/kai/brokerage/resolve-portfolio-source";
 import { buildVaultPlaidStatus } from "@/lib/kai/plaid-vault/vault-sync";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import {
   hasPortfolioHoldings,
   resolveAvailableSources,
   resolvePortfolioFreshness,
-  resolvePreferredPortfolioSource,
   type PlaidPortfolioStatusResponse,
   type PortfolioFreshness,
   type PortfolioSource,
@@ -24,7 +25,7 @@ import {
 } from "@/lib/kai/brokerage/portfolio-sources";
 import { CacheService, CACHE_KEYS, CACHE_TTL } from "@/lib/services/cache-service";
 import { SecureResourceCacheService } from "@/lib/services/secure-resource-cache-service";
-import { currentPkmInvalidationEpoch, currentPkmSourceEpoch } from "@/lib/cache/pkm-invalidation-epoch";
+import { currentPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
 
 const SECURE_RESOURCE_KEY = "kai_financial_resource_v1";
 const REQUEST_LABEL = "kai_financial_resource";
@@ -81,6 +82,22 @@ function toFinancialDomain(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function pickPreferredSource(params: {
+  preferred: PortfolioSource | string | null | undefined;
+  availableSources: PortfolioSource[];
+}): PortfolioSource {
+  const preferred = params.preferred;
+  if (
+    (preferred === "statement" || preferred === "plaid") &&
+    params.availableSources.includes(preferred)
+  ) {
+    return preferred;
+  }
+  if (params.availableSources.includes("statement")) return "statement";
+  if (params.availableSources.includes("plaid")) return "plaid";
+  return "statement";
+}
+
 function extractHoldings(portfolio: PortfolioData | null | undefined): string[] {
   if (!Array.isArray(portfolio?.holdings)) {
     return [];
@@ -97,6 +114,7 @@ function buildResource(params: {
   initialStatementPortfolio?: PortfolioData | null;
   cacheTier: KaiFinancialResourceAuditMeta["cacheTier"];
   source: KaiFinancialResourceAuditMeta["source"];
+  requireSavedSelection?: boolean;
 }): KaiFinancialResource {
   const compatibilityView = getFinancialCompatibilityView(params.financialDomain);
   const statementPortfolio =
@@ -113,18 +131,36 @@ function buildResource(params: {
     statementPortfolio,
     plaidPortfolio,
   });
-  const activeSource = resolvePreferredPortfolioSource({
-    storedActiveSource: compatibilityView.activeSource,
-    backendPreferredSource: params.plaidStatus?.source_preference,
-    hasStatementPortfolio: availableSources.includes("statement"),
-    hasPlaidPortfolio: availableSources.includes("plaid"),
-  });
-  const activePortfolio = activeSource === "plaid" ? plaidPortfolio : statementPortfolio;
+  const storedActiveSource =
+    params.plaidStatus?.source_preference ?? compatibilityView.activeSource;
+  const hasSavedStatementSnapshot = Boolean(activeStatementSnapshotId);
+  const desiredSource: PortfolioSource =
+    storedActiveSource === "plaid" ||
+    (!hasSavedStatementSnapshot && hasPortfolioHoldings(plaidPortfolio))
+      ? "plaid"
+      : "statement";
+  // Plaid status advertises its own source. The vault's explicit selection
+  // governs private answers and shares even when another source has holdings.
+  const selectedSource = params.requireSavedSelection
+    ? getStoredActiveSource(params.financialDomain)
+    : null;
+  const activeSource = selectedSource ?? pickPreferredSource({ preferred: desiredSource, availableSources });
+  let activePortfolio = activeSource === "plaid" ? plaidPortfolio : statementPortfolio;
+  const isV7 = compatibilityView.storageContract === "v7";
+  if (params.requireSavedSelection && activeSource === "statement" && params.financialDomain &&
+      (activeStatementSnapshotId || isV7)) {
+    const savedSnapshot = !activeStatementSnapshotId || statementSnapshots.some(({ id }) => id === activeStatementSnapshotId);
+    activePortfolio = savedSnapshot ? resolveFinancePortfolio(params.financialDomain, {
+      kind: "statement",
+      snapshotId: activeStatementSnapshotId,
+      ...(isV7 ? { representation: "current-v7" } : {}),
+    }) : null;
+  }
   const hasFinancialData =
     hasPortfolioHoldings(statementPortfolio) ||
     hasPortfolioHoldings(plaidPortfolio) ||
     statementSnapshots.length > 0;
-  const holdings = extractHoldings(activePortfolio ?? statementPortfolio ?? plaidPortfolio);
+  const holdings = extractHoldings(params.requireSavedSelection ? activePortfolio : activePortfolio ?? statementPortfolio ?? plaidPortfolio);
 
   return {
     userId: params.userId,
@@ -238,14 +274,27 @@ async function loadNetworkResource(
 }
 
 export class KaiFinancialResourceService {
+  /** Resolve the active source from the exact saved domain the caller is reviewing. */
+  static activeSavedSource(userId: string, financialDomain: Record<string, unknown>) {
+    const resource = buildResource({
+      userId,
+      financialDomain,
+      plaidStatus: buildVaultPlaidStatus(financialDomain, userId),
+      cacheTier: "network",
+      source: "network",
+      requireSavedSelection: true,
+    });
+    if (!resource.activePortfolio) return null;
+    const kind = resource.activeSource;
+    return { kind, snapshotId: kind === "statement" ? resource.activeStatementSnapshotId : null };
+  }
+
   /** A fresh, vault-fenced snapshot for a chat card or answer, with no cache publication. */
   static async readForAnswer(params: KaiFinancialResourceRequest, isCurrent: () => boolean) {
     if (!isCurrent()) return null;
-    const financialEpoch = () => currentPkmSourceEpoch(params.userId, ["financial"]);
-    const generation = financialEpoch();
-    const isReadCurrent = () => isCurrent() && generation === financialEpoch();
+    const generation = readGeneration(params.userId);
     const { financial } = await loadFinancialContext(params);
-    if (!isReadCurrent()) return null;
+    if (!isCurrent() || generation !== readGeneration(params.userId)) return null;
     return {
       resource: buildResource({
         userId: params.userId,
@@ -253,8 +302,9 @@ export class KaiFinancialResourceService {
         plaidStatus: buildVaultPlaidStatus(financial, params.userId),
         cacheTier: "network",
         source: "network",
+        requireSavedSelection: true,
       }),
-      isCurrent: isReadCurrent,
+      isCurrent: () => isCurrent() && generation === readGeneration(params.userId),
     };
   }
 
