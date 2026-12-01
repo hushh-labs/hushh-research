@@ -882,6 +882,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Summarizing your calendar.",
     activity: "Checking your Calendar",
   },
+  calendar_insights: {
+    label: "Google Calendar",
+    message: "Reading your week's meeting load.",
+    activity: "Reviewing your week",
+  },
   calendar_events: {
     label: "Google Calendar",
     message: "Reading your calendar events.",

@@ -180,6 +180,10 @@ tools:
     description: List the next calendar events for a bounded summary.
     py_func: hushh_mcp.agents.calendar.tools.calendar_summary
     required_scope: cap.one.invoke
+  - name: calendar_insights
+    description: Read the meeting load of one week from the live calendar (meetings and minutes per day, overlaps, back-to-back meetings, recurring time, weekday focus windows). Read-only.
+    py_func: hushh_mcp.agents.calendar.tools.calendar_insights
+    required_scope: cap.one.invoke
   - name: calendar_events
     description: List a bounded native page in an exact interval, optionally with search text or a verified connected-account creator filter; retain truncation and unknown creators. Select subscribed calendars by offered ordinal and continue the same search with next_page.
     py_func: hushh_mcp.agents.calendar.tools.calendar_events

@@ -45,6 +45,7 @@ _SAFE_READ_ONLY_RETRY_TOOLS: frozenset[str] = frozenset(
         "highest_receipt_spend",
         "most_frequently_purchased_products",
         "calendar_summary",
+        "calendar_insights",
         "calendar_events",
         "calendar_event_detail",
         "calendar_availability",

@@ -196,6 +196,12 @@
           "required_scope": "cap.one.invoke"
         },
         {
+          "description": "Read the meeting load of one week from the live calendar (meetings and minutes per day, overlaps, back-to-back meetings, recurring time, weekday focus windows). Read-only.",
+          "name": "calendar_insights",
+          "py_func": "hushh_mcp.agents.calendar.tools.calendar_insights",
+          "required_scope": "cap.one.invoke"
+        },
+        {
           "description": "List a bounded native page in an exact interval, optionally with search text or a verified connected-account creator filter; retain truncation and unknown creators. Select subscribed calendars by offered ordinal and continue the same search with next_page.",
           "name": "calendar_events",
           "py_func": "hushh_mcp.agents.calendar.tools.calendar_events",

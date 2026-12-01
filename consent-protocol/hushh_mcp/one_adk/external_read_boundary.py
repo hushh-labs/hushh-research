@@ -112,6 +112,7 @@ _CALENDAR_CONNECTION_ANSWERS = {
 _CALENDAR_READ_TOOLS = frozenset(
     {
         "calendar_summary",
+        "calendar_insights",
         "calendar_invitations",
         "calendar_calendars",
         "calendar_events",
@@ -160,6 +161,7 @@ READ_TOOLS = {
     # this invocation's action authority just like a Mail or Drive read, and
     # its arguments/results must be removed from durable ADK history.
     "calendar_summary": None,
+    "calendar_insights": None,
     "calendar_invitations": None,
     "calendar_calendars": None,
     "calendar_events": None,
@@ -289,6 +291,7 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
     name = getattr(tool, "name", None)
     if name in {
         "calendar_summary",
+        "calendar_insights",
         "calendar_invitations",
         "calendar_calendars",
         "calendar_events",

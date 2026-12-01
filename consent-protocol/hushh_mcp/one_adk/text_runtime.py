@@ -316,6 +316,7 @@ _SPECIALIST_TOOL_SOURCES: dict[str, tuple[str, str]] = {
     "calendar_invitations": ("agent_calendar", "Calendar"),
     "open_calendar_invitation": ("agent_calendar", "Calendar"),
     "calendar_summary": ("agent_calendar", "Calendar"),
+    "calendar_insights": ("agent_calendar", "Calendar"),
     "calendar_calendars": ("agent_calendar", "Calendar"),
     "calendar_events": ("agent_calendar", "Calendar"),
     "calendar_event_detail": ("agent_calendar", "Calendar"),
