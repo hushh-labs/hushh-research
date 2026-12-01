@@ -509,7 +509,10 @@ export class GoogleCalendarService {
 
   /** Bring one account's change feed up to date and name what changed after `sinceSeq`. `run: false` only reads. */
   static async sync(params: { firebaseIdToken: string; accountId?: string; sinceSeq: number; run?: boolean; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarSyncResult> {
-    const result = await scheduleRequest<CalendarSyncResult>("sync", null, { since_seq: params.sinceSeq, run: params.run !== false, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
+    // A private agent keeps one Google login and its own feed; the hub holds neither.
+    const result = await sessionCalendarIsPrivate()
+      ? await privateScheduleRead<CalendarSyncResult>("calendar/sync", { since_seq: params.sinceSeq, run: params.run !== false }, params)
+      : await scheduleRequest<CalendarSyncResult>("sync", null, { since_seq: params.sinceSeq, run: params.run !== false, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
     const valid = result && Number.isSafeInteger(result.change_seq) && result.change_seq >= 0 && Array.isArray(result.changes) && typeof result.complete === "boolean"
       && (result.sync === null || SYNC_STATES.includes(result.sync?.state));
     if (!valid) throw new GoogleCalendarError("Calendar changes could not be checked.", "calendar_invalid_response", 502);

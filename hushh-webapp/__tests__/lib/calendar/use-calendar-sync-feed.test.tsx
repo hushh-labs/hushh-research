@@ -37,11 +37,16 @@ describe("useCalendarSyncFeed", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it("does nothing for a private agent owner, an owner whose routing is not known, or no connected account", async () => {
-    for (const value of [true, undefined] as const) {
-      routing.value = value;
-      renderHook(() => useCalendarSyncFeed(props()));
-    }
+  it("also starts for a private agent owner, whose feed the service answers from their agent", async () => {
+    routing.value = true;
+    renderHook(() => useCalendarSyncFeed(props()));
+    await act(async () => { await vi.advanceTimersByTimeAsync(SYNC_START_DELAY_MS + 10); });
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing for an owner whose routing is not known yet, or no connected account", async () => {
+    routing.value = undefined;
+    renderHook(() => useCalendarSyncFeed(props()));
     routing.value = false;
     renderHook(() => useCalendarSyncFeed(props([])));
     await act(async () => { await vi.advanceTimersByTimeAsync(SYNC_START_DELAY_MS * 5); });
