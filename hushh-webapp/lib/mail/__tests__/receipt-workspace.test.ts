@@ -57,17 +57,19 @@ describe("filters", () => {
   it("falls back to All for the retired Due option and for anything unrecognised", () => {
     expect(parseFilterSelection("due")).toEqual(DEFAULT_FILTERS);
     expect(parseFilterSelection('{"date":"someday","type":"due"}')).toEqual(DEFAULT_FILTERS);
-    expect(parseFilterSelection("overdue")).toEqual({ date: "all", type: "overdue" });
+    expect(parseFilterSelection("overdue")).toEqual({ date: "all", type: "overdue", category: "all" });
     expect(parseFilterSelection(null)).toEqual(DEFAULT_FILTERS);
   });
 
-  it("filters by date and type together with search", () => {
+  it("filters by date, type, and dynamic category together with search", () => {
     const all = rows([
-      receipt({ merchant_name: "Orbit Mobile", transaction_date: "2026-12-02" }),
-      receipt({ merchant_name: "Maple Homes", transaction_date: "2026-03-01", recurrence: "recurring" }),
+      receipt({ merchant_name: "Orbit Mobile", transaction_date: "2026-12-02", category: "Telecom" }),
+      receipt({ merchant_name: "Maple Homes", transaction_date: "2026-03-01", recurrence: "recurring", category: "Housing" }),
+      receipt({ merchant_name: "Cursor", transaction_date: "2026-12-05", recurrence: "recurring", category: "AI Tools" }),
     ]);
-    expect(filterReceiptRows(all, { date: "last_30_days", type: "all" }, "", NOW).map((r) => r.merchantName)).toEqual(["Orbit Mobile"]);
-    expect(filterReceiptRows(all, { date: "all", type: "recurring" }, "", NOW).map((r) => r.merchantName)).toEqual(["Maple Homes"]);
+    expect(filterReceiptRows(all, { date: "last_30_days", type: "all", category: "all" }, "", NOW).map((r) => r.merchantName)).toEqual(["Cursor", "Orbit Mobile"]);
+    expect(filterReceiptRows(all, { date: "all", type: "recurring", category: "all" }, "", NOW).map((r) => r.merchantName)).toEqual(["Cursor", "Maple Homes"]);
+    expect(filterReceiptRows(all, { date: "all", type: "all", category: "AI Tools" }, "", NOW).map((r) => r.merchantName)).toEqual(["Cursor"]);
     expect(filterReceiptRows(all, DEFAULT_FILTERS, "maple", NOW)).toHaveLength(1);
   });
 });
@@ -77,12 +79,19 @@ describe("insights", () => {
     ["2026-10-04", "2026-11-04", "2026-12-04"].map((date) =>
       receipt({ merchant_name: name, amount, transaction_date: date, category: "Software & Subscriptions", recurrence: "recurring" }));
 
-  it("links overlapping plans to their receipts and totals the month only when each plan is monthly", () => {
+  it("links overlapping plans to their receipts across dynamic categories and totals monthly plans", () => {
     const insights = buildReceiptInsights(rows([...plan("Alpha TV", 299), ...plan("Beta Stream", 499), ...plan("Gamma Play", 199)]), NOW);
     expect(insights).toHaveLength(1);
     expect(insights[0]).toMatchObject({ kind: "overlapping_plans", title: "You pay for 3 subscription plans", action: { label: "Review plans" } });
     expect(insights[0]!.reason).toContain("₹997 a month");
     expect(insights[0]!.receiptKeys).toHaveLength(3);
+
+    const dynamicAiPlans = ["Cursor", "Claude", "Perplexity"].flatMap((name) =>
+      ["2026-10-04", "2026-11-04", "2026-12-04"].map((date) =>
+        receipt({ merchant_name: name, amount: 1500, transaction_date: date, category: "AI Tools", icon_hint: "software", recurrence: "recurring" })),
+    );
+    const dynamicInsights = buildReceiptInsights(rows(dynamicAiPlans), NOW);
+    expect(dynamicInsights.map((i) => i.kind)).toContain("overlapping_plans");
   });
 
   it("does not raise an overlap for two plans or for a plan the user cancelled", () => {

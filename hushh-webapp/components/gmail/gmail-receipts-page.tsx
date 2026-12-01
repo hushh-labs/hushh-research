@@ -2133,6 +2133,11 @@ function MailPageContent({
               accountKey={
                 gmail.status?.google_sub || gmail.status?.google_email || null
               }
+              prefsSession={
+                isVaultUnlocked && userId && vaultKey && vaultOwnerToken
+                  ? { userId, vaultKey, vaultOwnerToken }
+                  : null
+              }
               loadReceiptDetail={loadReceiptDetail}
               onReceiptDetailLoaded={handleReceiptDetailLoaded}
               receipts={visibleReceipts}

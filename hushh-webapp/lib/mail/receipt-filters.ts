@@ -1,4 +1,9 @@
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
+import {
+  resolveReceiptIconHint,
+  sanitizeCategoryLabel,
+  type ReceiptIconHint,
+} from "./receipt-icon-system";
 import { receiptMoneyKind } from "./receipt-month-summary";
 import { parseReceiptDate } from "./receipt-date";
 
@@ -27,13 +32,31 @@ export type TypeFilter = (typeof TYPE_FILTERS)[number]["value"];
 export interface ReceiptFilterSelection {
   date: DateFilter;
   type: TypeFilter;
+  category?: string;
 }
 
-export const DEFAULT_FILTERS: ReceiptFilterSelection = { date: "all", type: "all" };
-const STORAGE_KEY = "hushh.mail.receipts.filters.v2";
+export interface DynamicCategoryFilterOption {
+  value: string;
+  label: string;
+  count: number;
+  iconHint: ReceiptIconHint;
+}
+
+export const DEFAULT_FILTERS: ReceiptFilterSelection = {
+  date: "all",
+  type: "all",
+  category: "all",
+};
+const STORAGE_KEY = "hushh.mail.receipts.filters.v3";
+const LEGACY_STORAGE_KEY = "hushh.mail.receipts.filters.v2";
 
 function oneOf<T extends string>(options: readonly { value: T }[], value: unknown, fallback: T): T {
   return options.some((option) => option.value === value) ? (value as T) : fallback;
+}
+
+function parseCategoryFilter(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || value === "all") return "all";
+  return sanitizeCategoryLabel(value) ?? "all";
 }
 
 /**
@@ -44,11 +67,15 @@ export function parseFilterSelection(raw: unknown): ReceiptFilterSelection {
   const value = typeof raw === "string" ? safeJson(raw) : raw;
   if (value === "due" || value === "paid" || value === "overdue" || value === "upcoming" || value === "cancelled") {
     // Pre-redesign builds stored a single status string.
-    return { date: "all", type: oneOf(TYPE_FILTERS, value, "all") };
+    return { date: "all", type: oneOf(TYPE_FILTERS, value, "all"), category: "all" };
   }
   if (!value || typeof value !== "object") return DEFAULT_FILTERS;
   const record = value as Record<string, unknown>;
-  return { date: oneOf(DATE_FILTERS, record.date, "all"), type: oneOf(TYPE_FILTERS, record.type, "all") };
+  return {
+    date: oneOf(DATE_FILTERS, record.date, "all"),
+    type: oneOf(TYPE_FILTERS, record.type, "all"),
+    category: parseCategoryFilter(record.category),
+  };
 }
 
 function safeJson(raw: string): unknown {
@@ -61,7 +88,10 @@ function safeJson(raw: string): unknown {
 
 export function loadFilterSelection(): ReceiptFilterSelection {
   try {
-    return parseFilterSelection(window.sessionStorage.getItem(STORAGE_KEY));
+    const raw =
+      window.sessionStorage.getItem(STORAGE_KEY) ??
+      window.sessionStorage.getItem(LEGACY_STORAGE_KEY);
+    return parseFilterSelection(raw);
   } catch {
     return DEFAULT_FILTERS;
   }
@@ -69,10 +99,42 @@ export function loadFilterSelection(): ReceiptFilterSelection {
 
 export function saveFilterSelection(selection: ReceiptFilterSelection): void {
   try {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(selection));
+    window.sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        date: selection.date,
+        type: selection.type,
+        category: selection.category ?? "all",
+      }),
+    );
   } catch {
     // Private mode or blocked storage: the selection simply is not remembered.
   }
+}
+
+export function buildDynamicCategoryOptions(
+  rows: readonly RecentReceiptRow[],
+): DynamicCategoryFilterOption[] {
+  const counts = new Map<string, DynamicCategoryFilterOption>();
+  for (const row of rows) {
+    const label =
+      row.category === "Other" || !row.category ? "Uncategorized" : row.category;
+    const key = label.toLowerCase();
+    const existing = counts.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      counts.set(key, {
+        value: label,
+        label,
+        count: 1,
+        iconHint: resolveReceiptIconHint(row.iconHint, label),
+      });
+    }
+  }
+  return [...counts.values()].sort(
+    (a, b) => b.count - a.count || a.label.localeCompare(b.label),
+  );
 }
 
 function matchesType(row: RecentReceiptRow, type: TypeFilter): boolean {
@@ -101,6 +163,12 @@ function matchesDate(row: RecentReceiptRow, date: DateFilter, now: Date): boolea
   return age > 92 * day;
 }
 
+function matchesCategory(row: RecentReceiptRow, category: string | undefined): boolean {
+  if (!category || category === "all") return true;
+  const rowLabel = row.category === "Other" || !row.category ? "Uncategorized" : row.category;
+  return rowLabel.toLowerCase() === category.toLowerCase();
+}
+
 export function filterReceiptRows(
   rows: readonly RecentReceiptRow[],
   selection: ReceiptFilterSelection,
@@ -112,6 +180,7 @@ export function filterReceiptRows(
     (row) =>
       matchesType(row, selection.type) &&
       matchesDate(row, selection.date, now) &&
+      matchesCategory(row, selection.category) &&
       (!needle || row.searchText.toLowerCase().includes(needle)),
   );
 }

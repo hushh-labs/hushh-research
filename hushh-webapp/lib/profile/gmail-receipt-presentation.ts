@@ -10,6 +10,11 @@ import type {
   ReceiptListItem,
 } from "@/lib/services/gmail-receipts-service";
 import { currencyExponent, DECIMAL_AMOUNT_PATTERN } from "@/lib/mail/receipt-money";
+import {
+  isValidDynamicCategory,
+  resolveReceiptIconHint,
+  type ReceiptIconHint,
+} from "@/lib/mail/receipt-icon-system";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import {
   extractReceiptSenderDomain,
@@ -42,6 +47,7 @@ export type RecentReceiptRow = {
   primaryReceiptKey: string;
   merchantName: string;
   category: ReceiptCategory | null;
+  iconHint?: ReceiptIconHint | null;
   displayKind: "merchant" | "category" | "generic";
   logoDomain: string | null;
   brandKey?: VerifiedReceiptMerchantKey | null;
@@ -216,20 +222,9 @@ export function resolveReceiptMerchant(
   const merchantName = String(receipt.merchant_name || "").trim();
   const category =
     receipt.category &&
-    [
-      "Shopping",
-      "Food",
-      "Travel",
-      "Transport",
-      "Subscription",
-      "Software & Subscriptions",
-      "Cloud & Infra",
-      "Bills",
-      "Uncategorized",
-      "Other",
-    ].includes(receipt.category) &&
+    isValidDynamicCategory(receipt.category) &&
     typeof receipt.category_confidence === "number" &&
-    receipt.category_confidence >= 0.85 &&
+    receipt.category_confidence >= 0.70 &&
     receipt.category_confidence <= 1
       ? receipt.category
       : null;
@@ -653,6 +648,11 @@ function toRecentReceiptRow(
     primaryReceiptKey: receiptSelectionKey(representative.receipt),
     merchantName: representative.merchant.displayName,
     category,
+    iconHint: resolveReceiptIconHint(
+      representative.receipt.icon_hint ??
+        candidates.find(({ receipt }) => receipt.icon_hint)?.receipt.icon_hint,
+      category,
+    ),
     displayKind: representative.merchant.displayKind,
     logoDomain: representative.merchant.logoDomain,
     brandKey: representative.merchant.brandKey,
@@ -865,6 +865,7 @@ function recurringLifecycleFallbackMatch(
     candidate.receipt.recurrence || "unknown",
     ...group.map(({ receipt }) => receipt.recurrence || "unknown"),
   ];
+  const candidateCategory = specificCategory(candidate);
   if (
     recurringLifecycleHasTransactionConflict([...group, candidate]) ||
     recurrenceValues.includes("one_time") ||
@@ -873,11 +874,11 @@ function recurringLifecycleFallbackMatch(
     !lifecycleStatuses.has(status) ||
     (!detailAgrees && !amountAgrees) ||
     (hasConflictingDetail && !amountAgrees) ||
-    specificCategory(candidate) !== "Software & Subscriptions"
+    !candidateCategory
   ) return false;
   return group.every((member) =>
     Boolean(member.receipt.status && lifecycleStatuses.has(member.receipt.status)) &&
-    specificCategory(member) === "Software & Subscriptions" &&
+    specificCategory(member) === candidateCategory &&
     merchantsAgree(member, candidate)
   ) && datesAreNear(candidate, group, 45);
 }

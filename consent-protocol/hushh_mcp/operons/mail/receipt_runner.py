@@ -50,6 +50,7 @@ from hushh_mcp.operons.mail.receipt_fencing import (
 )
 from hushh_mcp.operons.mail.receipt_grounding_plugin import ReceiptGroundingPlugin
 from hushh_mcp.operons.mail.receipt_preparse_agent import ReceiptPreparseAgent
+from hushh_mcp.operons.mail.receipt_reconciler import ReceiptFallbackGateAgent
 from hushh_mcp.runtime_providers import build_managed_regional_gemini_adk_model
 from hushh_mcp.runtime_providers.gemini_config import (
     build_generate_content_config,
@@ -263,9 +264,13 @@ def _build_batch_runner(
         name="receipt_preparse",
         description="Deterministic Tier-0 JSON-LD preparse and nonce fencing stage.",
     )
+    fallback_gate = ReceiptFallbackGateAgent(
+        name="receipt_fallback_gate",
+        description="Deterministic Stage-2.5 isolation and fallback handoff gate.",
+    )
     root_agent = SequentialAgent(
         name="receipt_batch_pipeline",
-        sub_agents=[preparse, *extract_stage],
+        sub_agents=[preparse, *extract_stage, fallback_gate],
     )
     plugin = InvocationBudgetPlugin()
     grounding_plugin = ReceiptGroundingPlugin()

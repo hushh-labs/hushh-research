@@ -195,17 +195,27 @@ EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA: dict[str, Any] = {
         "category": {
             "type": "STRING",
             "nullable": True,
+        },
+        "icon_hint": {
+            "type": "STRING",
+            "nullable": True,
             "enum": [
-                "Shopping",
-                "Food",
-                "Travel",
-                "Transport",
-                "Software & Subscriptions",
-                "Cloud & Infra",
-                "Bills",
-                "Uncategorized",
-                "Subscription",
-                "Other",
+                "shopping",
+                "food",
+                "travel",
+                "transport",
+                "software",
+                "cloud",
+                "bills",
+                "health",
+                "entertainment",
+                "education",
+                "finance",
+                "home",
+                "donations",
+                "taxes",
+                "services",
+                "general",
             ],
         },
         "category_confidence": {"type": "NUMBER", "nullable": True},
@@ -317,6 +327,47 @@ EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA: dict[str, Any] = {
         },
     },
     "required": ["results"],
+}
+
+EMAIL_RECEIPT_BATCH_RECONCILER_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "items": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "ref": {"type": "STRING"},
+                    "merchant_name": {"type": "STRING", "nullable": True},
+                    "category": {"type": "STRING", "nullable": True},
+                    "icon_hint": {
+                        "type": "STRING",
+                        "nullable": True,
+                        "enum": [
+                            "shopping",
+                            "food",
+                            "travel",
+                            "transport",
+                            "software",
+                            "cloud",
+                            "bills",
+                            "health",
+                            "entertainment",
+                            "education",
+                            "finance",
+                            "home",
+                            "donations",
+                            "taxes",
+                            "services",
+                            "general",
+                        ],
+                    },
+                },
+                "required": ["ref"],
+            },
+        },
+    },
+    "required": ["items"],
 }
 
 
@@ -607,6 +658,7 @@ __all__ = [
     "EMAIL_DRAFT_SCHEMA",
     "EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA",
     "EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA",
+    "EMAIL_RECEIPT_BATCH_RECONCILER_SCHEMA",
     "EMAIL_REQUEST_CLASSIFIER_SCHEMA",
     "EMAIL_RECEIPT_EXTRACTOR_SCHEMA",
     "EMAIL_RECEIPT_MEMORY_SCHEMA",

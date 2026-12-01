@@ -41,6 +41,7 @@ from hushh_mcp.one_adk.request_secrets import (
     resolve_request_secret,
     store_request_secret,
 )
+from hushh_mcp.operons.mail.category_contract import is_valid_dynamic_category
 from hushh_mcp.operons.mail.currency import is_valid_receipt_currency
 
 logger = logging.getLogger(__name__)
@@ -407,21 +408,10 @@ def validate_result(name: str, request: dict, value: Any) -> dict:
                     or not isinstance(row["identifiers"], list)
                     or len(row["identifiers"]) > 30
                     or not plain_text(row["merchant"], 100)
-                    or (row["category"] is not None and not isinstance(row["category"], str))
-                    or row["category"]
-                    not in {
-                        None,
-                        "Shopping",
-                        "Food",
-                        "Travel",
-                        "Transport",
-                        "Software & Subscriptions",
-                        "Cloud & Infra",
-                        "Bills",
-                        "Uncategorized",
-                        "Subscription",
-                        "Other",
-                    }
+                    or (
+                        row["category"] is not None
+                        and not is_valid_dynamic_category(row["category"])
+                    )
                     or (row["status"] is not None and not isinstance(row["status"], str))
                     or row["status"]
                     not in {

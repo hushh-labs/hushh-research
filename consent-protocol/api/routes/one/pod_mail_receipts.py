@@ -14,6 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.routes.one.pod_commands import _admitted
 from api.routes.one.pod_session import verified_session
 from api.routes.one.pod_turn import _require_enabled
+from hushh_mcp.operons.mail.category_contract import (
+    MAX_OWNER_OVERRIDES,
+    MAX_OWNER_VOCABULARY,
+    ReceiptIconHint,
+)
 from hushh_mcp.services.gmail_receipt_notice_service import (
     GmailReceiptNoticeService,
     _run_notice_gene,
@@ -43,6 +48,13 @@ class PriorNotice(BaseModel):
     headline: str = Field(default="", max_length=100)
 
 
+class OwnerMerchantOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    merchant: str = Field(min_length=2, max_length=100)
+    category: str = Field(min_length=2, max_length=40)
+    icon_hint: ReceiptIconHint | None = None
+
+
 class ReceiptRead(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     credential_id: str = Field(
@@ -56,6 +68,12 @@ class ReceiptRead(BaseModel):
     receipt_keys: list[str] = Field(default_factory=list, max_length=40)
     prior: list[PriorNotice] = Field(default_factory=list, max_length=12)
     source_id: str | None = Field(default=None, max_length=1024)
+    owner_category_vocabulary: list[str] = Field(
+        default_factory=list, max_length=MAX_OWNER_VOCABULARY
+    )
+    owner_merchant_overrides: list[OwnerMerchantOverride] = Field(
+        default_factory=list, max_length=MAX_OWNER_OVERRIDES
+    )
 
 
 async def _read_body(request: Request) -> ReceiptRead:
@@ -64,7 +82,7 @@ async def _read_body(request: Request) -> ReceiptRead:
         async with asyncio.timeout(10):
             async for chunk in request.stream():
                 raw.extend(chunk)
-                if len(raw) > 20000:
+                if len(raw) > 49152:
                     raise HTTPException(413, detail="receipt request too large")
         body = ReceiptRead.model_validate_json(bytes(raw))
     except ValueError:
@@ -142,6 +160,11 @@ async def receipt_read(
                             checkpoint=body.checkpoint,
                             incremental=body.incremental,
                             expected_account=account_id,
+                            owner_category_vocabulary=body.owner_category_vocabulary,
+                            owner_merchant_overrides=[
+                                item.model_dump(exclude_none=True)
+                                for item in body.owner_merchant_overrides
+                            ],
                         )
                     elif operation in {"notice", "notice-source"}:
                         notices = GmailReceiptNoticeService(

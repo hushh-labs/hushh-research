@@ -120,7 +120,7 @@ def test_revoked_refresh_is_a_typed_reauth_result_and_never_a_server_error(mail)
     }
     assert (
         mail.client.post(
-            target(mail), content=b"x" * 20001, headers={"Authorization": "Bearer owner"}
+            target(mail), content=b"x" * 49153, headers={"Authorization": "Bearer owner"}
         ).status_code
         == 413
     )

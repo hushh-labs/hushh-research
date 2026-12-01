@@ -8,6 +8,13 @@ import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
 import { type NoticeCheck, type NoticeSource, parseNoticeResponse, parseNoticeSource } from "@/lib/mail/receipt-notice";
 import { DECIMAL_AMOUNT_PATTERN, isValidIso4217Currency } from "@/lib/mail/receipt-money";
 import {
+  isReceiptIconHint,
+  isValidDynamicCategory,
+  type ReceiptIconHint,
+} from "@/lib/mail/receipt-icon-system";
+
+export type { ReceiptIconHint };
+import {
   type GmailConnectStartResponse,
   type GmailNativeConnectStartResponse,
   parseGmailConnectStartPayload,
@@ -201,6 +208,7 @@ export interface ReceiptListItem {
   /** Validated passages from the scan's single extraction, reused by detail. */
   source_evidence?: GmailReceiptSourceEvidence[];
   category?: ReceiptCategory | null;
+  icon_hint?: ReceiptIconHint | null;
   category_confidence?: number | null;
   merchant_domain?: string | null;
   order_id?: string | null;
@@ -216,17 +224,7 @@ export interface ReceiptListItem {
   updated_at?: string;
 }
 
-export type ReceiptCategory =
-  | "Shopping"
-  | "Food"
-  | "Travel"
-  | "Transport"
-  | "Software & Subscriptions"
-  | "Cloud & Infra"
-  | "Bills"
-  | "Uncategorized"
-  | "Subscription"
-  | "Other";
+export type ReceiptCategory = string;
 
 export type ReceiptLifecycleStatus =
   | "paid"
@@ -585,24 +583,16 @@ function parseLiveReceiptItem(value: unknown): GmailLiveReceiptItem {
   const eventType = value.event_type;
   if (
     value.category != null &&
-    (![
-      "Shopping",
-      "Food",
-      "Travel",
-      "Transport",
-      "Software & Subscriptions",
-      "Cloud & Infra",
-      "Subscription",
-      "Bills",
-      "Uncategorized",
-      "Other",
-    ].includes(String(value.category)) ||
+    (!isValidDynamicCategory(value.category) ||
       typeof value.category_confidence !== "number" ||
       !Number.isFinite(value.category_confidence) ||
-      value.category_confidence < 0.85 ||
+      value.category_confidence < 0.70 ||
       value.category_confidence > 1)
   )
     throw invalidLiveReceiptResponse();
+  if (value.icon_hint != null && !isReceiptIconHint(value.icon_hint)) {
+    throw invalidLiveReceiptResponse();
+  }
   if (
     !isIntegerInRange(value.id, Number.MIN_SAFE_INTEGER) ||
     typeof value.source_id !== "string" ||
@@ -1376,6 +1366,12 @@ export class GmailReceiptsService {
     incremental?: boolean;
     accountKey?: string;
     perPage?: number;
+    ownerCategoryVocabulary?: readonly string[];
+    ownerMerchantOverrides?: ReadonlyArray<{
+      merchant: string;
+      category: string;
+      icon_hint?: ReceiptIconHint;
+    }>;
     signal?: AbortSignal;
   }): Promise<GmailLiveReceiptScanResponse> {
     if (!params.privateMailbox && await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError('Mail receipt sync');
@@ -1387,10 +1383,25 @@ export class GmailReceiptsService {
         Math.trunc(params.perPage ?? DEFAULT_LIVE_RECEIPTS_PER_PAGE),
       ),
     );
+    const ownerHintsPayload = {
+      ...(params.ownerCategoryVocabulary?.length
+        ? { owner_category_vocabulary: [...params.ownerCategoryVocabulary].slice(0, 40) }
+        : {}),
+      ...(params.ownerMerchantOverrides?.length
+        ? { owner_merchant_overrides: [...params.ownerMerchantOverrides].slice(0, 60) }
+        : {}),
+    };
     try {
       if (params.privateMailbox) {
         const data = await privateReceiptRead(params.privateMailbox, params.userId, "scan",
-          { page, per_page: perPage, incremental: params.incremental ?? false, cursor: params.cursor, checkpoint: params.checkpoint }, params.signal);
+          {
+            page,
+            per_page: perPage,
+            incremental: params.incremental ?? false,
+            cursor: params.cursor,
+            checkpoint: params.checkpoint,
+            ...ownerHintsPayload,
+          }, params.signal);
         const parsed = parseLiveReceiptScanResponse(data, { page, perPage });
         trackGmailEventForOwner(params.userId, "gmail_receipts_loaded", { result: "success" });
         return parsed;
@@ -1414,6 +1425,7 @@ export class GmailReceiptsService {
             ...(params.incremental ? { incremental: true } : {}),
             ...(params.checkpoint ? { checkpoint: params.checkpoint } : {}),
             ...(params.cursor ? { cursor: params.cursor } : {}),
+            ...ownerHintsPayload,
           }),
         },
       );

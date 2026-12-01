@@ -5,6 +5,7 @@ import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent }
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { analyzeReceipts, type ReceiptFunction } from "./receipt-analysis";
 import { ReceiptSnapshotMissingError } from "./receipt-availability";
+import { applyReceiptPreferencesToSnapshot, loadReceiptPreferences } from "./receipt-preferences";
 import {
   receiptAccountBinding,
   validateReceiptSnapshot,
@@ -71,7 +72,13 @@ export async function runReceiptFunction(session: ReceiptStoreSession, operation
   const isCurrent = receiptStoreGuard(session);
   const snapshot = await loadReceiptSnapshot({ ...session, isCurrent }, account);
   if (!snapshot) throw new ReceiptSnapshotMissingError();
-  const result = analyzeReceipts(operation, request, snapshot.value, snapshot.source.revision);
+  const prefs = await loadReceiptPreferences(
+    { ...session, isCurrent },
+    snapshot.value.account_binding,
+    { alreadyBound: true },
+  );
+  const effectiveSnapshot = applyReceiptPreferencesToSnapshot(snapshot.value, prefs);
+  const result = analyzeReceipts(operation, request, effectiveSnapshot, snapshot.source.revision);
   if (!isCurrent()) throw new Error("Receipt authority changed.");
   const current = await SecureDurableResourceService.version(session.userId, RECEIPT_SNAPSHOT_PREFIX + snapshot.value.account_binding);
   if (!isCurrent()) throw new Error("Receipt authority changed.");

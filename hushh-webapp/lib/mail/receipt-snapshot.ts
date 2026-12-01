@@ -10,6 +10,12 @@ import type {
 } from "@/lib/services/gmail-receipts-service";
 import { resolveSavedReceiptMerchantBrand, isVerifiedReceiptMerchantKey, type VerifiedReceiptMerchantKey } from "@/lib/mail/receipt-merchant-registry";
 import { DECIMAL_AMOUNT_PATTERN, isValidIso4217Currency } from "@/lib/mail/receipt-money";
+import {
+  isReceiptIconHint,
+  isValidDynamicCategory,
+  resolveReceiptIconHint,
+  type ReceiptIconHint,
+} from "@/lib/mail/receipt-icon-system";
 
 export const RECEIPT_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 export const RECEIPT_MEMORY_MAX_BYTES = 16 * 1024;
@@ -33,6 +39,7 @@ export type SnapshotRow = {
   line_items?: ReceiptLineItem[];
   extraction_tier?: ReceiptExtractionTier | null;
   amount_provenance?: ReceiptAmountProvenance | null;
+  icon_hint?: ReceiptIconHint | null;
 };
 export type ReceiptSyncRecord = { row: SnapshotRow; source_time: string | null; detail_ref: string | null };
 export type ReceiptSnapshot = {
@@ -44,13 +51,14 @@ export type ReceiptSnapshot = {
 const LEGACY_DECIMAL = /^\d{1,12}(?:\.\d{1,2})?$/;
 const LEGACY_CURRENCIES = ["USD", "INR", "EUR", "GBP", "$"] as const;
 const REF = /^[a-f0-9]{48,64}$/;
-const CATEGORIES = ["Shopping", "Food", "Travel", "Transport", "Software & Subscriptions", "Cloud & Infra", "Bills", "Uncategorized", "Subscription", "Other"];
+const LEGACY_CATEGORIES = ["Shopping", "Food", "Travel", "Transport", "Software & Subscriptions", "Cloud & Infra", "Bills", "Uncategorized", "Subscription", "Other"];
 const STATUSES = ["paid", "overdue", "refunded", "cancelled", "trial", "delivered", "payment_failed", "suspended", "renewal_due"];
 const DOCS = ["invoice", "receipt", "payment_confirmation", "order_confirmation", "booking", "fulfillment"];
 const EXTRACTION_TIERS = ["tier0_structured", "tier1_adk_fast", "tier2_adk_deep"];
 const AMOUNT_PROVENANCES = ["structured_jsonld", "pdf_attachment", "email_body", "subject", "thread", "attachment_ocr"];
 const BASE_ROW_KEYS = ["ref", "display_id", "primary_event_ref", "merchant", "category", "display_kind", "brand", "amount", "currency", "transaction_date", "identifiers", "status", "recurrence", "attention_state", "attention_reason", "attention_is_prediction", "attention_date", "document_kind", "confidence", "events"];
 const V3_ROW_KEYS = [...BASE_ROW_KEYS, "line_items", "extraction_tier", "amount_provenance"];
+const V3_ICON_ROW_KEYS = [...V3_ROW_KEYS, "icon_hint"];
 const text = (v: unknown, max: number) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\r\n\x00-\x1f]|https?:|www\.|@/i.test(v);
 const date = (v: unknown) => v === null || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))?$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v.slice(0, 10)).toISOString().slice(0, 10) === v.slice(0, 10));
 // Document dates are verbatim evidence from the reviewed extraction contract.
@@ -83,6 +91,10 @@ function validDecimal(v: unknown, isV3: boolean): boolean {
   if (v === null) return true;
   return typeof v === "string" && (isV3 ? DECIMAL_AMOUNT_PATTERN.test(v) : LEGACY_DECIMAL.test(v));
 }
+function validCategory(v: unknown, isV3: boolean): boolean {
+  if (v === null) return true;
+  return isV3 ? isValidDynamicCategory(v) : member(v, LEGACY_CATEGORIES);
+}
 function validateSnapshotRow(
   r: unknown,
   rowRefs: Set<string>,
@@ -90,14 +102,24 @@ function validateSnapshotRow(
   isV3: boolean,
   archiveRefs?: ReadonlySet<string>,
 ): SnapshotRow {
-  const rowKeys = isV3 && r && typeof r === "object" && !Array.isArray(r) && "line_items" in r ? V3_ROW_KEYS : BASE_ROW_KEYS;
+  const rowKeys =
+    isV3 && r && typeof r === "object" && !Array.isArray(r) && "line_items" in r
+      ? "icon_hint" in r
+        ? V3_ICON_ROW_KEYS
+        : V3_ROW_KEYS
+      : BASE_ROW_KEYS;
   record(r, rowKeys);
-  if ((typeof r.ref !== "string" || !REF.test(r.ref)) || rowRefs.has(String(r.ref)) || typeof r.display_id !== "string" || !/^group-[a-z0-9]{1,64}$/.test(r.display_id) || !text(r.merchant, 100) || !member(r.category, CATEGORIES) || !oneOf(r.display_kind, ["merchant", "category", "generic"]) || (r.brand !== null && !isVerifiedReceiptMerchantKey(r.brand)) ||
+  if ((typeof r.ref !== "string" || !REF.test(r.ref)) || rowRefs.has(String(r.ref)) || typeof r.display_id !== "string" || !/^group-[a-z0-9]{1,64}$/.test(r.display_id) || !text(r.merchant, 100) || !validCategory(r.category, isV3) || !oneOf(r.display_kind, ["merchant", "category", "generic"]) || (r.brand !== null && !isVerifiedReceiptMerchantKey(r.brand)) ||
     !validDecimal(r.amount, isV3) || !validCurrency(r.currency, isV3) || !documentDate(r.transaction_date) || !documentDate(r.attention_date) || !identifiers(r.identifiers) || !member(r.status, STATUSES) || !oneOf(r.recurrence, ["recurring", "one_time", "unknown"]) ||
     !oneOf(r.attention_state, ["none", "needs_attention", "coming_up", "needs_review"]) || !member(r.attention_reason, ["overdue", "payment_failed", "suspended", "renewal_due", "low_confidence"]) || typeof r.attention_is_prediction !== "boolean" || !member(r.document_kind, DOCS) ||
     (r.confidence !== null && (typeof r.confidence !== "number" || !Number.isFinite(r.confidence) || r.confidence < 0 || r.confidence > 1)) || !Array.isArray(r.events) || !r.events.length || r.events.length > 300) throw new DurableResourceError("schema_invalid", "schema", "Invalid canonical receipt.");
-  if (rowKeys === V3_ROW_KEYS) {
-    if (!validateLineItems(r.line_items) || !member(r.extraction_tier, EXTRACTION_TIERS) || !member(r.amount_provenance, AMOUNT_PROVENANCES)) {
+  if (rowKeys === V3_ROW_KEYS || rowKeys === V3_ICON_ROW_KEYS) {
+    if (
+      !validateLineItems(r.line_items) ||
+      !member(r.extraction_tier, EXTRACTION_TIERS) ||
+      !member(r.amount_provenance, AMOUNT_PROVENANCES) ||
+      (rowKeys === V3_ICON_ROW_KEYS && r.icon_hint !== null && !isReceiptIconHint(r.icon_hint))
+    ) {
       throw new DurableResourceError("schema_invalid", "schema", "Invalid canonical receipt details.");
     }
   }
@@ -217,6 +239,7 @@ export async function buildSnapshotRows(
       baseRow.line_items = sanitizeLineItems(row.lineItems);
       baseRow.extraction_tier = row.extractionTier ?? null;
       baseRow.amount_provenance = row.amountProvenance ?? null;
+      baseRow.icon_hint = row.iconHint ?? resolveReceiptIconHint(null, row.category);
     }
     rows.push(baseRow);
   }
@@ -227,6 +250,8 @@ function requiresV3Snapshot(items: readonly ReceiptListItem[]): boolean {
   return items.some((item) =>
     (item.currency != null && !LEGACY_CURRENCIES.includes(item.currency as (typeof LEGACY_CURRENCIES)[number])) ||
     (item.amount_decimal != null && !LEGACY_DECIMAL.test(item.amount_decimal)) ||
+    (item.category != null && !LEGACY_CATEGORIES.includes(item.category)) ||
+    item.icon_hint != null ||
     Boolean(item.line_items?.length) ||
     item.extraction_tier != null ||
     item.amount_provenance != null,
@@ -257,7 +282,7 @@ export function receiptSnapshotRows(snapshot: ReceiptSnapshot): RecentReceiptRow
       formatLocalDateTime(r.transaction_date, { month: "short", day: "numeric" })].filter(Boolean).join(" · ");
     const allUnavailable = r.events.every(e => unavailableRefs.has(e.ref));
     return { id: r.display_id, archived: archiveRefs.has(r.ref), sourceUnavailable: allUnavailable, primaryReceiptId: index, primaryReceiptKey: r.primary_event_ref,
-      merchantName: r.merchant, category: r.category, displayKind: r.display_kind, brandKey: brand?.merchantId ?? null, logoDomain: brand?.logoDomain ?? null,
+      merchantName: r.merchant, category: r.category, iconHint: r.icon_hint ?? resolveReceiptIconHint(null, r.category), displayKind: r.display_kind, brandKey: brand?.merchantId ?? null, logoDomain: brand?.logoDomain ?? null,
       amount: r.amount === null ? null : Number(r.amount), amountDecimal: r.amount, currency: r.currency,
       lineItems: r.line_items ?? [], extractionTier: r.extraction_tier ?? null, amountProvenance: r.amount_provenance ?? null,
       // The saved events still carry each source's own amount and status, which is all these two need.

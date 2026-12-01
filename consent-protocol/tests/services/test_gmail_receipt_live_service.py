@@ -2666,3 +2666,184 @@ async def test_grounded_money_prose_jsonld_and_grounding_negative_controls(monke
     kill_scan = await _scan(service, per_page=6)
     kill_by_id = {item["gmail_message_id"]: item for item in kill_scan["items"]}
     assert kill_by_id["msg-prose-aed"]["amount"] is None
+
+
+async def test_phase3_dynamic_categories_merchant_domains_and_reconciler(monkeypatch):
+    from api.routes.kai.gmail import GmailLiveReceiptScanResponse
+    from hushh_mcp.operons.mail.category_contract import normalize_dynamic_category
+    from hushh_mcp.operons.mail.merchant_domain import resolve_sender_domain_hint
+    from hushh_mcp.operons.mail.receipt_reconciler import (
+        ReconcilerOutcome,
+        apply_reconciler_adjustments,
+        build_reconciler_summary,
+        reconcile_receipt_batch,
+        validate_reconciler_output,
+    )
+
+    # Dynamic Title Case + acronym preservation and negative controls.
+    assert normalize_dynamic_category("ai tools") == "AI Tools"
+    assert normalize_dynamic_category("health & fitness") == "Health & Fitness"
+    assert normalize_dynamic_category("saas & cloud") == "SaaS & Cloud"
+    assert normalize_dynamic_category("https://evil.example/phish") is None
+    assert normalize_dynamic_category("user@example.com") is None
+    assert normalize_dynamic_category("A" * 41) is None
+    assert normalize_dynamic_category("One Two Three Four Five") is None
+
+    # Dynamic eTLD+1 domain resolution vs ESP/payment/carrier/webmail negative controls.
+    assert resolve_sender_domain_hint("billing.letsaimit.com", from_name="LetsAimIt").role == (
+        "direct_candidate"
+    )
+    assert resolve_sender_domain_hint("orders.shop.co.uk").registrable_domain == "shop.co.uk"
+    for blocked in (
+        "mail.sendgrid.net",
+        "receipts.stripe.com",
+        "no-reply.razorpay.com",
+        "tracking.fedex.com",
+        "alerts.delhivery.com",
+        "gmail.com",
+        "shipping.amazon.in",
+        "billing.example.test",
+    ):
+        assert resolve_sender_domain_hint(blocked).role != "direct_candidate"
+
+    # End-to-end live scan: dynamic category + icon_hint + dynamic merchant_domain + Stage-3 reconciler.
+    messages = [
+        _message(
+            "msg-la-1",
+            subject="LetsAimIt Pro receipt #LA-1001",
+            sender="LetsAimIt <billing@letsaimit.com>",
+            body="LetsAimIt AI workspace subscription paid. Amount Paid: INR 999.00",
+        ),
+        _message(
+            "msg-la-2",
+            subject="LetsAimIt renewal receipt #LA-1002",
+            sender="LetsAimIt <billing@letsaimit.com>",
+            body="LetsAimIt monthly renewal invoice. Amount Paid: INR 999.00",
+        ),
+        _message(
+            "msg-esp",
+            subject="Your gym membership receipt #GYM-77",
+            sender="IronPulse via SendGrid <mailer@mail.sendgrid.net>",
+            body="IronPulse Fitness monthly pass paid. Amount Paid: USD 45.00",
+        ),
+    ]
+    service = _service(messages)
+
+    async def extract(payload, _user, _token):
+        base = _model_for(payload)
+        subj = payload["subject"]
+        if "LA-1001" in subj:
+            return {
+                **base,
+                "category": "Bills",
+                "icon_hint": "bills",
+                "category_confidence": 0.78,
+                "category_evidence": "AI workspace subscription",
+            }
+        if "LA-1002" in subj:
+            return {
+                **base,
+                "category": "Uncategorized",
+                "icon_hint": "general",
+                "category_confidence": 0.75,
+                "category_evidence": "monthly renewal invoice",
+            }
+        return {
+            **base,
+            "merchant_name": "IronPulse Fitness",
+            "merchant_evidence_id": "merchant:document",
+            "merchant_evidence": "IronPulse Fitness monthly pass",
+            "category": "health & fitness",
+            "icon_hint": "health",
+            "category_confidence": 0.82,
+            "category_evidence": "IronPulse Fitness monthly pass",
+        }
+
+    captured_summaries: list[list[dict]] = []
+
+    async def fake_reconciler(items, vocab, overrides, _user, _token):
+        summary = build_reconciler_summary(items)
+        captured_summaries.append(summary)
+        # Verify PII-stripping: no email addresses, order IDs, or amounts in summary.
+        serialized = json.dumps(summary)
+        assert "billing@letsaimit.com" not in serialized
+        assert "LA-1001" not in serialized
+        assert "999.00" not in serialized
+        raw_out = {
+            "items": [
+                {
+                    "ref": row["ref"],
+                    "merchant_name": "LetsAimIt",
+                    "category": "AI Tools",
+                    "icon_hint": "software",
+                }
+                for row in summary
+                if row["merchant_name"] == "LetsAimIt"
+            ]
+            + [
+                # Negative controls: invented ref, invented merchant, invalid URL category ignored.
+                {
+                    "ref": "r999",
+                    "merchant_name": "Invented Corp",
+                    "category": "Shopping",
+                },
+                {
+                    "ref": summary[2]["ref"],
+                    "merchant_name": "Evil Unrelated Corp",
+                    "category": "https://evil.example",
+                },
+            ]
+        }
+        verified = validate_reconciler_output(
+            raw_out, summary=summary, owner_merchant_overrides=overrides
+        )
+        apply_reconciler_adjustments(items, verified)
+        return ReconcilerOutcome(adjustments=verified)
+
+    service._extractor = extract
+    service._reconciler = fake_reconciler
+    raw_scan = await service.scan(
+        user_id="owner",
+        consent_token=TEST_CONSENT_TOKEN,
+        require_access=_allowed,
+        per_page=6,
+        owner_category_vocabulary=["AI Tools", "Health & Fitness"],
+        owner_merchant_overrides=[{"merchant": "LetsAimIt", "category": "AI Tools"}],
+    )
+    validated = GmailLiveReceiptScanResponse.model_validate(raw_scan).model_dump()
+    by_id = {item["gmail_message_id"]: item for item in validated["items"]}
+
+    assert len(captured_summaries) == 1
+    assert by_id["msg-la-1"]["merchant_domain"] == "letsaimit.com"
+    assert by_id["msg-la-1"]["category"] == "AI Tools"
+    assert by_id["msg-la-1"]["icon_hint"] == "software"
+    assert by_id["msg-la-2"]["category"] == "AI Tools"
+    assert by_id["msg-la-2"]["icon_hint"] == "software"
+    # ESP relay never receives merchant_domain; negative control overrides ignored cleanly.
+    assert by_id["msg-esp"]["merchant_name"] == "IronPulse Fitness"
+    assert by_id["msg-esp"]["merchant_domain"] is None
+    assert by_id["msg-esp"]["category"] == "Health & Fitness"
+    assert by_id["msg-esp"]["icon_hint"] == "health"
+
+    # Skip control (<2 receipts and no owner hints -> 0 LLM calls) + kill switch control.
+    single_outcome = await reconcile_receipt_batch(
+        [{"merchant_name": "Solo", "category": "Shopping"}],
+        user_id="owner",
+        consent_token=TEST_CONSENT_TOKEN,
+        gene_loader=lambda: (_ for _ in ()).throw(AssertionError("should skip")),
+        output_schema={},
+    )
+    assert single_outcome.skipped is True
+
+    monkeypatch.setenv("KAI_RECEIPT_RECONCILER_ENABLED", "false")
+    disabled_outcome = await reconcile_receipt_batch(
+        [
+            {"merchant_name": "A", "category": "Bills"},
+            {"merchant_name": "A", "category": "Uncategorized"},
+        ],
+        user_id="owner",
+        consent_token=TEST_CONSENT_TOKEN,
+        gene_loader=lambda: (_ for _ in ()).throw(AssertionError("kill switch should skip")),
+        output_schema={},
+    )
+    assert disabled_outcome.skipped is True

@@ -54,7 +54,7 @@ async function receiptChatProbe(capabilities: unknown, options: {
   return { result, fetch, body, action };
 }
 
-it.each([2, 1, 0] as const)("negotiates receipt tools with installed pod protocol %s before one chat dispatch", async version => {
+it.each([3, 2, 1, 0] as const)("negotiates receipt tools with installed pod protocol %s before one chat dispatch", async version => {
   const { result, fetch, body, action } = await receiptChatProbe({
     ...legacyChatCapabilities, ...(version ? { receiptToolVersion: version } : {}),
   });
@@ -69,7 +69,7 @@ it.each([2, 1, 0] as const)("negotiates receipt tools with installed pod protoco
 });
 
 it.each([
-  { capabilities: { ...legacyChatCapabilities, receiptToolVersion: 3 }, status: 200 },
+  { capabilities: { ...legacyChatCapabilities, receiptToolVersion: 4 }, status: 200 },
   { capabilities: {}, status: 200 },
   { capabilities: legacyChatCapabilities, status: 403 },
 ])("refuses unverified receipt capability before POST: $status/$capabilities", async ({ capabilities, status }) => {
@@ -110,6 +110,21 @@ it("downgrades non-v1 ISO-4217 receipt continuations on v1 pods and preserves th
     results: [{ label: "Shop", currency: "USD", paid_amount: "12.50", paid_transaction_count: 1, rank: 1, refund_amount: null, net_amount: "12.50" }],
   };
   expect(legacyReceiptResult(usdSpending)).toBe(usdSpending);
+
+  // Version 2 pods allow KWD/ISO-4217 but validate the legacy 10-category set; coerce dynamic categories safely.
+  const dynamicRecords = {
+    schema: "receipt_analysis.v1",
+    operation: "receipt_records",
+    status: "ok",
+    requested_range: { from: "2026-10-01", to: "2026-11-01", end_exclusive: true, timezone: "UTC" },
+    results: [
+      { merchant: "Cursor", currency: "USD", amount: "20.00", category: "AI Tools" },
+      { merchant: "Kuwait Roasters", currency: "KWD", amount: "12.500", category: "Food" },
+    ],
+  };
+  const v2Safe = legacyReceiptResult(dynamicRecords, 2) as { results: Array<{ category: string; currency: string }> };
+  expect(v2Safe.results[0]!.category).toBe("Uncategorized");
+  expect(v2Safe.results[1]).toMatchObject({ currency: "KWD", category: "Food" });
 });
 vi.mock("@/lib/services/api-service", () => ({ ApiService: {
   getPersonalAgentStatus: async () => ({ hostingMode: "byoc" }),

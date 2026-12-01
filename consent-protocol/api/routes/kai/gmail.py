@@ -21,6 +21,13 @@ from sqlalchemy.exc import OperationalError as SqlalchemyOperationalError
 from api.middleware import require_firebase_auth, verify_user_id_match
 from hushh_mcp.consent.token import validate_token_with_db
 from hushh_mcp.constants import ConsentScope
+from hushh_mcp.operons.mail.category_contract import (
+    CATEGORY_MIN_CONFIDENCE,
+    MAX_OWNER_OVERRIDES,
+    MAX_OWNER_VOCABULARY,
+    ReceiptIconHint,
+    normalize_dynamic_category,
+)
 from hushh_mcp.operons.mail.currency import is_valid_receipt_currency
 from hushh_mcp.services.gmail_live_receipts_service import get_gmail_live_receipts_service
 from hushh_mcp.services.gmail_receipt_cutover import GmailReceiptStorageCutoverError
@@ -79,6 +86,14 @@ _MAX_LIVE_RECEIPTS_PER_PAGE = 24
 _MAX_LIVE_SCAN_MESSAGES = _MAX_LIVE_RECEIPTS_PER_PAGE * 50
 
 
+class GmailOwnerMerchantOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    merchant: str = Field(min_length=2, max_length=100)
+    category: str = Field(min_length=2, max_length=40)
+    icon_hint: ReceiptIconHint | None = None
+
+
 class GmailLiveReceiptScanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -90,6 +105,12 @@ class GmailLiveReceiptScanRequest(BaseModel):
     checkpoint: str | None = Field(default=None, max_length=8192)
     incremental: bool = False
     account_key: str | None = Field(default=None, max_length=256)
+    owner_category_vocabulary: list[str] = Field(
+        default_factory=list, max_length=MAX_OWNER_VOCABULARY
+    )
+    owner_merchant_overrides: list[GmailOwnerMerchantOverride] = Field(
+        default_factory=list, max_length=MAX_OWNER_OVERRIDES
+    )
 
 
 class GmailLiveReceiptDetailRequest(BaseModel):
@@ -181,22 +202,20 @@ class GmailLiveReceiptItem(BaseModel):
     )
     receipt_key: str = Field(min_length=1, max_length=340)
     source_kind: Literal["gmail_live"]
-    category: (
-        Literal[
-            "Shopping",
-            "Food",
-            "Travel",
-            "Transport",
-            "Software & Subscriptions",
-            "Cloud & Infra",
-            "Bills",
-            "Uncategorized",
-            "Subscription",
-            "Other",
-        ]
-        | None
-    ) = None
-    category_confidence: float | None = Field(default=None, ge=0.85, le=1)
+    category: str | None = Field(default=None, min_length=2, max_length=40)
+    icon_hint: ReceiptIconHint | None = None
+    category_confidence: float | None = Field(default=None, ge=CATEGORY_MIN_CONFIDENCE, le=1)
+
+    @field_validator("category")
+    @classmethod
+    def _validate_category(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = normalize_dynamic_category(value)
+        if normalized is None:
+            raise ValueError("Invalid receipt category.")
+        return normalized
+
     gmail_message_id: str = Field(min_length=1, max_length=200)
     gmail_thread_id: str | None = Field(default=None, max_length=200)
     merchant_name: str | None = Field(default=None, max_length=200)
@@ -839,6 +858,21 @@ async def gmail_live_receipt_scan(
                         "incremental": True,
                     }
                     if payload.incremental or payload.checkpoint
+                    else {}
+                ),
+                **(
+                    {"owner_category_vocabulary": payload.owner_category_vocabulary}
+                    if payload.owner_category_vocabulary
+                    else {}
+                ),
+                **(
+                    {
+                        "owner_merchant_overrides": [
+                            item.model_dump(exclude_none=True)
+                            for item in payload.owner_merchant_overrides
+                        ]
+                    }
+                    if payload.owner_merchant_overrides
                     else {}
                 ),
             ),

@@ -758,3 +758,49 @@ def test_validate_result_admits_iso4217_and_three_decimal_and_rejects_bogus_curr
     bad_decimals["currency_totals"][2]["net_amount"] = "12.5000"
     with pytest.raises(ValueError, match="Invalid currency total"):
         validate_result(NAME, QUERY, bad_decimals)
+
+
+def test_receipt_client_tools_accepts_dynamic_categories_and_rejects_malformed():
+    import copy
+
+    from hushh_mcp.one_adk.receipt_client_tools import validate_result
+
+    list_query = {
+        "from_date": "2026-01-01",
+        "to_date": "2027-01-01",
+        "timezone": "UTC",
+        "limit": 5,
+    }
+    valid_list = {
+        **copy.deepcopy(RESULT),
+        "operation": "receipt_list",
+        "results": [
+            {
+                "ref": "a" * 64,
+                "merchant": "LetsAimIt",
+                "category": "AI Tools",
+                "amount": "999.00",
+                "currency": "INR",
+                "status": "paid",
+                "transaction_date": "2026-12-01",
+                "identifiers": [],
+            }
+        ],
+    }
+    valid_list.pop("group_by", None)
+    valid_list.pop("currency_totals", None)
+    assert (
+        validate_result("receipt_list", list_query, valid_list)["results"][0]["category"]
+        == "AI Tools"
+    )
+
+    # Negative controls: URL category and >40-char category rejected.
+    bad_url = copy.deepcopy(valid_list)
+    bad_url["results"][0]["category"] = "https://evil.example"
+    with pytest.raises(ValueError, match="Invalid receipt identity"):
+        validate_result("receipt_list", list_query, bad_url)
+
+    too_long = copy.deepcopy(valid_list)
+    too_long["results"][0]["category"] = "A" * 41
+    with pytest.raises(ValueError, match="Invalid receipt identity"):
+        validate_result("receipt_list", list_query, too_long)

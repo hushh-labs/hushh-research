@@ -6,6 +6,7 @@ import { openSecureResourceDb, DURABLE_RESOURCE_STORE } from "@/lib/services/sec
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { loadReceiptSnapshot, receiptStoreVersion, runReceiptFunction, writeReceiptSnapshot } from "@/lib/mail/receipt-store";
 import { captureReceiptSnapshot, receiptSnapshotRows, validateReceiptSnapshot, RECEIPT_SNAPSHOT_PREFIX, RECEIPT_SNAPSHOT_V2_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX } from "@/lib/mail/receipt-snapshot";
+import { buildOwnerScanHints, loadReceiptPreferences, saveReceiptPreferences, upsertReceiptCategoryOverride } from "@/lib/mail/receipt-preferences";
 import { analyzeReceipts } from "@/lib/mail/receipt-analysis";
 import { buildRecentReceiptRows } from "@/lib/profile/gmail-receipt-presentation";
 import { MailReceiptResourceService as Resource } from "@/lib/services/mail-receipt-resource-service";
@@ -495,11 +496,11 @@ describe("receipt continuity failure boundaries", () => {
     const legacyV2 = {
       ...v2Seed,
       schema: "mail_receipt_snapshot.v2" as const,
-      rows: v2Seed.rows.map(({ line_items: _li, extraction_tier: _et, amount_provenance: _ap, ...rest }) => rest),
+      rows: v2Seed.rows.map(({ line_items: _li, extraction_tier: _et, amount_provenance: _ap, icon_hint: _ih, ...rest }) => rest),
       sync: {
         ...v2Seed.sync!,
         records: v2Seed.sync!.records.map((rec) => {
-          const { line_items: _li, extraction_tier: _et, amount_provenance: _ap, ...rest } = rec.row;
+          const { line_items: _li, extraction_tier: _et, amount_provenance: _ap, icon_hint: _ih, ...rest } = rec.row;
           return { ...rec, row: rest };
         }),
       },
@@ -554,5 +555,81 @@ describe("receipt continuity failure boundaries", () => {
     const badLineItem = structuredClone(v3Snapshot);
     badLineItem.rows[0]!.line_items = [{ description: "https://evil.test", quantity: 1, amount_decimal: null }];
     expect(() => validateReceiptSnapshot(badLineItem)).toThrow();
+  });
+
+  it("persists dynamic categories, icon_hint, and encrypted mail_receipt_prefs.v1 overrides into One Chat queries while keeping Phase-2 v3 readable", async () => {
+    const dynamicItems = [
+      receipt(20, {
+        merchant_name: "Cursor",
+        merchant_domain: "cursor.com",
+        category: "AI Tools",
+        icon_hint: "software",
+        amount: 20,
+        amount_decimal: "20.00",
+        currency: "USD",
+        transaction_date: "2026-10-05T10:00:00Z",
+      }),
+      receipt(21, {
+        merchant_name: "Apollo Clinic",
+        merchant_domain: "apolloclinic.in",
+        category: "Healthcare",
+        icon_hint: "health",
+        amount: 1200,
+        amount_decimal: "1200.00",
+        currency: "INR",
+        transaction_date: "2026-10-06T10:00:00Z",
+      }),
+    ];
+    const snap = await captureReceiptSnapshot(dynamicItems, "account", { ...coverage, source_count: 2 });
+    expect(snap.rows.map((r) => r.icon_hint)).toEqual(expect.arrayContaining(["software", "health"]));
+
+    // Phase-2 v3 snapshots without icon_hint remain valid and readable.
+    const phase2V3 = {
+      ...snap,
+      rows: snap.rows.map(({ icon_hint: _ih, ...rest }) => rest),
+    };
+    expect(() => validateReceiptSnapshot(phase2V3)).not.toThrow();
+
+    // Negative controls: bogus icon_hint and URL in category fail validation.
+    const badIcon = structuredClone(snap);
+    (badIcon.rows[0] as Record<string, unknown>).icon_hint = "not_an_icon";
+    expect(() => validateReceiptSnapshot(badIcon)).toThrow();
+    const badCategory = structuredClone(snap);
+    badCategory.rows[0]!.category = "https://evil.test";
+    expect(() => validateReceiptSnapshot(badCategory)).toThrow();
+
+    await writeReceiptSnapshot(session, snap, { generation: 0, revision: 0 });
+    const updatedPrefs = upsertReceiptCategoryOverride(null, {
+      scope: "merchant",
+      merchantName: "Cursor",
+      category: "Dev Infrastructure",
+      iconHint: "cloud",
+    });
+    await saveReceiptPreferences(session, "account", updatedPrefs);
+    const loadedPrefs = await loadReceiptPreferences(session, "account");
+    expect(loadedPrefs?.merchant_overrides.cursor).toMatchObject({
+      category: "Dev Infrastructure",
+      icon_hint: "cloud",
+    });
+
+    // One Chat receipt_spending grouped by category reflects the owner's encrypted override immediately.
+    const chatAnalysis = await runReceiptFunction(
+      session,
+      "receipt_spending",
+      { ...request, group_by: "category" },
+      "account",
+    );
+    expect(chatAnalysis.status).toBe("ok");
+    const labels = (chatAnalysis.results as Array<{ label: string }>).map((r) => r.label);
+    expect(labels).toContain("Dev Infrastructure");
+    expect(labels).not.toContain("AI Tools");
+
+    // Transient scan hints derive bounded owner vocabulary + overrides without raw email PII.
+    const hints = buildOwnerScanHints(snap, loadedPrefs);
+    expect(hints.owner_category_vocabulary).toContain("Dev Infrastructure");
+    expect(hints.owner_category_vocabulary).toContain("Healthcare");
+    expect(hints.owner_merchant_overrides).toEqual([
+      { merchant: "Cursor", category: "Dev Infrastructure", icon_hint: "cloud" },
+    ]);
   });
 });

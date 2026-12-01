@@ -14,6 +14,11 @@ import {
 } from "@/components/gmail/gmail-recent-receipts";
 import type { ReceiptListItem } from "@/lib/services/gmail-receipts-service";
 import { buildRecentReceiptRows } from "@/lib/profile/gmail-receipt-presentation";
+import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { IDBFactory } from "fake-indexeddb";
+import { webcrypto } from "node:crypto";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { loadReceiptPreferences } from "@/lib/mail/receipt-preferences";
 
 function detailLoader(receipts: readonly ReceiptListItem[]) {
   return vi.fn(async (sourceId: string) => {
@@ -790,5 +795,134 @@ describe("receipt merchant logo", () => {
     expect(itemsCard.getByText(/Whole Bean Blend/)).toBeVisible();
     expect(itemsCard.getByText("×2")).toBeVisible();
     expect(itemsCard.getByText(/Filter Papers/)).toBeVisible();
+  });
+
+  it("never leaks unreviewed merchant domains to external favicon hosts and renders zero-network monogram/icon fallback", () => {
+    const { container } = render(
+      <ReceiptMerchantLogo
+        merchantName="LetsAimIt"
+        logoDomain={null}
+        category="SaaS"
+        iconHint="software"
+        displayKind="merchant"
+      />,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.innerHTML).not.toContain("duckduckgo");
+    expect(container.querySelector('[data-logo-kind="category"]')).not.toBeNull();
+
+    const { container: monogramContainer } = render(
+      <ReceiptMerchantLogo
+        merchantName="LetsAimIt"
+        logoDomain={null}
+        category={null}
+        iconHint={null}
+        displayKind="merchant"
+      />,
+    );
+    expect(monogramContainer.querySelector("img")).toBeNull();
+    expect(monogramContainer.querySelector('[data-logo-kind="monogram"]')?.textContent).toBe("LA");
+  });
+
+  it("populates dynamic category filters, self-heals when a category disappears, and saves 1-tap encrypted category overrides with Back layer unwinding", async () => {
+    publishValidatedAuthSessionOwner("owner-phase3");
+    Object.defineProperty(window, "indexedDB", { value: new IDBFactory(), configurable: true });
+    Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+    const prefsSession = {
+      userId: "owner-phase3",
+      vaultKey: "34".repeat(32),
+      vaultOwnerToken: "owner-token",
+    };
+
+    const receipts: ReceiptListItem[] = [
+      {
+        id: 81,
+        source_id: "gmail_live_source_81",
+        source_kind: "gmail_live",
+        gmail_message_id: "message-81",
+        merchant_name: "LetsAimIt",
+        merchant_domain: "letsaimit.com",
+        category: "Software & Subscriptions",
+        icon_hint: "software",
+        category_confidence: 0.92,
+        status: "paid",
+        event_type: "purchase",
+        amount: 999,
+        currency: "INR",
+        receipt_date: "2026-10-15T10:00:00Z",
+      },
+      {
+        id: 82,
+        source_id: "gmail_live_source_82",
+        source_kind: "gmail_live",
+        gmail_message_id: "message-82",
+        merchant_name: "Apollo Clinic",
+        merchant_domain: "apolloclinic.in",
+        category: "Healthcare",
+        icon_hint: "health",
+        category_confidence: 0.95,
+        status: "paid",
+        event_type: "purchase",
+        amount: 1200,
+        currency: "INR",
+        receipt_date: "2026-10-16T10:00:00Z",
+      },
+    ];
+
+    render(
+      <GmailRecentReceipts
+        accountKey="google-account-phase3"
+        loadReceiptDetail={detailLoader(receipts)}
+        receipts={receipts}
+        prefsSession={prefsSession}
+      />,
+    );
+
+    // Zero external logo leaks on unreviewed domains.
+    expect(document.querySelector("img")).toBeNull();
+
+    // Dynamic category filter includes Healthcare & Software & Subscriptions.
+    const categorySelect = screen.getByTestId("receipt-category-filter") as HTMLSelectElement;
+    expect(Array.from(categorySelect.options).map((o) => o.value)).toEqual(
+      expect.arrayContaining(["all", "Healthcare", "Software & Subscriptions"]),
+    );
+    fireEvent.change(categorySelect, { target: { value: "Healthcare" } });
+    expect(screen.getAllByTestId("receipt-row")).toHaveLength(1);
+    expect(screen.getByText("Apollo Clinic")).toBeVisible();
+
+    // Reset filter and open LetsAimIt detail -> tap Category -> create "AI Tools" -> unwind Back layer check.
+    fireEvent.change(categorySelect, { target: { value: "all" } });
+    fireEvent.click(screen.getByRole("button", { name: /LetsAimIt/ }));
+    const detail = within(await screen.findByTestId("receipt-detail"));
+    fireEvent.click(detail.getByTestId("receipt-category-edit-trigger"));
+    expect(await screen.findByTestId("receipt-category-picker")).toBeVisible();
+
+    // Back layer unwinds Category Picker before Receipt Detail.
+    act(() => {
+      expect(unwindBackLayer("/one/gmail")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("receipt-category-picker")).toBeNull();
+    });
+    expect(screen.getByTestId("receipt-detail")).toBeVisible();
+
+    // Re-open picker, select merchant-wide scope, and create a custom category "AI Tools" with Phosphor icon.
+    fireEvent.click(within(screen.getByTestId("receipt-detail")).getByTestId("receipt-category-edit-trigger"));
+    const picker = within(await screen.findByTestId("receipt-category-picker"));
+    fireEvent.click(picker.getByTestId("category-scope-merchant"));
+    fireEvent.click(picker.getByTestId("create-category-trigger"));
+    fireEvent.change(picker.getByTestId("create-category-input"), { target: { value: "AI Tools" } });
+    fireEvent.click(picker.getByTestId("category-icon-cloud"));
+    fireEvent.click(picker.getByTestId("create-category-save"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("receipt-category-picker")).toBeNull();
+    });
+    expect(within(screen.getByTestId("receipt-detail")).getByText("AI Tools")).toBeVisible();
+    const persisted = await loadReceiptPreferences(prefsSession, "google-account-phase3");
+    expect(persisted?.merchant_overrides.letsaimit).toMatchObject({
+      category: "AI Tools",
+      icon_hint: "cloud",
+    });
   });
 });

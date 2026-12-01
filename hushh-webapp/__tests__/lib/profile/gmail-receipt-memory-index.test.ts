@@ -288,4 +288,18 @@ describe("receipt canonical index", () => {
     expect(merged.observed_facts).toMatchObject({ merchant_affinity: [{ merchant_label: "Supabase", purchase_count: 2 }] });
     expect(merged.provenance).toEqual({ source_kind: "mail_receipt_snapshot", updated_at: "2026-10-09T10:00:00Z" });
   });
+
+  it("supports dynamic categories in canonical index and safely drops labels with dates or amounts from lightweight memory", async () => {
+    const { index } = await indexFor([
+      receipt(1, { merchant_name: "Apollo Clinic", category: "Healthcare", identifiers: [{ kind: "order", value: "H1" }] }),
+      receipt(2, { merchant_name: "TaxCo", category: "Oct 5 Plan", identifiers: [{ kind: "order", value: "T2" }] }),
+    ]);
+    expect(index.transactions.map((item) => item.category)).toEqual(expect.arrayContaining(["Healthcare", "Oct 5 Plan"]));
+    expect(parseReceiptCanonicalIndex(index)).not.toBeNull();
+    const { safeAffinityLabel } = await import("@/lib/mail/receipt-lightweight-memory");
+    expect(safeAffinityLabel("Healthcare")).toBe(true);
+    expect(safeAffinityLabel("AI Tools")).toBe(true);
+    expect(safeAffinityLabel("Oct 5 Plan")).toBe(false);
+    expect(safeAffinityLabel("USD 99 Club")).toBe(false);
+  });
 });

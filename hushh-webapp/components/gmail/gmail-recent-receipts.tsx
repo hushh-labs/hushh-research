@@ -19,21 +19,33 @@ import { ReceiptCollectionOverview, receiptCollectionOverview } from "./receipt-
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { MailActionButton as Button } from "./mail-action-button";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import {
-  Receipt,
-  ShoppingBag,
-  ForkKnife,
-  AirplaneTilt,
-  Car,
-  CreditCard,
-  FileText,
-  Cloud,
-} from "@/components/icons";
+import { ChevronRight } from "@/components/icons";
 import { SectionHeader } from "@/components/app-ui/page-sections";
 import { surfaceDataTableShellClassName } from "@/lib/morphy-ux/surfaces";
 import {
-  DEFAULT_FILTERS, TYPE_FILTERS, filterReceiptRows, loadFilterSelection, saveFilterSelection, type ReceiptFilterSelection,
+  DEFAULT_FILTERS,
+  TYPE_FILTERS,
+  buildDynamicCategoryOptions,
+  filterReceiptRows,
+  loadFilterSelection,
+  saveFilterSelection,
+  type ReceiptFilterSelection,
 } from "@/lib/mail/receipt-filters";
+import {
+  getReceiptCategoryVisual,
+  merchantMonogram,
+  resolveReceiptIconHint,
+  type ReceiptIconHint,
+} from "@/lib/mail/receipt-icon-system";
+import {
+  applyReceiptPreferencesToRows,
+  loadReceiptPreferences,
+  saveReceiptPreferences,
+  upsertReceiptCategoryOverride,
+  type ReceiptPreferencesV1,
+  type ReceiptPrefsSession,
+} from "@/lib/mail/receipt-preferences";
+import { ReceiptCategoryPicker, type CategoryPickerOption } from "./receipts/receipt-category-picker";
 import type { ReceiptInsight } from "@/lib/mail/receipt-insights";
 import { summarizeMonth } from "@/lib/mail/receipt-month-summary";
 import { calendarDatePattern, parseReceiptDate } from "@/lib/mail/receipt-date";
@@ -66,32 +78,6 @@ import { getVerifiedReceiptMerchant, resolveVerifiedReceiptMerchantBrand } from 
 
 const RECEIPT_LOGO_TIMEOUT_MS = 5000;
 
-const CATEGORY_ICONS = {
-  Shopping: ShoppingBag,
-  Food: ForkKnife,
-  Travel: AirplaneTilt,
-  Transport: Car,
-  "Software & Subscriptions": CreditCard,
-  "Cloud & Infra": Cloud,
-  Subscription: CreditCard,
-  Bills: FileText,
-  Uncategorized: Receipt,
-  Other: Receipt,
-};
-
-const CATEGORY_COLORS = {
-  Shopping: "text-blue-500",
-  Food: "text-emerald-500",
-  Travel: "text-indigo-500",
-  Transport: "text-cyan-600",
-  "Software & Subscriptions": "text-violet-500",
-  "Cloud & Infra": "text-sky-600",
-  Subscription: "text-violet-500",
-  Bills: "text-amber-600",
-  Uncategorized: "text-slate-500",
-  Other: "text-slate-500",
-};
-
 function subscribeToConnectivity(onChange: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
   window.addEventListener("online", onChange);
@@ -111,11 +97,15 @@ export function ReceiptMerchantLogo({
   logoDomain,
   providerUrlTemplate,
   category = null,
+  iconHint = null,
+  displayKind = "merchant",
 }: {
   merchantName: string;
   logoDomain: string | null;
   providerUrlTemplate?: string | null;
   category?: ReceiptCategory | null;
+  iconHint?: ReceiptIconHint | null;
+  displayKind?: "merchant" | "category" | "generic";
 }) {
   const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
   const [loadedLogoUrl, setLoadedLogoUrl] = useState<string | null>(null);
@@ -128,13 +118,36 @@ export function ReceiptMerchantLogo({
     providerUrlTemplate === undefined
       ? process.env.NEXT_PUBLIC_RECEIPT_LOGO_URL_TEMPLATE
       : providerUrlTemplate;
+  // Privacy gate: buildReceiptLogoUrl allows ONLY reviewed domains in VERIFIED_LOGO_DOMAINS.
   const logoUrl = buildReceiptLogoUrl(configuredTemplate, logoDomain);
   const requestLogo = online && Boolean(logoUrl) && failedLogoUrl !== logoUrl;
   const showFallback = !requestLogo || loadedLogoUrl !== logoUrl;
   // A reviewed brand fallback affects the icon only, never receipt grouping or labels.
-  const fallbackCategory = category && category !== "Other" && category !== "Uncategorized"
-    ? category : (logoDomain ? resolveVerifiedReceiptMerchantBrand({ merchantName, merchantDomain: logoDomain })?.categoryFallback : null) ?? category;
-  const FallbackIcon = fallbackCategory ? CATEGORY_ICONS[fallbackCategory] : Receipt;
+  const hasSpecificCategory = Boolean(
+    category && category !== "Other" && category !== "Uncategorized",
+  );
+  const fallbackCategory = hasSpecificCategory
+    ? category
+    : (logoDomain
+        ? resolveVerifiedReceiptMerchantBrand({ merchantName, merchantDomain: logoDomain })?.categoryFallback
+        : null) ?? category;
+  const hasSpecificVisualCategory = Boolean(
+    fallbackCategory && fallbackCategory !== "Other" && fallbackCategory !== "Uncategorized",
+  );
+  const effectiveHint =
+    iconHint && iconHint !== "general"
+      ? iconHint
+      : resolveReceiptIconHint(null, fallbackCategory);
+  const visual = getReceiptCategoryVisual(effectiveHint, fallbackCategory);
+  const FallbackIcon = visual.icon;
+  const monogramText =
+    showFallback &&
+    !logoDomain &&
+    displayKind === "merchant" &&
+    !hasSpecificVisualCategory &&
+    effectiveHint === "general"
+      ? merchantMonogram(merchantName)
+      : null;
 
   useEffect(() => {
     if (!requestLogo || loadedLogoUrl === logoUrl) return;
@@ -142,26 +155,37 @@ export function ReceiptMerchantLogo({
     return () => window.clearTimeout(timeout);
   }, [requestLogo, loadedLogoUrl, logoUrl]);
 
+  const logoKind = !showFallback
+    ? "brand"
+    : monogramText
+      ? "monogram"
+      : hasSpecificVisualCategory || effectiveHint !== "general"
+        ? "category"
+        : "fallback";
+
   return (
     <span
       aria-hidden="true"
-      className="relative inline-flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] text-muted-foreground shadow-[var(--shadow-xs)]"
-      data-logo-kind={
-        showFallback
-          ? fallbackCategory && fallbackCategory !== "Other" && fallbackCategory !== "Uncategorized"
-            ? "category"
-            : "fallback"
-          : "brand"
-      }
+      className={cn(
+        "relative inline-flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[color:var(--app-card-border-standard)] shadow-[var(--shadow-xs)]",
+        monogramText
+          ? visual.monogramBgClass
+          : "bg-[color:var(--app-card-surface-compact)] text-muted-foreground",
+      )}
+      data-logo-kind={logoKind}
       data-receipt-category={category || undefined}
       data-slot="receipt-merchant-logo"
       title={showFallback ? undefined : merchantName}
     >
       {showFallback ? (
-        <FallbackIcon
-          className={`size-[18px] ${CATEGORY_COLORS[fallbackCategory || "Other"]}`}
-          weight="regular"
-        />
+        monogramText ? (
+          <span className="text-[12px] font-semibold tracking-tight">{monogramText}</span>
+        ) : (
+          <FallbackIcon
+            className={`size-[18px] ${visual.toneClass}`}
+            weight="regular"
+          />
+        )
       ) : null}
       {requestLogo ? (
         // A repeated merchant uses an identical domain-only URL so the
@@ -288,6 +312,8 @@ export function GmailRecentReceipts({
   openRequest = null,
   reviewRequest = null,
   showInsights = true,
+  prefsSession = null,
+  onSaveCategoryOverride,
 }: {
   accountKey: string | null | undefined;
   /** Renders a section heading; the current receipts view shows its own header instead. */
@@ -301,6 +327,14 @@ export function GmailRecentReceipts({
   reviewRequest?: { id: string; nonce: number } | null;
   /** Earlier saved history belongs to another Mail account, so it never raises current insights. */
   showInsights?: boolean;
+  prefsSession?: ReceiptPrefsSession | null;
+  onSaveCategoryOverride?: (choice: {
+    category: string;
+    iconHint: ReceiptIconHint;
+    scope: "merchant" | "receipt";
+    merchantName: string | null;
+    receiptKey: string;
+  }) => Promise<void> | void;
   receipts: readonly ReceiptListItem[];
   savedRows?: readonly RecentReceiptRow[];
   sourceKeyAliases?: Readonly<Record<string, string>>;
@@ -344,18 +378,111 @@ export function GmailRecentReceipts({
   const tracking = useReceiptTracking();
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<ReceiptFilterSelection>(DEFAULT_FILTERS);
+  const [preferences, setPreferences] = useState<ReceiptPreferencesV1 | null>(null);
+  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   useEffect(() => setSelection(loadFilterSelection()), []);
+  const prefsUserId = prefsSession?.userId ?? null;
+  const prefsVaultKey = prefsSession?.vaultKey ?? null;
+  const prefsOwnerToken = prefsSession?.vaultOwnerToken ?? null;
+  useEffect(() => {
+    let active = true;
+    if (!prefsUserId || !prefsVaultKey || !prefsOwnerToken || !accountKey) {
+      setPreferences(null);
+      return () => { active = false; };
+    }
+    void loadReceiptPreferences(
+      { userId: prefsUserId, vaultKey: prefsVaultKey, vaultOwnerToken: prefsOwnerToken },
+      accountKey,
+    ).then((loaded) => {
+      if (active) setPreferences(loaded);
+    });
+    return () => { active = false; };
+  }, [prefsUserId, prefsVaultKey, prefsOwnerToken, accountKey]);
   const [pageNavigation, setPageNavigation] = useState({ page: 1, revision: 0 });
   const displayPage = pageNavigation.page;
   const setDisplayPage = (page: number) => setPageNavigation(previous => ({ page, revision: previous.revision + 1 }));
-  const mailRows = useMemo(
+  const rawMailRows = useMemo(
     () => savedRows ?? buildRecentReceiptRows(receipts, accountKey),
     [accountKey, receipts, savedRows],
   );
+  const mailRows = useMemo(
+    () => applyReceiptPreferencesToRows(rawMailRows, preferences),
+    [rawMailRows, preferences],
+  );
   const rows = mailRows;
+  const categoryOptions = useMemo(() => buildDynamicCategoryOptions(rows), [rows]);
+  useEffect(() => {
+    const selectedCategory = selection.category ?? "all";
+    if (
+      selectedCategory !== "all" &&
+      rows.length > 0 &&
+      !categoryOptions.some((opt) => opt.value.toLowerCase() === selectedCategory.toLowerCase())
+    ) {
+      const healed = { ...selection, category: "all" };
+      setSelection(healed);
+      saveFilterSelection(healed);
+    }
+  }, [categoryOptions, rows.length, selection]);
+  const pickerOptions = useMemo<CategoryPickerOption[]>(() => {
+    const byKey = new Map<string, CategoryPickerOption>();
+    for (const opt of categoryOptions) {
+      byKey.set(opt.value.toLowerCase(), {
+        label: opt.label,
+        count: opt.count,
+        iconHint: opt.iconHint,
+      });
+    }
+    for (const custom of preferences?.custom_categories ?? []) {
+      const key = custom.label.toLowerCase();
+      if (!byKey.has(key)) {
+        byKey.set(key, { label: custom.label, count: 0, iconHint: custom.icon_hint });
+      }
+    }
+    return [...byKey.values()].sort(
+      (a, b) => b.count - a.count || a.label.localeCompare(b.label),
+    );
+  }, [categoryOptions, preferences]);
   const selectedRow = useMemo(
     () => rows.find((row) => row.id === selectedRowId || Boolean(selectedReceiptKey && row.sourceReceiptKeys.includes(sourceKeyAliases?.[selectedReceiptKey] ?? selectedReceiptKey))) || null,
     [rows, selectedRowId, selectedReceiptKey, sourceKeyAliases],
+  );
+  const canEditCategory = Boolean(prefsSession || onSaveCategoryOverride);
+  const selectedMerchantCount = useMemo(() => {
+    if (!selectedRow || selectedRow.displayKind !== "merchant") return 0;
+    const key = selectedRow.merchantName.trim().toLowerCase();
+    return rows.filter(
+      (row) => row.displayKind === "merchant" && row.merchantName.trim().toLowerCase() === key,
+    ).length;
+  }, [rows, selectedRow]);
+  const handleSaveCategoryChoice = useCallback(
+    async (choice: { category: string; iconHint: ReceiptIconHint; scope: "merchant" | "receipt" }) => {
+      if (!selectedRow) return;
+      const merchantName = selectedRow.displayKind === "merchant" ? selectedRow.merchantName : null;
+      const nextPrefs = upsertReceiptCategoryOverride(preferences, {
+        scope: choice.scope,
+        merchantName,
+        receiptKey: selectedRow.primaryReceiptKey,
+        category: choice.category,
+        iconHint: choice.iconHint,
+      });
+      if (prefsSession && accountKey) {
+        const saved = await saveReceiptPreferences(prefsSession, accountKey, nextPrefs);
+        setPreferences(saved);
+      } else {
+        setPreferences(nextPrefs);
+      }
+      setReceiptDetail((prev) =>
+        prev ? { ...prev, category: choice.category, icon_hint: choice.iconHint } : prev,
+      );
+      if (onSaveCategoryOverride) {
+        await onSaveCategoryOverride({
+          ...choice,
+          merchantName,
+          receiptKey: selectedRow.primaryReceiptKey,
+        });
+      }
+    },
+    [accountKey, onSaveCategoryOverride, preferences, prefsSession, selectedRow],
   );
   const filteredRows = useMemo(
     () => filterReceiptRows(rows, selection, search).sort((left, right) => receiptTimestamp(right) - receiptTimestamp(left)),
@@ -557,7 +684,13 @@ export function GmailRecentReceipts({
           } : null}
         />
       ) : null}
-      <ReceiptControls search={search} onSearch={(value) => { setSearch(value); setDisplayPage(1); }} selection={selection} onSelection={changeSelection} />
+      <ReceiptControls
+        search={search}
+        onSearch={(value) => { setSearch(value); setDisplayPage(1); }}
+        selection={selection}
+        onSelection={changeSelection}
+        categoryOptions={categoryOptions}
+      />
       <div
         aria-label={`${TYPE_FILTERS.find((option) => option.value === selection.type)?.label || "All types"} receipts`}
         className="space-y-4"
@@ -700,14 +833,35 @@ export function GmailRecentReceipts({
                   selectedRow?.attentionIsPrediction || receiptDetail.attention_is_prediction,
                 )}
               />
-              <ReceiptDetailRow
-                label="Category"
-                value={
-                  receiptDetail.category === "Other"
-                    ? "Uncategorized"
-                    : receiptDetail.category
-                }
-              />
+              {canEditCategory ? (
+                <div className="grid grid-cols-[minmax(0,0.36fr)_minmax(0,0.64fr)] items-center gap-3 py-2">
+                  <dt className={`${mailStyles.support} text-muted-foreground`}>Category</dt>
+                  <dd className="text-right">
+                    <button
+                      type="button"
+                      data-testid="receipt-category-edit-trigger"
+                      onClick={() => setCategoryPickerOpen(true)}
+                      className={`${mailStyles.rowName} inline-flex min-h-9 items-center justify-end gap-1 rounded-full px-2 py-1 text-right text-foreground transition-colors hover:bg-foreground/[0.06]`}
+                    >
+                      <span>
+                        {selectedRow?.category === "Other"
+                          ? "Uncategorized"
+                          : selectedRow?.category || (receiptDetail.category === "Other" ? "Uncategorized" : receiptDetail.category) || "Uncategorized"}
+                      </span>
+                      <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                    </button>
+                  </dd>
+                </div>
+              ) : (
+                <ReceiptDetailRow
+                  label="Category"
+                  value={
+                    selectedRow?.category === "Other"
+                      ? "Uncategorized"
+                      : selectedRow?.category || (receiptDetail.category === "Other" ? "Uncategorized" : receiptDetail.category)
+                  }
+                />
+              )}
               <ReceiptDetailRow
                 label="Document"
                 value={receiptDocumentLabel(selectedRow?.documentKind || receiptDetail.document_kind)}
@@ -851,6 +1005,16 @@ export function GmailRecentReceipts({
           </div>
         ) : null}
       </AdaptiveDetailSurface>
+      <ReceiptCategoryPicker
+        open={categoryPickerOpen && Boolean(selectedRow)}
+        onOpenChange={setCategoryPickerOpen}
+        currentCategory={selectedRow?.category ?? receiptDetail?.category ?? null}
+        currentIconHint={selectedRow?.iconHint ?? receiptDetail?.icon_hint ?? null}
+        merchantName={selectedRow?.displayKind === "merchant" ? selectedRow.merchantName : null}
+        merchantReceiptCount={selectedMerchantCount}
+        options={pickerOptions}
+        onSave={handleSaveCategoryChoice}
+      />
       <InsightsSheet
         open={insightsOpen}
         onOpenChange={setInsightsOpen}

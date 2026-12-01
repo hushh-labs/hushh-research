@@ -24,7 +24,9 @@ _MAX_BATCH_SIZE = 8
 _DEFAULT_BATCH_SIZE = 6
 _FENCE_TOKEN_RE = re.compile(r"UNTRUSTED_EMAIL_DATA", re.IGNORECASE)
 _SCOPED_REF_RE = re.compile(r"^(m[0-9]+):(.+)$")
-_UNSCOPED_MERCHANT_EVIDENCE_IDS = frozenset({"merchant:document", "merchant:sender_name"})
+_UNSCOPED_MERCHANT_EVIDENCE_IDS = frozenset(
+    {"merchant:jsonld", "merchant:document", "merchant:sender_name"}
+)
 
 
 def batch_extractor_enabled() -> bool:

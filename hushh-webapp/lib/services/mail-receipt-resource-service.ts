@@ -2,6 +2,7 @@
 
 import { trackCacheResourceResolved, trackRouteReadinessCompleted, trackRouteRefreshCompleted } from "@/lib/observability/client";
 import { loadReceiptSnapshot, receiptStoreVersion, writeReceiptSnapshot, type ReceiptStoreSession } from "@/lib/mail/receipt-store";
+import { buildOwnerScanHints, loadReceiptPreferences } from "@/lib/mail/receipt-preferences";
 import { mergeReceiptSnapshot } from "@/lib/mail/receipt-continuity";
 import type { ReceiptSnapshot } from "@/lib/mail/receipt-snapshot";
 import { subscribeDurableOwnerReset } from "./secure-durable-resource-service";
@@ -112,8 +113,10 @@ export class MailReceiptResourceService {
         // Reconcile any commit that landed just before a previous timeout.
         const absentExpected = await receiptStoreVersion(session.userId, account);
         const durable = await loadReceiptSnapshot(guarded, account);
+        const prefs = await loadReceiptPreferences(guarded, account);
         let previous = durable?.value ?? null;
         let expected = durable ?? absentExpected;
+        const ownerHints = buildOwnerScanHints(previous, prefs);
         const idToken = await getIdToken();
         if (!current()) throw new DOMException("Mail session changed.", "AbortError");
         const pending = previous?.sync?.pending;
@@ -163,7 +166,10 @@ export class MailReceiptResourceService {
             let retries = 0;
             for (;;) {
               try { response = await GmailReceiptsService.scanReceipts({ idToken, vaultOwnerToken: session.vaultOwnerToken,
-                userId: session.userId, accountId: options.accountId, privateMailbox: options.privateMailbox, accountKey: account, page, cursor, checkpoint, incremental: true, signal }); break; }
+                userId: session.userId, accountId: options.accountId, privateMailbox: options.privateMailbox, accountKey: account, page, cursor, checkpoint, incremental: true,
+                ownerCategoryVocabulary: ownerHints.owner_category_vocabulary,
+                ownerMerchantOverrides: ownerHints.owner_merchant_overrides,
+                signal }); break; }
               catch (error) {
                 const code = (error as { code?: string }).code;
                 if (["GMAIL_RECEIPT_CHECKPOINT_EXPIRED", "GMAIL_RECEIPT_CURSOR_EXPIRED"].includes(code ?? "") && !recovered) {

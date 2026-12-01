@@ -5,7 +5,12 @@ import { receiptAttentionLabel, receiptStatusLabel } from "@/lib/profile/gmail-r
 import { ChevronDown, ChevronRight, Search } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import {
-  DATE_FILTERS, TYPE_FILTERS, type DateFilter, type ReceiptFilterSelection, type TypeFilter,
+  DATE_FILTERS,
+  TYPE_FILTERS,
+  type DateFilter,
+  type DynamicCategoryFilterOption,
+  type ReceiptFilterSelection,
+  type TypeFilter,
 } from "@/lib/mail/receipt-filters";
 import { formatMajorCompact, formatMinor } from "@/lib/mail/receipt-money";
 import { type MonthSummary, receiptMoneyKind } from "@/lib/mail/receipt-month-summary";
@@ -14,17 +19,27 @@ import styles from "./receipts.module.css";
 import { ReceiptMerchantLogo } from "../gmail-recent-receipts";
 
 export function ReceiptControls({
-  search, onSearch, selection, onSelection,
+  search, onSearch, selection, onSelection, categoryOptions = [],
 }: {
   search: string;
   onSearch: (value: string) => void;
   selection: ReceiptFilterSelection;
   onSelection: (next: ReceiptFilterSelection) => void;
+  categoryOptions?: readonly DynamicCategoryFilterOption[];
 }) {
   const selectClass =
     "h-11 w-full appearance-none rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-4 pr-9 text-[16px] leading-[22px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] sm:text-[14px]";
+  const showCategoryFilter = categoryOptions.length > 0;
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_150px_150px]" data-testid="receipt-controls">
+    <div
+      className={cn(
+        "grid grid-cols-2 gap-2",
+        showCategoryFilter
+          ? "sm:grid-cols-[minmax(0,1fr)_136px_136px_156px]"
+          : "sm:grid-cols-[minmax(0,1fr)_150px_150px]",
+      )}
+      data-testid="receipt-controls"
+    >
       <div className="relative col-span-2 sm:col-span-1">
         <Search aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 size-[18px] -translate-y-1/2 text-[color:var(--app-accent)]" />
         <Input
@@ -50,6 +65,25 @@ export function ReceiptControls({
         </select>
         <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
       </label>
+      {showCategoryFilter ? (
+        <label className="relative col-span-2 block sm:col-span-1">
+          <span className="sr-only">Filter by category</span>
+          <select
+            className={selectClass}
+            value={selection.category ?? "all"}
+            onChange={(event) => onSelection({ ...selection, category: event.target.value })}
+            data-testid="receipt-category-filter"
+          >
+            <option value="all">All categories</option>
+            {categoryOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label} ({option.count})
+              </option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        </label>
+      ) : null}
     </div>
   );
 }
@@ -112,7 +146,13 @@ export function ReceiptRowButton({ row, onSelect }: { row: RecentReceiptRow; onS
         onClick={(event) => onSelect(row, event.currentTarget)}
       >
         <span className="flex min-w-0 items-center gap-3">
-          <ReceiptMerchantLogo merchantName={row.merchantName} logoDomain={row.logoDomain} category={row.category} />
+          <ReceiptMerchantLogo
+            merchantName={row.merchantName}
+            logoDomain={row.logoDomain}
+            category={row.category}
+            iconHint={row.iconHint}
+            displayKind={row.displayKind}
+          />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] leading-[21px] font-semibold text-foreground">{row.merchantName}</span>
             {meta ? <span className="block truncate text-[12px] leading-[18px] text-muted-foreground">{meta}</span> : null}
