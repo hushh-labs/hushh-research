@@ -3,7 +3,7 @@ import {
   resolveReceiptIconHint,
   sanitizeCategoryLabel,
   type ReceiptIconHint,
-} from "./receipt-icon-system";
+} from "./receipt-category-contract";
 import { receiptMoneyKind } from "./receipt-month-summary";
 import { parseReceiptDate } from "./receipt-date";
 

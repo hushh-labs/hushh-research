@@ -1,7 +1,7 @@
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import { type Cadence, detectCadence, isoDate, merchantSeries, rollForward } from "./receipt-cadence";
 import { formatMinor } from "./receipt-money";
-import { resolveReceiptIconHint, type ReceiptIconHint } from "./receipt-icon-system";
+import { resolveReceiptIconHint, type ReceiptIconHint } from "./receipt-category-contract";
 import { type PriceRise, evaluatePriceRise } from "./receipt-price-rise";
 
 export interface DetectedBill {

@@ -14,7 +14,7 @@ import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation"
 import { sha256Hex } from "@/lib/personal-knowledge-model/mutation-plan";
 import { safeAffinityLabel } from "@/lib/mail/receipt-lightweight-memory";
 import { currencyExponent, isValidIso4217Currency } from "@/lib/mail/receipt-money";
-import { isValidDynamicCategory } from "@/lib/mail/receipt-icon-system";
+import { isValidDynamicCategory } from "@/lib/mail/receipt-category-contract";
 
 export const RECEIPT_INDEX_SCHEMA = "receipt_canonical_index.v1" as const;
 /** Leading underscore = private plumbing branch; see the module note. */

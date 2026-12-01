@@ -14,7 +14,7 @@ import {
   isValidDynamicCategory,
   resolveReceiptIconHint,
   type ReceiptIconHint,
-} from "@/lib/mail/receipt-icon-system";
+} from "@/lib/mail/receipt-category-contract";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import {
   extractReceiptSenderDomain,

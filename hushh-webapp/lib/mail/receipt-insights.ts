@@ -4,7 +4,7 @@ import { detectCadence, merchantKey, merchantSeries } from "./receipt-cadence";
 import { formatMinor, toMinor } from "./receipt-money";
 import { type PriceRise, evaluatePriceRise, priceRiseSentence } from "./receipt-price-rise";
 import { receiptMoneyKind } from "./receipt-month-summary";
-import { resolveReceiptIconHint, type ReceiptIconHint } from "./receipt-icon-system";
+import { resolveReceiptIconHint, type ReceiptIconHint } from "./receipt-category-contract";
 import type { NoticeFinding, NoticeKind } from "./receipt-notice";
 
 export type InsightKind = "duplicate_charge" | "missing_refund" | "price_rise" | "overlapping_plans";

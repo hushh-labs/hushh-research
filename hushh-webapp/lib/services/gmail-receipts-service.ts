@@ -11,7 +11,7 @@ import {
   isReceiptIconHint,
   isValidDynamicCategory,
   type ReceiptIconHint,
-} from "@/lib/mail/receipt-icon-system";
+} from "@/lib/mail/receipt-category-contract";
 
 export type { ReceiptIconHint };
 import {

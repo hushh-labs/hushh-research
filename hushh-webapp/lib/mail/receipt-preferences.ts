@@ -8,7 +8,7 @@ import {
   resolveReceiptIconHint,
   sanitizeCategoryLabel,
   type ReceiptIconHint,
-} from "./receipt-icon-system";
+} from "./receipt-category-contract";
 import { receiptAccountBinding, type ReceiptSnapshot } from "./receipt-snapshot";
 
 export const RECEIPT_PREFS_PREFIX = "mail_receipt_prefs.v1:";

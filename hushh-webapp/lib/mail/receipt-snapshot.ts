@@ -15,7 +15,7 @@ import {
   isValidDynamicCategory,
   resolveReceiptIconHint,
   type ReceiptIconHint,
-} from "@/lib/mail/receipt-icon-system";
+} from "@/lib/mail/receipt-category-contract";
 
 export const RECEIPT_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 export const RECEIPT_MEMORY_MAX_BYTES = 16 * 1024;
