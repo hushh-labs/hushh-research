@@ -227,10 +227,16 @@ class BrowserTaskRuntime:
         )
         self._hydrated = True
 
-    def _harvest_owner_login(self, task: _Task, *, promote_pending: bool = False) -> None:
+    async def _harvest_owner_login(self, task: _Task, *, promote_pending: bool = False) -> None:
         if self._public_research_only or task.control is None:
             return
         executor = getattr(task.control, "_executor", None)
+        harvest = getattr(executor, "harvest_owner_login", None)
+        if callable(harvest):
+            captured = await harvest(promote_pending=promote_pending)
+            if captured is not None:
+                task.set_captured_login(captured)
+            return
         take = getattr(executor, "take_ready_owner_login", None)
         if callable(take):
             captured = take(promote_pending=promote_pending)
@@ -748,7 +754,7 @@ class BrowserTaskRuntime:
                     raise BrowserRefused("BROWSER_TASK_COMPOSITION_UNAVAILABLE")
                 await task.processing.require()
                 await control.resume_agent()
-                self._harvest_owner_login(task, promote_pending=True)
+                await self._harvest_owner_login(task, promote_pending=True)
                 task.review, task.phase, task.code = None, "running", None
                 task.worker = asyncio.create_task(
                     self._lifecycle.run(task), name="owner-browser-task"

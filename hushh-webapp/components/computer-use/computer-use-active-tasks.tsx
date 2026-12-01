@@ -176,7 +176,7 @@ function OwnerBrowserTasks({
         {
           requestId,
           goal: "Interactive owner browser session",
-          allowedOrigins: ["https://example.com"],
+          allowedOrigins: [],
           startPaused: true,
         },
         controller.signal,

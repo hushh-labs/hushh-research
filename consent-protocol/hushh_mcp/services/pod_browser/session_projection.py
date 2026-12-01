@@ -84,12 +84,25 @@ class SessionProjection:
 async def refresh_projection(
     log: PodCommitLog, cursor: PodLogCursor | None, current: SessionProjection
 ) -> tuple[SessionProjection, PodLogCursor | None]:
+    seeded_records: list[dict[str, Any]] = []
+    if cursor is None:
+        from hushh_mcp.services.pod_recovery_projection import (
+            replay_owner_records_with_cursor,
+        )
+
+        recovered = await replay_owner_records_with_cursor(log)
+        if recovered is not None:
+            raw_records, cursor = recovered
+            seeded_records = [row for row in raw_records if row.get("kind") == KIND]
+            if len(seeded_records) > 30000:
+                raise BrowserRefused("BROWSER_SESSION_HISTORY_LIMIT")
+
     records: list[dict[str, Any]] = []
 
     def collect(record: dict[str, Any]) -> None:
         if record["kind"] == KIND:
             records.append(record)
-            if len(records) > 30000:
+            if len(seeded_records) + len(records) > 30000:
                 raise BrowserRefused("BROWSER_SESSION_HISTORY_LIMIT")
 
     cursor = await log.fold_since(cursor, collect)
@@ -98,6 +111,8 @@ async def refresh_projection(
         dict(current.sites),
         {site: set(keys) for site, keys in current.objects.items()},
     )
+    for record in seeded_records:
+        projection.apply(record)
     for record in reversed(records):
         projection.apply(record)
     return projection, cursor

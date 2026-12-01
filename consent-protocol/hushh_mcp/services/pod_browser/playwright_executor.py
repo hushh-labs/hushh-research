@@ -410,10 +410,43 @@ class PlaywrightExecutor:
                     else SAFE_PAUSED_PNG
                 )
             else:
-                png = await page.screenshot(
-                    type="png", timeout=scope.remaining() * 1000 if scope is not None else 10000
-                )
-                self._last_safe_png = (vp_width, vp_height, png)
+                shot_timeout = scope.remaining() * 1000 if scope is not None else 10000
+                try:
+                    png = await page.screenshot(type="png", timeout=shot_timeout)
+                    self._last_safe_png = (vp_width, vp_height, png)
+                except Exception:
+                    wait_load = getattr(page, "wait_for_load_state", None)
+                    if callable(wait_load):
+                        try:
+                            await wait_load(
+                                "domcontentloaded",
+                                timeout=min(
+                                    3000.0,
+                                    max(500.0, scope.remaining() * 1000 if scope else 3000.0),
+                                ),
+                            )
+                        except Exception:
+                            pass
+                    await asyncio.sleep(0.1)
+                    await self._settle_requests()
+                    password_focused = (
+                        await self._inspect_owner_login(page, pre_action=False)
+                        if owner_scope
+                        else False
+                    )
+                    if password_focused:
+                        from .login_capture import SAFE_PAUSED_PNG
+
+                        png = (
+                            self._last_safe_png[2]
+                            if self._last_safe_png is not None
+                            and self._last_safe_png[:2] == (vp_width, vp_height)
+                            else SAFE_PAUSED_PNG
+                        )
+                    else:
+                        retry_timeout = scope.remaining() * 1000 if scope is not None else 10000
+                        png = await page.screenshot(type="png", timeout=retry_timeout)
+                        self._last_safe_png = (vp_width, vp_height, png)
             await self._settle_requests()
             if self._uncertain:
                 raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN")

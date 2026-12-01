@@ -218,6 +218,36 @@ class ConnectedBrowserExecutor:
         if await self._call("credential_clear", action=None) != {"cleared": True}:
             raise BrowserRefused("BROWSER_SECRET_CLEANUP_UNCONFIRMED")
 
+    async def harvest_owner_login(self, *, promote_pending: bool = False):
+        from .login_capture import TransientCapturedLogin
+
+        result = await self._call(
+            "login_harvest", action=None, promote_pending=bool(promote_pending)
+        )
+        if set(result) != {"captured"}:
+            await self.close()
+            raise BrowserRefused("BROWSER_BRIDGE_INVALID")
+        captured = result["captured"]
+        if captured is None:
+            return None
+        if (
+            not isinstance(captured, dict)
+            or set(captured) != {"origin", "username", "password"}
+            or not all(isinstance(captured[key], str) for key in ("origin", "username", "password"))
+        ):
+            await self.close()
+            raise BrowserRefused("BROWSER_BRIDGE_INVALID")
+        try:
+            return TransientCapturedLogin.create(
+                origin=captured["origin"],
+                username=captured["username"],
+                password=captured["password"],
+            )
+        except BrowserRefused:
+            return None
+        finally:
+            captured.clear()
+
     async def verify_credential_targets(self, request) -> dict:
         result = await self._call("credential_verify", request=request.model_dump(mode="json"))
         if result.get("verified") is not True or set(result) != {"verified", "target"}:
@@ -358,6 +388,8 @@ class ConnectedBrowserWorker:
                 fields = {"operation", "origins", "state"} if session else {"operation", "action"}
                 if payload.get("operation") == "execute":
                     fields.add("scope")
+                elif payload.get("operation") == "login_harvest":
+                    fields = {"operation", "action", "promote_pending"}
                 elif payload.get("operation") == "credential_fill":
                     fields = {"operation", "request", "envelope", "scope", "target"}
                 elif payload.get("operation") in {"credential_verify", "credential_prepare"}:
@@ -413,6 +445,12 @@ class ConnectedBrowserWorker:
             case "credential_clear" if payload["action"] is None:
                 await executor.require_clear_secret_inputs()
                 return {"cleared": True}
+            case "login_harvest" if (
+                payload["action"] is None and type(payload["promote_pending"]) is bool
+            ):
+                take = getattr(executor, "take_ready_owner_login", None)
+                ready = take(promote_pending=payload["promote_pending"]) if callable(take) else None
+                return {"captured": None if ready is None else ready.claim_once()}
             case "credential_fill":
                 from .credential_bridge import worker_fill
 
