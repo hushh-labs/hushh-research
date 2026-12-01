@@ -43,7 +43,11 @@ export function MailFollowupDocument({
         <span>{address}</span>
       </p>
       <h3 className={styles.heading}>{title}</h3>
-      <p className={styles.sub}>{item.participant} sent the document.</p>
+      <p className={styles.sub}>
+        {item.received?.review
+          ? `${item.participant} sent a file. One could not read it, so check it is the right one.`
+          : `${item.participant} sent the document.`}
+      </p>
       <div className={styles.file}>
         <FileText aria-hidden="true" size={22} />
         <span>
