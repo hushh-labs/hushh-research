@@ -1,7 +1,0 @@
-{
-  "schemaVersion": "one_location_onboarding.v5",
-  "screens": [
-    { "key": "features", "testId": "one-location-onboarding-features" },
-    { "key": "ready", "testId": "one-location-onboarding-ready" }
-  ]
-}

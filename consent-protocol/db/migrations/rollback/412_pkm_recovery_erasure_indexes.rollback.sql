@@ -1,1 +1,0 @@
-DROP INDEX CONCURRENTLY IF EXISTS public.idx_pkm_domain_commits_archived_revision;
