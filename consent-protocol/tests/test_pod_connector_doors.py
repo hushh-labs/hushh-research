@@ -436,3 +436,32 @@ async def test_erasure_revokes_every_google_login_from_memory_even_with_the_log_
     assert google.revoked() == [REFRESH]
     google.revoke_status = 503
     assert await revoke_all() == {"revoked": 0, "unrevoked": 1, "unavailable": 0}, "never a raise"
+
+
+def test_calendar_status_names_the_connected_account_and_no_other_connector_does(pod):
+    from dataclasses import replace
+
+    from tests import pod_connector_harness as h
+
+    shared = {"account_email": "owner@example.com"}
+    pod_connector_credentials.set_active_connector_credentials(
+        {
+            "calendar": replace(h.credential("calendar", h.SCOPES["calendar"]), **shared),
+            "gmail": replace(h.credential("gmail", h.SCOPES["gmail"]), **shared),
+        }
+    )
+    client = _client()
+    calendar = client.get("/api/one/pod/connectors/calendar", headers=OWNER_SESSION).json()
+    assert calendar["status"] == "connected" and calendar["accountEmail"] == "owner@example.com"
+    assert "accountEmail" not in client.get(PATH, headers=OWNER_SESSION).json()
+    pod_connector_credentials.set_active_connector_credentials(
+        {
+            "calendar": replace(
+                h.credential("calendar", h.SCOPES["calendar"], status="disconnected"), **shared
+            )
+        }
+    )
+    assert (
+        "accountEmail"
+        not in client.get("/api/one/pod/connectors/calendar", headers=OWNER_SESSION).json()
+    )

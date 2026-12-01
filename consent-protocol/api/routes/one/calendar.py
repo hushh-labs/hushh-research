@@ -239,9 +239,22 @@ async def complete_native_connect(
 async def calendar_status(user_id: str, firebase_uid: str = Depends(require_firebase_auth)):
     verify_user_id_match(firebase_uid, user_id)
     try:
-        return await get_google_connection_service().calendar_accounts_status(user_id=user_id)
+        service = get_google_connection_service()
+        status = await service.calendar_accounts_status(user_id=user_id)
     except Exception as exc:
         raise _http(exc) from exc
+    # The hub holds no Calendar credential for an owner whose Google custody moved to their
+    # private agent. Say so, so the client reads and connects through that agent instead.
+    try:
+        from hushh_mcp.services.google_connector_transition_store import (
+            google_custody_is_private,
+        )
+
+        if await google_custody_is_private(service._execute_raw_async, user_id):
+            return {**status, "private_agent_required": True}
+    except Exception:
+        logger.warning("one.calendar.custody_probe_failed")
+    return status
 
 
 @router.post("/guest-photo-token")

@@ -73,12 +73,21 @@ def meeting_file_scopes_enabled() -> bool:
     return deploy_env != "production"
 
 
-def optional_scopes(*, include_meeting_files: bool, include_mail_access: bool) -> tuple[str, ...]:
-    """Optional scopes beyond Calendar itself, in a stable order."""
+def optional_scopes(
+    *,
+    include_meeting_files: bool,
+    include_mail_access: bool,
+    mail_scopes: tuple[str, ...] | None = None,
+) -> tuple[str, ...]:
+    """Optional scopes beyond Calendar itself, in a stable order.
+
+    ``mail_scopes`` narrows the Mail request to what this account does not hold yet.
+    """
     allow_meeting_files = bool(include_meeting_files and meeting_file_scopes_enabled())
+    wanted = MAIL_SCOPES if mail_scopes is None else mail_scopes
     return (
         *(MEETING_FILE_SCOPES if allow_meeting_files else ()),
-        *(MAIL_SCOPES if include_mail_access else ()),
+        *(tuple(scope for scope in MAIL_SCOPES if scope in wanted) if include_mail_access else ()),
     )
 
 
@@ -86,7 +95,8 @@ def mail_grant(requested_scopes: Iterable[str], granted_scope: str) -> MailGrant
     """Per-capability Mail result from the attempt's request and Google's reply."""
     requested = set(requested_scopes)
     granted = set(granted_scope.split())
-    asked = CALENDAR_MAIL_READ_SCOPE in requested
+    # A request for only the missing send scope still lands on a grant that holds read.
+    asked = bool(requested & set(MAIL_SCOPES))
     return MailGrant(
         requested=asked,
         read=asked and CALENDAR_MAIL_READ_SCOPE in granted,

@@ -842,3 +842,34 @@ async def test_cached_bearer_is_admitted_against_one_provider_grant_snapshot(
     assert len(db.calls) == 1
     assert "LEFT JOIN google_service_grants" in db.calls[0][0]
     assert db.calls[0][1] == {"user_id": "owner", "service": "calendar"}
+
+
+def test_legacy_publication_refusal_names_the_private_agent_for_the_client():
+    from hushh_mcp.services.google_connector_transition_store import (
+        PRIVATE_AGENT_REQUIRED_REASON,
+        legacy_publication_closed,
+        require_legacy_publication,
+    )
+
+    closed = {
+        "deployment_target": "ace",
+        "backend_metadata": {"googleConnectorTransition": {"profile": "hussh_web"}},
+    }
+    assert legacy_publication_closed(closed) is True
+    assert legacy_publication_closed({"deployment_target": "ace", "backend_metadata": {}}) is False
+    assert legacy_publication_closed(None) is False
+
+    class _Connection:
+        def execute(self, *_args, **_kwargs):
+            return self
+
+        def mappings(self):
+            return self
+
+        def first(self):
+            return closed
+
+    with pytest.raises(GoogleConnectionError) as refused:
+        require_legacy_publication(_Connection(), "owner")
+    assert refused.value.status_code == 409
+    assert refused.value.reason_code == PRIVATE_AGENT_REQUIRED_REASON
