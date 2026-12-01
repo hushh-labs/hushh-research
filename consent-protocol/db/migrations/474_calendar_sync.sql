@@ -1,4 +1,7 @@
-BEGIN;
+-- SPDX-License-Identifier: Apache-2.0
+-- SPDX-FileCopyrightText: 2026 Hushh
+--
+-- Migration 474: durable incremental Calendar sync (cursors and a time-fact index).
 -- Durable incremental Calendar sync: one cursor per owner, account and calendar, and an
 -- index of time facts and identifiers. No titles, descriptions, attendees, locations,
 -- links or addresses are stored: the index answers "what changed and when", and the
@@ -55,4 +58,3 @@ CREATE INDEX IF NOT EXISTS calendar_event_index_window
 COMMENT ON TABLE calendar_sync_cursors IS 'Provider sync cursor per owner, account and calendar; advanced only after every page is applied. Removed with the Google connection and on account deletion.';
 COMMENT ON TABLE calendar_event_index IS 'Time facts and identifiers only: no titles, descriptions, attendees, locations or links. Removed with the Google connection and on account deletion.';
 SELECT install_account_deletion_write_guards();
-COMMIT;

@@ -132,7 +132,10 @@ async def _refresh_sync(limit: int) -> dict[str, int]:
                 return default.calendar
             return account_schedule(account_id).calendar
 
-        return await drain_due_cursors(db=default.db, service_for=calendar_for, limit=limit)
+        refreshed: dict[str, int] = await drain_due_cursors(
+            db=default.db, service_for=calendar_for, limit=limit
+        )
+        return refreshed
     except Exception as exc:
         logger.warning("calendar_sync.drain_deferred error_type=%s", type(exc).__name__)
         return {"cursors": 0, "failed": 1, "forgotten": 0}
