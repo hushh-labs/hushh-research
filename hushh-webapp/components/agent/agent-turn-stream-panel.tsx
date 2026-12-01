@@ -193,6 +193,7 @@ const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
   "open_calendar_invitation",
   "calendar_summary",
   "calendar_insights",
+  "calendar_changes",
   "calendar_events",
   "calendar_calendars",
   "calendar_event_detail",

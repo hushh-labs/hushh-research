@@ -883,6 +883,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Reading your week's meeting load.",
     activity: "Reviewing your week",
   },
+  calendar_changes: {
+    label: "Google Calendar",
+    message: "Checking what changed on your calendar.",
+    activity: "Checking calendar changes",
+  },
   calendar_events: {
     label: "Google Calendar",
     message: "Reading your calendar events.",

@@ -737,6 +737,115 @@ async def calendar_insights(
     )
 
 
+def _change_instant(value: object, zone_name: str) -> tuple[str | None, str | None]:
+    """A change time as (UTC, local in the display zone); None when the feed holds no time."""
+    if isinstance(value, datetime):
+        instant = value if value.tzinfo else value.replace(tzinfo=UTC)
+    elif isinstance(value, str) and value:
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if instant.tzinfo is None:
+            instant = instant.replace(tzinfo=UTC)
+    else:
+        return None, None
+    return (
+        instant.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        instant.astimezone(ZoneInfo(zone_name)).isoformat(),
+    )
+
+
+async def calendar_changes(
+    tool_context: ToolContext,
+    limit: int = 20,
+    refresh: bool = True,
+    account_id: str | None = None,
+    time_zone: str | None = None,
+) -> dict[str, Any]:
+    """Read what changed in the calendar recently, from the durable change feed.
+
+    Reports new, moved, cancelled and recurring meetings by status and time (never titles,
+    guests or links, which the feed does not keep). ``refresh`` first brings the feed up to date
+    from Google; a busy or failed refresh still answers from what is already recorded and says
+    so in ``refreshed``. Use ``window`` with ``calendar_events`` to read what those meetings
+    are. A moved meeting appears at its new time; a cancelled one keeps the time it had.
+    It looks at the latest sync runs: ``complete`` is false when those runs hold more changes
+    than were returned, and ``earlier_changes`` is true when older runs exist beyond them.
+    """
+
+    async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
+        from hushh_mcp.services.calendar_sync import CalendarSyncService
+
+        zone = normalize_time_zone(time_zone if time_zone is not None else _timezone(tool_context))
+        bound = max(1, min(int(limit), 50))
+        before = await _read_binding(service, user_id)
+        feed = CalendarSyncService(calendar=service, db=service.db)
+        refreshed = "skipped"
+        if refresh:
+            refreshed = str((await feed.sync(user_id=user_id, binding=before))["state"])
+        cursors = {row["calendar_id"]: row for row in await feed.status(user_id)}
+        cursor = cursors.get("primary")
+        await _check_stable_binding(service, user_id, before)
+        if cursor is None or cursor["state"] == "gone":
+            return {
+                "status": "ok",
+                "refreshed": refreshed,
+                "change_seq": 0,
+                "complete": True,
+                "earlier_changes": False,
+                "changes": [],
+                "counts": {},
+                "window": None,
+            }
+        head = int(cursor["change_seq"])
+        # The feed numbers runs, not meetings: the latest runs hold the latest changes.
+        recent = await feed.changes_since(user_id=user_id, since=max(0, head - bound), limit=bound)
+        changes: list[dict[str, Any]] = []
+        counts: dict[str, int] = {}
+        for row in reversed(recent["changes"]):
+            start_utc, start_local = _change_instant(row.get("start_at"), zone)
+            end_utc, end_local = _change_instant(row.get("end_at"), zone)
+            status_name = str(row.get("status") or "confirmed")
+            counts[status_name] = counts.get(status_name, 0) + 1
+            changes.append(
+                {
+                    "status": status_name,
+                    "start_at": start_utc,
+                    "end_at": end_utc,
+                    "local_start_at": start_local,
+                    "local_end_at": end_local,
+                    "all_day": bool(row.get("all_day")),
+                    "recurring": bool(row.get("recurring_event_id")),
+                    "series_master": bool(row.get("is_recurring_master")),
+                }
+            )
+        starts = sorted(c["start_at"] for c in changes if c["start_at"])
+        ends = sorted(c["end_at"] for c in changes if c["end_at"])
+        return {
+            "status": "ok",
+            "refreshed": refreshed,
+            "change_seq": head,
+            "complete": bool(recent["complete"]),
+            "earlier_changes": head > bound,
+            "changes": changes,
+            "counts": counts,
+            "window": {"start_at": starts[0], "end_at": ends[-1]} if starts and ends else None,
+            "last_success_at": (
+                cursor["last_success_at"].isoformat()
+                if isinstance(cursor.get("last_success_at"), datetime)
+                else cursor.get("last_success_at")
+            ),
+        }
+
+    # The feed is one account's cursor in the hub database, so a hosted pod answers it only
+    # from its own owner-cloud agent.
+    return await _run_calendar_read(
+        tool_context,
+        _call,
+        account_id=account_id,
+        owner_local_only=True,
+        display_time_zone=time_zone,
+    )
+
+
 async def _event_calendar_id(
     tool_context: ToolContext,
     service: Any,
