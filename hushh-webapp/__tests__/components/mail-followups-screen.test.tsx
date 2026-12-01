@@ -140,6 +140,18 @@ describe("a draft the Overview asked for", () => {
     expect(screen.queryByRole("heading", { name: "Review draft" })).toBeNull();
   });
 
+  it("tells the surface that opened it that the reply is sending, not that a draft was saved", async () => {
+    pod.canSend = true;
+    const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+    todos.load.mockResolvedValue({ tasks: [task] });
+    const saved = vi.fn();
+    render(<MailFollowupsScreen mail={services() as never} session={session} account={box.account} connection={box.connection}
+      verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [] }) as never} draftRequest={request} onDraftSaved={saved} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    expect(saved).toHaveBeenCalledWith(expect.stringMatching(/^Sending in about 2 minutes/));
+  });
+
   it("does not offer Send now where sending is unavailable", async () => {
     mount();
     await screen.findByRole("heading", { name: "Review draft" });

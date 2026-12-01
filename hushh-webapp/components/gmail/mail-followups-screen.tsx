@@ -94,7 +94,8 @@ export function MailFollowupsScreen({
   handoff?: { key: string; action: FollowupAction };
   /** One draft the Overview asked for; it is consumed once. */
   draftRequest?: MailDraftRequest;
-  onDraftSaved?: () => void;
+  /** Called once the draft is stored or sent, with the one line saying which, for the surface that opened this. */
+  onDraftSaved?: (message: string) => void;
   onDraftSavingChange?: (saving: boolean) => void;
   session: TodoWriteParams;
   account: string;
@@ -527,7 +528,7 @@ export function MailFollowupsScreen({
     setView("board");
     if (activeTask) CacheService.getInstance().invalidate(editKey(activeTask, reviewed.to));
     setNotice(message);
-    onDraftSaved?.();
+    onDraftSaved?.(message);
   }
   /**
    * Hand the approved draft to the one-time scheduled send and link it to the follow-up. A send that did
