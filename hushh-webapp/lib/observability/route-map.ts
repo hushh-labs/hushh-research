@@ -106,6 +106,7 @@ export const ROUTE_ID_VALUES = [
   "one_wallet",
   "wallet_card_public",
   "wallet_card_open",
+  "email_unsubscribe",
   "portfolio_shared",
   "ria_home",
   "ria_onboarding",
@@ -371,6 +372,8 @@ export function resolveRouteId(rawPathname: string): RouteId {
   // location request link above.
   if (pathname === "/c" || pathname.startsWith("/c/"))
     return "wallet_card_public";
+  if (pathname === "/email/unsubscribe" || pathname.startsWith("/email/unsubscribe/"))
+    return "email_unsubscribe";
   if (pathname === "/portfolio/shared") return "portfolio_shared";
   if (pathname === ROUTES.RIA_HOME) return "ria_home";
   if (pathname === ROUTES.RIA_ONBOARDING) return "ria_onboarding";
