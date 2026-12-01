@@ -6,6 +6,7 @@ import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CACHE_TTL, CacheService } from "@/lib/services/cache-service";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
 import { type NoticeCheck, type NoticeSource, parseNoticeResponse, parseNoticeSource } from "@/lib/mail/receipt-notice";
+import { DECIMAL_AMOUNT_PATTERN, isValidIso4217Currency } from "@/lib/mail/receipt-money";
 import {
   type GmailConnectStartResponse,
   type GmailNativeConnectStartResponse,
@@ -145,6 +146,21 @@ export interface GmailSyncQueueResponse {
   run?: GmailSyncRun | null;
 }
 
+export interface ReceiptLineItem {
+  description: string;
+  quantity?: number | null;
+  amount_decimal?: string | null;
+}
+
+export type ReceiptExtractionTier = "tier0_structured" | "tier1_adk_fast" | "tier2_adk_deep";
+export type ReceiptAmountProvenance =
+  | "structured_jsonld"
+  | "pdf_attachment"
+  | "email_body"
+  | "subject"
+  | "thread"
+  | "attachment_ocr";
+
 export interface ReceiptListItem {
   id: number;
   /** Stable owner/account-bound event identity, never authorization. */
@@ -153,6 +169,9 @@ export interface ReceiptListItem {
   grouping_detail_ref?: string;
   durable_source_ref?: string;
   amount_decimal?: string | null;
+  line_items?: ReceiptLineItem[];
+  extraction_tier?: ReceiptExtractionTier | null;
+  amount_provenance?: ReceiptAmountProvenance | null;
   /** Stable, account-bound identity used for backend detail selection. */
   source_id?: string;
   receipt_key?: string;
@@ -487,10 +506,60 @@ function isSourceEvidenceList(value: unknown): value is GmailReceiptSourceEviden
   );
 }
 
+const EXTRACTION_TIERS = new Set(["tier0_structured", "tier1_adk_fast", "tier2_adk_deep"]);
+const AMOUNT_PROVENANCES = new Set([
+  "structured_jsonld",
+  "pdf_attachment",
+  "email_body",
+  "subject",
+  "thread",
+  "attachment_ocr",
+]);
+
+function isReceiptLineItemList(value: unknown): value is ReceiptLineItem[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 25 &&
+    value.every(
+      (entry) =>
+        isRecord(entry) &&
+        typeof entry.description === "string" &&
+        entry.description.trim().length >= 1 &&
+        entry.description.length <= 120 &&
+        !/[\r\n\x00-\x1f]|https?:\/\/|www\.|mailto:|@/i.test(entry.description) &&
+        (entry.quantity == null ||
+          (typeof entry.quantity === "number" &&
+            Number.isFinite(entry.quantity) &&
+            entry.quantity > 0 &&
+            entry.quantity <= 10_000)) &&
+        (entry.amount_decimal == null ||
+          (typeof entry.amount_decimal === "string" &&
+            DECIMAL_AMOUNT_PATTERN.test(entry.amount_decimal))),
+    )
+  );
+}
+
 function parseLiveReceiptItem(value: unknown): GmailLiveReceiptItem {
   if (!isRecord(value)) throw invalidLiveReceiptResponse();
-  if ((value.event_id != null && (typeof value.event_id !== "string" || !/^[a-f0-9]{64}$/.test(value.event_id))) || (value.durable_source_ref != null && (typeof value.durable_source_ref !== "string" || !/^grs1_[A-Za-z0-9_-]{39,310}$/.test(value.durable_source_ref))) ||
-      (value.amount_decimal != null && (typeof value.amount_decimal !== "string" || !/^\d{1,12}(?:\.\d{1,2})?$/.test(value.amount_decimal)))) throw invalidLiveReceiptResponse();
+  if (
+    (value.event_id != null &&
+      (typeof value.event_id !== "string" || !/^[a-f0-9]{64}$/.test(value.event_id))) ||
+    (value.durable_source_ref != null &&
+      (typeof value.durable_source_ref !== "string" ||
+        !/^grs1_[A-Za-z0-9_-]{39,310}$/.test(value.durable_source_ref))) ||
+    (value.amount_decimal != null &&
+      (typeof value.amount_decimal !== "string" ||
+        !DECIMAL_AMOUNT_PATTERN.test(value.amount_decimal))) ||
+    (value.line_items != null && !isReceiptLineItemList(value.line_items)) ||
+    (value.extraction_tier != null &&
+      (typeof value.extraction_tier !== "string" ||
+        !EXTRACTION_TIERS.has(value.extraction_tier))) ||
+    (value.amount_provenance != null &&
+      (typeof value.amount_provenance !== "string" ||
+        !AMOUNT_PROVENANCES.has(value.amount_provenance)))
+  ) {
+    throw invalidLiveReceiptResponse();
+  }
   if (value.source_evidence != null && !isSourceEvidenceList(value.source_evidence)) {
     throw invalidLiveReceiptResponse();
   }
@@ -552,7 +621,7 @@ function parseLiveReceiptItem(value: unknown): GmailLiveReceiptItem {
     !isNullableString(value.order_id) ||
     !isNullableString(value.currency) ||
     (value.currency !== null &&
-      !["INR", "USD", "EUR", "GBP", "$"].includes(String(value.currency))) ||
+      !isValidIso4217Currency(value.currency, { allowAmbiguousDollar: true })) ||
     !isNullableString(value.receipt_date) ||
     !isNullableString(value.gmail_internal_date) ||
     !isNullableString(value.subject) ||

@@ -24,7 +24,16 @@ export type InvitationDecision = "view" | "accepted" | "declined" | "offer_times
 export function attendanceResultMessage(result: CalendarAttendanceResult) {
   const calendar = result.calendar === "accepted" ? "Your invitation was accepted." : result.calendar === "declined" ? "Your attendance was declined." : result.calendar === "tentative" ? "Your response is tentative." : result.calendar === "unknown" ? "Calendar response could not be confirmed. Check the invitation before trying again." : "Your Calendar response was not updated.";
   const mail = result.email === "sent" ? "Your email was sent to the organizer." : result.email === "failed" ? "The organizer's email was not sent." : result.email === "unknown" ? "Email delivery could not be confirmed. Check Sent Mail before trying again." : result.calendar === "declined" ? "The organizer email was not sent." : "";
-  return [calendar, result.calendar_error, mail, result.email_error].filter(Boolean).join(" ");
+  return [calendar, result.calendar_error, mail, result.email_error, holdResultMessage(result.hold)].filter(Boolean).join(" ");
+}
+
+/** Say what happened to the time that was held, never more than Calendar confirmed. */
+export function holdResultMessage(hold: CalendarAttendanceResult["hold"]) {
+  if (!hold) return "";
+  if (hold.state === "active") return `That time is held privately on your calendar until ${new Date(hold.expires_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}. Nobody was notified.`;
+  if (hold.state === "failed") return "The time could not be held.";
+  if (hold.state === "released" || hold.state === "expired" || hold.state === "confirmed") return "The hold on that time has been removed.";
+  return "The hold on that time could not be confirmed. Check your calendar.";
 }
 
 type Props = {
@@ -43,6 +52,9 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
   const [date, setDate] = useState(() => initialTerms?.date || shiftCalendarDate(calendarDate(Date.now(), zone), 1));
   const [startTime, setStartTime] = useState(initialTerms?.startTime || "09:00"), [endTime, setEndTime] = useState(initialTerms?.endTime || "17:00");
   const [message, setMessage] = useState(initialTerms?.message || "");
+  // Reserve the offered time until the organizer answers. Private, no guests, removed automatically.
+  const [hold, setHold] = useState(true);
+  const [releasing, setReleasing] = useState(false);
   const [review, setReview] = useState<CalendarAttendanceReview | null>(null);
   const [result, setResult] = useState<CalendarAttendanceResult | null>(null);
   const [responseCommitted, setResponseCommitted] = useState(false);
@@ -94,7 +106,7 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
       firebaseIdToken, eventId: event.id, calendarId: event.calendar_id, accountId,
       expectedAccountEmail: expectedAccountEmail || undefined,
       responseStatus,
-      offerTimes: next === "offer_times", exactTime: next === "offer_times",
+      offerTimes: next === "offer_times", exactTime: next === "offer_times", ...(next === "offer_times" && hold ? { hold: true } : {}),
       sendMessage: next === "declined" || next === "offer_times",
       message: outgoingMessage, composeMessage: send, date, timeZone: zone, startTime, endTime: proposedEndTime,
       // The owner's own words are also kept with the RSVP so every copy of the meeting can explain the decline.
@@ -158,19 +170,32 @@ export function CalendarInvitationActions({ event, userId, token, zone, getIdTok
     onResult?.(response);
   };
   const confirm = () => run(async current => { if (review) await execute(review, current); }, reviewTransport.current === "vault");
+  const releaseHold = async () => {
+    const held = result?.hold;
+    if (!held || releasing) return;
+    setReleasing(true);
+    try {
+      const released = await GoogleCalendarService.releaseHold({ firebaseIdToken: await getIdToken(), holdId: held.hold_id, accountId });
+      setResult(previous => previous ? { ...previous, hold: released } : previous);
+    } catch (error) {
+      morphyToast.error(error instanceof Error ? error.message : "The hold could not be released. Check your calendar.", { className: presentationStyles.toast });
+    } finally { setReleasing(false); }
+  };
   const edit = () => { reviewTransport.current = "rsvp"; setReview(null); setResult(null); };
   if (workspaceLayout && (responseCommitted || isFinalInvitationResponse(event.response_status)) && !result) return null;
   return <div className={styles.actions} data-workspace={workspaceLayout} aria-label="Invitation actions" aria-busy={busy}>
-    {result ? <div className={styles.review} role="status"><p>{attendanceResultMessage(result)}</p><Button variant="ghost" size="compact" className={presentationStyles.utility} onClick={() => { setResult(null); setDecision("view"); }}>Done</Button></div> : review ? <div className={styles.review}>
+    {result ? <div className={styles.review} role="status"><p>{attendanceResultMessage(result)}</p>{result.hold?.state === "active" ? <Button variant="ghost" size="compact" className={presentationStyles.utility} disabled={releasing} onClick={() => void releaseHold()}>{releasing ? "Releasing…" : "Release hold"}</Button> : null}<Button variant="ghost" size="compact" className={presentationStyles.utility} onClick={() => { setResult(null); setDecision("view"); }}>Done</Button></div> : review ? <div className={styles.review}>
       <h3>{review.response_status === "accepted" ? "Accept invitation?" : "Decline invitation?"}</h3><p>{review.title}</p><p className={styles.muted}>{eventTime(event, zone)}</p>
       {review.conflicts?.length ? <div className={styles.conflict} role="alert"><AlertTriangle aria-hidden className="size-4 shrink-0" /><div><strong>This time is already booked</strong>{review.conflicts.map((conflict, index) => <p key={index}>{conflict.title} · {eventTime(conflict, zone)}{conflict.account_email && (review.availability?.accounts.length ?? 0) > 1 ? ` · ${conflict.account_email}` : ""}</p>)}</div></div> : null}
       {review.availability ? <CalendarInvitationAvailabilityNotice availability={review.availability} zone={zone} /> : review.unchecked_calendars?.length ? <p role="alert">Some calendars could not be checked for conflicts.</p> : null}
       {review.recipient && !review.conflicts?.length ? <><p className={styles.muted}>To: {review.recipient}</p><p>{review.subject}</p><p className={styles.message}>{review.message}</p><ul className={styles.openings}>{review.openings?.map(slot => <li key={slot.start_at}>{new Date(slot.start_at).toLocaleDateString(undefined, { timeZone: zone, dateStyle: "medium" })} · {timeRangeLabel(slot.start_at, slot.end_at, zone)}</li>)}</ul>{offer ? <p className={styles.muted}>The organizer must confirm the proposed time and update their invitation.</p> : null}</> : null}
+      {review.hold ? <p className={styles.muted}>This time will be held privately on your calendar for {review.hold.hours} hours without notifying anyone, and removed when the organizer answers or you release it.</p> : null}
       <div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={() => void confirm()}>{busy ? "Confirming…" : review.recipient ? review.conflicts?.length ? "Continue & send email" : "Decline & send email" : review.response_status === "accepted" ? review.conflicts?.length || review.availability?.state === "unknown" ? "Accept anyway" : "Confirm accept" : "Confirm decline"}</Button><Button disabled={busy} variant="ghost" size="compact" className={presentationStyles.utility} onClick={edit}>{review.conflicts?.length ? "Change time" : "Edit"}</Button></div>
     </div> : offer && !onOfferTimes ? <div className={styles.review}>
       <h3>Offer another time</h3>{failure?.reasonCode && ["GMAIL_NOT_CONNECTED", "GMAIL_SEND_PERMISSION_REQUIRED", "GMAIL_REAUTH_REQUIRED", "GMAIL_SEND_DISABLED", "GMAIL_SENDER_UNAVAILABLE"].includes(failure.reasonCode) && onMailConnect ? <div className={styles.mailRecovery}><p>Connect Gmail to send your proposal. Your message stays here.</p><CalendarCompactAction disabled={busy} onClick={onMailConnect}>Connect Gmail</CalendarCompactAction></div> : null}<p className={styles.muted}>Choose the exact time to propose. The duration is calculated automatically.</p>
       <div className={styles.timeFields}><label className={styles.dateField}><span>Date</span><Input disabled={busy} aria-label="Alternative date" type="date" value={date} onChange={e => { setDate(e.target.value); edit(); }} /></label><label className={styles.timeField}><span>From</span><Input disabled={busy} aria-label="Alternative start time" type="time" value={startTime} onChange={e => { setStartTime(e.target.value); edit(); }} /></label><label className={styles.timeField}><span>Until</span><Input disabled={busy} aria-label="Alternative end time" type="time" value={endTime} onChange={e => { setEndTime(e.target.value); edit(); }} /></label></div>
       <label className="block space-y-1"><span>Reason and message to organiser</span><Textarea disabled={busy} aria-label="Message to organiser" className={styles.offerMessage} placeholder="Add a brief note for the organiser" value={message} maxLength={8000} onChange={e => { setMessage(e.target.value); edit(); }} /></label>
+      <label className={styles.holdOption}><input type="checkbox" disabled={busy} checked={hold} onChange={e => { setHold(e.target.checked); edit(); }} /><span>Hold this time on my calendar while they decide</span></label>
       <div className="flex flex-wrap gap-2"><Button disabled={busy || (!workspaceLayout && !token) || !date || (endTime !== "00:00" && startTime >= endTime) || !message.trim()} onClick={() => void prepare("offer_times", true)}>{busy ? "Checking availability…" : reviewRequired ? "Review again" : "Check time & send email"}</Button><Button disabled={busy} variant="ghost" size="compact" className={presentationStyles.utility} onClick={() => setDecision("view")}>Back</Button></div>
     </div> : decision === "declined" ? <div className={styles.review}>
       <h3>Why can’t you attend?</h3>

@@ -208,3 +208,72 @@ describe("Tracking several bills at once", () => {
     expect(crowded.bills).toHaveLength(60);
   });
 });
+
+describe("Phase 2 confirmed 2-point recurring lane & multi-decimal AddBillSheet", () => {
+  it("detects 2 confirmed recurring receipts on a monthly cadence while ignoring 2 untagged orders", async () => {
+    const confirmedItems: ReceiptListItem[] = ["2026-10-01", "2026-11-01"].map((date, idx) => ({
+      id: 100 + idx,
+      gmail_message_id: `rec-${idx}`,
+      source_id: `rec-${idx}`,
+      receipt_key: `rec-${idx}`,
+      merchant_name: "Linear",
+      merchant_domain: "linear.app",
+      status: "paid",
+      currency: "USD",
+      amount: 16,
+      amount_decimal: "16.00",
+      transaction_date: date,
+      category: "Software & Subscriptions",
+      category_confidence: 0.95,
+      recurrence: "recurring",
+    }));
+    const untaggedItems: ReceiptListItem[] = ["2026-10-01", "2026-11-01"].map((date, idx) => ({
+      id: 200 + idx,
+      gmail_message_id: `one-${idx}`,
+      source_id: `one-${idx}`,
+      receipt_key: `one-${idx}`,
+      merchant_name: "Random Shop",
+      merchant_domain: "shop.example",
+      status: "paid",
+      currency: "KWD",
+      amount: 12.5,
+      amount_decimal: "12.500",
+      transaction_date: date,
+      category: "Shopping",
+      category_confidence: 0.95,
+      recurrence: "unknown",
+    }));
+    const rows = buildRecentReceiptRows([...confirmedItems, ...untaggedItems], "acct");
+    render(
+      <ReceiptTrackingProvider userId="owner" vaultKey={KEY} vaultOwnerToken="token" accountKey="acct" enabled>
+        <RecurringView rows={rows} onOpenReceipt={() => undefined} />
+      </ReceiptTrackingProvider>,
+    );
+    const detected = await screen.findAllByTestId("bill-row");
+    expect(detected).toHaveLength(1);
+    expect(detected[0]).toHaveTextContent("Linear");
+    expect(screen.queryByText("Random Shop")).toBeNull();
+
+    // Open AddBillSheet: verify expanded global + observed currencies and 3-decimal KWD vs 0-decimal JPY input bounds.
+    const addBtn = screen.getByRole("button", { name: /Add bill/i });
+    await waitFor(() => expect(addBtn).toBeEnabled());
+    fireEvent.click(addBtn);
+    const sheet = await screen.findByTestId("add-bill-sheet");
+    const currencySelect = within(sheet).getByLabelText("Currency") as HTMLSelectElement;
+    const options = Array.from(currencySelect.options).map((opt) => opt.value);
+    expect(options).toContain("KWD");
+    expect(options).toContain("JPY");
+    expect(options).toContain("AED");
+
+    fireEvent.change(within(sheet).getByLabelText("Bill name"), { target: { value: "Fiber Plan" } });
+    fireEvent.change(currencySelect, { target: { value: "JPY" } });
+    const amountInput = within(sheet).getByLabelText("Amount");
+    // Negative control: 0-decimal JPY rejects decimals.
+    fireEvent.change(amountInput, { target: { value: "12800.50" } });
+    expect(amountInput).toHaveAttribute("aria-invalid", "true");
+    // 3-decimal KWD accepts 12.500 cleanly.
+    fireEvent.change(currencySelect, { target: { value: "KWD" } });
+    fireEvent.change(amountInput, { target: { value: "12.500" } });
+    expect(amountInput).toHaveAttribute("aria-invalid", "false");
+  });
+});

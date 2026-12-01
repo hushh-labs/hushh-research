@@ -96,7 +96,7 @@ function rowStatus(row: RecentReceiptRow): { text: string | null; tone: "neutral
 }
 
 export function ReceiptRowButton({ row, onSelect }: { row: RecentReceiptRow; onSelect: (row: RecentReceiptRow, trigger: HTMLButtonElement) => void }) {
-  const amount = formatMajorCompact(row.amount, row.currency);
+  const amount = formatMajorCompact(row.amount, row.currency, row.amountDecimal);
   const status = rowStatus(row);
   const kind = receiptMoneyKind(row);
   const type = row.secondaryDetail || (row.category && row.category !== "Other" ? row.category : null);

@@ -1395,6 +1395,7 @@ tests/test_pod_gmail_push_config.py
 tests/test_pod_local_consent.py
 tests/test_pod_owner_feed.py
 tests/test_pod_todo_sources.py
+tests/test_pod_calendar_schedule.py
 
 tests/test_personal_agent_notification_checkpoint.py
 tests/test_personal_agent_notification_account_limit.py
@@ -1590,6 +1591,9 @@ tests/test_workos_enterprise_sso_flow.py
 tests/services/test_calendar_schedule_service.py
 tests/services/test_calendar_schedule_boundaries.py
 tests/services/test_calendar_attendance_service.py
+tests/services/test_calendar_holds.py
+tests/services/test_calendar_offer_hold_flow.py
+tests/services/test_calendar_sync.py
 tests/services/test_calendar_invitations.py
 tests/services/test_calendar_meeting_artifacts.py
 tests/services/test_calendar_meeting_grant_access.py
@@ -1603,6 +1607,8 @@ tests/services/test_feed_calendar_request_context.py
 tests/services/test_google_calendar_verified_alias.py
 tests/services/test_calendar_meeting_attendee_discovery.py
 tests/test_calendar_schedule_routes.py
+tests/test_calendar_holds_routes.py
+tests/test_calendar_sync_routes.py
 
 # Live Memory replay: owner route contract and committed source journal on PostgreSQL.
 tests/test_source_journal_routes.py

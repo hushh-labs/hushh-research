@@ -15,6 +15,7 @@ function normalizedInput(record: ReceiptSyncRecord, index: number): ReceiptListI
     attention_is_prediction: row.attention_is_prediction, attention_date: row.attention_date, transaction_date: row.transaction_date,
     gmail_internal_date: record.source_time, identifiers: row.identifiers, document_kind: row.document_kind,
     amount: event.amount === null ? null : Number(event.amount), amount_decimal: event.amount, currency: event.currency,
+    line_items: row.line_items ?? [], extraction_tier: row.extraction_tier ?? null, amount_provenance: row.amount_provenance ?? null,
     event_type: event.kind, durable_source_ref: event.locator ?? undefined, grouping_detail_ref: record.detail_ref ?? undefined };
 }
 
@@ -33,7 +34,7 @@ export async function mergeReceiptSnapshot(previous: ReceiptSnapshot | null, ite
     const originalRef = await receiptAccountBinding(`event:${item.source_id || item.receipt_key || item.id}`);
     const ref = item.event_id ?? originalRef;
     aliases[originalRef] = ref;
-    const singleRows = await buildSnapshotRows([{ ...item, event_id: ref }], account);
+    const singleRows = await buildSnapshotRows([{ ...item, event_id: ref }], account, { includeV3Fields: true });
     const detail = receiptGroupingDetail(item);
     const sourceTime = item.gmail_internal_date;
     records.set(ref, { row: singleRows[0]!,
@@ -43,7 +44,7 @@ export async function mergeReceiptSnapshot(previous: ReceiptSnapshot | null, ite
   const canonical = (ref: string) => aliases[ref] ?? ref;
   const previousRows = (previous?.rows ?? []).map(row => ({ ...row, primary_event_ref: canonical(row.primary_event_ref),
     events: row.events.map(event => ({ ...event, ref: canonical(event.ref) })) }));
-  const incomingRows = await buildSnapshotRows([...records.values()].map(normalizedInput), account);
+  const incomingRows = await buildSnapshotRows([...records.values()].map(normalizedInput), account, { includeV3Fields: true });
   const incomingFreshness = new Date().toISOString();
   const archive = previousRows.filter(row => row.events.some(event => !records.has(event.ref)));
   // Preserve a group's UI identity as additional events arrive or its
@@ -66,7 +67,7 @@ export async function mergeReceiptSnapshot(previous: ReceiptSnapshot | null, ite
   unavailable.forEach(ref => { if (knownRefs.has(ref)) missing.add(ref); });
   items.forEach(item => { if (item.event_id) missing.delete(item.event_id); });
   const archiveRefs = rows.filter(row => row.events.some(event => !records.has(event.ref))).map(row => row.ref);
-  return validateReceiptSnapshot({ schema: "mail_receipt_snapshot.v2", account_binding, rows,
+  return validateReceiptSnapshot({ schema: "mail_receipt_snapshot.v3", account_binding, rows,
     freshness: complete ? incomingFreshness : previous?.freshness ?? incomingFreshness,
     coverage: { ...coverage, source_count: new Set([...records.keys(), ...archive.flatMap(row => row.events.map(event => event.ref))]).size,
       partial: !complete || priorPartial || archive.length > 0,

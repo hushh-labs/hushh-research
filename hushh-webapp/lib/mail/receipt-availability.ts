@@ -52,15 +52,67 @@ export function unavailableReceiptAnalysis(operation: ReceiptFunction, request: 
     limitations: [RECEIPT_UNAVAILABLE_LIMITATIONS[code]], results: [] };
 }
 
+const LEGACY_V1_CURRENCIES = new Set(["USD", "INR", "EUR", "GBP"]);
+const LEGACY_V1_DECIMAL = /^\d{1,18}(?:\.\d{1,2})?$/;
+
+function exceedsV1ReceiptBounds(value: Record<string, unknown>): boolean {
+  const totals = Array.isArray(value.currency_totals) ? value.currency_totals : null;
+  if (totals) {
+    if (totals.length > 4) return true;
+    for (const entry of totals) {
+      const item = entry as Record<string, unknown> | null;
+      if (!item || typeof item !== "object") continue;
+      if (typeof item.currency === "string" && !LEGACY_V1_CURRENCIES.has(item.currency)) return true;
+      if (typeof item.paid_amount === "string" && !LEGACY_V1_DECIMAL.test(item.paid_amount)) return true;
+      if (typeof item.net_amount === "string" && !LEGACY_V1_DECIMAL.test(item.net_amount)) return true;
+    }
+  }
+  const rows = Array.isArray(value.results) ? value.results : [];
+  for (const entry of rows) {
+    const row = entry as Record<string, unknown> | null;
+    if (!row || typeof row !== "object") continue;
+    const currency = row.currency;
+    if (typeof currency === "string" && currency !== "$" && !LEGACY_V1_CURRENCIES.has(currency)) {
+      return true;
+    }
+    for (const key of ["amount", "paid_amount", "net_amount"] as const) {
+      const amount = row[key];
+      if (typeof amount === "string" && !LEGACY_V1_DECIMAL.test(amount)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Expand phase: an owner pod on receipt tools version 1 may run the older
- * validator, which admits only the generic unavailable result. Version 1 can't
- * tell the two apart, so every version 1 turn gets the generic code and sentence
- * until the web understands version 2. The hub admits every code.
+ * validator, which admits only the generic unavailable result and the legacy
+ * 4-currency / 2-decimal bounds. Version 2 pods accept full ISO-4217 and 3 decimals.
  */
 export function legacyReceiptResult(result: unknown): unknown {
-  const value = result as { status?: unknown; code?: unknown } | null | undefined;
-  const code = value?.status === "unavailable" ? value.code : null;
-  return typeof code === "string" && code !== "receipt_snapshot_unavailable" && Object.hasOwn(RECEIPT_UNAVAILABLE_LIMITATIONS, code)
-    ? { ...value, code: "receipt_snapshot_unavailable", limitations: [RECEIPT_UNAVAILABLE_LIMITATIONS.receipt_snapshot_unavailable] } : result;
+  if (!result || typeof result !== "object" || Array.isArray(result)) return result;
+  const value = result as Record<string, unknown>;
+  const code = value.status === "unavailable" ? value.code : null;
+  if (
+    typeof code === "string" &&
+    code !== "receipt_snapshot_unavailable" &&
+    Object.hasOwn(RECEIPT_UNAVAILABLE_LIMITATIONS, code)
+  ) {
+    return {
+      ...value,
+      code: "receipt_snapshot_unavailable",
+      limitations: [RECEIPT_UNAVAILABLE_LIMITATIONS.receipt_snapshot_unavailable],
+    };
+  }
+  if (value.status === "ok" && exceedsV1ReceiptBounds(value)) {
+    const operation = value.operation as ReceiptFunction;
+    const range = value.requested_range as { from?: string; to?: string; timezone?: string } | undefined;
+    if (operation && range?.from && range?.to && range?.timezone) {
+      return unavailableReceiptAnalysis(
+        operation,
+        { from_date: range.from, to_date: range.to, timezone: range.timezone },
+        "receipt_snapshot_unavailable",
+      );
+    }
+  }
+  return result;
 }

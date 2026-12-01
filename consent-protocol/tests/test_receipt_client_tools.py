@@ -682,3 +682,79 @@ def test_private_receipt_result_cannot_escape_through_another_tool():
     projected = durable_external_read_projection(session).model_dump_json()
     assert PRIVATE_LABEL not in projected
     assert ORDINARY_ANSWER in projected, "Earlier governed tool history remains intact"
+
+
+def test_validate_result_admits_iso4217_and_three_decimal_and_rejects_bogus_currencies():
+    import copy
+
+    from hushh_mcp.one_adk.receipt_client_tools import validate_result
+
+    multi = copy.deepcopy(RESULT)
+    multi["canonical_transaction_count"] = 3
+    multi["matched_count"] = 3
+    multi["included_count"] = 3
+    multi["currency_totals"] = [
+        {
+            "currency": "AED",
+            "paid_amount": "1450.00",
+            "paid_transaction_count": 1,
+            "refund_amount": None,
+            "net_amount": "1450.00",
+        },
+        {
+            "currency": "JPY",
+            "paid_amount": "12800",
+            "paid_transaction_count": 1,
+            "refund_amount": None,
+            "net_amount": "12800",
+        },
+        {
+            "currency": "KWD",
+            "paid_amount": "12.500",
+            "paid_transaction_count": 1,
+            "refund_amount": None,
+            "net_amount": "12.500",
+        },
+    ]
+    multi["results"] = [
+        {
+            "label": "Emirates",
+            "currency": "AED",
+            "paid_amount": "1450.00",
+            "paid_transaction_count": 1,
+            "rank": 1,
+            "refund_amount": None,
+            "net_amount": "1450.00",
+        },
+        {
+            "label": "Tokyo Rail",
+            "currency": "JPY",
+            "paid_amount": "12800",
+            "paid_transaction_count": 1,
+            "rank": 1,
+            "refund_amount": None,
+            "net_amount": "12800",
+        },
+        {
+            "label": "Kuwait Roasters",
+            "currency": "KWD",
+            "paid_amount": "12.500",
+            "paid_transaction_count": 1,
+            "rank": 1,
+            "refund_amount": None,
+            "net_amount": "12.500",
+        },
+    ]
+    assert validate_result(NAME, QUERY, multi)["currency_totals"][2]["paid_amount"] == "12.500"
+
+    # Negative controls: bogus currency code "XYZ" and 4-decimal money rejected.
+    bad_currency = copy.deepcopy(multi)
+    bad_currency["currency_totals"][0]["currency"] = "XYZ"
+    with pytest.raises(ValueError, match="Invalid currency total"):
+        validate_result(NAME, QUERY, bad_currency)
+
+    bad_decimals = copy.deepcopy(multi)
+    bad_decimals["currency_totals"][2]["paid_amount"] = "12.5000"
+    bad_decimals["currency_totals"][2]["net_amount"] = "12.5000"
+    with pytest.raises(ValueError, match="Invalid currency total"):
+        validate_result(NAME, QUERY, bad_decimals)

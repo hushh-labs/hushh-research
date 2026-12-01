@@ -337,7 +337,7 @@ def test_scan_classifies_a_response_shape_mismatch_instead_of_crashing(monkeypat
     # gave up without retrying. A currency outside the declared Literal set
     # reproduces the same response-model mismatch deterministically.
     bad_item = _item()
-    bad_item["currency"] = "CAD"
+    bad_item["currency"] = "XYZ"
     bad_item["merchant_name"] = "private-merchant-name"
     service = MagicMock()
     service.scan = AsyncMock(

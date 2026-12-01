@@ -37,6 +37,16 @@ from hushh_mcp.agents.email.runtime import (
     load_email_gene,
     run_email_gene,
 )
+from hushh_mcp.operons.mail.currency import VALID_ISO4217_CODES
+from hushh_mcp.operons.mail.money_normalizer import parse_locale_decimal
+from hushh_mcp.operons.mail.receipt_grounding_plugin import (
+    grounded_money_enabled,
+    verify_grounded_money,
+)
+from hushh_mcp.operons.mail.receipt_jsonld import (
+    extract_jsonld_from_payload,
+    jsonld_evidence_text,
+)
 from hushh_mcp.operons.mail.receipt_runner import (
     BatchBranchResult,
     batch_extractor_enabled,
@@ -358,6 +368,8 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
     headers = _header_map(message)
     subject = _text(headers.get("subject"), 1_000)
     snippet = _text(message.get("snippet"), 2_000)
+    structured_jsonld = extract_jsonld_from_payload(message.get("payload"))
+    structured_jsonld_text = jsonld_evidence_text(structured_jsonld)
     try:
         body = message_text(message.get("payload"), preserve_tables=True)
         # A non-empty plain alternative can omit the invoice's HTML total or be a
@@ -378,15 +390,14 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
         ) from None
     email_body = body
     attachment_text = message.get("_receipt_pdf_text")
-    if isinstance(attachment_text, str) and attachment_text:
-        body = "\n\n".join(
-            (cap_utf8(body, 3_900)[0], "Attached receipt document:\n" + attachment_text)
-        )
+    pdf_text = attachment_text if isinstance(attachment_text, str) and attachment_text else ""
+    if pdf_text:
+        body = "\n\n".join((cap_utf8(body, 3_900)[0], "Attached receipt document:\n" + pdf_text))
     bounded_body, body_truncated = cap_utf8(body, _BODY_EVIDENCE_BYTES)
     # Gmail applies the candidate query to the whole message. Search the full,
     # response-budget-bounded text for small evidence candidates, while keeping
     # model-visible body content at the existing 12 KB privacy boundary.
-    combined = "\n".join(part for part in (subject, snippet, body) if part)
+    combined = "\n".join(part for part in (subject, snippet, body, structured_jsonld_text) if part)
     from_name, from_email, sender_domain = _sender(headers.get("from", ""))
     merchant = _verified_merchant(sender_domain)
 
@@ -396,6 +407,14 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
     }
     if "CATEGORY_PURCHASES" in labels:
         receipt_signals.append({"id": "receipt:category_purchases", "kind": "gmail_label"})
+    if structured_jsonld:
+        receipt_signals.append(
+            {
+                "id": "receipt:structured_jsonld",
+                "kind": "structured_jsonld",
+                "excerpt": _text(structured_jsonld[0].get("raw_quote"), 320),
+            }
+        )
     if _RECEIPT_SUBJECT.search(subject):
         receipt_signals.append(
             {"id": "receipt:subject", "kind": "subject", "excerpt": subject[:320]}
@@ -428,12 +447,10 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
         currency = _currency(match.group(2), match.group(3), match.group(5))
         if not currency:
             continue
-        try:
-            amount = float(match.group(4).replace(",", ""))
-        except (TypeError, ValueError):
+        parsed_dec = parse_locale_decimal(match.group(4), currency=currency)
+        if parsed_dec is None:
             continue
-        if amount < 0:
-            continue
+        amount = float(parsed_dec)
         key = (currency, amount, match.group(1).casefold())
         if any(
             (item["currency"], item["amount"], item["label"].casefold()) == key
@@ -458,7 +475,10 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
         currency = _currency(match.group(1), match.group(2), match.group(4))
         if not currency:
             continue
-        amount = float(match.group(3).replace(",", ""))
+        parsed_dec = parse_locale_decimal(match.group(3), currency=currency)
+        if parsed_dec is None:
+            continue
+        amount = float(parsed_dec)
         label = "amount paid" if match.group(5).casefold() == "paid" else "amount due"
         if any(
             item["currency"] == currency and item["amount"] == amount and item["label"] == label
@@ -482,10 +502,15 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
             marker, number = match.groups()
             currency = (
                 _currency(marker, None, None)
-                if marker.upper() in {"INR", "USD", "EUR", "GBP"}
+                if marker.upper() in VALID_ISO4217_CODES
                 else _currency(None, marker, None)
             )
-            amount = float(number.replace(",", ""))
+            if not currency:
+                continue
+            parsed_dec = parse_locale_decimal(number, currency=currency)
+            if parsed_dec is None:
+                continue
+            amount = float(parsed_dec)
             if any(
                 row["currency"] == currency and row["amount"] == amount for row in total_candidates
             ):
@@ -546,6 +571,9 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
         "snippet": snippet,
         "body": bounded_body,
         "email_body": cap_utf8(email_body, _BODY_EVIDENCE_BYTES)[0],
+        "pdf_text": pdf_text,
+        "structured_jsonld": structured_jsonld,
+        "structured_jsonld_text": structured_jsonld_text,
         "body_truncated": body_truncated,
         "from_name": from_name,
         "from_email": from_email,
@@ -576,7 +604,8 @@ def _selected(candidates: list[dict[str, Any]], evidence_id: Any) -> dict[str, A
 def _receipt_enrichment(model: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
     """Validate the extractor's optional quotes, never derive transaction meaning."""
     sources = [
-        " ".join(str(evidence.get(key) or "").split()) for key in ("subject", "snippet", "body")
+        " ".join(str(evidence.get(key) or "").split())
+        for key in ("subject", "snippet", "body", "structured_jsonld_text")
     ]
 
     def quote(key: str, limit: int) -> str | None:
@@ -784,7 +813,8 @@ def _validated_projection(
         )
     if category is not None:
         supplied_text = " ".join(
-            str(evidence.get(key) or "") for key in ("subject", "snippet", "body")
+            str(evidence.get(key) or "")
+            for key in ("subject", "snippet", "body", "structured_jsonld_text")
         )
         if (
             category
@@ -858,7 +888,7 @@ def _validated_projection(
         )
         and any(
             " ".join(merchant_quote.split()) in " ".join(str(evidence.get(key) or "").split())
-            for key in ("subject", "snippet", "body", "from_name")
+            for key in ("subject", "snippet", "body", "from_name", "structured_jsonld_text")
         )
         and isinstance(merchant_evidence_id, str)
         and merchant_evidence_id in {"merchant:document", "merchant:sender_name"}
@@ -900,23 +930,61 @@ def _validated_projection(
             code="GMAIL_RECEIPT_EXTRACTION_INVALID",
         )
 
-    total = _selected(evidence["total_candidates"], model.get("amount_evidence_id"))
-    preferred_total = _preferred_total(evidence["total_candidates"])
-    if model.get("amount_evidence_id") is not None and (
-        not total or not preferred_total or total.get("id") != preferred_total.get("id")
-    ):
-        raise GmailApiError(
-            "Receipt amount could not be verified from an explicit total.",
-            status_code=502,
-            code="GMAIL_RECEIPT_EXTRACTION_UNVERIFIED",
-        )
-    amount = float(total["amount"]) if total else None
-    currency = str(total["currency"]) if total else None
+    has_grounded_money = grounded_money_enabled() and any(
+        model.get(key) is not None for key in ("amount_value", "currency_code", "amount_quote")
+    )
+    enrichment = _receipt_enrichment(model, evidence)
+    if has_grounded_money:
+        money = verify_grounded_money(model, evidence)
+        if money.grounding_rejected_reason:
+            _logger.info(
+                "live_receipt_optional_field_rejected field=amount reason=%s",
+                money.grounding_rejected_reason,
+            )
+        amount = money.amount
+        amount_decimal = money.amount_decimal
+        currency = money.currency
+        amount_excerpt = money.amount_quote
+        line_items = list(money.line_items)
+        extraction_tier = money.extraction_tier
+        amount_provenance = money.amount_provenance
+        if money.arithmetic_needs_review and enrichment.get("attention_state") in {None, "none"}:
+            enrichment["attention_state"] = "needs_review"
+            enrichment["attention_reason"] = "low_confidence"
+            enrichment["attention_is_prediction"] = False
+    else:
+        total = _selected(evidence["total_candidates"], model.get("amount_evidence_id"))
+        preferred_total = _preferred_total(evidence["total_candidates"])
+        if model.get("amount_evidence_id") is not None and (
+            not total or not preferred_total or total.get("id") != preferred_total.get("id")
+        ):
+            raise GmailApiError(
+                "Receipt amount could not be verified from an explicit total.",
+                status_code=502,
+                code="GMAIL_RECEIPT_EXTRACTION_UNVERIFIED",
+            )
+        amount = float(total["amount"]) if total else None
+        amount_decimal = str(total["amount"]) if total else None
+        currency = str(total["currency"]) if total else None
+        amount_excerpt = total.get("excerpt") if total else None
+        meta_outcome = verify_grounded_money({"line_items": model.get("line_items")}, evidence)
+        line_items = list(meta_outcome.line_items)
+        extraction_tier = meta_outcome.extraction_tier
+        pdf_text = str(evidence.get("pdf_text") or "")
+        jsonld_text = str(evidence.get("structured_jsonld_text") or "")
+        if amount_excerpt and jsonld_text and amount_excerpt in jsonld_text:
+            amount_provenance = "structured_jsonld"
+            extraction_tier = "tier0_structured"
+        elif amount_excerpt and pdf_text and amount_excerpt in pdf_text:
+            amount_provenance = "pdf_attachment"
+        elif amount_excerpt:
+            amount_provenance = "email_body"
+        else:
+            amount_provenance = None
 
     headers = evidence["headers"]
     message_id = str(message["id"])
     compatibility_id = -max(1, int(hashlib.sha256(source_id.encode()).hexdigest()[:8], 16))
-    enrichment = _receipt_enrichment(model, evidence)
     source_evidence: list[dict[str, str]] = []
 
     def add_source_evidence(kind: str, value: Any) -> None:
@@ -932,7 +1000,7 @@ def _validated_projection(
 
     add_source_evidence("merchant", merchant_quote if quoted_merchant else None)
     add_source_evidence("category", category_evidence)
-    add_source_evidence("amount", total.get("excerpt") if total else None)
+    add_source_evidence("amount", amount_excerpt)
     if enrichment.get("document_kind"):
         add_source_evidence("document", model.get("document_evidence"))
     if enrichment.get("status"):
@@ -962,7 +1030,11 @@ def _validated_projection(
         "from_email": evidence["from_email"],
         "order_id": order_id,
         "amount": amount,
+        "amount_decimal": amount_decimal,
         "currency": currency,
+        "line_items": line_items,
+        "extraction_tier": extraction_tier,
+        "amount_provenance": amount_provenance,
         "receipt_date": _iso_date(message, headers),
         "gmail_internal_date": _iso_date(message, headers),
         "subject": evidence["subject"] or None,
@@ -1269,9 +1341,11 @@ class GmailLiveReceiptsService:
             "a receipt when merchant, order, or amount is unavailable. Promotions, bank alerts, "
             "shipping-address text, fees, policies, and instructions alone are not receipts. "
             "Resolve merchant and document identifiers using your authored quote-backed contract. A non-null order must "
-            "exactly match one order_candidate. Select amount_evidence_id only from the supplied "
-            "final total candidate; the service copies its exact amount and currency. Return null "
-            "when evidence is absent or conflicting. Shipping "
+            "exactly match one order_candidate. Extract the final total directly into amount_value, currency_code "
+            "(ISO-4217 or literal '$' when bare '$' has no stated jurisdiction), and verbatim amount_quote from "
+            "structured_jsonld, attached PDF text, body_excerpt, snippet, or subject (plus optional subtotal_quote, "
+            "tax_quote, discount_quote, and plain-text line_items); also supply amount_evidence_id if a matching "
+            "total_candidate exists. Return null when evidence is absent or conflicting. Shipping "
             "and delivery updates are fulfillment, but shipping fees, shipping addresses, return "
             "policies, and instructions about how to cancel do not change a purchase into another "
             "event. Actual refunds and cancellations remain their own events. "
@@ -1785,7 +1859,15 @@ class GmailLiveReceiptsService:
         async def supplement(message: dict[str, Any]) -> None:
             if document_budget[0] > 0:
                 evidence = _evidence(message)
-                if evidence["receipt_signals"] and not evidence["total_candidates"]:
+                has_structured_total = any(
+                    isinstance(entry, dict) and entry.get("total_price")
+                    for entry in evidence.get("structured_jsonld") or []
+                )
+                if (
+                    evidence["receipt_signals"]
+                    and not evidence["total_candidates"]
+                    and not has_structured_total
+                ):
                     await self._receipt_pdf_fallback(
                         message=message,
                         client=client,
@@ -1874,7 +1956,7 @@ class GmailLiveReceiptsService:
     @staticmethod
     def _build_model_input(evidence: dict[str, Any]) -> dict[str, Any]:
         preferred_total = _preferred_total(evidence["total_candidates"])
-        return {
+        payload: dict[str, Any] = {
             "subject": evidence["subject"],
             "sender": {
                 "name": evidence["from_name"],
@@ -1891,6 +1973,9 @@ class GmailLiveReceiptsService:
             "total_candidates": [preferred_total] if preferred_total else [],
             "event_candidates": evidence["event_candidates"],
         }
+        if evidence.get("structured_jsonld"):
+            payload["structured_jsonld"] = evidence["structured_jsonld"]
+        return payload
 
     def _validate_model_answer(
         self,
@@ -1917,13 +2002,6 @@ class GmailLiveReceiptsService:
                 projection["event_id"] = self._event_id(authority, str(message["id"]))
                 projection["durable_source_ref"] = self._sealed_locator(
                     authority, str(message["id"])
-                )
-                # Exact normalized decimal, not a float sum or inferred refund.
-                selected_total = _selected(
-                    evidence["total_candidates"], model.get("amount_evidence_id")
-                )
-                projection["amount_decimal"] = (
-                    str(selected_total["amount"]) if selected_total else None
                 )
             return projection
         except GmailApiError as exc:

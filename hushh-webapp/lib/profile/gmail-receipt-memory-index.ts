@@ -13,6 +13,7 @@ import type {
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import { sha256Hex } from "@/lib/personal-knowledge-model/mutation-plan";
 import { safeAffinityLabel } from "@/lib/mail/receipt-lightweight-memory";
+import { currencyExponent, isValidIso4217Currency } from "@/lib/mail/receipt-money";
 
 export const RECEIPT_INDEX_SCHEMA = "receipt_canonical_index.v1" as const;
 /** Leading underscore = private plumbing branch; see the module note. */
@@ -207,7 +208,8 @@ async function indexTransaction(
     typeof row.amount === "number" &&
     Number.isFinite(row.amount) &&
     row.amount >= 0 &&
-    CURRENCY.test(currency);
+    isValidIso4217Currency(currency, { allowAmbiguousDollar: true });
+  const scale = 10 ** (currencyExponent(currency) ?? 2);
   return {
     ref,
     merchant:
@@ -215,7 +217,7 @@ async function indexTransaction(
         ? plainText(row.merchantName, MAX_MERCHANT, false)
         : null,
     // An amount with no currency is not a real currency string, so neither is sent.
-    amount: hasAmount ? Math.round((row.amount as number) * 100) / 100 : null,
+    amount: hasAmount ? Math.round((row.amount as number) * scale) / scale : null,
     currency: hasAmount ? currency : null,
     category: indexCategory(row),
     status: row.status,
