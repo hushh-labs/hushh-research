@@ -365,6 +365,33 @@ it("admits task-independent Browser Forget only with current app control authori
   const body = JSON.stringify({ sec_id: "sec_" + "a".repeat(16), origins: ["https://example.com"] });
   expect((await ownerPodRequest(route, { method: "POST", body }, ports)).ok).toBe(true);
   expect(fetch).toHaveBeenCalledOnce();
+
+  // Re-admits once when a reincarnated pod rejects a stale-epoch session on Forget (403),
+  // and admits post-takeover captured-login claim/dismiss only with browser.control.
+  fetch
+    .mockResolvedValueOnce(Response.json({ detail: { code: "BROWSER_OWNER_REFUSED" } }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ fenced: true, persisted: true, deletion_requested: true }));
+  pod.openPodSession.mockClear();
+  pod.currentPodConnection
+    .mockResolvedValueOnce(connection)
+    .mockResolvedValueOnce({
+      ...connection,
+      session: { session: "reopened-epoch-session", role: "app", scopes: ["browser.control"] },
+    });
+  const retriedForget = await ownerPodRequest(route, { method: "POST", body }, ports);
+  expect(retriedForget.ok).toBe(true);
+  expect(pod.openPodSession).toHaveBeenCalledOnce();
+
+  for (const suffix of ["captured-login/claim", "captured-login/dismiss"] as const) {
+    const captureRoute = `browser/tasks/browser_${"c".repeat(32)}/${suffix}`;
+    pod.currentPodConnection.mockResolvedValueOnce({
+      ...connection,
+      session: { session: "synthetic-session", role: "app", scopes: ["browser.observe"] },
+    });
+    await expect(ownerPodRequest(captureRoute, { method: "POST" }, ports)).rejects.toThrow("POD_BROWSER_REQUEST_REFUSED");
+    pod.currentPodConnection.mockResolvedValueOnce(connection);
+    expect((await ownerPodRequest(captureRoute, { method: "POST" }, ports)).ok).toBe(true);
+  }
 });
 
 it("admits owner pod browser download save route only when browser.control and files scopes are held", async () => {

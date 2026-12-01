@@ -152,6 +152,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^browser\/tasks\/browser_[a-f0-9]{32}(\/(frame|events|control|input|review|session))?$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/downloads\/[a-f0-9]{32}$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/credentials\/(use|transient)$/,
+  /^browser\/tasks\/browser_[a-f0-9]{32}\/captured-login\/(claim|dismiss)$/,
   /^connectors\/(gmail|calendar|drive|contacts)$/,
   /^connectors\/gmail\/accounts(\/[a-f0-9]{32})?$/,
   /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/(scan|detail|notice|notice-source)$/,
@@ -557,8 +558,11 @@ export async function ownerPodRequest(
           throw new Error("POD_OWNER_CHANGED");
       })
     : await ports.fetch(`${endpoint.url}/api/one/pod/${path}`, request);
+  const staleForgetEpoch =
+    route === "browser/sessions/forget" && response.status === 403;
   if (
     response.status === 401 ||
+    staleForgetEpoch ||
     (!chatTurn && method === "GET" && response.status === 404)
   ) {
     const refreshed =
@@ -571,22 +575,25 @@ export async function ownerPodRequest(
     const versionAdvanced = Boolean(
       refreshed &&
         refreshed.hushhId === endpoint.hushhId &&
-        refreshed.endpointVersion > endpoint.endpointVersion,
+        refreshed.endpointVersion > (endpoint.endpointVersion ?? 0),
     );
     const sameOrNewerEndpoint =
       !refreshed ||
       (refreshed.hushhId === endpoint.hushhId &&
-        refreshed.endpointVersion >= endpoint.endpointVersion);
+        refreshed.endpointVersion >= (endpoint.endpointVersion ?? 0));
     if (
       podOwnerIsCurrent(admittedOwner) &&
       isVaultSessionEpochCurrent(vaultEpoch) &&
       (versionAdvanced ||
-        (response.status === 401 &&
+        ((response.status === 401 || staleForgetEpoch) &&
           sameOrNewerEndpoint &&
           typeof ownerPod.openPodSession === "function"))
     ) {
       prewarmedChatGrants = null;
-      if (response.status === 401 && typeof ownerPod.openPodSession === "function") {
+      if (
+        (response.status === 401 || staleForgetEpoch) &&
+        typeof ownerPod.openPodSession === "function"
+      ) {
         await untilCancelled(
           ownerPod.openPodSession(uid, transport, true),
           init.signal,

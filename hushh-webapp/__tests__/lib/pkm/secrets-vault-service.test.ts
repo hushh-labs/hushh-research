@@ -37,7 +37,13 @@ const VAULT_KEY = "0f".repeat(32);
 const API_KEY = ["s", "k-proj-", "fakefake0000fakefake9f2a"].join("");
 const CONTEXT = { userId: "user_1", vaultKey: VAULT_KEY, vaultOwnerToken: "owner_token" };
 
-type Sent = { ciphertext: EncryptedPayload; summary: unknown; manifest: unknown; confirmation: unknown };
+type Sent = {
+  ciphertext: EncryptedPayload;
+  summary: unknown;
+  manifest: unknown;
+  mergeDecision: unknown;
+  confirmation: unknown;
+};
 let stored: EncryptedPayload | null = null;
 let testVaultKey = VAULT_KEY;
 const sent: Sent[] = [];
@@ -50,9 +56,27 @@ beforeEach(() => {
     await params.beforeEffect?.();
     const currentDomainData = stored ? JSON.parse(await decryptData(stored, testVaultKey)) : {};
     const plan = await params.build({ currentDomainData, currentManifest: null, attempt: 0 });
-    // What the coordinator does with a plan: encrypt the domain under the vault key.
-    stored = await encryptData(JSON.stringify(plan.domainData), testVaultKey);
-    sent.push({ ciphertext: stored, summary: plan.summary, manifest: plan.manifest, confirmation: params.confirmation });
+    // Mirror PersonalKnowledgeModelService.applyMergeDecisionToDomain: without
+    // replace_domain, plain object merge would resurrect deleted item keys.
+    const nextDomainData =
+      plan.mergeDecision?.merge_mode === "replace_domain"
+        ? plan.domainData
+        : {
+            ...currentDomainData,
+            ...plan.domainData,
+            items: {
+              ...(currentDomainData.items ?? {}),
+              ...(plan.domainData.items ?? {}),
+            },
+          };
+    stored = await encryptData(JSON.stringify(nextDomainData), testVaultKey);
+    sent.push({
+      ciphertext: stored,
+      summary: plan.summary,
+      manifest: plan.manifest,
+      mergeDecision: plan.mergeDecision,
+      confirmation: params.confirmation,
+    });
     return { success: true, saveState: "saved", fullBlob: {}, dataVersion: sent.length };
   });
   loadDomainData.mockReset().mockImplementation(async () =>
@@ -357,5 +381,12 @@ describe("canonical Secrets website logins", () => {
     expect((await SecretsVaultService.readWebsiteLogin(guarded, ghSummary!.id)).password).toBe(
       "SYNTHETIC_GH_ROTATED_PASS",
     );
+
+    // Removing a website login must pass replace_domain so deleted item keys are not resurrected.
+    expect(await SecretsVaultService.removeWebsiteLogin(guarded, ghSummary!)).toBe(true);
+    expect(sent.at(-1)?.mergeDecision).toEqual({ merge_mode: "replace_domain" });
+    const remainingLogins = await SecretsVaultService.listWebsiteLogins(guarded);
+    expect(remainingLogins).toHaveLength(3);
+    expect(remainingLogins.some((row) => row.id === ghSummary!.id)).toBe(false);
   });
 });

@@ -223,7 +223,13 @@ async function writeItems(params: {
         domainData,
         previousManifest: writeContext.currentManifest,
       });
-      return { domainData, summary: artifacts.summary, manifest: artifacts.manifest, scopePath: ITEMS_BRANCH };
+      return {
+        domainData,
+        summary: artifacts.summary,
+        manifest: artifacts.manifest,
+        mergeDecision: { merge_mode: "replace_domain" },
+        scopePath: ITEMS_BRANCH,
+      };
     },
   });
 }
