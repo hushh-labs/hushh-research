@@ -47,7 +47,7 @@ def open_state(secret: bytes, binding: list[str], value: str) -> dict[str, Any]:
 def history_changes(payload: dict[str, Any], target: str) -> list[tuple[str, bool]]:
     """A history record can hold many messages; callers page INSIDE this list."""
     records = payload.get("history", [])
-    if not isinstance(records, list) or len(records) > 10:
+    if not isinstance(records, list) or len(records) > 25:
         raise ValueError("Invalid receipt history")
     changes: dict[str, bool] = {}
     for record in records:

@@ -52,12 +52,36 @@ function identifiers(v: unknown): boolean {
     return oneOf(i.kind, ["order", "invoice", "receipt", "pnr", "payment"]) && text(i.value, 100);
   });
 }
+function validateSnapshotRow(
+  r: unknown,
+  rowRefs: Set<string>,
+  eventRefs: Set<string>,
+  archiveRefs?: ReadonlySet<string>,
+): SnapshotRow {
+  record(r, ["ref", "display_id", "primary_event_ref", "merchant", "category", "display_kind", "brand", "amount", "currency", "transaction_date", "identifiers", "status", "recurrence", "attention_state", "attention_reason", "attention_is_prediction", "attention_date", "document_kind", "confidence", "events"]);
+  if ((typeof r.ref !== "string" || !REF.test(r.ref)) || rowRefs.has(String(r.ref)) || typeof r.display_id !== "string" || !/^group-[a-z0-9]{1,64}$/.test(r.display_id) || !text(r.merchant, 100) || !member(r.category, CATEGORIES) || !oneOf(r.display_kind, ["merchant", "category", "generic"]) || (r.brand !== null && !isVerifiedReceiptMerchantKey(r.brand)) ||
+    (r.amount !== null && (typeof r.amount !== "string" || !DECIMAL.test(r.amount))) || !member(r.currency, ["USD", "INR", "EUR", "GBP", "$"]) || !documentDate(r.transaction_date) || !documentDate(r.attention_date) || !identifiers(r.identifiers) || !member(r.status, STATUSES) || !oneOf(r.recurrence, ["recurring", "one_time", "unknown"]) ||
+    !oneOf(r.attention_state, ["none", "needs_attention", "coming_up", "needs_review"]) || !member(r.attention_reason, ["overdue", "payment_failed", "suspended", "renewal_due", "low_confidence"]) || typeof r.attention_is_prediction !== "boolean" || !member(r.document_kind, DOCS) ||
+    (r.confidence !== null && (typeof r.confidence !== "number" || !Number.isFinite(r.confidence) || r.confidence < 0 || r.confidence > 1)) || !Array.isArray(r.events) || !r.events.length || r.events.length > 300) throw new DurableResourceError("schema_invalid", "schema", "Invalid canonical receipt.");
+  rowRefs.add(String(r.ref));
+  const archived = archiveRefs?.has(String(r.ref)) ?? false;
+  for (const e of r.events) {
+    record(e, ["ref", "locator", "document_kind", "status", "kind", "date", "amount", "currency"]);
+    const eventKey = archived ? `${r.ref}:${e.ref}` : String(e.ref);
+    if ((typeof e.ref !== "string" || !REF.test(e.ref)) || eventRefs.has(eventKey) || (e.locator !== null && (typeof e.locator !== "string" || !/^grs1_[A-Za-z0-9_-]{39,310}$/.test(e.locator))) || !member(e.document_kind, DOCS) || !member(e.status, STATUSES) || !oneOf(e.kind, ["purchase", "fulfillment", "refund", "cancellation", "unknown"]) || !documentDate(e.date) || (e.amount !== null && (typeof e.amount !== "string" || !DECIMAL.test(e.amount))) || !member(e.currency, ["USD", "INR", "EUR", "GBP", "$"])) throw new DurableResourceError("schema_invalid", "schema", "Invalid receipt event.");
+    eventRefs.add(eventKey);
+  }
+  if (!r.events.some(e => e.ref === r.primary_event_ref)) throw new DurableResourceError("schema_invalid", "schema", "Receipt representative is missing.");
+  return r as unknown as SnapshotRow;
+}
+
 /** Reject unknown nested fields, even in authenticated old envelopes. Never spread a live DTO. */
 export function validateReceiptSnapshot(v: unknown): ReceiptSnapshot {
   if (new TextEncoder().encode(JSON.stringify(v)).length > RECEIPT_SNAPSHOT_MAX_BYTES) throw new DurableResourceError("capacity_exceeded", "schema", "Receipt snapshot exceeds device capacity. Existing saved receipts were kept.");
   const v2 = Boolean(v && typeof v === "object" && (v as Record<string, unknown>).schema === "mail_receipt_snapshot.v2");
   record(v, ["schema", "account_binding", "freshness", "coverage", "rows", ...(v2 ? ["sync"] : [])]);
   const normalizedRefs = new Set<string>();
+  let archiveSet: Set<string> | undefined;
   if (v2) {
     record(v.sync, ["checkpoint", "aliases", "unavailable", "archive_refs", "records", "pending"]);
     const sync = v.sync;
@@ -65,9 +89,9 @@ export function validateReceiptSnapshot(v: unknown): ReceiptSnapshot {
     for (const event of sync.records) {
       record(event, ["row", "source_time", "detail_ref"]);
       if (!date(event.source_time) || (event.detail_ref !== null && (typeof event.detail_ref !== "string" || !REF.test(event.detail_ref)))) throw new DurableResourceError("schema_invalid", "schema", "Invalid receipt event chronology.");
-      const nested = validateReceiptSnapshot({ schema: "mail_receipt_snapshot.v1", account_binding: v.account_binding, freshness: v.freshness, coverage: v.coverage, rows: [event.row] });
-      if (nested.rows[0]?.events.length !== 1 || normalizedRefs.has(nested.rows[0]?.events[0]?.ref ?? "")) throw new DurableResourceError("schema_invalid", "schema", "Expected one normalized receipt event.");
-      normalizedRefs.add(nested.rows[0]!.events[0]!.ref);
+      const validatedRow = validateSnapshotRow(event.row, new Set(), new Set());
+      if (validatedRow.events.length !== 1 || normalizedRefs.has(validatedRow.events[0]?.ref ?? "")) throw new DurableResourceError("schema_invalid", "schema", "Expected one normalized receipt event.");
+      normalizedRefs.add(validatedRow.events[0]!.ref);
     }
     if (sync.pending !== null) {
       record(sync.pending, ["cursor", "page", "started_at", "prior_partial"]);
@@ -78,6 +102,7 @@ export function validateReceiptSnapshot(v: unknown): ReceiptSnapshot {
         !Object.entries(sync.aliases).every(([key, value]) => REF.test(key) && typeof value === "string" && REF.test(value)) ||
         ![sync.unavailable, sync.archive_refs].every(values => Array.isArray(values) && values.length <= 10000 && values.every(value => typeof value === "string" && REF.test(value))))
       throw new DurableResourceError("schema_invalid", "schema", "Invalid receipt continuity.");
+    archiveSet = new Set(sync.archive_refs as string[]);
   }
   record(v.coverage, ["partial", "truncated", "source_count", "window_from", "window_to", "source"]);
   if ((!v2 && v.schema !== "mail_receipt_snapshot.v1") || (typeof v.account_binding !== "string" || !REF.test(v.account_binding)) || !date(v.freshness) || !v.freshness ||
@@ -85,22 +110,11 @@ export function validateReceiptSnapshot(v: unknown): ReceiptSnapshot {
     !date(v.coverage.window_from) || !date(v.coverage.window_to) || !oneOf(v.coverage.source, ["gmail_live", "legacy_pkm"]) || !Array.isArray(v.rows) || v.rows.length > 10000) throw new DurableResourceError("schema_invalid", "schema", "Invalid receipt snapshot.");
   const rowRefs = new Set<string>(); const eventRefs = new Set<string>();
   for (const r of v.rows) {
-    record(r, ["ref", "display_id", "primary_event_ref", "merchant", "category", "display_kind", "brand", "amount", "currency", "transaction_date", "identifiers", "status", "recurrence", "attention_state", "attention_reason", "attention_is_prediction", "attention_date", "document_kind", "confidence", "events"]);
-    if ((typeof r.ref !== "string" || !REF.test(r.ref)) || rowRefs.has(String(r.ref)) || typeof r.display_id !== "string" || !/^group-[a-z0-9]{1,64}$/.test(r.display_id) || !text(r.merchant, 100) || !member(r.category, CATEGORIES) || !oneOf(r.display_kind, ["merchant", "category", "generic"]) || (r.brand !== null && !isVerifiedReceiptMerchantKey(r.brand)) ||
-      (r.amount !== null && (typeof r.amount !== "string" || !DECIMAL.test(r.amount))) || !member(r.currency, ["USD", "INR", "EUR", "GBP", "$"]) || !documentDate(r.transaction_date) || !documentDate(r.attention_date) || !identifiers(r.identifiers) || !member(r.status, STATUSES) || !oneOf(r.recurrence, ["recurring", "one_time", "unknown"]) ||
-      !oneOf(r.attention_state, ["none", "needs_attention", "coming_up", "needs_review"]) || !member(r.attention_reason, ["overdue", "payment_failed", "suspended", "renewal_due", "low_confidence"]) || typeof r.attention_is_prediction !== "boolean" || !member(r.document_kind, DOCS) ||
-      (r.confidence !== null && (typeof r.confidence !== "number" || !Number.isFinite(r.confidence) || r.confidence < 0 || r.confidence > 1)) || !Array.isArray(r.events) || !r.events.length || r.events.length > 300) throw new DurableResourceError("schema_invalid", "schema", "Invalid canonical receipt.");
-    rowRefs.add(String(r.ref));
-    for (const e of r.events) {
-      record(e, ["ref", "locator", "document_kind", "status", "kind", "date", "amount", "currency"]);
-      if ((typeof e.ref !== "string" || !REF.test(e.ref)) || eventRefs.has(v2 && (v.sync as { archive_refs: string[] }).archive_refs.includes(String(r.ref)) ? `${r.ref}:${e.ref}` : String(e.ref)) || (e.locator !== null && (typeof e.locator !== "string" || !/^grs1_[A-Za-z0-9_-]{39,310}$/.test(e.locator))) || !member(e.document_kind, DOCS) || !member(e.status, STATUSES) || !oneOf(e.kind, ["purchase", "fulfillment", "refund", "cancellation", "unknown"]) || !documentDate(e.date) || (e.amount !== null && (typeof e.amount !== "string" || !DECIMAL.test(e.amount))) || !member(e.currency, ["USD", "INR", "EUR", "GBP", "$"])) throw new DurableResourceError("schema_invalid", "schema", "Invalid receipt event.");
-      eventRefs.add(v2 && (v.sync as { archive_refs: string[] }).archive_refs.includes(String(r.ref)) ? `${r.ref}:${e.ref}` : String(e.ref));
-    }
-    if (!r.events.some(e => e.ref === r.primary_event_ref)) throw new DurableResourceError("schema_invalid", "schema", "Receipt representative is missing.");
+    validateSnapshotRow(r, rowRefs, eventRefs, archiveSet);
   }
   if (v2) {
     const sync = (v as unknown as ReceiptSnapshot).sync!;
-    const archives = new Set(sync.archive_refs);
+    const archives = archiveSet!;
     const active = new Set((v as unknown as ReceiptSnapshot).rows.filter(row => !archives.has(row.ref)).flatMap(row => row.events.map(event => event.ref)));
     if (archives.size !== sync.archive_refs.length || [...archives].some(ref => !rowRefs.has(ref)) ||
         [...active].some(ref => !normalizedRefs.has(ref)) || [...normalizedRefs].some(ref => !active.has(ref)))
@@ -115,16 +129,19 @@ export async function receiptAccountBinding(account: string): Promise<string> {
 const decimal = (item: ReceiptListItem) => item.amount_decimal && DECIMAL.test(item.amount_decimal) ? item.amount_decimal :
   typeof item.amount === "number" && DECIMAL.test(String(item.amount)) ? String(item.amount) : null;
 
-export async function captureReceiptSnapshot(items: readonly ReceiptListItem[], account: string, coverage: ReceiptSnapshot["coverage"], now = new Date()): Promise<ReceiptSnapshot> {
-  const account_binding = await receiptAccountBinding(account);
+export async function buildSnapshotRows(items: readonly ReceiptListItem[], account: string): Promise<SnapshotRow[]> {
+  const byKey = new Map<string, ReceiptListItem>();
   const refs = new Map<string, string>();
-  for (const i of items) refs.set(i.source_id || i.receipt_key || String(i.id), i.event_id ?? await receiptAccountBinding(`event:${i.source_id || i.receipt_key || i.id}`));
+  for (const i of items) {
+    const key = i.source_id || i.receipt_key || String(i.id);
+    byKey.set(key, i);
+    refs.set(key, i.event_id ?? await receiptAccountBinding(`event:${key}`));
+  }
   const rows: SnapshotRow[] = [];
   for (const row of buildRecentReceiptRows(items, account)) {
-    const members = row.sourceReceiptKeys.map(key => items.find(i => (i.source_id || i.receipt_key || String(i.id)) === key)!);
-    const primary = members.find(i => (i.source_id || i.receipt_key || String(i.id)) === row.primaryReceiptKey)!;
+    const primary = byKey.get(row.primaryReceiptKey)!;
     // The saved amount is the exact amount of the source the row's amount and currency came from.
-    const priced = (row.amountSourceKey && members.find(i => (i.source_id || i.receipt_key || String(i.id)) === row.amountSourceKey)) || primary;
+    const priced = (row.amountSourceKey && byKey.get(row.amountSourceKey)) || primary;
     rows.push({
       ref: await receiptAccountBinding(`group:${row.id}`), display_id: row.id, primary_event_ref: refs.get(row.primaryReceiptKey)!,
       merchant: row.merchantName, category: row.category, display_kind: row.displayKind,
@@ -133,22 +150,32 @@ export async function captureReceiptSnapshot(items: readonly ReceiptListItem[], 
       identifiers: row.identifiers.map(i => ({ kind: i.kind, value: i.value })), status: row.status, recurrence: row.recurrence,
       attention_state: row.attentionState, attention_reason: row.attentionReason, attention_is_prediction: row.attentionIsPrediction,
       attention_date: row.attentionDate, document_kind: row.documentKind ?? null, confidence: row.confidence,
-      events: row.eventTimeline.map(timeline => { const i = members.find(member => (member.source_id || member.receipt_key || String(member.id)) === timeline.sourceReceiptKey)!; return ({ ref: refs.get(timeline.sourceReceiptKey)!,
+      events: row.eventTimeline.map(timeline => { const i = byKey.get(timeline.sourceReceiptKey)!; return ({ ref: refs.get(timeline.sourceReceiptKey)!,
         locator: i.durable_source_ref ?? null, document_kind: i.document_kind ?? null, status: i.status ?? null,
         kind: timeline.eventKind, date: timeline.date,
         amount: decimal(i), currency: i.currency ?? null }); }),
     });
   }
+  return rows;
+}
+
+export async function captureReceiptSnapshot(items: readonly ReceiptListItem[], account: string, coverage: ReceiptSnapshot["coverage"], now = new Date()): Promise<ReceiptSnapshot> {
+  const account_binding = await receiptAccountBinding(account);
+  const rows = await buildSnapshotRows(items, account);
   return validateReceiptSnapshot({ schema: "mail_receipt_snapshot.v1", account_binding, freshness: now.toISOString(), coverage, rows });
 }
 /** Restore the already-decided groups. No new grouping, inference or provider read. */
 export function receiptSnapshotRows(snapshot: ReceiptSnapshot): RecentReceiptRow[] {
-  return validateReceiptSnapshot(snapshot).rows.map((r, index) => {
+  const validated = validateReceiptSnapshot(snapshot);
+  const archiveRefs = new Set(validated.sync?.archive_refs ?? []);
+  const unavailableRefs = new Set(validated.sync?.unavailable ?? []);
+  return validated.rows.map((r, index) => {
     const brand = resolveSavedReceiptMerchantBrand(r.brand, r.merchant);
     const secondaryText = [r.display_kind === "merchant" ? r.category === "Other" ? "Uncategorized" : r.category : r.category === "Other" || r.category === "Uncategorized" ? "Uncategorized" : null,
       receiptAttentionLabel(r.attention_state, r.attention_reason, r.attention_is_prediction) || receiptStatusLabel(r.status),
       formatLocalDateTime(r.transaction_date, { month: "short", day: "numeric" })].filter(Boolean).join(" · ");
-    return { id: r.display_id, archived: snapshot.sync?.archive_refs.includes(r.ref) ?? false, sourceUnavailable: r.events.every(e => snapshot.sync?.unavailable.includes(e.ref)), primaryReceiptId: index, primaryReceiptKey: r.primary_event_ref,
+    const allUnavailable = r.events.every(e => unavailableRefs.has(e.ref));
+    return { id: r.display_id, archived: archiveRefs.has(r.ref), sourceUnavailable: allUnavailable, primaryReceiptId: index, primaryReceiptKey: r.primary_event_ref,
       merchantName: r.merchant, category: r.category, displayKind: r.display_kind, brandKey: brand?.merchantId ?? null, logoDomain: brand?.logoDomain ?? null,
       amount: r.amount === null ? null : Number(r.amount), currency: r.currency,
       // The saved events still carry each source's own amount and status, which is all these two need.
@@ -156,12 +183,12 @@ export function receiptSnapshotRows(snapshot: ReceiptSnapshot): RecentReceiptRow
         : (r.events.find(e => e.status === "paid" && e.amount === r.amount && e.currency === r.currency) ?? r.events.find(e => e.amount === r.amount && e.currency === r.currency))?.ref ?? null,
       paymentConfirmed: r.events.some(e => e.status === "paid"),
       searchText: [r.merchant, r.category, r.status, r.recurrence, r.document_kind, r.attention_state, r.attention_reason, ...r.events.flatMap(e => [e.status, e.document_kind]), ...r.identifiers.map(i => i.value)].filter(Boolean).join(" "),
-      secondaryText: r.events.every(e => snapshot.sync?.unavailable.includes(e.ref)) ? "Source unavailable · " + secondaryText : secondaryText, secondaryDetail: r.display_kind === "merchant" && r.category !== "Other" && r.category !== "Uncategorized" ? r.category : null,
+      secondaryText: allUnavailable ? "Source unavailable · " + secondaryText : secondaryText, secondaryDetail: r.display_kind === "merchant" && r.category !== "Other" && r.category !== "Uncategorized" ? r.category : null,
       secondaryMeta: secondaryText, sourceReceiptIds: r.events.map((_, j) => j), sourceReceiptKeys: r.events.map(e => e.ref), identifiers: r.identifiers,
       status: r.status, recurrence: r.recurrence, attentionState: r.attention_state, attentionReason: r.attention_reason,
       attentionIsPrediction: r.attention_is_prediction, attentionDate: r.attention_date, documentKind: r.document_kind,
       receiptDate: r.transaction_date, confidence: r.confidence,
-      eventTimeline: r.events.map(e => ({ sourceReceiptKey: e.ref, sourceUnavailable: snapshot.sync?.unavailable.includes(e.ref) ?? false, documentKind: e.document_kind, eventKind: e.kind,
+      eventTimeline: r.events.map(e => ({ sourceReceiptKey: e.ref, sourceUnavailable: unavailableRefs.has(e.ref), documentKind: e.document_kind, eventKind: e.kind,
         status: e.status, attentionState: "none", date: e.date, merchantName: r.merchant, subject: null, detail: receiptDocumentLabel(e.document_kind) })),
     };
   });
