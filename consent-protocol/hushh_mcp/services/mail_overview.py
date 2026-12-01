@@ -104,6 +104,7 @@ _BRIEF_QUERY = "newer_than:{days}d " + BRIEF_SCAN_QUERY
 _NOT_IN_CONVERSATION = frozenset({"DRAFT", "TRASH", "SPAM"})
 _THREAD_FIELDS = "id,messages(id,labelIds,internalDate)"
 _THREAD_MEMBER_PAGE = 50
+_THREAD_CONCURRENCY = 4
 _HISTORY_PAGE_SIZE = 500
 _HISTORY_TYPES = ("messageAdded", "messageDeleted", "labelAdded", "labelRemoved")
 _HISTORY_ID = re.compile(r"\d{1,30}\Z")
@@ -471,7 +472,8 @@ class OverviewMailReader(GmailMetadataReader):
             return payload
 
         await self.require_current()
-        payloads = await in_listing_order(thread_ids, fetch)
+        # Four at a time: a thread read costs ten Gmail quota units, so more would meet the per-user rate limit.
+        payloads = await in_listing_order(thread_ids, fetch, concurrency=_THREAD_CONCURRENCY)
         await self.require_current()
         states: dict[str, Any] = {}
         for thread_id, payload in zip(thread_ids, payloads, strict=True):
