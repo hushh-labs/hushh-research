@@ -28,6 +28,8 @@ export type GoogleCalendarAccount = {
 export type GoogleCalendarStatus = GoogleConnectionStatus & {
   accounts?: GoogleCalendarAccount[];
   account_limit?: number;
+  /** The hub holds no Calendar credential for this owner: their Google custody is the private agent. */
+  private_agent_required?: boolean;
 };
 
 type OAuthStart = {
@@ -108,15 +110,29 @@ export type CalendarAttendanceResult = { calendar: "accepted" | "declined" | "te
 export type CalendarWindowParams = { vaultOwnerToken: string; date: string; timeZone: string; startTime: string; endTime: string; durationMinutes: 15 | 30 | 60 };
 type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean };
 
+/** Owners the hub reported as private-custody this session; their Google lives with their agent. */
+const privateCustodyOwners = new Set<string>();
+
+/** One answer for status, disconnect and confirmation: private hosting or private Google custody. */
+async function calendarOwnerIsPrivate(userId: string): Promise<boolean> {
+  return privateCustodyOwners.has(userId) || await ownerRequiresByocIsolation();
+}
+
+/** The private agent's own account of Calendar; the hub never sees these credentials. */
+async function privateCalendarStatus(): Promise<GoogleCalendarStatus> {
+  const value = await privateGoogleStatus('calendar');
+  return { configured: true, connected: value.status === 'connected' && value.capabilities.read, status: value.status === 'absent' ? 'disconnected' : value.status === 'connected' && !value.capabilities.read ? 'needs_reauth' : value.status, access_level: value.accessLevel, scope_csv: '' };
+}
+
 /** Typed transport for the Calendar API. Components never call fetch directly. */
 export class GoogleCalendarService {
   static async status(
     idToken: string,
     userId: string,
   ): Promise<GoogleCalendarStatus> {
-    if (await ownerRequiresByocIsolation()) {
-      const value = await privateGoogleStatus('calendar');
-      return { configured: true, connected: value.status === 'connected' && value.capabilities.read, status: value.status === 'absent' ? 'disconnected' : value.status === 'connected' && !value.capabilities.read ? 'needs_reauth' : value.status, access_level: value.accessLevel, scope_csv: '' };
+    if (await calendarOwnerIsPrivate(userId)) {
+      const own = await privateCalendarStatus();
+      return privateCustodyOwners.has(userId) ? { ...own, private_agent_required: true } : own;
     }
     const response = await ApiService.apiFetch(
       `/api/one/calendar/status/${encodeURIComponent(userId)}`,
@@ -126,7 +142,10 @@ export class GoogleCalendarService {
     );
     if (!response.ok)
       throw await calendarError(response, "Unable to load Calendar connection.");
-    return response.json() as Promise<GoogleCalendarStatus>;
+    const shared = await response.json() as GoogleCalendarStatus;
+    if (shared.private_agent_required !== true) return shared;
+    privateCustodyOwners.add(userId);
+    return { ...(await privateCalendarStatus()), private_agent_required: true };
   }
 
   static async startConnect(params: {
@@ -265,7 +284,7 @@ export class GoogleCalendarService {
     userId: string,
     accountId = "default",
   ): Promise<GoogleCalendarStatus> {
-    if (await ownerRequiresByocIsolation()) {
+    if (await calendarOwnerIsPrivate(userId)) {
       await disconnectPrivateGoogle('calendar');
       return this.status(idToken, userId);
     }
@@ -299,7 +318,7 @@ export class GoogleCalendarService {
     reviewContract?: 1;
     isEffectCurrent?: () => boolean;
   }): Promise<CalendarExecution> {
-    const privateOwner = await ownerRequiresByocIsolation();
+    const privateOwner = await calendarOwnerIsPrivate(params.userId);
     if (params.isEffectCurrent?.() === false) {
       throw new DOMException("The Calendar account changed.", "AbortError");
     }

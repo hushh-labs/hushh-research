@@ -55,6 +55,7 @@ import {
   GoogleCalendarService,
   type GoogleCalendarStatus,
 } from "@/lib/services/google-calendar-service";
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { trackEvent } from "@/lib/observability/client";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
@@ -325,37 +326,42 @@ export function CalendarAgentPage({
     setBusy(true);
     const activity = captureProductAttempt("calendar.connection.connect", operationOwnerId);
     activity.started();
+    /** Google custody lives with the owner's private agent: connect through it, from Calendar. */
+    const connectPrivately = async () => {
+      if (strictMeetingUpgrade) {
+        activity.settled("blocked");
+        toast.error("Meeting file access is not available for private Google connections yet.", { className: presentationStyles.toast });
+        return;
+      }
+      if (!vaultKey || !vaultOwnerToken) {
+        activity.settled("blocked");
+        toast.error('Unlock your vault to connect Google.', { className: presentationStyles.toast });
+        return;
+      }
+      const outcome = await connectGoogleConnector('calendar', {
+        vaultOwnerCapability: vaultOwnerToken,
+        confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
+        isCurrent: () => activeOwnerIdRef.current === operationOwnerId,
+      });
+      if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
+      if (!outcome.ok) {
+        if (outcome.code === 'PHONE_HANDOFF_REQUIRED') requestGoogleConnectorPhoneHandoff('calendar');
+        else toast.error(connectRefusalMessage(outcome.code, 'Calendar'), { className: presentationStyles.toast });
+        if (outcome.code === 'SIGN_IN_CANCELLED') activity.settled("cancelled");
+        return;
+      }
+      // The owner-authenticated connector save already acknowledged the connection.
+      activity.settled("returned");
+      const current = await GoogleCalendarService.status(await user.getIdToken(), operationOwnerId);
+      if (activeOwnerIdRef.current === operationOwnerId) setStatus(current);
+      return;
+    };
     try {
-      const privateAgent = await ownerRequiresByocIsolation();
+      const privateAgent = status?.private_agent_required === true || await ownerRequiresByocIsolation();
       if (activeOwnerIdRef.current !== operationOwnerId) { popup?.close(); return; }
       if (privateAgent) {
         popup?.close();
-        if (strictMeetingUpgrade) {
-          activity.settled("blocked");
-          toast.error("Meeting file access is not available for private Google connections yet.", { className: presentationStyles.toast });
-          return;
-        }
-        if (!vaultKey || !vaultOwnerToken) {
-          activity.settled("blocked");
-          toast.error('Unlock your vault to connect Google.', { className: presentationStyles.toast });
-          return;
-        }
-        const outcome = await connectGoogleConnector('calendar', {
-          vaultOwnerCapability: vaultOwnerToken,
-          confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
-          isCurrent: () => activeOwnerIdRef.current === operationOwnerId,
-        });
-        if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
-        if (!outcome.ok) {
-          if (outcome.code === 'PHONE_HANDOFF_REQUIRED') requestGoogleConnectorPhoneHandoff('calendar');
-          else toast.error(connectRefusalMessage(outcome.code, 'Calendar'), { className: presentationStyles.toast });
-          if (outcome.code === 'SIGN_IN_CANCELLED') activity.settled("cancelled");
-          return;
-        }
-        // The owner-authenticated connector save already acknowledged the connection.
-        activity.settled("returned");
-        const current = await GoogleCalendarService.status(await user.getIdToken(), operationOwnerId);
-        if (activeOwnerIdRef.current === operationOwnerId) setStatus(current);
+        await connectPrivately();
         return;
       }
       if (journeyVariant === "onboarding") {
@@ -529,6 +535,16 @@ export function CalendarAgentPage({
       if (identityRef.current === identity && activeOwnerIdRef.current === operationOwnerId) setBusy(false);
     } catch (error) {
       if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
+      // The hub refused because this owner's Google now lives with their private agent.
+      if (error instanceof GoogleCalendarError && error.reasonCode === "google_private_agent_required") {
+        popup?.close();
+        setPopupWaiting(false);
+        try { await connectPrivately(); }
+        catch (privateError) {
+          toast.error(privateError instanceof Error ? privateError.message : "Unable to connect Calendar.", { className: presentationStyles.toast });
+        }
+        return;
+      }
       const result =
         error && typeof error === "object" && "code" in error &&
         error.code === "USER_CANCELLED"

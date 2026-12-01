@@ -179,6 +179,37 @@ def publish_legacy_credential(db: Any, sql: str, params: dict, *, owner: str) ->
     return SimpleNamespace(data=[dict(row) for row in rows])
 
 
+#: Reason code clients use to send the person to their private agent, not a dead end.
+PRIVATE_AGENT_REQUIRED_REASON = "google_private_agent_required"
+
+
+def legacy_publication_closed(row: dict | None) -> bool:
+    """True once this owner's Google custody has moved to their private agent.
+
+    The registry row records the transition; from then on the hub never creates a
+    legacy Google credential for the owner. Clients reach the private connector flow.
+    """
+    if not row:
+        return False
+    state = _state(dict(row))
+    return bool(
+        state
+        and _transition_target(
+            str(row.get("deployment_target") or ""), str(state.get("profile") or "")
+        )
+    )
+
+
+async def google_custody_is_private(execute: Any, owner: str) -> bool:
+    """Read-only custody question for status surfaces; unreadable means not private."""
+    result = await execute(
+        "SELECT deployment_target, backend_metadata FROM personal_agent_registry WHERE user_id = :owner",
+        {"owner": owner},
+    )
+    rows = getattr(result, "data", None) or []
+    return legacy_publication_closed(dict(rows[0])) if rows else False
+
+
 def require_legacy_publication(connection: Any, owner: str, *, revocation: bool = False) -> None:
     from hushh_mcp.services.google_connection_service import GoogleConnectionError  # noqa: PLC0415
 
@@ -192,14 +223,12 @@ def require_legacy_publication(connection: Any, owner: str, *, revocation: bool 
         .mappings()
         .first()
     )
-    if (
-        row
-        and (state := _state(dict(row)))
-        and _transition_target(
-            str(row.get("deployment_target") or ""), str(state.get("profile") or "")
+    if legacy_publication_closed(dict(row) if row else None):
+        raise GoogleConnectionError(
+            "Use your private agent to connect Google.",
+            status_code=409,
+            reason_code=PRIVATE_AGENT_REQUIRED_REASON,
         )
-    ):
-        raise GoogleConnectionError("Use your private agent to connect Google.", status_code=409)
     if not revocation and (
         (row and pending_revocations(dict(row)))
         or any(
