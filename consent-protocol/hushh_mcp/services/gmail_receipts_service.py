@@ -1187,11 +1187,38 @@ class GmailReceiptsService:
             require_legacy_publication,
         )
 
+        if self._db is None and not os.getenv("DATABASE_URL"):
+            return
         engine = getattr(self.db, "engine", None)
         if engine is not None:
+            dialect = getattr(getattr(engine, "dialect", None), "name", "")
+            if dialect == "postgresql":
+                with engine.begin() as connection:
+                    GoogleConnectionService._lock_google_owner(connection, user_id)
+                    require_legacy_publication(connection, user_id)
+                return
+            from sqlalchemy import inspect as sa_inspect  # noqa: PLC0415
+            from sqlalchemy import text as sa_text  # noqa: PLC0415
+
             with engine.begin() as connection:
-                GoogleConnectionService._lock_google_owner(connection, user_id)
-                require_legacy_publication(connection, user_id)
+                if not sa_inspect(connection).has_table("personal_agent_registry"):
+                    return
+                row = (
+                    connection.execute(
+                        sa_text(
+                            "SELECT deployment_target, backend_metadata FROM personal_agent_registry WHERE user_id = :owner"
+                        ),
+                        {"owner": user_id},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if legacy_publication_closed(dict(row) if row else None):
+                    raise GoogleConnectionError(
+                        "Use your private agent to connect Google.",
+                        status_code=409,
+                        reason_code=PRIVATE_AGENT_REQUIRED_REASON,
+                    )
             return
         execute_raw = getattr(self.db, "execute_raw", None)
         if callable(execute_raw):
@@ -1218,9 +1245,9 @@ class GmailReceiptsService:
     ) -> dict[str, Any]:
         if not self.is_configured():
             raise GmailApiError("Gmail OAuth is not configured", status_code=503)
-        await asyncio.to_thread(self._require_legacy_gmail_publication_sync, user_id=user_id)
 
         resolved_redirect = self._resolve_oauth_redirect_uri(redirect_uri)
+        await asyncio.to_thread(self._require_legacy_gmail_publication_sync, user_id=user_id)
         state = self._build_state_token(
             user_id=user_id,
             redirect_uri=resolved_redirect,
@@ -1279,9 +1306,9 @@ class GmailReceiptsService:
 
         if not self.is_configured():
             raise GmailApiError("Gmail OAuth is not configured", status_code=503)
+        self._resolve_oauth_redirect_uri(None)
         if user_id:
             await asyncio.to_thread(self._require_legacy_gmail_publication_sync, user_id=user_id)
-        self._resolve_oauth_redirect_uri(None)
         return {
             "configured": True,
             "server_client_id": self._oauth_client_id(),
