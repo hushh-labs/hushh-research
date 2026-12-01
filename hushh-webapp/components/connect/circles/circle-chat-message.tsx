@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, Pencil, Smile, Trash2 } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -41,7 +41,7 @@ function toggleReaction(current: Reaction[], emoji: string, active: boolean): Re
   return current.map((item) => item.emoji === emoji ? { ...item, count, reactedByViewer: active } : item);
 }
 
-export function CircleChatMessage({ message, previous, session, visible, layoutBlocked, scrollRoot, messagesLane = false, onMediaError, onViewerChange, onReply, onAction, replyTarget, onJump, replyDisabled }: {
+export const CircleChatMessage = memo(function CircleChatMessage({ message, previous, session, visible, layoutBlocked, scrollRoot, messagesLane = false, onMediaError, onViewerChange, onReply, onAction, replyTarget, onJump, replyDisabled }: {
   message: OpenChatMessage | OutgoingChatMessage; previous?: OpenChatMessage; session: CircleChatSession;
   visible: boolean; layoutBlocked: boolean; scrollRoot: RefObject<HTMLDivElement | null>; onMediaError: (error: unknown) => void;
   messagesLane?: boolean;
@@ -176,4 +176,4 @@ export function CircleChatMessage({ message, previous, session, visible, layoutB
       </div>
     </div>
   </li>;
-}
+});

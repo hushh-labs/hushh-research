@@ -1248,6 +1248,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     });
     resize.observe(node);
     for (const child of Array.from(node.children)) resize.observe(child);
+    const mutations = typeof MutationObserver !== "undefined"
+      ? new MutationObserver((records) => {
+          for (const record of records) {
+            for (const removed of Array.from(record.removedNodes)) {
+              if (removed instanceof Element) resize.unobserve(removed);
+            }
+            for (const added of Array.from(record.addedNodes)) {
+              if (added instanceof Element) resize.observe(added);
+            }
+          }
+        })
+      : null;
+    mutations?.observe(node, { childList: true });
     const observer = new IntersectionObserver(([entry]) => {
       visibleBottom.current = Boolean(entry?.isIntersecting);
       if (entry?.isIntersecting) setReadRevision((value) => value + 1);
@@ -1255,8 +1268,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     // The 8px scroll-distance guard below owns the exact read boundary.
     }, { threshold: 0 });
     observer.observe(bottom);
-    return () => { resize.disconnect(); observer.disconnect(); };
-  }, [hasRouteSelection, routeSelection, loadingThread, messages]);
+    return () => {
+      mutations?.disconnect();
+      resize.disconnect();
+      observer.disconnect();
+    };
+  }, [hasRouteSelection, routeSelection, loadingThread]);
 
   useEffect(() => {
     const markRead = async () => {

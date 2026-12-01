@@ -1956,4 +1956,59 @@ describe("DirectMessagesPage", () => {
     await waitFor(() => expect(preserveWrite).toHaveBeenCalled());
     expect(preserveWrite.mock.calls.at(-1)?.[3]).toBe("Unsent transient draft");
   });
+
+  it("keeps transcript ResizeObserver stable when a new message is sent", async () => {
+    mocks.search = "conversation=conversation-1";
+    const initial = {
+      id: "message-1",
+      conversationId: "conversation-1",
+      senderIsViewer: true,
+      content: "Initial message",
+      createdAt: "2026-10-06T10:01:00.000Z",
+      readAt: null,
+    };
+    mocks.getConversationMessages.mockResolvedValueOnce({
+      conversation: mocks.conversation,
+      items: [initial],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.sendMessage.mockResolvedValueOnce({
+      conversation: mocks.conversation,
+      message: {
+        ...initial,
+        id: "message-2",
+        content: "Observer stability check",
+        createdAt: "2026-10-06T10:02:00.000Z",
+      },
+    });
+    const observed = vi.fn();
+    const disconnected = vi.fn();
+    const BaseResizeObserver = globalThis.ResizeObserver;
+    let instances = 0;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor() {
+        instances += 1;
+      }
+      observe(target: Element) { observed(target); }
+      unobserve() {}
+      disconnect() { disconnected(); }
+    });
+    try {
+      renderConnectionThread();
+      await screen.findByText("Initial message");
+      const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+      await waitFor(() => expect(composer).toBeEnabled());
+      const initialInstances = instances;
+      const initialDisconnects = disconnected.mock.calls.length;
+      fireEvent.change(composer, { target: { value: "Observer stability check" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      await screen.findByText("Observer stability check");
+      expect(instances).toBe(initialInstances);
+      expect(disconnected).toHaveBeenCalledTimes(initialDisconnects);
+    } finally {
+      vi.stubGlobal("ResizeObserver", BaseResizeObserver);
+    }
+  });
 });
