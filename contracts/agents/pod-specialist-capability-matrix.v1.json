@@ -20,6 +20,7 @@
           "calendar_event_detail",
           "calendar_events",
           "calendar_free_slots",
+          "calendar_insights",
           "calendar_invitations",
           "calendar_opening_detail",
           "calendar_shared_free_slots",
