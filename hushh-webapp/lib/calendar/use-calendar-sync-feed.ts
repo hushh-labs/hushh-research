@@ -12,7 +12,7 @@ export const SYNC_START_DELAY_MS = 1_200;
 /**
  * Keep Schedule, Invitations and Insights current from the account's change feed.
  *
- * Only for an owner whose Google the hub holds: a private agent's feed runs inside the agent.
+ * A shared owner's feed runs on the hub, a private owner's inside their agent (the service routes it).
  * The routing is the answer the status read already made, so this adds no hosting request.
  * Failure is silent; the page keeps reading Google directly.
  */
@@ -23,7 +23,8 @@ export function useCalendarSyncFeed(options: {
   useEffect(() => { current.current = options; });
   const accountKey = JSON.stringify(options.accountIds);
   useEffect(() => {
-    if (knownCalendarRouting(options.userId) !== false) return;
+    // Shared owners sync through the hub, private owners inside their agent; an undecided routing waits.
+    if (knownCalendarRouting(options.userId) === undefined) return;
     const accounts = JSON.parse(accountKey) as string[];
     if (accounts.length === 0) return;
     const controller = new AbortController();

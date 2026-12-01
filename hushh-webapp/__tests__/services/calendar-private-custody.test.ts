@@ -173,4 +173,27 @@ describe("Calendar when this owner's Google custody is the private agent", () =>
     expect(apiFetch).toHaveBeenLastCalledWith("/api/one/calendar/schedule/today", expect.anything());
     expect(ownerPodRequest).not.toHaveBeenCalled();
   });
+
+  it("reads a private owner's change feed from their agent, with no account selector and never from the hub", async () => {
+    await becomePrivateOwner();
+    apiFetch.mockClear();
+    ownerPodRequest.mockImplementation(async () => Response.json({ sync: { state: "ready", changed: 1, full: false }, change_seq: 5, changes: [], complete: true }));
+    const result = await GoogleCalendarService.sync({ firebaseIdToken: "token", sinceSeq: 3, accountId: "work" });
+    expect(result.change_seq).toBe(5);
+    const [path, init] = ownerPodRequest.mock.calls[0];
+    expect(path).toBe("calendar/sync");
+    expect(init).toMatchObject({ method: "POST" });
+    expect(JSON.parse(init.body)).toEqual({ since_seq: 3, run: true });
+    expect(apiFetch).not.toHaveBeenCalled();
+    ownerPodRequest.mockImplementation(async () => Response.json({ sync: null, change_seq: "5", changes: [], complete: true }));
+    await expect(GoogleCalendarService.sync({ firebaseIdToken: "token", sinceSeq: 0, run: false })).rejects.toMatchObject({ reasonCode: "calendar_invalid_response" });
+  });
+
+  it("still reads a shared owner's change feed from the hub", async () => {
+    session.ownerId = "shared-owner";
+    apiFetch.mockImplementation(async () => Response.json({ sync: null, change_seq: 2, changes: [], complete: true }));
+    await GoogleCalendarService.sync({ firebaseIdToken: "token", sinceSeq: 0, run: false });
+    expect(apiFetch).toHaveBeenCalledWith("/api/one/calendar/sync", expect.anything());
+    expect(ownerPodRequest).not.toHaveBeenCalled();
+  });
 });

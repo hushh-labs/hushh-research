@@ -76,7 +76,7 @@ describe("Calendar change feed controller", () => {
   });
 
   it("waits longer after each failure, up to a cap, and recovers on success", async () => {
-    const h = harness([new Error("down"), new Error("down"), ready(2)]);
+    const h = harness([new Error("down"), new Error("down"), ready(2), ready(2)]);
     expect(await h.run()).toBe("failed");
     h.advance(SYNC_MIN_INTERVAL_MS);
     expect(await h.run()).toBe("skipped");
@@ -89,6 +89,18 @@ describe("Calendar change feed controller", () => {
     h.advance(SYNC_MIN_INTERVAL_MS);
     expect(await h.run()).toBe("unchanged");
     expect(SYNC_FAILURE_BACKOFF_CAP_MS).toBeGreaterThan(SYNC_FAILURE_BACKOFF_MS);
+  });
+
+  it("re-learns the position when the feed restarts at a lower one, without refreshing", async () => {
+    const h = harness([ready(40), ready(2), ready(3)]);
+    await h.run();
+    h.advance(SYNC_MIN_INTERVAL_MS);
+    expect(await h.run()).toBe("baseline");
+    expect(h.onChanged).not.toHaveBeenCalled();
+    h.advance(SYNC_MIN_INTERVAL_MS);
+    expect(await h.run()).toBe("changed");
+    expect(h.calls[2].sinceSeq).toBe(2);
+    expect(h.onChanged).toHaveBeenCalledTimes(1);
   });
 
   it("treats a reported sync failure as a failure, and a busy or gone feed as nothing to refresh", async () => {

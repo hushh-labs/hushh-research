@@ -78,7 +78,9 @@ export function runCalendarSync(options: Options): Promise<SyncOutcome> {
       }
       state.failures = 0;
       if (result.sync?.state === "gone" || result.sync?.state === "busy") return "unchanged";
-      if (known === null) {
+      if (known === null || result.change_seq < known) {
+        // First answer, or the feed restarted (a private agent's index is rebuilt after a restart):
+        // learn the new position without refreshing a page that is already current.
         state.seq = result.change_seq;
         return "baseline";
       }
