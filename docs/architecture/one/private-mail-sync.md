@@ -40,20 +40,30 @@ erasure closes its slot like the other projections. A disconnect removes only th
 4. **Changes.** Once the mailbox has been read, a run reads `users.history.list` from the saved
    `historyId` (added, deleted and label changes), looks at the conversations named, and moves the
    position only after every page of it was assessed and saved.
-5. **Expired position.** Gmail answers 404 when it no longer holds the position. The run first
-   looks again at conversations that carry an open action, then reads mail since the last complete
-   point less one day. Saved conversations make that cheap.
+5. **Expired position.** Gmail answers 404 when it no longer holds the position. The run first looks
+   again at everything the owner can see (an open action, a current update, a finding waiting to be
+   verified), because a deletion or a label change leaves no new message for a listing to find. It
+   then reads mail since the day the position was taken, less one day. After a first scan that is the
+   day the scan began, not the day it ended, so a scan that took days cannot hide what happened while
+   it ran. Saved conversations make that cheap.
 6. **Model use.** Conversations are packed into calls of at most 12 messages (the first message and
    the newest seven of a long conversation). The model decides relevance, urgency, commitments and
    whether a request was really answered. Code verifies every quote against the message it names,
    builds the opaque source ids and decides what is saved. A finding that cannot be verified is
    assessed again after six hours, not on every check.
 
-## Invalidation
+## Invalidation and limits
 
-A saved finding is dropped and assessed again when the assessment version or the Overview output schema
-changes, when the owner's model choice changes, or when the mailbox behind the grant is a different
-Google account. A selection that changes during a run saves nothing from that run.
+When the assessment version, the Overview output schema or the owner's model (provider, model and
+transport, which survive a restart; the pod's in-process selection counter does not) changes, nothing
+the owner can see is dropped. Every saved finding stays on screen while the mailbox is read again under
+the new rules, each conversation replacing its finding as it is assessed, and what the new read does not
+meet again is forgotten at the end. A different Google account under the same grant starts empty. A
+selection that changes during a run saves nothing from that run.
+
+The object is bounded at 24 MiB. Quiet conversations are forgotten oldest first to make it fit. An open
+action is never given up: if even the open ones do not fit, the previous object is left as it is, the
+run goes on from memory, and the frame says `scan.stored: false`.
 
 ## Follow-ups
 
@@ -61,8 +71,11 @@ A tracked promise is checked by reading its thread. The model is asked only when
 promised sender exist (automatic replies, drafts, Spam and Trash are not replies), and the same
 unresolved replies are not judged again until another reply, a changed attachment or a different model
 choice arrives. A reply completes the obligation only when its quote is found once outside quoted text and
-signatures and, for a promised file, the file is attached and, where it can be read, is the promised
-document. A file that cannot be read still completes it, marked for the owner to check. The
+signatures and, for a promised file, the file is attached and is the promised document. A file that
+cannot be read here (a type it does not read, too long, no reader reachable) does not complete it. The
+check reports it as arrived, the Task stays open in To Do with its reminders, and only the owner's
+confirmation after opening the file completes it, cancelling the scheduled email first. A file that was
+read and is not the document, a partial reply, an automatic reply and a bounce leave it open. The
 obligation key and the source stay bound to the mailbox, so another mailbox cannot settle it.
 
 ## Dependencies this does not remove

@@ -14,7 +14,7 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { CacheService } from "@/lib/services/cache-service";
 import { MailFollowupsBoard } from "./mail-followups-board";
-import { checkMailFollowup, useSettledMailTasks } from "./mail-followups-session-watch";
+import { checkMailFollowup, confirmArrivedMailFollowup, useSettledMailTasks } from "./mail-followups-session-watch";
 import {
   type FollowupMailbox,
   type FollowupSend,
@@ -380,6 +380,20 @@ export function MailFollowupsScreen({
       },
     );
   }
+  /** The owner says the file that could not be read here is the right one: that completes the follow-up. */
+  function confirmArrived(task: TodoItem) {
+    if (!box) return;
+    void run(
+      async (signal) => {
+        await confirmArrivedMailFollowup(session, task, box, scheduler, signal);
+        return tasks.load(session);
+      },
+      (saved) => {
+        setItems(saved.tasks);
+        setActiveTask(saved.tasks.find((t) => t.id === task.id));
+      },
+    );
+  }
   function markReviewed(task: TodoItem) {
     void run(
       async () => {
@@ -439,7 +453,7 @@ export function MailFollowupsScreen({
         if (await check(task, signal))
           return { saved: await tasks.load(session) };
         const next = item.received;
-        if (next?.filename && !item.reviewed)
+        if (item.arrived || (next?.filename && !item.reviewed))
           throw new Error("Review the received document first.");
         return {
           draft:
@@ -706,6 +720,18 @@ export function MailFollowupsScreen({
               onEmail={() => openEvidence({ ...focusItem, source: focusItem.received!.source }, false, focus)}
             />
           ) : null
+        ) : focusItem.arrived ? (
+          <MailFollowupDocument
+            title={focus.title}
+            item={focusItem}
+            address={box.address}
+            busy={busy}
+            opened={downloaded}
+            onOpen={() => download(focusItem.arrived!.filename, focusItem.arrived!.source)}
+            onReviewed={() => confirmArrived(focus)}
+            onDraft={() => startDraft(focus)}
+            onEmail={() => openEvidence({ ...focusItem, source: focusItem.arrived!.source }, false, focus)}
+          />
         ) : (
           <MailFollowupNextStep
             task={focus}
@@ -917,7 +943,7 @@ export function MailFollowupsScreen({
       {view === "board" || onDraftSaved ? details : (
         <AdaptiveDetailSurface open onOpenChange={(open) => {
           if (!open) { cancel(); setPendingDraft(undefined); setView("board"); }
-        }} title={view === "plan" ? (activeTask?.status === "done" ? "Review document" : "Next step") : view === "draft" ? "Review draft" : explanation ? "Why this?" : "Email"}
+        }} title={view === "plan" ? (activeTask?.status === "done" || activeTask?.mailFollowup?.arrived ? "Review document" : "Next step") : view === "draft" ? "Review draft" : explanation ? "Why this?" : "Email"}
           mobilePresentation="sheet" desktopMaxWidthClassName="sm:!max-w-[560px]"
           surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`} bodyClassName={ui.body}>
           {details}

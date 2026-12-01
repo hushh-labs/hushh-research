@@ -241,17 +241,21 @@ async def _check_with_attachment(monkeypatch, *, mime, parser, content=b"%PDF fi
 
 
 @pytest.mark.asyncio
-async def test_a_file_that_cannot_be_read_here_completes_for_the_owner_to_review(monkeypatch):
+async def test_a_file_that_cannot_be_read_here_stays_pending_for_the_owner_to_review(monkeypatch):
     async def unavailable(content, mime_type):
         raise RuntimeError("no reader is reachable from this pod")
 
     result = await _check_with_attachment(monkeypatch, mime="application/pdf", parser=unavailable)
-    assert result["source"] and result["filename"] == "agreement.pdf"
-    assert result["review"] is True
+    # Not settled: no source, no completion. The file is reported as arrived.
+    assert result["source"] is None and result["filename"] is None
+    assert result["arrived"]["filename"] == "agreement.pdf" and result["arrived"]["source"]
+    assert "review" not in result
 
 
 @pytest.mark.asyncio
-async def test_the_real_reader_is_not_configured_in_a_uat_pod_so_the_owner_reviews(monkeypatch):
+async def test_the_real_reader_is_not_configured_in_a_uat_pod_so_the_file_waits_for_review(
+    monkeypatch,
+):
     """A claimed UAT pod gets HUSHH_DEPLOY_ENV and ENVIRONMENT from activation and nothing sets the
     attachment worker origin, so the real parser refuses before any network call. Before this was
     handled, that refusal reached the route as an unknown error and the check answered 503."""
@@ -263,29 +267,51 @@ async def test_the_real_reader_is_not_configured_in_a_uat_pod_so_the_owner_revie
     result = await _check_with_attachment(
         monkeypatch, mime="application/pdf", parser=parse_mail_attachment
     )
-    assert result["source"] and result["filename"] == "agreement.pdf"
-    assert result["review"] is True
+    assert result["source"] is None and result["arrived"]["filename"] == "agreement.pdf"
 
 
 @pytest.mark.asyncio
-async def test_a_file_type_that_is_not_read_completes_for_the_owner_to_review(monkeypatch):
+async def test_an_arrived_file_is_reported_again_without_the_replies_being_judged_again(
+    monkeypatch,
+):
+    async def unavailable(content, mime_type):
+        raise RuntimeError("no reader is reachable from this pod")
+
+    first = await _check_with_attachment(monkeypatch, mime="application/pdf", parser=unavailable)
+    token = "fixture"
+    again = await mail.run_mail(
+        "check",
+        mail.Tracked(**REQUEST),
+        owner="owner",
+        check=AsyncMock(),
+        consent_token=token,
+        model_factory=lambda: object(),
+    )
+    # The model was set up for two answers; a third call would raise. The owner is told again.
+    assert again == first and again["source"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_file_type_that_is_not_read_stays_pending_for_the_owner_to_review(monkeypatch):
     parser = AsyncMock()
     result = await _check_with_attachment(
         monkeypatch,
         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         parser=parser,
     )
-    assert result["source"] and result["review"] is True
+    assert result["source"] is None and result["arrived"]["filename"] == "agreement.pdf"
     parser.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_a_file_that_is_read_and_confirmed_carries_no_review_flag(monkeypatch):
+async def test_a_file_that_is_read_and_confirmed_completes_with_nothing_left_to_review(
+    monkeypatch,
+):
     async def readable(content, mime_type):
         return SimpleNamespace(pages=("Agreement executed by Lab Contact",), truncated=False)
 
     result = await _check_with_attachment(monkeypatch, mime="application/pdf", parser=readable)
-    assert result["source"] and "review" not in result
+    assert result["source"] and "review" not in result and "arrived" not in result
 
 
 @pytest.mark.asyncio

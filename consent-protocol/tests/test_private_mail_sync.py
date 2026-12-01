@@ -494,6 +494,101 @@ async def test_a_history_position_gmail_no_longer_holds_is_recovered_from_the_la
     assert box.calls["body_fetch"] == 2
 
 
+@pytest.mark.asyncio
+async def test_open_findings_are_never_given_up_to_make_the_object_fit(monkeypatch):
+    from hushh_mcp.services import pod_mail_sync_state as state
+
+    Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 40, days=40)
+    for n in range(400):
+        box.add(f"q{n}", f"tq{n}", days=2 + n / 1000, text="Synthetic note")
+    await sync(box, store)
+    first = json.loads(log._store.data[LEDGER_KEY])["mailboxes"]["grant"]
+    assert len(first["threads"]) == 440
+    open_ids = {t for t, entry in first["threads"].items() if entry[2]}
+    assert len(open_ids) == 40
+
+    # The bound shrinks to a fraction of what is held: the quiet conversations go, the open ones stay.
+    quiet = [t for t in first["threads"] if t not in open_ids]
+    only_open = {**first, "threads": {t: first["threads"][t] for t in open_ids}}
+    floor = len(log._seal({"mailboxes": {"grant": only_open}}))
+    total = len(log._store.data[LEDGER_KEY])
+    assert len(quiet) == 400 and floor < total
+    # Room for every open finding and about a tenth of the quiet conversations.
+    monkeypatch.setattr(state, "MAX_OBJECT_BYTES", floor + (total - floor) // 10)
+    ledger = await store.load("grant", "subject", first["fingerprint"], NOW)
+    assert await store.save(ledger) is True
+    kept = json.loads(log._store.data[LEDGER_KEY])["mailboxes"]["grant"]["threads"]
+    assert open_ids <= set(kept) and len(kept) < 440
+    assert len(log._store.data[LEDGER_KEY]) <= state.MAX_OBJECT_BYTES
+
+    # Where even the open ones cannot fit, nothing is dropped and nothing is written over what is
+    # saved: the run goes on from memory, and says its picture was not stored.
+    monkeypatch.setattr(state, "MAX_OBJECT_BYTES", 2_000)
+    saved_bytes = log._store.data[LEDGER_KEY]
+    ledger = await store.load("grant", "subject", first["fingerprint"], NOW)
+    open_before = {t for t, entry in ledger.threads.items() if entry[2]}
+    assert await store.save(ledger) is False
+    assert {t for t, entry in ledger.threads.items() if entry[2]} == open_before
+    assert log._store.data[LEDGER_KEY] == saved_bytes
+    frames = await sync(box, store)
+    assert len(frames[-1]["attention"]) == 40 and frames[-1]["scan"]["stored"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_lost_history_position_after_a_long_first_scan_still_finds_changes_made_during_it(
+    monkeypatch,
+):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(page=10), pod()
+    questions(box, 25, days=3)
+    clock = {"now": NOW}
+    options = dict(wall=lambda: clock["now"])
+    ticks = iter(range(10, 10_000, 10))
+    cut = await sync(box, store, clock=lambda: next(ticks), budget=25, **options)
+    assert cut[-1]["scan"]["paused"]
+
+    # Three days pass before the scan finishes. In that time a reply arrives in a conversation the
+    # scan had already read, and Gmail stops holding the position the scan began from.
+    clock["now"] = NOW + 3 * DAY
+    box.add("late", "t00000", days=-1, text="Synthetic question")
+    box.expired_before = box.hid
+    final = (await sync(box, store, **options))[-1]
+
+    # The recovery starts from the day the scan began, not the day it ended, so the reply is found.
+    assert final["scan"]["complete"]
+    latest = [
+        p for p in model.prompts if any("late" in m.get("text", "") for m in p)
+    ] or model.prompts
+    assert latest
+    assert box.queries[-1].count("after:") == 1
+    after = int(box.queries[-1].split("after:")[1].split()[0])
+    assert after <= NOW - DAY + 5
+    assert any(
+        any(m["text"] == "Synthetic question" and m["ref"] for m in p) for p in model.prompts[-2:]
+    )
+    assert len(final["attention"]) == 25
+
+
+@pytest.mark.asyncio
+async def test_a_lost_history_position_rechecks_everything_the_owner_can_see(monkeypatch):
+    Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    box.add("update", "tUpdate", days=40, text="Synthetic note")
+    box.add("fresh-update", "tFresh", days=2, text="Delivery confirmed")
+    box.add("ask", "tAsk", days=60, text="Synthetic question")
+    first = (await sync(box, store))[-1]
+    assert len(first["updates"]) == 1 and len(first["attention"]) == 1
+    # While the position is lost, the conversation behind the update and the one behind the open
+    # action are deleted. Neither has a new message, so no listing would show it.
+    box.delete("fresh-update")
+    box.delete("ask")
+    box.expired_before = box.hid
+    after = (await sync(box, store))[-1]
+    assert after["updates"] == [] and after["attention"] == []
+
+
 # -- who the saved state belongs to -------------------------------------------------------------
 
 
@@ -530,18 +625,64 @@ async def test_saved_state_is_not_reused_for_another_google_account_under_the_sa
 
 
 @pytest.mark.asyncio
-async def test_a_different_model_choice_assesses_everything_again(monkeypatch):
+async def test_a_different_model_choice_assesses_everything_again_but_a_restart_does_not(
+    monkeypatch,
+):
     model = Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
     questions(box, 6)
-    revision = {"now": 1}
-    monkeypatch.setattr(batches, "ai_selection_revision", lambda: revision["now"])
+    identity = {"now": "model-a"}
+    monkeypatch.setattr(batches, "model_identity", lambda: identity["now"])
     await sync(box, store)
+    # The pod's selection revision is a counter that starts over with every process. It must not
+    # decide whether what was saved is still good.
+    counter = {"now": 41}
+    monkeypatch.setattr(batches, "ai_selection_revision", lambda: counter["now"])
     await sync(box, store)
     assert model.messages == 6
-    revision["now"] = 2
+    identity["now"] = "model-b"
     await sync(box, store)
     assert model.messages == 12
+
+
+@pytest.mark.asyncio
+async def test_open_findings_stay_visible_while_a_new_model_or_new_rules_read_the_mailbox_again(
+    monkeypatch,
+):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(page=10), pod()
+    questions(box, 30)
+    identity = {"now": "model-a"}
+    monkeypatch.setattr(batches, "model_identity", lambda: identity["now"])
+    before = (await sync(box, store))[-1]
+    assert len(before["attention"]) == 30
+    spent = model.messages
+
+    # The model changes, and the new run is cut off after its first page.
+    identity["now"] = "model-b"
+    ticks = iter(range(10, 10_000, 10))
+    stream = batches.brief_batches(
+        box.reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store, clock=lambda: next(ticks), budget=25,
+    )  # fmt: skip
+    first = await anext(stream)
+    # The saved picture is the first thing shown, whole, before anything is read again.
+    assert first["scan"]["saved"] and len(first["attention"]) == 30
+    cut = [first, *[frame async for frame in stream]]
+    assert cut[-1]["scan"]["paused"] and len(cut[-1]["attention"]) == 30
+    assert 0 < model.messages - spent < 30
+
+    # One conversation is answered while the mailbox is read again; another is gone from it.
+    box.add("reply", "t00003", days=0.01, sent=True, text="Done")
+    box.delete("m00007")
+    done = (await sync(box, store))[-1]
+    # Every conversation was assessed again under the new model; the reply adds one message and the
+    # ones read before the cut may be read once more if they changed.
+    assert done["scan"]["complete"] and 30 <= model.messages - spent <= 30 + 3
+    gone = {item["id"] for item in before["attention"]} - {item["id"] for item in done["attention"]}
+    assert len(gone) == 2 and len(done["attention"]) == 28
+    saved = json.loads(_log._store.data[LEDGER_KEY])["mailboxes"]["grant"]
+    assert saved["invalidatedAt"] == 0 and len(saved["threads"]) == 29
 
 
 @pytest.mark.asyncio
@@ -578,7 +719,7 @@ async def test_what_is_stored_is_findings_and_positions_never_message_text(monke
     raw = log._store.data[LEDGER_KEY].decode()
     assert BODY_MARKER not in raw and "Fixture" not in raw
     saved = json.loads(raw)["mailboxes"]["grant"]
-    assert set(saved) == {"subject", "fingerprint", "scan", "history", "threads"}
+    assert set(saved) == {"subject", "fingerprint", "scan", "history", "threads", "invalidatedAt"}
     quote = saved["threads"]["tA"][2][0]["evidence"][0]["quote"]
     assert quote == "Synthetic question"
     assert saved["threads"]["tB"][2:4] == [[], []]  # assessed, nothing to show, nothing kept

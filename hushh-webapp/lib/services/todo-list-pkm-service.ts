@@ -583,21 +583,36 @@ export const TodoListPkmService = {
     | { watching: true }
     | { draftPlan: MailFollowup["draftPlan"] }
     | { reviewed: true }
+    | { arrived: NonNullable<MailFollowup["arrived"]> }
+    | { confirmArrived: true }
     | { draft: NonNullable<MailFollowup["draft"]> }, isCurrent?: () => boolean, verifyAuthority?: () => Promise<void>) {
     const expected = task.mailFollowup;
     if (!expected) throw new Error("Missing mail obligation.");
     const now = new Date().toISOString();
     const autoSettle = "received" in change && (expected.watching === true || !!expected.draftPlan) && !!verifyAuthority;
     const autoDraft = "draft" in change && !!verifyAuthority;
-    return write(persistence, autoSettle || autoDraft ? "one_todo_list_mail_watch" : "one_todo_list_gmail_follow_up", `one_todo_list:mail:${task.id}:${crypto.randomUUID()}`,
+    // A file the watch found but could not read is recorded by the watch. Confirming it is the owner's.
+    const autoArrive = "arrived" in change && !!verifyAuthority;
+    return write(persistence, autoSettle || autoDraft || autoArrive ? "one_todo_list_mail_watch" : "one_todo_list_gmail_follow_up", `one_todo_list:mail:${task.id}:${crypto.randomUUID()}`,
       current => {
         if (!current.tasks.some(row => row.id === task.id)) throw new Error("This task no longer exists.");
         return current.tasks.map(row => {
         if (row.id !== task.id) return row;
         const item = row.mailFollowup;
         if (!item || item.key !== expected.key || row.status === "deleted" ||
-          row.revision !== task.revision || (autoSettle && !item.watching && !item.draftPlan)) throw new Error("This task changed. Reopen Follow-ups.");
+          row.revision !== task.revision || ((autoSettle || autoArrive) && !item.watching && !item.draftPlan)) throw new Error("This task changed. Reopen Follow-ups.");
         if ("received" in change && row.status !== "pending") return row;
+        if ("arrived" in change) {
+          // Idempotent: a task already settled, or already holding this file, is left as it is.
+          if (row.status !== "pending" || item.received || item.arrived?.source === change.arrived.source) return row;
+          return { ...row, mailFollowup: followupSchema.parse({ ...item, arrived: change.arrived }), updatedAt: now };
+        }
+        if ("confirmArrived" in change) {
+          if (row.status !== "pending" || item.received || !item.arrived) throw new Error("Document unavailable.");
+          return { ...row, mailFollowup: followupSchema.parse({ ...item, arrived: undefined, reviewed: true, watching: false,
+            draft: undefined, draftPlan: undefined, received: { source: item.arrived.source, filename: item.arrived.filename, review: true } }),
+            status: "done" as const, completedAt: now, updatedAt: now };
+        }
         if (autoDraft && (row.status !== "pending" || item.account !== expected.account || item.connection !== expected.connection ||
           item.source !== expected.source || item.thread !== expected.thread || !expected.draftPlan || !item.draftPlan ||
           item.draftPlan.dueAt !== expected.draftPlan.dueAt || item.draftPlan.instruction !== expected.draftPlan.instruction ||

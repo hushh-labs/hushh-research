@@ -43,6 +43,7 @@ from hushh_mcp.services.pod_mail_sync_state import (
     MailboxLedger,
     VolatileStore,
     fingerprint,
+    model_identity,
     thread_signature,
 )
 
@@ -137,6 +138,7 @@ class _Run:
         self.ledger: MailboxLedger
         self.paused = False
         self.gap = False
+        self.persisted = True
         self.saved_at = 0.0
         self.mode = "first"
         # What the run did, for one line in the log and for tests. Counts only.
@@ -171,10 +173,13 @@ class _Run:
         if not force and now - self.saved_at < _SAVE_INTERVAL_SECONDS:
             return
         try:
-            await self.store.save(self.ledger)
+            self.persisted = bool(await self.store.save(self.ledger))
         except Exception:
-            # Progress stays in this run; the next one resumes from what was last written.
-            _logger.warning("private_mail_sync save_failed")
+            self.persisted = False
+        if not self.persisted:
+            # Progress stays in this run; the next one resumes from what was last written. Nothing
+            # that is open was dropped to make it fit.
+            _logger.warning("private_mail_sync not_stored")
         self.saved_at = now
 
     def _frame(self, *, complete: bool, saved: bool = False) -> dict[str, Any]:
@@ -195,6 +200,7 @@ class _Run:
                 "complete": complete,
                 "paused": self.paused,
                 "saved": saved,
+                "stored": self.persisted,
                 "mode": self.mode,
             },
             "attention": attention,
@@ -361,9 +367,16 @@ class _Run:
             else:
                 # Everything up to the baseline has been read. Later runs read only changes.
                 ledger.settle_scan(**changes, state="ready", page=None, before=None, after=None)
+                # The position is the baseline read when the scan began, so the time it stands for
+                # is when the scan began. A scan that took days must not claim the day it ended.
                 ledger.settle_history(
-                    id=ledger.scan["baseline"], at=self.wall(), start=None, page=None, target=None
+                    id=ledger.scan["baseline"],
+                    at=ledger.scan["started"],
+                    start=None,
+                    page=None,
+                    target=None,
                 )
+                ledger.finish_rescan()
             await self._save(force=not page["next"])
             yield
 
@@ -421,12 +434,13 @@ class _Run:
     async def _open_gap(self) -> AsyncIterator[None]:
         """Gmail no longer holds the saved position: read mail since the last complete point.
 
-        Conversations that already carry an open action are looked at first, since one of them
-        may have been answered or deleted while the position was lost.
+        Everything the owner can see (an open action, a current update, a finding waiting to be
+        verified) is looked at first, since any of it may have been answered, changed or deleted
+        while the position was lost, and a change with no new message does not appear in a listing.
         """
         ledger = self.ledger
         anchor = float(ledger.history["at"] or ledger.scan["started"] or 0)
-        for chunk in _chunks(ledger.open_threads(), THREAD_STATE_CHUNK):
+        for chunk in _chunks(ledger.shown_threads(self.wall()), THREAD_STATE_CHUNK):
             states = await self._read(lambda reader, ids=chunk: reader.thread_states(ids))
             async for _ in self._assess(self._stale(states)):
                 yield
@@ -468,14 +482,18 @@ class _Run:
 
     async def frames(self) -> AsyncIterator[dict[str, Any]]:
         async with _lock(self.owner, self.credential):
-            signature = fingerprint(self.revision)
+            signature = fingerprint(model_identity())
             try:
-                self.ledger = await self.store.load(self.credential, self.subject, signature)
+                self.ledger = await self.store.load(
+                    self.credential, self.subject, signature, self.wall()
+                )
             except Exception:
                 # Durable storage that cannot be read costs this run its saved picture, not the check.
                 _logger.warning("private_mail_sync load_failed")
                 self.store = _volatile
-                self.ledger = await _volatile.load(self.credential, self.subject, signature)
+                self.ledger = await _volatile.load(
+                    self.credential, self.subject, signature, self.wall()
+                )
             self.mode = "first" if self.ledger.scan["state"] == "first" else "update"
             complete = False
             try:

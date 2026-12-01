@@ -229,10 +229,11 @@ async def verify_document(reader, identity, filename, request, owner, consent_to
     )
 
 
-# The replies to one promise that were already judged, so the same replies are not sent to the
-# model again every time a watch looks. Memory only: a restart judges them once more, and a new
-# reply, a changed attachment or a different model choice is a different set.
-_CHECKED: OrderedDict[tuple[str, str], str] = OrderedDict()
+# The replies to one promise that were already judged, with what that judgement was (nothing
+# settled, or a file that arrived and could not be read). The same replies are not sent to the model
+# again every time a watch looks. Memory only: a restart judges them once more, and a new reply, a
+# changed attachment or a different model choice is a different set.
+_CHECKED: OrderedDict[tuple[str, str], tuple[str, dict | None]] = OrderedDict()
 _CHECKED_MAX = 1024
 
 
@@ -251,12 +252,13 @@ def _replies_digest(selection, eligible) -> str:
     return hashlib.sha256(json.dumps([shape, replies]).encode("utf-8")).hexdigest()
 
 
-def _already_judged(connection: str, key: str, digest: str) -> bool:
-    return _CHECKED.get((connection, key)) == digest
+def _judged(connection: str, key: str, digest: str) -> tuple[bool, dict | None]:
+    held = _CHECKED.get((connection, key))
+    return (True, held[1]) if held is not None and held[0] == digest else (False, None)
 
 
-def _remember_judged(connection: str, key: str, digest: str) -> None:
-    _CHECKED[(connection, key)] = digest
+def _remember_judged(connection: str, key: str, digest: str, arrived: dict | None = None) -> None:
+    _CHECKED[(connection, key)] = (digest, arrived)
     _CHECKED.move_to_end((connection, key))
     while len(_CHECKED) > _CHECKED_MAX:
         _CHECKED.popitem(last=False)
@@ -527,9 +529,11 @@ async def assess_mail(
             rows, ids, reader.offered_thread_ids(), source.message_id, selection.debtor
         )
         found = None
+        arrived = None
         judged = obligation_key(credential_id, selection.source, selection.quote)
         digest = _replies_digest(selection, eligible) if eligible else ""
-        if eligible and not _already_judged(credential_id, judged, digest):
+        already, arrived = _judged(credential_id, judged, digest) if eligible else (False, None)
+        if eligible and not already:
             answer = await run_email_gene(
                 gene_id="agent_email_followup_extractor",
                 prompt=json.dumps(
@@ -563,7 +567,6 @@ async def assess_mail(
                 _remember_judged(credential_id, judged, digest)
             if match and not found:
                 raise _refuse(422, "MAIL_MATCH_UNVERIFIED")
-        review = False
         if found and selection.document:
             verdict = await verify_document(
                 new_reader(), found, match.filename, selection, owner, consent_token, model_factory
@@ -571,13 +574,17 @@ async def assess_mail(
             if verdict == "mismatch":
                 found = None
                 _remember_judged(credential_id, judged, digest)
-            # A document this agent cannot read still arrived: the owner is asked to check it.
-            review = verdict == "unreadable"
+            elif verdict == "unreadable":
+                # A file this agent cannot read is not the promised document until the owner says
+                # it is. The promise is not settled: it is reported as arrived, to be reviewed.
+                arrived = {"source": source_ref(found), "filename": match.filename}
+                found = None
+                _remember_judged(credential_id, judged, digest, arrived)
         await reader.require_current()
         return {
             "source": source_ref(found) if found else None,
             "filename": match.filename if found else None,
-            **({"review": True} if found and review else {}),
+            **({"arrived": arrived} if arrived and not found else {}),
         }
     if ids != (source.message_id,):
         raise _refuse(409, "MAIL_SOURCE_CHANGED")

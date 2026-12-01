@@ -51,13 +51,29 @@ _MAX_MAILBOXES = 8
 _logger = logging.getLogger(__name__)
 
 
-def fingerprint(model_revision: int) -> str:
+def model_identity() -> str:
+    """Which model reads this owner's mail, in a form that survives a restart.
+
+    The pod's selection revision is a counter that starts over with every process, so it cannot be
+    saved. The provider, model and transport can: a different one assesses differently, a new key
+    for the same one does not.
+    """
+    from hushh_mcp.services.pod_ai_selection import current_ai_selection
+
+    selection = current_ai_selection()
+    if selection is None:
+        return "default"
+    shape = "|".join([selection.provider, selection.model or "", selection.transport or ""])
+    return hashlib.sha256(shape.encode("utf-8")).hexdigest()[:12]
+
+
+def fingerprint(identity: str) -> str:
     """What a saved finding depends on: the rules it was made under and the model that made it."""
     from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA
 
     shape = json.dumps(EMAIL_OVERVIEW_BRIEF_SCHEMA, sort_keys=True, default=str)
     digest = hashlib.sha256(shape.encode("utf-8")).hexdigest()[:12]
-    return f"{ASSESSMENT_VERSION}:{digest}:{int(model_revision)}"
+    return f"{ASSESSMENT_VERSION}:{digest}:{identity}"
 
 
 def thread_signature(thread: str, message_ids: list[str]) -> str:
@@ -95,6 +111,9 @@ class MailboxLedger:
         self.history = _history_state()
         # thread id -> [signature, assessed_at, attention, updates, unverified]
         self.threads: dict[str, list[Any]] = {}
+        # When the rules or the model changed, what was found before is still shown, and every
+        # conversation assessed before this moment is looked at again. 0: nothing is pending.
+        self.invalidated_at = 0.0
         self.dirty = False
 
     # -- reading -------------------------------------------------------------------------------
@@ -102,7 +121,7 @@ class MailboxLedger:
     def fresh(self, thread: str, signature: str, now: float) -> bool:
         """True when this exact conversation was assessed and nothing asks to look again."""
         entry = self.threads.get(thread)
-        if entry is None or entry[0] != signature:
+        if entry is None or entry[0] != signature or entry[1] < self.invalidated_at:
             return False
         retry = entry[4]
         return not (retry and now >= retry["at"])
@@ -134,8 +153,14 @@ class MailboxLedger:
             thread for thread, entry in self.threads.items() if entry[4] and now >= entry[4]["at"]
         ]
 
-    def open_threads(self) -> list[str]:
-        return [thread for thread, entry in self.threads.items() if entry[2]]
+    def shown_threads(self, now: float) -> list[str]:
+        """Conversations behind anything the owner can see: an open action, a current update, or a
+        finding waiting to be verified. A lost history position checks these first."""
+        return [
+            thread
+            for thread, entry in self.threads.items()
+            if entry[2] or entry[4] or any(_is_recent(item, entry[1], now) for item in entry[3])
+        ]
 
     # -- writing -------------------------------------------------------------------------------
 
@@ -177,6 +202,24 @@ class MailboxLedger:
         self.scan = fresh
         self.dirty = True
 
+    def invalidate(self, signature: str, now: float) -> None:
+        """The rules or the model changed. Nothing the owner can see is dropped: every saved
+        finding stays until its conversation is assessed again under the new ones."""
+        self.fingerprint = signature
+        self.invalidated_at = now
+        self.scan = _scan_state()
+        self.history = _history_state()
+        self.dirty = True
+
+    def finish_rescan(self) -> None:
+        """The whole mailbox was read again: what was not seen in it is gone, and nothing is pending."""
+        if not self.invalidated_at:
+            return
+        for thread in [t for t, entry in self.threads.items() if entry[1] < self.invalidated_at]:
+            del self.threads[thread]
+        self.invalidated_at = 0.0
+        self.dirty = True
+
     def shrink(self, keep_fraction: float = 0.8) -> bool:
         """Forget the oldest conversations with nothing open, so the object fits its bound.
 
@@ -203,16 +246,19 @@ class MailboxLedger:
             "scan": self.scan,
             "history": self.history,
             "threads": self.threads,
+            "invalidatedAt": self.invalidated_at,
         }
 
     @classmethod
-    def restore(cls, raw: Any, credential: str, subject: str, signature: str) -> MailboxLedger:
-        """What was saved, or a new ledger when it was made for another mailbox or other rules."""
+    def restore(
+        cls, raw: Any, credential: str, subject: str, signature: str, now: float
+    ) -> MailboxLedger:
+        """What was saved. A ledger made for another Google account is not used at all. One made
+        under other rules or another model keeps its findings and is assessed again."""
         ledger = cls(credential, subject, signature)
         if (
             not isinstance(raw, dict)
             or raw.get("subject") != subject
-            or raw.get("fingerprint") != signature
             or not isinstance(raw.get("scan"), dict)
             or not isinstance(raw.get("history"), dict)
             or not isinstance(raw.get("threads"), dict)
@@ -240,6 +286,10 @@ class MailboxLedger:
             **{k: v for k, v in raw["history"].items() if k in _history_state()},
         }
         ledger.threads = threads
+        pending = raw.get("invalidatedAt")
+        ledger.invalidated_at = float(pending) if isinstance(pending, (int, float)) else 0.0
+        if raw.get("fingerprint") != signature:
+            ledger.invalidate(signature, now)
         return ledger
 
 
@@ -269,11 +319,15 @@ class VolatileStore:
     def __init__(self) -> None:
         self._ledgers: OrderedDict[tuple[str, str], MailboxLedger] = OrderedDict()
 
-    async def load(self, credential: str, subject: str, signature: str) -> MailboxLedger:
+    async def load(
+        self, credential: str, subject: str, signature: str, now: float
+    ) -> MailboxLedger:
         held = self._ledgers.get((credential, subject))
-        if held is None or held.fingerprint != signature:
+        if held is None:
             held = MailboxLedger(credential, subject, signature)
             self._ledgers[(credential, subject)] = held
+        elif held.fingerprint != signature:
+            held.invalidate(signature, now)
         self._ledgers.move_to_end((credential, subject))
         while len(self._ledgers) > _MAX_MAILBOXES:
             self._ledgers.popitem(last=False)
@@ -324,10 +378,12 @@ class SealedStore:
             return {}, generation
         return mailboxes, generation
 
-    async def load(self, credential: str, subject: str, signature: str) -> MailboxLedger:
+    async def load(
+        self, credential: str, subject: str, signature: str, now: float
+    ) -> MailboxLedger:
         mailboxes, _ = await self._read()
         await self._log.require_open()
-        return MailboxLedger.restore(mailboxes.get(credential), credential, subject, signature)
+        return MailboxLedger.restore(mailboxes.get(credential), credential, subject, signature, now)
 
     async def save(self, ledger: MailboxLedger) -> bool:
         """Write this mailbox, leaving every other one as it is. False when it was not stored."""
