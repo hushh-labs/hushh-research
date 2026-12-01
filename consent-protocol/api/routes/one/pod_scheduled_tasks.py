@@ -57,7 +57,10 @@ def refused(exc: ScheduleRefused):
         )
         else 409
     )
-    return HTTPException(status, detail={"code": exc.code})
+    detail = {"code": exc.code}
+    if exc.schedule_id:
+        detail["schedule_id"] = exc.schedule_id
+    return HTTPException(status, detail=detail)
 
 
 def owner(authorization, *, write=False):

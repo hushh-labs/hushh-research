@@ -36,9 +36,11 @@ import {
 
 import {
   MAIL_FOLLOWUP_TEMPLATE,
+  PodScheduleError,
   PodScheduledTasksClient,
   type ScheduledTasksStatus,
 } from "@/lib/services/pod-scheduled-tasks";
+import { sendFailure } from "@/lib/mail/mail-followup-send-error";
 
 export type FollowupAction = "evidence" | "explain" | "plan" | "draft";
 
@@ -68,6 +70,8 @@ function sendLabel(schedule: Parameters<typeof followupSend>[0]): string {
     : "Did not go through";
 }
 
+const ALREADY_ON_RECORD = "A follow-up is already on record for this. Its status is on the card.";
+
 /** Sending now still goes through the one-time scheduled send, which needs more than a minute of lead. */
 const SEND_NOW_LEAD_SECONDS = 120;
 
@@ -90,7 +94,8 @@ export function MailFollowupsScreen({
   handoff?: { key: string; action: FollowupAction };
   /** One draft the Overview asked for; it is consumed once. */
   draftRequest?: MailDraftRequest;
-  onDraftSaved?: () => void;
+  /** Called once the draft is stored or sent, with the one line saying which, for the surface that opened this. */
+  onDraftSaved?: (message: string) => void;
   onDraftSavingChange?: (saving: boolean) => void;
   session: TodoWriteParams;
   account: string;
@@ -523,7 +528,42 @@ export function MailFollowupsScreen({
     setView("board");
     if (activeTask) CacheService.getInstance().invalidate(editKey(activeTask, reviewed.to));
     setNotice(message);
-    onDraftSaved?.();
+    onDraftSaved?.(message);
+  }
+  /**
+   * Hand the approved draft to the one-time scheduled send and link it to the follow-up. A send that did
+   * not go through is stopped first, so this approval replaces it. A send already on record for the same
+   * promise is linked, never doubled, so the card shows where it is.
+   */
+  async function approveSend(
+    mailbox: FollowupMailbox,
+    task: TodoItem,
+    reviewed: NonNullable<MailFollowup["draft"]>,
+    due: number,
+    signal: AbortSignal,
+  ): Promise<"scheduled" | "on-record"> {
+    const item = task.mailFollowup!;
+    const link = async (scheduleId: string) => {
+      const result = await tasks.updateMail(session, task, { scheduleId, watching: true });
+      if (!result.success) throw new Error("Schedule accepted. Check Scheduled Tasks before retrying.");
+      await scheduler.status(signal).then(setSchedules, () => undefined);
+    };
+    try {
+      const earlier = item.scheduleId
+        ? (await scheduler.status(signal)).tasks.find((row) => row.id === item.scheduleId)
+        : undefined;
+      if (earlier && (earlier.state === "needs_review" || earlier.state === "paused"))
+        await scheduler.control(earlier, "cancel", signal);
+      await link((await scheduler.sendMailFollowup(mailbox, item, reviewed, due, signal)).id);
+      return "scheduled";
+    } catch (cause) {
+      if (!(cause instanceof PodScheduleError)) throw new Error(sendFailure(cause));
+      if (cause.code === "SCHEDULE_REQUEST_CONFLICT" && cause.scheduleId) {
+        await link(cause.scheduleId);
+        return "on-record";
+      }
+      throw new Error(sendFailure(cause, cause.code));
+    }
   }
   // The app's own Back returns from a detail to the board before it leaves Mail; the board has no Back of its own.
   const pathname = usePathname();
@@ -729,6 +769,9 @@ export function MailFollowupsScreen({
           )}
           <div className={ui.footer}>
             {!activeTask && pendingDraft && <p className={ui.hint}>Saving links this reply to a follow-up.</p>}
+            {activeTask && previousSend?.kind === "failed" && (
+              <p className={ui.hint}>The last send did not go through. Check your Sent mail before sending again.</p>
+            )}
             {scheduleMode && activeTask ? (
               <button
                 type="button"
@@ -747,28 +790,13 @@ export function MailFollowupsScreen({
                       signal.throwIfAborted();
                       if (!current || current.status !== "pending" || current.revision !== activeTask.revision)
                         throw new Error("The task changed. Reopen Follow-ups.");
-                      const schedule = await scheduler.sendMailFollowup(
-                        box,
-                        activeTask.mailFollowup!,
-                        draft,
-                        due,
-                        signal,
-                      );
-                      const result = await tasks.updateMail(
-                        session,
-                        activeTask,
-                        { scheduleId: schedule.id, watching: true },
-                      );
-                      if (!result.success)
-                        throw new Error(
-                          "Schedule accepted. Check Scheduled Tasks before retrying.",
-                        );
-                      return tasks.load(session);
+                      const outcome = await approveSend(box, activeTask, draft, due, signal);
+                      return { saved: await tasks.load(session), outcome };
                     },
-                    (saved) => {
+                    ({ saved, outcome }) => {
                       setItems(saved.tasks);
                       setView("board");
-                      setNotice("Follow-up scheduled.");
+                      setNotice(outcome === "on-record" ? ALREADY_ON_RECORD : "Follow-up scheduled.");
                     },
                   )
                 }
@@ -807,19 +835,21 @@ export function MailFollowupsScreen({
                       // handed to the same one-time scheduled send as "Approve and schedule".
                       const { task } = await persistDraft(box, draft, signal);
                       signal.throwIfAborted();
-                      const schedule = await scheduler.sendMailFollowup(
+                      const outcome = await approveSend(
                         box,
-                        task.mailFollowup!,
+                        task,
                         draft,
                         Math.floor(Date.now() / 1000) + SEND_NOW_LEAD_SECONDS,
                         signal,
                       );
-                      const result = await tasks.updateMail(session, task, { scheduleId: schedule.id, watching: true });
-                      if (!result.success)
-                        throw new Error("Schedule accepted. Check Scheduled Tasks before retrying.");
-                      return tasks.load(session);
+                      return { saved: await tasks.load(session), outcome };
                     },
-                    (saved) => settled(saved, draft, "Sending in about 2 minutes. Stops if the reply arrives."),
+                    ({ saved, outcome }) =>
+                      settled(
+                        saved,
+                        draft,
+                        outcome === "on-record" ? ALREADY_ON_RECORD : "Sending in about 2 minutes. Stops if the reply arrives.",
+                      ),
                   ).finally(() => {
                     setSendingNow(false);
                     onDraftSavingChange?.(false);
