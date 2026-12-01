@@ -793,6 +793,26 @@
       "transparency",
       "user_id"
     ],
+    "calendar_holds": [
+      "account_id",
+      "calendar_id",
+      "confirmed_event_id",
+      "created_at",
+      "end_at",
+      "expires_at",
+      "hold_id",
+      "organizer_hash",
+      "provider_event_id",
+      "review_id",
+      "settled_at",
+      "source_calendar_id",
+      "source_event_id",
+      "start_at",
+      "state",
+      "state_reason",
+      "updated_at",
+      "user_id"
+    ],
     "calendar_sync_cursors": [
       "account_id",
       "calendar_id",

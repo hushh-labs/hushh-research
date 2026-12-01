@@ -12,6 +12,7 @@ import base64
 import hashlib
 import ipaddress
 import json
+import logging
 import re
 import secrets
 from datetime import UTC, datetime, time, timedelta
@@ -33,6 +34,7 @@ from hushh_mcp.services.calendar_attendance_confirmation import (
     send_reviewed_organizer_mail,
 )
 from hushh_mcp.services.calendar_decline_comment import clean_decline_reason, patch_with_comment
+from hushh_mcp.services.calendar_holds import CalendarHoldService, hold_hours
 from hushh_mcp.services.calendar_invitations import own_attendee
 from hushh_mcp.services.gmail_delivery_service import get_gmail_delivery_service
 from hushh_mcp.services.google_calendar_service import (
@@ -41,6 +43,8 @@ from hushh_mcp.services.google_calendar_service import (
 )
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.product_value_receipts import capture_value_epoch, record_calendar_effect
+
+logger = logging.getLogger(__name__)
 
 _READABLE_CALENDAR_ROLES = frozenset({"reader", "writer", "owner", "writerWithoutPrivateAccess"})
 _INVENTORY_MAX = 100
@@ -974,7 +978,12 @@ class CalendarScheduleService:
         response_status: str = "declined",
         expected_account_email: str | None = None,
         review_kind: AttendanceReviewKind = "legacy_owner",
+        hold: bool = False,
     ):
+        if hold and not (
+            offer_times and exact_time and response_status == "declined" and not mail_only_retry
+        ):
+            raise _error("A hold needs one exact alternative time offered with your decline.")
         if compose_message and not (send_message or offer_times):
             raise _error("Email composition requires an organiser message.")
         if (offer_times or send_message) and response_status != "declined":
@@ -1059,6 +1068,21 @@ class CalendarScheduleService:
                 alternatives = [
                     {key: proposed[key] for key in ("start_at", "end_at", "duration_minutes")}
                 ]
+                if hold:
+                    if conflicts:
+                        raise _error(
+                            "This time is not free on every included calendar, so it cannot be held. Choose another time.",
+                            409,
+                            "calendar_hold_conflict",
+                        )
+                    plan["hold"] = {
+                        "calendar_id": "primary",
+                        "start_at": proposed["start_at"],
+                        "end_at": proposed["end_at"],
+                        "time_zone": time_zone,
+                        "title": str(event.get("summary") or "our meeting"),
+                        "organizer_email": organizer_email,
+                    }
             elif offer_times:
                 openings = await self.availability(
                     user_id=user_id,
@@ -1133,6 +1157,8 @@ class CalendarScheduleService:
                     .strftime("%d %b %Y, %H:%M")
                 )
                 body += f"\n\nProposed time: {start_label} – {end_label} ({time_zone}), {proposed['duration_minutes']} minutes. Please confirm and update your invitation."
+                if hold:
+                    body += f"\nI am holding this time for {hold_hours()} hours."
             # The sealed plan binds the exact recipient and message to confirmation.
             draft = {
                 "to": organizer_email,
@@ -1192,6 +1218,7 @@ class CalendarScheduleService:
             "availability": availability,
             "openings": alternatives,
             "exact_time": exact_time,
+            **({"hold": {"hours": hold_hours()}} if plan.get("hold") else {}),
             "review_token": review_token,
             "title": event.get("summary") or "Untitled event",
             "start": event.get("start"),
@@ -1289,6 +1316,30 @@ class CalendarScheduleService:
                     "This invitation is no longer declined. Review it again before sending Mail.",
                     409,
                 )
+            if plan.get("hold") and not mail_only_retry:
+                # Reserve the time first: it is private and reversible. If it cannot be
+                # placed, nothing has been declined or sent and the owner can try again.
+                held = plan["hold"]
+                placed = await CalendarHoldService(calendar=self.calendar, db=self.db).create(
+                    user_id=user_id,
+                    review_id=review_id,
+                    binding=tuple(plan["binding"]),
+                    source_calendar_id=plan.get("calendar_id", "primary"),
+                    source_event_id=plan["event_id"],
+                    title=held["title"],
+                    organizer_email=held["organizer_email"],
+                    start_at=held["start_at"],
+                    end_at=held["end_at"],
+                    time_zone=held["time_zone"],
+                    calendar_id=held.get("calendar_id", "primary"),
+                )
+                result["hold"] = placed
+                if placed["state"] != "active":
+                    raise _error(
+                        "The time could not be held, so nothing was declined or sent. Try again, or offer the time without a hold.",
+                        409,
+                        "calendar_hold_unavailable",
+                    )
             comment_changed = (
                 bool(plan.get("decline_reason"))
                 and attendee.get("comment", "") != plan["decline_reason"]
@@ -1344,6 +1395,19 @@ class CalendarScheduleService:
                 else "Calendar could not confirm your response."
             )
         await send_reviewed_organizer_mail(self, user_id=user_id, plan=plan, result=result)
+        if (result.get("hold") or {}).get("state") == "active" and result["calendar"] == "failed":
+            # The decline did not happen, so nothing was offered. Do not keep the time.
+            try:
+                result["hold"] = await CalendarHoldService(
+                    calendar=self.calendar, db=self.db
+                ).release(
+                    user_id=user_id,
+                    hold_id=result["hold"]["hold_id"],
+                    reason="not_declined",
+                    binding=tuple(plan["binding"]),
+                )
+            except GoogleConnectionError:
+                logger.warning("calendar.hold.release_after_failed_decline_unconfirmed")
         await self._sql(
             "UPDATE calendar_attendance_reviews SET state = 'complete', result_json = CAST(:result AS jsonb) WHERE review_id = :review_id AND user_id = :user_id",
             {**params, "result": json.dumps(result)},
