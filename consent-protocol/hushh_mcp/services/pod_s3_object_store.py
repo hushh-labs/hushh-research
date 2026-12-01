@@ -13,7 +13,6 @@ pod crypto-erasure across:
 
 from __future__ import annotations
 
-import asyncio
 import os
 import re
 import threading
@@ -32,6 +31,10 @@ from hushh_mcp.services.pod_object_version import (
     ABSENT,
     ObjectVersion,
     run_write_to_completion,
+)
+from hushh_mcp.services.pod_storage_transport import (
+    POD_STORAGE_POOL_MAXSIZE,
+    run_pod_storage_io,
 )
 
 S3_URI_ENV = "POD_STORAGE_S3_URI"
@@ -131,29 +134,34 @@ class S3ObjectStore:
         self._location = parse_s3_uri(s3_uri)
         self._prefix_segments = tuple(s for s in self._location.prefix.split("/") if s)
         self._client = s3_client
+        self._client_lock = threading.Lock()
 
     def _s3(self) -> Any:
         if self._client is not None:
             return self._client
-        try:
-            import boto3  # type: ignore[import-not-found]
-            from botocore.config import Config  # type: ignore[import-not-found]
-        except ImportError as exc:
-            raise PodMultiCloudStorageError(
-                "boto3 is required for live S3 pod object storage"
-            ) from exc
-        kwargs = resolve_aws_boto3_client_kwargs("s3")
-        client_config = Config(
-            connect_timeout=_CONNECT_TIMEOUT_SECONDS,
-            read_timeout=_READ_TIMEOUT_SECONDS,
-            retries={"max_attempts": 2, "mode": "standard"},
-        )
-        existing_config = kwargs.get("config")
-        if existing_config is not None:
-            client_config = client_config.merge(existing_config)
-        kwargs["config"] = client_config
-        self._client = boto3.client("s3", **kwargs)
-        return self._client
+        with self._client_lock:
+            if self._client is not None:
+                return self._client
+            try:
+                import boto3  # type: ignore[import-not-found]
+                from botocore.config import Config  # type: ignore[import-not-found]
+            except ImportError as exc:
+                raise PodMultiCloudStorageError(
+                    "boto3 is required for live S3 pod object storage"
+                ) from exc
+            kwargs = resolve_aws_boto3_client_kwargs("s3")
+            client_config = Config(
+                connect_timeout=_CONNECT_TIMEOUT_SECONDS,
+                read_timeout=_READ_TIMEOUT_SECONDS,
+                max_pool_connections=POD_STORAGE_POOL_MAXSIZE,
+                retries={"max_attempts": 2, "mode": "standard"},
+            )
+            existing_config = kwargs.get("config")
+            if existing_config is not None:
+                client_config = client_config.merge(existing_config)
+            kwargs["config"] = client_config
+            self._client = boto3.client("s3", **kwargs)
+            return self._client
 
     def _key(self, key: str) -> str:
         composed = "/".join(self._prefix_segments + object_key_segments(key))
@@ -238,7 +246,7 @@ class S3ObjectStore:
         return data
 
     async def get_with_generation(self, key: str) -> tuple[Optional[bytes], ObjectVersion]:
-        return await asyncio.to_thread(self.get_with_generation_blocking, key)
+        return await run_pod_storage_io(self.get_with_generation_blocking, key)
 
     async def get_bounded_with_generation(
         self, key: str, *, max_bytes: int
@@ -262,12 +270,12 @@ class S3ObjectStore:
         return await run_write_to_completion(self.put_if_generation_blocking, key, data, expected)
 
     async def delete(self, key: str) -> bool:
-        return await asyncio.to_thread(self.delete_blocking, key)
+        return await run_pod_storage_io(self.delete_blocking, key)
 
     def list_page_blocking(
         self, prefix: str, cursor: str = "", limit: int = 100
     ) -> tuple[list[str], str]:
-        if not 1 <= limit <= 100 or len(cursor) > 4096:
+        if not 1 <= limit <= 1000 or len(cursor) > 4096:
             raise ValueError("invalid page request")
         root = "/".join(self._prefix_segments + object_key_segments(prefix)) + "/"
         kwargs: dict[str, Any] = {
@@ -303,7 +311,7 @@ class S3ObjectStore:
     async def list_page(
         self, prefix: str, cursor: str = "", limit: int = 100
     ) -> tuple[list[str], str]:
-        return await asyncio.to_thread(self.list_page_blocking, prefix, cursor, limit)
+        return await run_pod_storage_io(self.list_page_blocking, prefix, cursor, limit)
 
 
 _PROCESS_PREFIX_TOKEN_LOCK = threading.Lock()
@@ -571,7 +579,7 @@ class PrefixTokenObjectStore:
         return data
 
     async def get_with_generation(self, key: str) -> tuple[Optional[bytes], ObjectVersion]:
-        return await asyncio.to_thread(self.get_with_generation_blocking, key)
+        return await run_pod_storage_io(self.get_with_generation_blocking, key)
 
     async def get_bounded_with_generation(
         self, key: str, *, max_bytes: int
@@ -595,12 +603,12 @@ class PrefixTokenObjectStore:
         return await run_write_to_completion(self.put_if_generation_blocking, key, data, expected)
 
     async def delete(self, key: str) -> bool:
-        return await asyncio.to_thread(self.delete_blocking, key)
+        return await run_pod_storage_io(self.delete_blocking, key)
 
     def list_page_blocking(
         self, prefix: str, cursor: str = "", limit: int = 100
     ) -> tuple[list[str], str]:
-        if not 1 <= limit <= 100 or len(cursor) > 4096:
+        if not 1 <= limit <= 1000 or len(cursor) > 4096:
             raise ValueError("invalid page request")
         url = self._url(prefix)
         response = self._request(
@@ -636,4 +644,4 @@ class PrefixTokenObjectStore:
     async def list_page(
         self, prefix: str, cursor: str = "", limit: int = 100
     ) -> tuple[list[str], str]:
-        return await asyncio.to_thread(self.list_page_blocking, prefix, cursor, limit)
+        return await run_pod_storage_io(self.list_page_blocking, prefix, cursor, limit)

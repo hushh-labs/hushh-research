@@ -491,3 +491,71 @@ def test_prefix_store_wires_hub_refresh_alongside_bootstrap_env_token_and_retrie
     assert data2 == b"ok"
     assert mint_attempts == 2
     assert seen_auth[-1] == "Bearer refreshed-hub-bearer"
+
+
+async def test_prefix_gateway_gcs_start_offset_and_parallel_cold_projection_wire_roundtrip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.pod_commit_log import GcsObjectStore
+    from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
+    from tests.floci_wire_harness import floci_gcp_wire_environment
+
+    secret = "prefix_gateway_gcs_wire_secret_material_32b"  # noqa: S105
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
+    monkeypatch.setenv(BROKER_SEAL_SECRET_ENV, secret)
+    monkeypatch.setenv(PREFIX_ALLOW_LOOPBACK_HTTP_ENV, "1")
+
+    with floci_gcp_wire_environment() as gcp_env:
+        monkeypatch.setenv("FLOCI_GCP_ENDPOINT_URL", gcp_env.endpoint_url)
+        gcs_store = GcsObjectStore("hussh-hosted-pods-test")
+        reg = _FakeRegistry(
+            {
+                "user_id": "owner-gw-gcs-01",
+                "hushh_id": "ha1_gw_gcs_01",
+                "placement_epoch": 1,
+                "status": "provisioned",
+                "backend_metadata": {},
+            }
+        )
+        set_storage_gateway_overrides_for_tests(
+            store_factory=lambda: gcs_store,
+            registry_factory=lambda: reg,
+        )
+        try:
+            app = FastAPI()
+            app.include_router(gateway_router)
+            with TestClient(app) as client:
+                token, _ = mint_prefix_gateway_token(
+                    owner_id="owner-gw-gcs-01",
+                    hushh_id="ha1_gw_gcs_01",
+                    placement_epoch=1,
+                    ttl_seconds=600,
+                )
+                prefix_store = PrefixTokenObjectStore(
+                    "http://127.0.0.1:8080/api/one/pod/storage-gateway/pods/ha1_gw_gcs_01",
+                    bearer_token=token,
+                    session=_TestClientRequestsAdapter(client),
+                )
+                writer = PodCommitLog(prefix_store, b"P" * 32, owner_id="ha1_gw_gcs_01")
+                for idx in range(36):
+                    kind = (
+                        "pod_config_v1" if idx == 0 else "browser_task_v1" if idx == 20 else "note"
+                    )
+                    await writer.append(kind, {"idx": idx})
+
+                # Verify wide limit<=1000 and cursor startOffset resumption over GCS wire.
+                page1, cur1 = await prefix_store.list_page("records", limit=15)
+                assert len(page1) == 15 and cur1 == page1[-1]
+                page2, cur2 = await prefix_store.list_page("records", cursor=cur1, limit=500)
+                assert len(page2) == 21 and cur2 == ""
+                assert page1 + page2 == sorted(set(page1 + page2))
+
+                cold_reader = PodCommitLog(prefix_store, b"P" * 32, owner_id="ha1_gw_gcs_01")
+                recovered = await OwnerRecoveryProjection(owner="ha1_gw_gcs_01").replay(cold_reader)
+                assert [row["kind"] for row in recovered] == [
+                    "pod_config_v1",
+                    "browser_task_v1",
+                ]
+        finally:
+            set_storage_gateway_overrides_for_tests()

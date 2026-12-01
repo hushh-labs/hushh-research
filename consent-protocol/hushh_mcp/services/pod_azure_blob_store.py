@@ -20,7 +20,6 @@ Status mapping, as MEASURED against a real account (byoc-azure.md, 2026-10-02):
 
 from __future__ import annotations
 
-import asyncio
 import email.utils
 import re
 import urllib.parse
@@ -38,6 +37,7 @@ from hushh_mcp.services.pod_object_version import (
     ObjectVersion,
     run_write_to_completion,
 )
+from hushh_mcp.services.pod_storage_transport import run_pod_storage_io
 from hushh_mcp.services.pod_workload_identity import forget_workload_token, get_workload_token
 
 STORAGE_RESOURCE = "https://storage.azure.com"
@@ -165,7 +165,7 @@ class AzureBlobObjectStore:
         if session is None:
             from hushh_mcp.services.pod_storage_transport import PodStorageTransport
 
-            session = PodStorageTransport()
+            session = PodStorageTransport(shared_pool=True)
         self._session = session
         self._sas_token = (sas_token or "").strip().lstrip("?") or None
         # The pod's own identity, minted over the same egress session as the data.
@@ -283,7 +283,7 @@ class AzureBlobObjectStore:
         return data
 
     async def get_with_generation(self, key: str) -> tuple[Optional[bytes], ObjectVersion]:
-        return await asyncio.to_thread(self.get_with_generation_blocking, key)
+        return await run_pod_storage_io(self.get_with_generation_blocking, key)
 
     async def get_bounded_with_generation(
         self, key: str, *, max_bytes: int
@@ -304,7 +304,7 @@ class AzureBlobObjectStore:
             finally:
                 response.close()
 
-        return await asyncio.to_thread(read)
+        return await run_pod_storage_io(read)
 
     async def get_bounded(self, key: str, *, max_bytes: int) -> bytes | None:
         from hushh_mcp.services.pod_bounded_object import read_bounded_response
@@ -315,7 +315,7 @@ class AzureBlobObjectStore:
             )
             return read_bounded_response(response, max_bytes=max_bytes)
 
-        return await asyncio.to_thread(read)
+        return await run_pod_storage_io(read)
 
     async def put(self, key: str, data: bytes) -> None:
         if await self.put_if_generation(key, data, ABSENT) is None:
@@ -327,7 +327,55 @@ class AzureBlobObjectStore:
         return await run_write_to_completion(self.put_if_generation_blocking, key, data, expected)
 
     async def delete(self, key: str) -> bool:
-        return await asyncio.to_thread(self.delete_blocking, key)
+        return await run_pod_storage_io(self.delete_blocking, key)
+
+    async def list_page(
+        self, prefix: str, cursor: str = "", limit: int = 100
+    ) -> tuple[list[str], str]:
+        if not 1 <= limit <= 1000 or len(cursor) > 4096:
+            raise ValueError("invalid page request")
+        from defusedxml.ElementTree import fromstring
+
+        from hushh_mcp.services.pod_bounded_object import read_bounded_response
+
+        root = "/".join(self._prefix_segments + object_key_segments(prefix)) + "/"
+
+        def read() -> tuple[list[str], str]:
+            params = {
+                "restype": "container",
+                "comp": "list",
+                "prefix": root,
+                "marker": cursor,
+                "maxresults": str(limit),
+            }
+            list_url = f"{self._location.account_url}/{self._location.container}"
+            if self._sas_token:
+                list_url = f"{list_url}?{self._sas_token}"
+            response = self._send(
+                "get",
+                list_url,
+                {"Accept-Encoding": "identity"},
+                params=params,
+                stream=True,
+            )
+            raw = read_bounded_response(response, max_bytes=4 * 1024 * 1024)
+            if raw is None:
+                raise PodBlobStorageError("pod blob listing unavailable")
+            tree = fromstring(raw)
+            following = tree.findtext("NextMarker") or ""
+            if tree.tag != "EnumerationResults" or len(following) > 4096:
+                raise PodBlobStorageError("pod blob listing response invalid")
+            names: list[str] = []
+            for blob in tree.findall("./Blobs/Blob"):
+                name = blob.findtext("Name") or ""
+                if not name.startswith(root) or len(names) >= limit:
+                    raise PodBlobStorageError("pod blob listing escaped prefix or page bound")
+                relative = name[len(self._location.prefix) + 1 :] if self._location.prefix else name
+                object_key_segments(relative)
+                names.append(relative)
+            return names, following
+
+        return await run_pod_storage_io(read)
 
 
 __all__ = [

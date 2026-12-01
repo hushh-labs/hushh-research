@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import functools
 import threading
 import weakref
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from http.cookiejar import DefaultCookiePolicy
-from typing import Any
+from typing import Any, TypeVar
+
+POD_STORAGE_POOL_CONNECTIONS = 16
+POD_STORAGE_POOL_MAXSIZE = 32
+
+_T = TypeVar("_T")
 
 
 class _NoCookies(DefaultCookiePolicy):
@@ -46,8 +56,8 @@ class PodStorageTransport:
                             return super().proxy_manager_for(proxy, **proxy_kwargs)
 
                 self._shared_adapter = _ThreadSafePoolAdapter(
-                    pool_connections=8,
-                    pool_maxsize=16,
+                    pool_connections=POD_STORAGE_POOL_CONNECTIONS,
+                    pool_maxsize=POD_STORAGE_POOL_MAXSIZE,
                 )
             return self._shared_adapter
 
@@ -96,6 +106,8 @@ class PodStorageTransport:
 
 _SHARED_POD_TRANSPORT_LOCK = threading.Lock()
 _SHARED_POD_TRANSPORT: PodStorageTransport | None = None
+_STORAGE_IO_EXECUTOR_LOCK = threading.Lock()
+_STORAGE_IO_EXECUTOR: ThreadPoolExecutor | None = None
 
 
 def shared_pod_storage_transport() -> PodStorageTransport:
@@ -107,3 +119,24 @@ def shared_pod_storage_transport() -> PodStorageTransport:
         if _SHARED_POD_TRANSPORT is None:
             _SHARED_POD_TRANSPORT = PodStorageTransport(shared_pool=True)
         return _SHARED_POD_TRANSPORT
+
+
+def _storage_io_executor() -> ThreadPoolExecutor:
+    global _STORAGE_IO_EXECUTOR
+    if _STORAGE_IO_EXECUTOR is not None:
+        return _STORAGE_IO_EXECUTOR
+    with _STORAGE_IO_EXECUTOR_LOCK:
+        if _STORAGE_IO_EXECUTOR is None:
+            _STORAGE_IO_EXECUTOR = ThreadPoolExecutor(
+                max_workers=POD_STORAGE_POOL_MAXSIZE,
+                thread_name_prefix="pod-storage-io",
+            )
+        return _STORAGE_IO_EXECUTOR
+
+
+async def run_pod_storage_io(func: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
+    """Run blocking object-store HTTP I/O without 1-vCPU default-executor starvation."""
+    loop = asyncio.get_running_loop()
+    ctx = contextvars.copy_context()
+    call = functools.partial(ctx.run, func, *args, **kwargs)
+    return await loop.run_in_executor(_storage_io_executor(), call)
