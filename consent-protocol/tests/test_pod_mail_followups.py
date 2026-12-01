@@ -370,6 +370,96 @@ async def test_claim_checks_for_reply_before_confirmed_thread_delivery(
         )
 
 
+async def _scheduled_send(monkeypatch, *, before_send=None, delivery_error=None):
+    """Run the scheduled send with a step that fails before, or at, the Gmail send."""
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    from hushh_mcp.services import pod_scheduled_mail as scheduled
+    from hushh_mcp.services.gmail_delivery_service import GmailReplyContext
+
+    request = {**REQUEST, "due": 1800000000, "address": "c@example.test", "draft": DRAFT}
+    row = {
+        "repeat": "once",
+        "first_run_at": request["due"],
+        "next_run_at": request["due"],
+        "revision": 2,
+        "last_run": {},
+        "terms": {"request": request, "fingerprint": "source-proof", "model": {"id": "bound"}},
+    }
+
+    async def change(edit, **_kwargs):
+        return edit({"scheduled": row})
+
+    lease = SimpleNamespace(
+        claimed=row,
+        check=AsyncMock(),
+        _current=lambda rows: rows["scheduled"],
+        journal=SimpleNamespace(change=change, check_horizon=AsyncMock()),
+    )
+    grants = SimpleNamespace(
+        owner_id="owner",
+        authority=SimpleNamespace(hushh_id="pod"),
+        invocation=lambda _: SimpleNamespace(bind=lambda: nullcontext("reference")),
+    )
+    runtime = ScheduledMailFollowup(grants, object(), AsyncMock())
+    model = SimpleNamespace(
+        binding=SimpleNamespace(model_dump=lambda: {"id": "bound"}), build=Mock()
+    )
+    monkeypatch.setattr(
+        scheduled,
+        "resolve_scheduled_model",
+        AsyncMock(return_value=model, side_effect=before_send),
+    )
+    monkeypatch.setattr(scheduled, "resolve_request_secret", lambda _: "synthetic")
+    monkeypatch.setattr(scheduled, "run_mail", AsyncMock(return_value={"source": None}))
+    held = SimpleNamespace(account_subject="subject-c", credential_id="slot-c", status="connected")
+    monkeypatch.setattr(
+        mail.credentials, "active_mail_account", lambda slot: held if slot == "mail-c" else None
+    )
+    connection = SimpleNamespace(
+        _email="c@example.test", get_modify_access_token=AsyncMock(return_value="synthetic")
+    )
+    envelope = SimpleNamespace(
+        fingerprint="source-proof",
+        recipient_email=DRAFT["to"],
+        reply_context=GmailReplyContext("cafe"),
+    )
+    monkeypatch.setattr(runtime, "envelope", AsyncMock(return_value=(envelope, connection, held)))
+    monkeypatch.setattr(scheduled, "resolve_pod_log_key", lambda: KEY)
+    delivery = AsyncMock(
+        return_value={"status": "sent", "message_id": "c0ffee"}, side_effect=delivery_error
+    )
+    monkeypatch.setattr(
+        scheduled,
+        "PodGmailMailboxActions",
+        lambda owner, connection: SimpleNamespace(deliver_thread_reply=delivery),
+    )
+    return runtime, lease, delivery
+
+
+@pytest.mark.asyncio
+async def test_a_step_that_fails_before_the_send_leaves_nothing_uncertain(monkeypatch, caplog):
+    runtime, lease, delivery = await _scheduled_send(
+        monkeypatch, before_send=ScheduleRefused("SCHEDULE_MODEL_UNAVAILABLE")
+    )
+    with caplog.at_level("WARNING"):
+        assert await runtime.run_claimed(lease) == "needs_review"
+    delivery.assert_not_awaited()
+    assert "mail_followup_send_not_sent reason=ScheduleRefused" in caplog.text
+    assert "SCHEDULE_MODEL_UNAVAILABLE" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_failure_at_the_send_itself_stays_uncertain(monkeypatch):
+    runtime, lease, delivery = await _scheduled_send(
+        monkeypatch, delivery_error=ConnectionError("synthetic reset after the request left")
+    )
+    with pytest.raises(ConnectionError):
+        await runtime.run_claimed(lease)
+    delivery.assert_awaited_once()
+
+
 def test_hub_does_not_register_mail_followup_content_routes():
     from api.routes.one._hub_router import router
 

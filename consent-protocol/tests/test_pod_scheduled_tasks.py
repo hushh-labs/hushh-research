@@ -909,3 +909,109 @@ async def test_control_cannot_advance_an_exact_time_capability(scheduled_tasks):
         await world.runtime.control(row["id"], row["revision"], "run_now", confirmed=True)
     assert (await world.runtime.get(row["id"]))["next_run_at"] == 1100
     world.capability.run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_different_request_for_the_same_approval_names_the_existing_schedule(
+    scheduled_tasks,
+):
+    from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused
+
+    world = scheduled_tasks
+    grant = {"subject_id": "browser", "version": 1}
+    first = await world.runtime.create(schedule_request(), grant=grant)
+    with pytest.raises(ScheduleRefused) as refused:
+        await world.runtime.create(schedule_request(first_run_at=1200), grant=grant)
+    assert refused.value.code == "SCHEDULE_REQUEST_CONFLICT"
+    assert refused.value.schedule_id == first["id"]
+
+
+def test_the_route_returns_the_schedule_only_where_a_refusal_names_one():
+    from api.routes.one.pod_scheduled_tasks import refused
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+
+    named = refused(
+        ScheduleRefused("SCHEDULE_REQUEST_CONFLICT", schedule_id="schedule_" + "a" * 32)
+    )
+    assert (named.status_code, named.detail) == (
+        409,
+        {"code": "SCHEDULE_REQUEST_CONFLICT", "schedule_id": "schedule_" + "a" * 32},
+    )
+    assert refused(ScheduleRefused("SCHEDULE_TERMINAL")).detail == {"code": "SCHEDULE_TERMINAL"}
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_schedule_is_replaced_by_a_new_approval_and_history_stays_valid(
+    scheduled_tasks,
+):
+    world = scheduled_tasks
+    grant = {"subject_id": "browser", "version": 1}
+    first = await world.runtime.create(schedule_request(), grant=grant)
+    old_delivery = world.delivery.offer.call_args.args[:3]
+    stopped = await world.runtime.control(first["id"], first["revision"], "cancel")
+    assert stopped["state"] == "cancelled"
+
+    replaced = await world.runtime.create(schedule_request(first_run_at=1200), grant=grant)
+    assert replaced["id"] == first["id"]
+    assert replaced["state"] == "scheduled"
+    assert replaced["next_run_at"] == 1200
+    assert replaced["revision"] > stopped["revision"]
+    assert replaced["last_run"] is None
+
+    # The sealed history replays with the replacement, and the stopped delivery never runs the effect.
+    restarted = world.build()
+    assert [row["state"] for row in await restarted.list()] == ["scheduled"]
+    world.clock[0] = 1201
+    await restarted.run(*old_delivery)
+    world.capability.run.assert_not_awaited()
+    world.capability.run.return_value = "completed"
+    new_delivery = world.delivery.offer.call_args.args[:3]
+    assert (await restarted.run(*new_delivery))["state"] == "completed"
+    world.capability.run.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_that_completed_is_never_replaced(scheduled_tasks):
+    from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused
+
+    world = scheduled_tasks
+    grant = {"subject_id": "browser", "version": 1}
+    created = await world.runtime.create(schedule_request(), grant=grant)
+    delivery = world.delivery.offer.call_args.args[:3]
+    world.clock[0] = 1101
+    assert (await world.runtime.run(*delivery))["state"] == "completed"
+    with pytest.raises(ScheduleRefused) as refused:
+        await world.runtime.create(schedule_request(first_run_at=1500), grant=grant)
+    assert refused.value.code == "SCHEDULE_REQUEST_CONFLICT"
+    assert refused.value.schedule_id == created["id"]
+    world.capability.run.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_that_could_not_confirm_its_send_is_not_replaced_until_stopped(
+    scheduled_tasks,
+):
+    from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused
+
+    world = scheduled_tasks
+    grant = {"subject_id": "browser", "version": 1}
+    created = await world.runtime.create(schedule_request(), grant=grant)
+    delivery = world.delivery.offer.call_args.args[:3]
+    world.clock[0] = 1101
+    world.capability.run.side_effect = RuntimeError("synthetic provider failure")
+    with pytest.raises(RuntimeError):
+        await world.runtime.run(*delivery)
+    uncertain = await world.runtime.get(created["id"])
+    assert (uncertain["state"], uncertain["last_run"]["state"]) == (
+        "needs_review",
+        "outcome_uncertain",
+    )
+
+    with pytest.raises(ScheduleRefused) as refused:
+        await world.runtime.create(schedule_request(first_run_at=1500), grant=grant)
+    assert refused.value.code == "SCHEDULE_REQUEST_CONFLICT"
+
+    stopped = await world.runtime.control(created["id"], uncertain["revision"], "cancel")
+    assert stopped["state"] == "cancelled"
+    again = await world.runtime.create(schedule_request(first_run_at=1500), grant=grant)
+    assert (again["state"], again["next_run_at"]) == ("scheduled", 1500)
