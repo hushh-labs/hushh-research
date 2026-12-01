@@ -561,8 +561,16 @@ class HushhAuthPlugin : Plugin() {
             calendarScopes.add(Scope("https://www.googleapis.com/auth/drive.metadata.readonly"))
         }
         if (call.getBoolean("includeMailAccess", false) == true) {
-            calendarScopes.add(Scope("https://www.googleapis.com/auth/gmail.readonly"))
-            calendarScopes.add(Scope("https://www.googleapis.com/auth/gmail.send"))
+            // Ask only for the Mail scopes the server named (what Mail does not hold yet).
+            // A server that names none asks for the whole pair, as it always did.
+            val wanted = runCatching { call.getArray("mailScopes")?.toList<String>() }
+                .getOrNull().orEmpty().toSet()
+            if (wanted.isEmpty() || "read" in wanted) {
+                calendarScopes.add(Scope("https://www.googleapis.com/auth/gmail.readonly"))
+            }
+            if (wanted.isEmpty() || "send" in wanted) {
+                calendarScopes.add(Scope("https://www.googleapis.com/auth/gmail.send"))
+            }
         }
         val calendarOptions = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             .requestServerAuthCode(serverClientId, true)

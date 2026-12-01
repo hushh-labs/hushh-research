@@ -13,10 +13,17 @@ CALENDAR_MEET_READ_SCOPE = "https://www.googleapis.com/auth/meetings.space.reado
 CALENDAR_MEET_DRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.meet.readonly"
 CALENDAR_SHARED_DRIVE_METADATA_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly"
 MEETING_SCOPES = {CALENDAR_MEET_READ_SCOPE, CALENDAR_MEET_DRIVE_READ_SCOPE}
-NATIVE_MAIL_SCOPES = {
-    "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/gmail.send",
-}
+NATIVE_MAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+NATIVE_MAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+NATIVE_MAIL_SCOPES = {NATIVE_MAIL_READ_SCOPE, NATIVE_MAIL_SEND_SCOPE}
+# A native consent may ask for the whole Mail pair or only what the owner's Mail does not
+# hold yet. These exact sets are the only Mail requests a native attempt can carry.
+NATIVE_MAIL_REQUESTS: tuple[frozenset[str], ...] = (
+    frozenset(),
+    frozenset({NATIVE_MAIL_READ_SCOPE}),
+    frozenset({NATIVE_MAIL_SEND_SCOPE}),
+    frozenset(NATIVE_MAIL_SCOPES),
+)
 
 
 @dataclass(frozen=True)
@@ -74,7 +81,7 @@ async def require_existing_calendar_optional_scopes(
 def native_allowed_scope_sets(service, base, calendar_list_scope, guest_photo_scope):
     allowed = [base]
     if service == "calendar":
-        for mail_extra in (set(), NATIVE_MAIL_SCOPES):
+        for mail_extra in map(set, NATIVE_MAIL_REQUESTS):
             if mail_extra:
                 allowed.append(base | mail_extra)
             for mask in range(1, 8):
