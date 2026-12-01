@@ -8,15 +8,14 @@ let inflightByocPromise: Promise<boolean> | null = null;
 
 /**
  * True ONLY when the signed-in owner runs in an external customer-owned cloud
- * (`byoc`) or an unplaced/pending/unknown hosting state where hussh-operated
- * specialist surfaces (Finance/Kai, Plaid, Mail Receipts, Information Requests,
- * Calendar Invitations/Booking, Drive Packets, Live Voice, Career) must stay
- * off the hub.
+ * (`byoc`) or an unplaced/pending/unknown hosting state where standalone
+ * workspace tabs that are not yet hosted inside the customer's cloud (such as
+ * the standalone Finance / Kai workspace gate) must show their coming-soon gate.
  *
- * Returns `false` for both `shared` AND `hussh_pods` (Confidential Sandbox),
- * restoring full one-click parity across every workspace while Chat, Files,
- * Memory/Wiki, Browser/Computer Use, and Tasks continue running directly inside
- * the owner's Confidential Sandbox microVM via `usesOwnerPod`.
+ * NEVER use this helper for Connector Custody (OAuth, Mail, Calendar, Drive,
+ * Contacts, Plaid Vault, External MCP, Profile Connectors, or Agent One ADK).
+ * All connector custody across both Confidential Sandbox (`hussh_pods`) and
+ * External Private Cloud (`byoc`) is governed by `@/lib/one/connector-custody`.
  */
 export async function ownerRequiresByocIsolation(): Promise<boolean> {
   const principal = snapshotValidatedAuthSessionPrincipal();

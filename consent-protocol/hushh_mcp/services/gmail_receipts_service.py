@@ -1176,6 +1176,37 @@ class GmailReceiptsService:
             "history_id": _history_id_text(response.get("historyId")),
         }
 
+    def _require_legacy_gmail_publication_sync(self, *, user_id: str) -> None:
+        from hushh_mcp.services.google_connection_service import (  # noqa: PLC0415
+            GoogleConnectionError,
+            GoogleConnectionService,
+        )
+        from hushh_mcp.services.google_connector_transition_store import (  # noqa: PLC0415
+            PRIVATE_AGENT_REQUIRED_REASON,
+            legacy_publication_closed,
+            require_legacy_publication,
+        )
+
+        engine = getattr(self.db, "engine", None)
+        if engine is not None:
+            with engine.begin() as connection:
+                GoogleConnectionService._lock_google_owner(connection, user_id)
+                require_legacy_publication(connection, user_id)
+            return
+        execute_raw = getattr(self.db, "execute_raw", None)
+        if callable(execute_raw):
+            result = execute_raw(
+                "SELECT deployment_target, backend_metadata FROM personal_agent_registry WHERE user_id = :owner",
+                {"owner": user_id},
+            )
+            rows = getattr(result, "data", None) or []
+            if rows and legacy_publication_closed(dict(rows[0])):
+                raise GoogleConnectionError(
+                    "Use your private agent to connect Google.",
+                    status_code=409,
+                    reason_code=PRIVATE_AGENT_REQUIRED_REASON,
+                )
+
     async def start_connect(
         self,
         *,
@@ -1187,6 +1218,7 @@ class GmailReceiptsService:
     ) -> dict[str, Any]:
         if not self.is_configured():
             raise GmailApiError("Gmail OAuth is not configured", status_code=503)
+        await asyncio.to_thread(self._require_legacy_gmail_publication_sync, user_id=user_id)
 
         resolved_redirect = self._resolve_oauth_redirect_uri(redirect_uri)
         state = self._build_state_token(
@@ -1233,7 +1265,10 @@ class GmailReceiptsService:
         }
 
     async def start_native_connect(
-        self, *, purpose: GmailConnectPurpose = "read"
+        self,
+        *,
+        purpose: GmailConnectPurpose = "read",
+        user_id: str | None = None,
     ) -> dict[str, Any]:
         """Return the public server client ID for native Google Sign-In.
 
@@ -1244,6 +1279,8 @@ class GmailReceiptsService:
 
         if not self.is_configured():
             raise GmailApiError("Gmail OAuth is not configured", status_code=503)
+        if user_id:
+            await asyncio.to_thread(self._require_legacy_gmail_publication_sync, user_id=user_id)
         self._resolve_oauth_redirect_uri(None)
         return {
             "configured": True,
@@ -3824,6 +3861,18 @@ class GmailReceiptsService:
                 if payload["receipt_sync_available"]
                 else "Open Mail settings to check receipt access."
             )
+        try:
+            from hushh_mcp.services.google_connector_transition_store import (  # noqa: PLC0415
+                google_custody_is_private,
+            )
+
+            async def _execute_custody_query(sql: str, params: dict[str, Any]):
+                return await asyncio.to_thread(self.db.execute_raw, sql, params)
+
+            if await google_custody_is_private(_execute_custody_query, user_id):
+                payload["private_agent_required"] = True
+        except Exception:
+            logger.warning("gmail.status.custody_probe_failed")
         return payload
 
     def _should_renew_watch(self, row: dict[str, Any] | None) -> bool:
