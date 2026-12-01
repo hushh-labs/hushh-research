@@ -6,7 +6,8 @@ const privateStatus = vi.hoisted(() => vi.fn());
 const disconnectPrivate = vi.hoisted(() => vi.fn());
 const session = vi.hoisted(() => ({ ownerId: "custody-owner" as string | undefined }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch, ownerPodRequest } }));
-vi.mock("@/lib/one/byoc-isolation", () => ({ ownerRequiresByocIsolation: vi.fn(async () => false) }));
+const routingRead = vi.hoisted(() => vi.fn(async () => false));
+vi.mock("@/lib/one/byoc-isolation", () => ({ ownerRequiresByocIsolation: routingRead }));
 vi.mock("@/lib/auth/session-owner", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/auth/session-owner")>()),
   snapshotValidatedAuthSessionPrincipal: () => (session.ownerId ? { ownerId: session.ownerId } : null),
@@ -40,6 +41,7 @@ describe("Calendar when this owner's Google custody is the private agent", () =>
     privateStatus.mockReset();
     disconnectPrivate.mockReset();
     session.ownerId = "custody-owner";
+    routingRead.mockReset().mockResolvedValue(false);
   });
 
   it("reads and disconnects through the private agent once the hub says it holds no credential", async () => {
@@ -133,6 +135,42 @@ describe("Calendar when this owner's Google custody is the private agent", () =>
     apiFetch.mockResolvedValue(Response.json({ events: [], date: "2026-12-05", time_zone: "UTC", calendars: [source], unreadable_calendars: [] }));
     await GoogleCalendarService.today({ ...auth, date: "2026-12-05", timeZone: "UTC" });
     expect(apiFetch).toHaveBeenCalledWith("/api/one/calendar/schedule/today", expect.anything());
+    expect(ownerPodRequest).not.toHaveBeenCalled();
+  });
+
+  it("decides the routing once at the status read, so Schedule reads add no hosting request", async () => {
+    session.ownerId = "routed-owner";
+    apiFetch.mockResolvedValue(shared({ connected: true, status: "connected" }));
+    await GoogleCalendarService.status("token", "routed-owner");
+    expect(routingRead).toHaveBeenCalledTimes(1);
+    apiFetch.mockImplementation(async () => Response.json({ events: [], date: "2026-12-05", time_zone: "UTC", calendars: [source], unreadable_calendars: [] }));
+    for (let read = 0; read < 3; read += 1) await GoogleCalendarService.today({ ...auth, date: "2026-12-05", timeZone: "UTC" });
+    expect(routingRead).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows a hosting change at the next status read", async () => {
+    session.ownerId = "moving-owner";
+    apiFetch.mockResolvedValue(shared({ connected: true, status: "connected" }));
+    await GoogleCalendarService.status("token", "moving-owner");
+    routingRead.mockResolvedValue(true);
+    privateStatus.mockResolvedValue(connected);
+    await GoogleCalendarService.status("token", "moving-owner");
+    ownerPodRequest.mockResolvedValue(Response.json({ events: [], date: "2026-12-05", time_zone: "UTC", calendars: [source], unreadable_calendars: [] }));
+    await GoogleCalendarService.today({ ...auth, date: "2026-12-05", timeZone: "UTC" });
+    expect(ownerPodRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("decides once for a read that runs before any status, and a failed decision keeps the hub path", async () => {
+    session.ownerId = "early-owner";
+    apiFetch.mockImplementation(async () => Response.json({ events: [], date: "2026-12-05", time_zone: "UTC", calendars: [source], unreadable_calendars: [] }));
+    await GoogleCalendarService.today({ ...auth, date: "2026-12-05", timeZone: "UTC" });
+    await GoogleCalendarService.today({ ...auth, date: "2026-12-05", timeZone: "UTC" });
+    expect(routingRead).toHaveBeenCalledTimes(1);
+
+    session.ownerId = "switching-owner";
+    routingRead.mockRejectedValueOnce(new Error("PRIVATE_AGENT_SIGN_IN_REQUIRED"));
+    await GoogleCalendarService.today({ ...auth, date: "2026-12-05", timeZone: "UTC" });
+    expect(apiFetch).toHaveBeenLastCalledWith("/api/one/calendar/schedule/today", expect.anything());
     expect(ownerPodRequest).not.toHaveBeenCalled();
   });
 });
