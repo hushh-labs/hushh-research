@@ -1,6 +1,6 @@
 import { apiJson } from "@/lib/services/api-client";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
-import { ownerRequiresByocIsolation } from "@/lib/one/byoc-isolation";
+import { ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import {
   privateAgentSpecialistTurn,
 } from "@/lib/services/private-agent-specialist-chat";
@@ -35,7 +35,7 @@ export class EmailChatService {
     message: string;
     conversationId?: string | null;
   }): Promise<EmailChatResponse> {
-    if (await ownerRequiresByocIsolation()) {
+    if (await ownerUsesPrivateConnectorCustody()) {
       return privateAgentSpecialistTurn({ focus: "email", ...params });
     }
     return apiJson<EmailChatResponse>("/api/one/email/chat", {

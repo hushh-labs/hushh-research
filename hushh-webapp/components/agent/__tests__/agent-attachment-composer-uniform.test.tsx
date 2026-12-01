@@ -14,14 +14,14 @@ import {
   AgentAttachmentDraftTray,
   AgentAttachmentLeadingControls,
 } from "@/components/agent/agent-attachment-composer";
-import { validDockEvent } from "@/lib/capacitor/native-dock";
+import { validDockEvent, type DockAction } from "@/lib/capacitor/native-dock";
 
-describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
+describe("Modular uniform + add menu, floating horizontal tray, and native tri-flow contracts", () => {
   beforeEach(() => {
     viewport.mobile = false;
   });
 
-  it("never renders an outside quick-camera button beside + and opens an anchored Popover on desktop", async () => {
+  it("renders a symmetric 44x44 circle + trigger without harsh border and hides Camera/Browser/Drive on desktop web", async () => {
     render(
       <AgentAttachmentLeadingControls
         vaultUnlocked={true}
@@ -31,21 +31,25 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
       />,
     );
 
-    expect(screen.getByTestId("agent-chat-attach-trigger")).toBeInTheDocument();
+    const trigger = screen.getByTestId("agent-chat-attach-trigger");
+    expect(trigger).toBeInTheDocument();
+    expect(trigger.className).toContain("size-11");
+    expect(trigger.className).toContain("!border-0");
     expect(screen.queryByTestId("agent-chat-quick-camera")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
+    fireEvent.click(trigger);
 
     const popover = await screen.findByTestId("agent-chat-attach-popover");
     expect(popover).toHaveAttribute("data-slot", "popover-content");
-    expect(screen.getByTestId("attach-source-camera")).toBeInTheDocument();
+    expect(screen.queryByTestId("attach-source-camera")).not.toBeInTheDocument();
     expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
-    expect(screen.getByTestId("attach-source-device")).toBeInTheDocument();
+    expect(screen.getByTestId("attach-source-device")).toHaveTextContent("Files");
     expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
+    expect(screen.queryByTestId("attach-source-browser")).not.toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();
   });
 
-  it("opens a bottom Sheet with grouped-card rows on mobile without Google Drive", async () => {
+  it("opens a bottom Sheet on mobile with strictly the 4 core sources (Camera, Photos, Files, One Files)", async () => {
     viewport.mobile = true;
     render(
       <AgentAttachmentLeadingControls
@@ -63,12 +67,13 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
     expect(sheet.querySelector('[data-ui-role="grouped-card"]')).not.toBeNull();
     expect(screen.getByTestId("attach-source-camera")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
-    expect(screen.getByTestId("attach-source-device")).toBeInTheDocument();
+    expect(screen.getByTestId("attach-source-device")).toHaveTextContent("Files");
     expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
+    expect(screen.queryByTestId("attach-source-browser")).not.toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();
   });
 
-  it("exports uniform ComposerAttachmentChip used by both Drive selections and staged attachments", async () => {
+  it("renders a floating horizontal non-wrapping attachment strip with waking, progress, and Save-to-Files states", async () => {
     const ComposerAttachmentChip = (
       AttachmentComposerModule as Record<string, unknown>
     ).ComposerAttachmentChip as React.ComponentType<{
@@ -83,6 +88,7 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
     expect(typeof ComposerAttachmentChip).toBe("function");
 
     const onRemoveDrive = vi.fn();
+    const onPromote = vi.fn();
     render(
       <>
         <ComposerAttachmentChip
@@ -106,11 +112,38 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
               status: "uploading",
               progress: 64,
             },
+            {
+              localId: "att-2",
+              name: "whiteboard.png",
+              mimeType: "image/png",
+              byteSize: 8192,
+              lane: "perception",
+              source: "photos",
+              status: "waking",
+              progress: 10,
+            },
+            {
+              localId: "att-3",
+              fileId: "b".repeat(32),
+              name: "contract.pdf",
+              mimeType: "application/pdf",
+              byteSize: 16384,
+              lane: "perception",
+              source: "device",
+              status: "ready",
+              progress: 100,
+              promoted: false,
+            },
           ]}
           onRemove={vi.fn()}
+          onPromote={onPromote}
         />
       </>,
     );
+
+    const tray = screen.getByTestId("agent-chat-attachment-tray");
+    expect(tray.className).toContain("flex-nowrap");
+    expect(tray.className).toContain("overflow-x-auto");
 
     const driveChip = screen.getByLabelText("Selected Drive file");
     expect(driveChip).toHaveTextContent("Q3 Investor Deck.pdf");
@@ -118,19 +151,26 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove selected Drive file" }));
     expect(onRemoveDrive).toHaveBeenCalledTimes(1);
 
-    const draftChip = screen.getByTestId("agent-chat-draft-attachment");
-    expect(draftChip).toHaveTextContent("cap-table.csv");
-    expect(draftChip).toHaveTextContent("64%");
-    await waitFor(() => expect(draftChip.className).toContain("rounded-[14px]"));
+    const draftChips = screen.getAllByTestId("agent-chat-draft-attachment");
+    expect(draftChips).toHaveLength(3);
+    expect(draftChips[0]).toHaveTextContent("cap-table.csv");
+    expect(draftChips[0]).toHaveTextContent("64%");
+    expect(draftChips[0]?.className).toContain("shrink-0");
+    expect(draftChips[1]).toHaveTextContent("Waking One...");
+    expect(draftChips[2]).toHaveTextContent("Encrypted 90d");
+    await waitFor(() => expect(draftChips[0]?.className).toContain("rounded-[14px]"));
     expect(driveChip.className).toContain("rounded-[14px]");
+
+    fireEvent.click(screen.getByTestId("agent-draft-attachment-save-to-files"));
+    expect(onPromote).toHaveBeenCalledWith("att-3");
   });
 
-  it("wires native dock attach action via openSignal without rendering a duplicate trigger", async () => {
+  it("wires native dock attach UIMenu actions without rendering a duplicate trigger", async () => {
     viewport.mobile = true;
     const { rerender } = render(
       <AgentAttachmentLeadingControls
         hideTrigger
-        openSignal={0}
+        nativeAttachRequest={null}
         vaultUnlocked={true}
         attachmentCount={0}
         onSelectLocalFiles={vi.fn()}
@@ -144,7 +184,7 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
     rerender(
       <AgentAttachmentLeadingControls
         hideTrigger
-        openSignal={1}
+        nativeAttachRequest={{ seq: 1, kind: "menu" }}
         vaultUnlocked={true}
         attachmentCount={0}
         onSelectLocalFiles={vi.fn()}
@@ -154,23 +194,32 @@ describe("Modular uniform + add menu and ComposerAttachmentChip", () => {
 
     expect(await screen.findByTestId("agent-chat-attach-sheet")).toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();
-    expect(
-      validDockEvent({
-        documentId: "doc-1",
-        ownerEpoch: "epoch-1",
-        revision: 1,
-        updateSequence: 1,
-        sequence: 1,
-        editRevision: 0,
-        editorRevision: 0,
-        privacyGeneration: 0,
-        context: "conv-1",
-        kind: "action",
-        action: "attach",
-        text: "",
-        selectionStart: 0,
-        selectionEnd: 0,
-      }),
-    ).toBe(true);
+
+    for (const action of [
+      "attach",
+      "attach-camera",
+      "attach-photos",
+      "attach-files",
+      "attach-one-files",
+    ] satisfies DockAction[]) {
+      expect(
+        validDockEvent({
+          documentId: "doc-1",
+          ownerEpoch: "epoch-1",
+          revision: 1,
+          updateSequence: 1,
+          sequence: 1,
+          editRevision: 0,
+          editorRevision: 0,
+          privacyGeneration: 0,
+          context: "conv-1",
+          kind: "action",
+          action,
+          text: "",
+          selectionStart: 0,
+          selectionEnd: 0,
+        }),
+      ).toBe(true);
+    }
   });
 });
