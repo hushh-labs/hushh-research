@@ -1771,6 +1771,7 @@ tests/services/test_calendar_email_followup_notifications.py
 tests/services/test_calendar_email_followup_reader.py
 tests/test_calendar_followup_scheduler_contract.py
 tests/test_calendar_followup_deploy_gate.py
+tests/test_calendar_holds_sync_postgres.py
 tests/scripts/test_db_data_health.py
 
 # #9744 Wave 1 FedRAMP High Agent Sandbox warm pool, CAS sync, Sentinel egress, and ADK Terminal.
