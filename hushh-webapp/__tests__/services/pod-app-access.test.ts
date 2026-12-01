@@ -54,9 +54,9 @@ async function receiptChatProbe(capabilities: unknown, options: {
   return { result, fetch, body, action };
 }
 
-it.each([1, 0] as const)("negotiates receipt tools with installed pod protocol %s before one chat dispatch", async version => {
+it.each([2, 1, 0] as const)("negotiates receipt tools with installed pod protocol %s before one chat dispatch", async version => {
   const { result, fetch, body, action } = await receiptChatProbe({
-    ...legacyChatCapabilities, ...(version ? { receiptToolVersion: 1 } : {}),
+    ...legacyChatCapabilities, ...(version ? { receiptToolVersion: version } : {}),
   });
   expect((await result).ok).toBe(true);
   const posts = fetch.mock.calls.filter(([, init]) => init.method === "POST");
@@ -69,7 +69,7 @@ it.each([1, 0] as const)("negotiates receipt tools with installed pod protocol %
 });
 
 it.each([
-  { capabilities: { ...legacyChatCapabilities, receiptToolVersion: 2 }, status: 200 },
+  { capabilities: { ...legacyChatCapabilities, receiptToolVersion: 3 }, status: 200 },
   { capabilities: {}, status: 200 },
   { capabilities: legacyChatCapabilities, status: 403 },
 ])("refuses unverified receipt capability before POST: $status/$capabilities", async ({ capabilities, status }) => {
@@ -88,6 +88,28 @@ it.each([{ continuation: true }, { forged: true }])("never drops unsupported rec
   const { result, fetch } = await receiptChatProbe(legacyChatCapabilities, options);
   await expect(result).rejects.toThrow(/POD_(RECEIPT_UPDATE_REQUIRED|CHAT_RECEIPT_DECLARATION_INVALID)/);
   expect(fetch.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
+});
+
+it("downgrades non-v1 ISO-4217 receipt continuations on v1 pods and preserves them verbatim on v2 pods", async () => {
+  const { legacyReceiptResult } = await import("@/lib/mail/receipt-availability");
+  const kwdSpending = {
+    schema: "receipt_analysis.v1",
+    operation: "receipt_spending",
+    status: "ok",
+    requested_range: { from: "2026-10-01", to: "2026-11-01", end_exclusive: true, timezone: "UTC" },
+    currency_totals: [{ currency: "KWD", paid_amount: "12.500", paid_transaction_count: 1, refund_amount: null, net_amount: "12.500" }],
+    results: [{ label: "Kuwait Roasters", currency: "KWD", paid_amount: "12.500", paid_transaction_count: 1, rank: 1, refund_amount: null, net_amount: "12.500" }],
+  };
+  const downgraded = legacyReceiptResult(kwdSpending) as { status: string; code: string };
+  expect(downgraded.status).toBe("unavailable");
+  expect(downgraded.code).toBe("receipt_snapshot_unavailable");
+
+  const usdSpending = {
+    ...kwdSpending,
+    currency_totals: [{ currency: "USD", paid_amount: "12.50", paid_transaction_count: 1, refund_amount: null, net_amount: "12.50" }],
+    results: [{ label: "Shop", currency: "USD", paid_amount: "12.50", paid_transaction_count: 1, rank: 1, refund_amount: null, net_amount: "12.50" }],
+  };
+  expect(legacyReceiptResult(usdSpending)).toBe(usdSpending);
 });
 vi.mock("@/lib/services/api-service", () => ({ ApiService: {
   getPersonalAgentStatus: async () => ({ hostingMode: "byoc" }),

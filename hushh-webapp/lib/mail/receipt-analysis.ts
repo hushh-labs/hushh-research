@@ -1,4 +1,9 @@
 import { validateReceiptSnapshot, type ReceiptSnapshot, type SnapshotRow } from "./receipt-snapshot";
+import {
+  formatMinorBigInt,
+  isValidIso4217Currency,
+  parseDecimalToMinorBigInt,
+} from "./receipt-money";
 
 export const RECEIPT_FUNCTIONS = ["list_recent_receipts", "receipt_spending", "highest_receipt_spend", "most_frequently_purchased_products"] as const;
 export type ReceiptFunction = typeof RECEIPT_FUNCTIONS[number];
@@ -22,10 +27,16 @@ export function parseReceiptAnalysisRequest(operation: ReceiptFunction, value: u
   return { from_date: r.from_date, to_date: r.to_date, timezone: r.timezone, ...(r.group_by ? { group_by: r.group_by as ReceiptAnalysisRequest["group_by"] } : {}),
     limit: Number(r.limit ?? 10), ...(r.attention ? { attention: r.attention as ReceiptAttention } : {}) };
 }
-// All current verified source currencies have two minor units. No binary float
-// participates in a sum, comparison or net calculation.
-function minor(amount: string): bigint { const [whole, fraction = ""] = amount.split("."); return BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, "0")); }
-function money(value: bigint): string { return `${value / 100n}.${String(value % 100n).padStart(2, "0")}`; }
+// ISO-4217 minor-unit BigInt math across 0-, 2-, and 3-decimal currencies.
+// No binary float participates in a sum, comparison or net calculation.
+function minor(amount: string, currency: string): bigint {
+  const parsed = parseDecimalToMinorBigInt(amount, currency);
+  if (parsed === null) throw new Error("Invalid decimal receipt money.");
+  return parsed;
+}
+function money(value: bigint, currency: string): string {
+  return formatMinorBigInt(value, currency);
+}
 // The hub admits only these ISO forms: a calendar date, or a date-time with an
 // explicit offset. Printed receipt dates are display evidence and are never parsed.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(?:Z|([+-])(\d{2}):(\d{2})))?$/;
@@ -68,8 +79,15 @@ function coverageLimitations(snapshot: ReceiptSnapshot, request: ReceiptAnalysis
 }
 export function paidReceiptMoney(row: SnapshotRow): { amount: string; currency: string } | null {
   if (["cancelled", "trial", "payment_failed", "overdue", "suspended", "renewal_due", "refunded"].includes(row.status ?? "") || row.events.some(e => e.kind === "cancellation" || e.kind === "refund")) return null;
-  const evidence = row.events.filter(e => e.status === "paid" && e.kind === "purchase" && e.amount !== null && e.currency && /^[A-Z]{3}$/.test(e.currency));
-  const values = new Set(evidence.map(e => `${e.currency}:${minor(e.amount!)}`));
+  const evidence = row.events.filter(
+    e =>
+      e.status === "paid" &&
+      e.kind === "purchase" &&
+      e.amount !== null &&
+      isValidIso4217Currency(e.currency, { allowAmbiguousDollar: false }) &&
+      parseDecimalToMinorBigInt(e.amount, e.currency) !== null,
+  );
+  const values = new Set(evidence.map(e => `${e.currency}:${minor(e.amount!, e.currency!)}`));
   // Delivered alone isn't payment evidence; inconsistent paid values stay unknown.
   return values.size === 1 ? { amount: evidence[0]!.amount!, currency: evidence[0]!.currency! } : null;
 }
@@ -108,7 +126,7 @@ export function analyzeReceipts(operation: ReceiptFunction, input: unknown, sour
     const paid = paidReceiptMoney(r)!; const label = request.group_by === "merchant" ? r.merchant : r.category ?? "Uncategorized";
     const key = JSON.stringify([paid.currency, label]);
     const entry = totals.get(key) ?? { label, currency: paid.currency, amount: 0n, count: 0 };
-    entry.amount += minor(paid.amount); entry.count += 1; totals.set(key, entry);
+    entry.amount += minor(paid.amount, paid.currency); entry.count += 1; totals.set(key, entry);
   }
   const results = [...totals.values()].sort((a, b) => a.currency.localeCompare(b.currency) || (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : a.label.localeCompare(b.label)));
   // Rank within each currency. A USD group is never compared to an INR group.
@@ -118,13 +136,13 @@ export function analyzeReceipts(operation: ReceiptFunction, input: unknown, sour
   const currency_totals = currencies.map(currency => {
     const groups = results.filter(r => r.currency === currency);
     const amount = groups.reduce((sum, r) => sum + r.amount, 0n);
-    return { currency, paid_amount: money(amount), paid_transaction_count: groups.reduce((sum, r) => sum + r.count, 0), refund_amount: null, net_amount: refunds.length ? null : money(amount) };
+    return { currency, paid_amount: money(amount, currency), paid_transaction_count: groups.reduce((sum, r) => sum + r.count, 0), refund_amount: null, net_amount: refunds.length ? null : money(amount, currency) };
   });
   let truncated = false;
   const ranked = currencies.flatMap(currency => {
     const groups = results.filter(r => r.currency === currency);
     if (groups.length > request.limit!) truncated = true;
-    return groups.slice(0, request.limit).map((r, index) => ({ label: r.label, currency, paid_amount: money(r.amount), paid_transaction_count: r.count, rank: index + 1, refund_amount: null, net_amount: refunds.length ? null : money(r.amount) }));
+    return groups.slice(0, request.limit).map((r, index) => ({ label: r.label, currency, paid_amount: money(r.amount, currency), paid_transaction_count: r.count, rank: index + 1, refund_amount: null, net_amount: refunds.length ? null : money(r.amount, currency) }));
   });
   return { ...base, status: "ok", group_by: request.group_by, truncated, currency_totals, results: ranked };
 }

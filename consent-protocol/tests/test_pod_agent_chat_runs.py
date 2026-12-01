@@ -65,7 +65,7 @@ def test_receipt_tools_have_an_explicit_authenticated_protocol_advertisement():
     client.app.dependency_overrides[pod_agent_chat.context] = lambda: _owner()
     response = client.get("/api/one/pod/agent-chat/capabilities")
     assert response.status_code == 200
-    assert response.json()["receiptToolVersion"] == 1
+    assert response.json()["receiptToolVersion"] == 2
     assert response.json()["podCommandCheckpointVersion"] == 1
     assert "route.profile" in response.json()["admittedActionIds"]
     assert "pkm.add" in response.json()["admittedActionIds"]

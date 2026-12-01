@@ -277,7 +277,7 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "retentionDays": CHAT_STAGING_RETENTION_DAYS,
         },
         "podCommandCheckpointVersion": 1,
-        "receiptToolVersion": 1,
+        "receiptToolVersion": 2,
         "plaidConnectorToolVersion": 1,
         "clientWikiRecallVersion": 0 if pod_files_wiki_enabled() else 1,
         "admittedActionIds": sorted(

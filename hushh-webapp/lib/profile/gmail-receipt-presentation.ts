@@ -1,11 +1,15 @@
 import type {
+  ReceiptAmountProvenance,
   ReceiptCategory,
   ReceiptAttentionReason,
   ReceiptAttentionState,
+  ReceiptExtractionTier,
   ReceiptLifecycleStatus,
+  ReceiptLineItem,
   ReceiptRecurrence,
   ReceiptListItem,
 } from "@/lib/services/gmail-receipts-service";
+import { currencyExponent, DECIMAL_AMOUNT_PATTERN } from "@/lib/mail/receipt-money";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import {
   extractReceiptSenderDomain,
@@ -42,7 +46,11 @@ export type RecentReceiptRow = {
   logoDomain: string | null;
   brandKey?: VerifiedReceiptMerchantKey | null;
   amount: number | null;
+  amountDecimal?: string | null;
   currency: string | null;
+  lineItems?: readonly ReceiptLineItem[];
+  extractionTier?: ReceiptExtractionTier | null;
+  amountProvenance?: ReceiptAmountProvenance | null;
   /** The source the amount was read from, when that amount and its currency are both verified. */
   amountSourceKey: string | null;
   /** A source in this group states that it was paid. Nothing else counts toward what the owner paid. */
@@ -298,29 +306,37 @@ export function buildReceiptLogoUrl(
 export function formatReceiptAmount(
   currency: string | null | undefined,
   amount: number | null | undefined,
+  amountDecimal?: string | null,
 ): string {
   const normalizedCurrency = String(currency || "")
     .trim()
     .toUpperCase();
+  const numericAmount =
+    typeof amountDecimal === "string" && DECIMAL_AMOUNT_PATTERN.test(amountDecimal)
+      ? Number(amountDecimal)
+      : amount;
   if (
-    typeof amount !== "number" ||
-    !Number.isFinite(amount) ||
+    typeof numericAmount !== "number" ||
+    !Number.isFinite(numericAmount) ||
     !normalizedCurrency
   ) {
     return UNAVAILABLE_RECEIPT_AMOUNT;
   }
 
-  if (normalizedCurrency === "$") return `$${amount.toFixed(2)}`;
+  if (normalizedCurrency === "$") return `$${numericAmount.toFixed(2)}`;
+
+  const exponent = currencyExponent(normalizedCurrency) ?? 2;
+  const locale = normalizedCurrency === "INR" ? "en-IN" : undefined;
 
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(locale, {
       style: "currency",
       currency: normalizedCurrency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(amount);
+      minimumFractionDigits: exponent,
+      maximumFractionDigits: exponent,
+    }).format(numericAmount);
   } catch {
-    return `${amount.toFixed(2)} ${normalizedCurrency}`;
+    return `${numericAmount.toFixed(exponent)} ${normalizedCurrency}`;
   }
 }
 
@@ -374,7 +390,14 @@ function representativeScore(candidate: ReceiptCandidate): number {
 function groupAmount(
   candidates: readonly ReceiptCandidate[],
   representative: ReceiptCandidate,
-): { amount: number | null; currency: string | null; sourceKey: string | null } {
+): {
+  amount: number | null;
+  amountDecimal: string | null;
+  currency: string | null;
+  sourceKey: string | null;
+  extractionTier: ReceiptExtractionTier | null;
+  amountProvenance: ReceiptAmountProvenance | null;
+} {
   const verified = candidates
     .filter(({ receipt }) => hasDisplayAmount(receipt))
     .sort((left, right) =>
@@ -388,15 +411,21 @@ function groupAmount(
   if (chosen) {
     return {
       amount: chosen.receipt.amount as number,
+      amountDecimal: chosen.receipt.amount_decimal ?? null,
       currency: String(chosen.receipt.currency).trim(),
       sourceKey: receiptSelectionKey(chosen.receipt),
+      extractionTier: chosen.receipt.extraction_tier ?? representative.receipt.extraction_tier ?? null,
+      amountProvenance: chosen.receipt.amount_provenance ?? representative.receipt.amount_provenance ?? null,
     };
   }
   const own = representative.receipt;
   return {
     amount: typeof own.amount === "number" && Number.isFinite(own.amount) ? own.amount : null,
+    amountDecimal: own.amount_decimal ?? null,
     currency: own.currency || null,
     sourceKey: null,
+    extractionTier: own.extraction_tier ?? null,
+    amountProvenance: own.amount_provenance ?? null,
   };
 }
 
@@ -628,7 +657,14 @@ function toRecentReceiptRow(
     logoDomain: representative.merchant.logoDomain,
     brandKey: representative.merchant.brandKey,
     amount: money.amount,
+    amountDecimal: money.amountDecimal,
     currency: money.currency,
+    lineItems:
+      (representative.receipt.line_items?.length
+        ? representative.receipt.line_items
+        : candidates.find(({ receipt }) => receipt.line_items?.length)?.receipt.line_items) ?? [],
+    extractionTier: money.extractionTier,
+    amountProvenance: money.amountProvenance,
     amountSourceKey: money.sourceKey,
     paymentConfirmed: candidates.some(({ receipt }) => receipt.status === "paid"),
     searchText: buildSearchText(candidates),
