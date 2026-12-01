@@ -12483,7 +12483,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                       void pending.cancel?.().catch(() => undefined);
                       toast.info("Action cancelled. Nothing was changed.");
                     }}
-                  />,
+                  />
                 )
               ) : null}
 
@@ -13297,7 +13297,8 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                         status: "cancelled",
                       });
                     }}
-                  />,
+                  />
+                )
                 )
               ) : null}
 
