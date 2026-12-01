@@ -365,3 +365,41 @@ it("admits only an explicit bounded incremental rollover continuation", async ()
   apiFetchMock.mockResolvedValueOnce(jsonResponse({ ...payload, sync_mode: undefined }));
   await expect(GmailReceiptsService.scanReceipts(request)).rejects.toMatchObject({ code: "GMAIL_RECEIPT_INVALID_RESPONSE" });
 });
+
+it("requests per_page 18 by default, accepts up to 24 and older narrower pods, and rejects server widening", async () => {
+  const baseRequest = { idToken: "synthetic", vaultOwnerToken: "synthetic", userId: "owner-uid" };
+
+  // Default requests per_page=18 and accepts a rolling-deploy older pod returning per_page=6.
+  apiFetchMock.mockResolvedValueOnce(jsonResponse(scanPayload({ per_page: 6 })));
+  const skewed = await GmailReceiptsService.scanReceipts(baseRequest);
+  expect(JSON.parse(String(apiFetchMock.mock.calls.at(-1)?.[1]?.body))).toMatchObject({ per_page: 18 });
+  expect(skewed.per_page).toBe(6);
+
+  // Accepts batched per_page=24 with up to 24 unavailable_events.
+  const events24 = Array.from({ length: 24 }, (_, idx) => idx.toString(16).padStart(64, "a"));
+  apiFetchMock.mockResolvedValueOnce(
+    jsonResponse(
+      scanPayload({
+        per_page: 24,
+        unavailable_events: events24,
+        coverage: { ...scanPayload().coverage, max_messages: 24, max_pages: 50 },
+      }),
+    ),
+  );
+  const full = await GmailReceiptsService.scanReceipts({ ...baseRequest, perPage: 24 });
+  expect(full.per_page).toBe(24);
+  expect(full.unavailable_events).toHaveLength(24);
+
+  // Negative control: server widening per_page above the requested bound (19 > 18) is rejected.
+  apiFetchMock.mockResolvedValueOnce(
+    jsonResponse(
+      scanPayload({
+        per_page: 19,
+        coverage: { ...scanPayload().coverage, max_messages: 19 },
+      }),
+    ),
+  );
+  await expect(GmailReceiptsService.scanReceipts(baseRequest)).rejects.toMatchObject({
+    code: "GMAIL_RECEIPT_INVALID_RESPONSE",
+  });
+});

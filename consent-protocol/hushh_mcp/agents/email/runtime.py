@@ -277,6 +277,27 @@ EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA: dict[str, Any] = {
     ],
 }
 
+EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "results": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "email_ref": {"type": "STRING"},
+                    **EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA["properties"],
+                },
+                "required": [
+                    "email_ref",
+                    *EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA["required"],
+                ],
+            },
+        },
+    },
+    "required": ["results"],
+}
+
 
 _S: dict[str, Any] = {"type": "STRING"}
 _B: dict[str, Any] = {"type": "BOOLEAN"}
@@ -563,6 +584,7 @@ async def run_email_gene(
 
 __all__ = [
     "EMAIL_DRAFT_SCHEMA",
+    "EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA",
     "EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA",
     "EMAIL_REQUEST_CLASSIFIER_SCHEMA",
     "EMAIL_RECEIPT_EXTRACTOR_SCHEMA",

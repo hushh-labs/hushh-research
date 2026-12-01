@@ -364,3 +364,38 @@ it("quietly catches up from the 22nd on a 24th return, preserving receipts, focu
   await waitFor(() => expect(screen.getByText("Amazon")).toBeVisible());
   expect(screen.getByText("Plaid")).toBeVisible();
 }, 30000);
+
+it("pipelines Page 3 fetch concurrently with Page 2 commit while preserving strict revision order", async () => {
+  const p1Item = { ...receipt, id: 1, source_id: "pipe-1", receipt_key: "pipe-1", merchant_name: "Plaid", merchant_domain: "plaid.com" };
+  const p2Item = { ...receipt, id: 2, source_id: "pipe-2", receipt_key: "pipe-2", merchant_name: "Amazon", merchant_domain: "amazon.com" };
+  const p3Item = { ...receipt, id: 3, source_id: "pipe-3", receipt_key: "pipe-3", merchant_name: "Udemy", merchant_domain: "udemy.com" };
+  const finalCheckpoint = "grc1_" + "c".repeat(40);
+
+  let releasePage2Encrypt!: () => void;
+  const page2EncryptGate = new Promise<void>(resolve => { releasePage2Encrypt = resolve; });
+  const originalEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+  let encryptCalls = 0;
+  vi.spyOn(crypto.subtle, "encrypt").mockImplementation(async (...args) => {
+    encryptCalls += 1;
+    if (encryptCalls === 2) await page2EncryptGate;
+    return originalEncrypt(...args);
+  });
+
+  fixture.scan
+    .mockResolvedValueOnce({ ...response([p1Item]), page: 1, has_more: true, next_cursor: "cursor-p2" })
+    .mockResolvedValueOnce({ ...response([p2Item]), page: 2, has_more: true, next_cursor: "cursor-p3" })
+    .mockResolvedValueOnce({ ...response([p3Item]), page: 3, has_more: false, next_cursor: null, checkpoint: finalCheckpoint });
+
+  open();
+  await sync();
+  // Page 3 fetch begins while Page 2's AES-GCM write is still gated in-flight.
+  await waitFor(() => expect(fixture.scan).toHaveBeenCalledTimes(3));
+  expect(fixture.completion).toBe(0);
+
+  await act(async () => { releasePage2Encrypt(); });
+  await waitFor(() => expect(fixture.completion).toBe(1));
+  const saved = await loadReceiptSnapshot(session, account);
+  expect(saved?.revision).toBe(3);
+  expect(saved?.value.sync?.checkpoint).toBe(finalCheckpoint);
+  expect(saved?.value.rows.map(row => row.merchant).sort()).toEqual(["Amazon", "Plaid", "Udemy"]);
+}, 30000);

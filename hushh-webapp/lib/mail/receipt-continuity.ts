@@ -1,6 +1,6 @@
 import { receiptGroupingDetail } from "@/lib/profile/gmail-receipt-presentation";
 import { resolveSavedReceiptMerchantBrand } from "./receipt-merchant-registry";
-import { captureReceiptSnapshot, receiptAccountBinding, validateReceiptSnapshot, type ReceiptSnapshot, type ReceiptSyncRecord } from "./receipt-snapshot";
+import { buildSnapshotRows, receiptAccountBinding, validateReceiptSnapshot, type ReceiptSnapshot, type ReceiptSyncRecord } from "./receipt-snapshot";
 import type { GmailLiveReceiptScanResponse, ReceiptListItem } from "@/lib/services/gmail-receipts-service";
 
 /** Only v2's closed event facts may re-enter the existing grouping projection.
@@ -26,28 +26,30 @@ export async function mergeReceiptSnapshot(previous: ReceiptSnapshot | null, ite
   const coverage = { partial: !complete || priorPartial, truncated: response.coverage.reached_limit,
     source_count: items.length, window_from: previous?.coverage.window_from ?? response.coverage.window_start ?? null,
     window_to: response.coverage.window_end ?? previous?.coverage.window_to ?? null, source: "gmail_live" as const };
+  const account_binding = await receiptAccountBinding(account);
   const aliases: Record<string, string> = { ...previous?.sync?.aliases };
   const records = new Map((previous?.sync?.records ?? []).map(record => [record.row.events[0]!.ref, record]));
   for (const item of items) {
     const originalRef = await receiptAccountBinding(`event:${item.source_id || item.receipt_key || item.id}`);
     const ref = item.event_id ?? originalRef;
     aliases[originalRef] = ref;
-    const eventSnapshot = await captureReceiptSnapshot([{ ...item, event_id: ref }], account, coverage);
+    const singleRows = await buildSnapshotRows([{ ...item, event_id: ref }], account);
     const detail = receiptGroupingDetail(item);
     const sourceTime = item.gmail_internal_date;
-    records.set(ref, { row: eventSnapshot.rows[0]!,
+    records.set(ref, { row: singleRows[0]!,
       source_time: sourceTime && Number.isFinite(Date.parse(sourceTime)) ? new Date(sourceTime).toISOString() : null,
       detail_ref: detail ? await receiptAccountBinding(`detail:${detail}`) : null });
   }
   const canonical = (ref: string) => aliases[ref] ?? ref;
   const previousRows = (previous?.rows ?? []).map(row => ({ ...row, primary_event_ref: canonical(row.primary_event_ref),
     events: row.events.map(event => ({ ...event, ref: canonical(event.ref) })) }));
-  const incoming = await captureReceiptSnapshot([...records.values()].map(normalizedInput), account, coverage);
+  const incomingRows = await buildSnapshotRows([...records.values()].map(normalizedInput), account);
+  const incomingFreshness = new Date().toISOString();
   const archive = previousRows.filter(row => row.events.some(event => !records.has(event.ref)));
   // Preserve a group's UI identity as additional events arrive or its
   // representative improves; the normalized grouping result owns all facts.
   const used = new Set<string>();
-  const rows = incoming.rows.map(row => {
+  const rows = incomingRows.map(row => {
     const refs = new Set(row.events.map(event => event.ref));
     const prior = previousRows.find(old => !used.has(old.ref) && old.events.every(event => records.has(event.ref)) && old.events.some(event => refs.has(event.ref)));
     if (!prior) return row;
@@ -64,8 +66,8 @@ export async function mergeReceiptSnapshot(previous: ReceiptSnapshot | null, ite
   unavailable.forEach(ref => { if (knownRefs.has(ref)) missing.add(ref); });
   items.forEach(item => { if (item.event_id) missing.delete(item.event_id); });
   const archiveRefs = rows.filter(row => row.events.some(event => !records.has(event.ref))).map(row => row.ref);
-  return validateReceiptSnapshot({ ...incoming, schema: "mail_receipt_snapshot.v2", rows,
-    freshness: complete ? incoming.freshness : previous?.freshness ?? incoming.freshness,
+  return validateReceiptSnapshot({ schema: "mail_receipt_snapshot.v2", account_binding, rows,
+    freshness: complete ? incomingFreshness : previous?.freshness ?? incomingFreshness,
     coverage: { ...coverage, source_count: new Set([...records.keys(), ...archive.flatMap(row => row.events.map(event => event.ref))]).size,
       partial: !complete || priorPartial || archive.length > 0,
       truncated: response.coverage.reached_limit || Boolean(previous?.coverage.truncated) },
