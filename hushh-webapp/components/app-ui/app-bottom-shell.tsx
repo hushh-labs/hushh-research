@@ -31,6 +31,8 @@ export type BottomShellModel = {
   navigationHidden: boolean;
   /** Chat owns this same bar as its composer, including active voice controls. */
   agentBarHidden?: boolean;
+  /** Retained Chat pane scopes its own bottom-shell clearance locally so <html> never mutates on tab switches. */
+  retainedChatHeightScoped?: boolean;
   /** Messages reserves the complete centered dock above its lists and transcript. */
   includeComposerHeight?: boolean;
   /** Hides the idle voice launcher while keeping bottom navigation visible. */
@@ -79,25 +81,42 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
     setAgentBarMounted(true);
   }, []);
 
+  const modelRef = useRef(model);
+  useLayoutEffect(() => {
+    modelRef.current = model;
+  });
+  const publishHeightRef = useRef<(() => void) | null>(null);
+
   useLayoutEffect(() => {
     if (hidden) {
+      publishHeightRef.current = null;
       const root = document.documentElement;
-      root.style.setProperty("--app-bottom-shell-height", "0px");
-      root.style.setProperty("--bottom-nav-travel", "0px");
-      root.style.setProperty("--bottom-chrome-hide-distance", "0px");
+      if (root.style.getPropertyValue("--app-bottom-shell-height") !== "0px") {
+        root.style.setProperty("--app-bottom-shell-height", "0px");
+      }
+      if (root.style.getPropertyValue("--bottom-nav-travel") !== "0px") {
+        root.style.setProperty("--bottom-nav-travel", "0px");
+      }
+      if (root.style.getPropertyValue("--bottom-chrome-hide-distance") !== "0px") {
+        root.style.setProperty("--bottom-chrome-hide-distance", "0px");
+      }
       return;
     }
     const shell = shellRef.current;
     if (!shell) return;
     const root = document.documentElement;
     const publishHeight = () => {
+      const activeModel = modelRef.current;
       // Chat reserves the composer separately. Publishing its height twice
       // creates a feedback loop between transcript padding and shell layout.
       const measuredAgentHeight = shell.querySelector("[data-bottom-shell-agent-slot]")?.getBoundingClientRect().height ?? 0;
       const shellHeight = shell.getBoundingClientRect().height;
-      const agentHeight = model.agentBarHidden && !model.includeComposerHeight
-        ? measuredAgentHeight
-        : 0;
+      const agentHeight =
+        activeModel.agentBarHidden &&
+        !activeModel.includeComposerHeight &&
+        !activeModel.retainedChatHeightScoped
+          ? measuredAgentHeight
+          : 0;
       const height = `${Math.ceil(shellHeight - agentHeight)}px`;
       const navigationHeight = navigationSlotRef.current
         ? Math.ceil(navigationSlotRef.current.getBoundingClientRect().height)
@@ -129,6 +148,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         );
       }
     };
+    publishHeightRef.current = publishHeight;
     publishHeight();
     const observer = new ResizeObserver(publishHeight);
     observer.observe(shell);
@@ -159,7 +179,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       passive: true,
     });
     const onNativeClickCapture = (event: MouseEvent) => {
-      if (model.navigationHidden || isComposerOrEditableShellTarget(event.target)) {
+      if (modelRef.current.navigationHidden || isComposerOrEditableShellTarget(event.target)) {
         return;
       }
       snapKaiBottomChromeVisible();
@@ -167,12 +187,22 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
     shell.addEventListener("click", onNativeClickCapture, true);
 
     return () => {
+      publishHeightRef.current = null;
       observer.disconnect();
       shell.removeEventListener("pointerdown", onNativePointerDownCapture, true);
       shell.removeEventListener("click", onNativeClickCapture, true);
       cleanupActivePointer?.();
     };
-  }, [hidden, model.agentBarHidden, model.includeComposerHeight, model.navigationHidden, suppressVoiceSlot]);
+  }, [hidden]);
+
+  useLayoutEffect(() => {
+    publishHeightRef.current?.();
+  }, [
+    model.agentBarHidden,
+    model.includeComposerHeight,
+    model.retainedChatHeightScoped,
+    suppressVoiceSlot,
+  ]);
 
   return (
     <>

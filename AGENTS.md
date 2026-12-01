@@ -55,14 +55,16 @@ completion alone is not proof of cleanup.
 Start with [the development-system map](.agents/README.md), then the existing
 `./bin/hushh agents route-task <workflow-id>` command for the owning workflow.
 Before pushing or deploying runtime, pod, storage, or UI changes to `dev`,
-verify and measure them locally first: run Tier-1.5
+always run and measure them locally first: execute Tier-1.5
 [Floci loopback wire verification](docs/development/quality/floci-multicloud-wire-verification.md)
-(`./bin/hushh protocol floci`) when touching storage, prefix-token, or pod wire
-contracts, and run the
+(`./bin/hushh protocol floci`) for storage, prefix-token, capability-broker, or
+pod wire contracts, and run the
 [localhost component stack](.agents/skills/repo-operations/references/branch-runtime-ops.md#runtime-terminals)
-(`proxy`, `backend --reload`, and `web` in agent-owned background terminals) so
-you passively monitor server logs, request latencies, and errors during fast
-local iteration before promoting to cloud environments.
+(`proxy`, `backend --mode local --reload`, and `web --mode local` in agent-owned
+background terminals, plus connected LAN/physical-device checks when available)
+so you passively stream server logs, request latencies, and errors while
+benchmarking frame pacing (`?perf=1`) in fast local loops before promoting to
+`dev`.
 Route CI work through the existing `ci-watch-and-heal` or `release-readiness`
 workflow and the `repo-operations` skill; keep required checks and release
 authority intact. Monitor active CI, merge queues, Cloud Builds, and deploys
@@ -76,9 +78,12 @@ upgrades on Project 79.
 Enforce two non-negotiable product bars across every surface: (1) **Frame-1
 `0ms` UI responsiveness and crash-isolated rendering** under the
 [render performance charter](docs/development/mobile/render-performance-charter.md)
-(immediate `pointerdown` feedback, zero artificial view-transition holds,
-1-commit warm-cache settlement, modular shared controls, and per-item error
-boundaries so a malformed record or stale chunk never crashes a workspace), and
+(immediate `pointerdown` feedback, React 19 `<Activity>` retained primary tab and
+drawer lifecycles with vault-locked teardown, GPU compositor-only springs on
+`transform`/`opacity` with zero main-thread spring loops, overlay query
+isolation, per-workspace CSS layout containment, client router segment
+retention, and per-item error boundaries so a malformed record or stale chunk
+never crashes a workspace), and
 (2) **natural ADK intelligence with live tool-trace visibility** under the
 [semantic boundary](consent-protocol/docs/reference/backend-semantic-boundary.md)
 (lean root tool surface with progressive `SkillToolset` disclosure, immutable

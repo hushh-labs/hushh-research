@@ -945,11 +945,15 @@ export function isEmptySettledAssistantMessage(
     !(nativeVisual?.assistantMessageId === message.id && nativeVisual.surfaces.size > 0);
 }
 
-export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
+export function AgentChatWorkspace({
+  className,
+  retainedCanonicalRoot = false,
+}: AgentChatWorkspaceProps & { retainedCanonicalRoot?: boolean }) {
   useInterfaceRevision();
   const router = useRouter();
   const pathname = usePathname();
-  const isCanonicalChatRoute = pathname === ROUTES.HOME;
+  const isCanonicalChatActive = pathname === ROUTES.HOME;
+  const isCanonicalChatRoute = retainedCanonicalRoot || isCanonicalChatActive;
   // Default compact during hydration: never flash a second header track on
   // phones. Resizing retires the old Select instead of leaving an owned popup
   // attached to a hidden trigger. Both placements use the same operation owner.
@@ -1061,11 +1065,11 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   const isPuppySurface = agentSurface === "puppy";
   const locationChatReviewEnabled = MAIN_CHAT_LOCATION_ENABLED && isCanonicalChatRoute && !isPuppySurface;
   const locationChatScreenActive = useRef(false);
-  locationChatScreenActive.current = locationChatReviewEnabled && isVaultUnlocked;
+  locationChatScreenActive.current = locationChatReviewEnabled && isCanonicalChatActive && isVaultUnlocked;
   const puppyLiveOnBuild = isPuppyLiveOnBuild();
   const chatWake = useChatAgentWake(
     applicationOwnerId ?? null,
-    isCanonicalChatRoute && isVaultUnlocked && !authLoading && !sessionVerificationRequired,
+    isCanonicalChatActive && isVaultUnlocked && !authLoading && !sessionVerificationRequired,
   );
   const [isTurnWaking, setIsTurnWaking] = useState(false);
   const [isQueueWarmingWait, setIsQueueWarmingWait] = useState(false);
@@ -1232,7 +1236,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   const generatedDriveSearchDraftRef = useRef(false);
   // Which model runs this person's agent. The catalog is served, so a new
   // generation appears here without a client release.
-  const { modelPreference, modelPreferenceSaving, handleOneModelChange } = useOneModelPreference(user, isCanonicalChatRoute && !isPuppySurface && isVaultUnlocked);
+  const { modelPreference, modelPreferenceSaving, handleOneModelChange } = useOneModelPreference(user, isCanonicalChatActive && !isPuppySurface && isVaultUnlocked);
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedAgentPrompt[]>([]);
   const [queuedDeliveryUnconfirmed, setQueuedDeliveryUnconfirmed] = useState(false);
   const [queuedDeliveryChecking, setQueuedDeliveryChecking] = useState(false);
@@ -2335,10 +2339,10 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   ]);
 
   useEffect(() => {
-    if (isCanonicalChatRoute) {
+    if (isCanonicalChatActive) {
       snapKaiBottomChromeVisible();
     }
-  }, [isCanonicalChatRoute]);
+  }, [isCanonicalChatActive]);
 
   useEffect(() => {
     const transcript = transcriptRef.current;
@@ -3186,8 +3190,8 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     }
   }, [applicationOwnerId, router, vaultKey, vaultSessionEpoch, writeLocationConversationText]);
   useEffect(() => {
-    if (!isCanonicalChatRoute) openingLocationSetup.current = null;
-  }, [isCanonicalChatRoute]);
+    if (!isCanonicalChatActive) openingLocationSetup.current = null;
+  }, [isCanonicalChatActive]);
   useEffect(() => {
     const last = messages.at(-1);
     const authored = last?.locationTextScope;
@@ -10611,7 +10615,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
     const onDockTransition = (event: Event) => {
       if (event.target === keyboardSlot) scheduleLayout();
     };
-    if (isCanonicalChatRoute) {
+    if (isCanonicalChatActive) {
       keyboardSlot?.addEventListener("transitionend", onDockTransition);
       window.visualViewport?.addEventListener("resize", scheduleLayout);
       window.addEventListener("resize", scheduleLayout);
@@ -10624,7 +10628,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       window.removeEventListener("resize", scheduleLayout);
       cancelAnimationFrame(layoutFrame);
     };
-  }, [agentDockFrame, agentDockOccluder, beginTranscriptProgrammaticScroll, isCanonicalChatRoute, isPuppySurface, nativeDockPorts, scheduleMessagesBelowCount]);
+  }, [agentDockFrame, agentDockOccluder, beginTranscriptProgrammaticScroll, isCanonicalChatActive, isCanonicalChatRoute, isPuppySurface, nativeDockPorts, scheduleMessagesBelowCount]);
   const openGetApp = useCallback((trigger: HTMLButtonElement) => {
     // The drawer is modal at every width. Close it before raising the sheet.
     getAppReturnFocusRef.current =
@@ -10739,7 +10743,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   );
   const nativeHistoryPort: HistoryPort = {
     owner: renderedWorkspaceOwnerId, vaultEpoch: vaultSessionEpoch,
-    ready: isCanonicalChatRoute && hasChatAccess && !authLoading && !sessionVerificationRequired && isVaultUnlocked,
+    ready: isCanonicalChatActive && hasChatAccess && !authLoading && !sessionVerificationRequired && isVaultUnlocked,
     disabled: !isPuppySurface && historyInteractionDisabled,
     open: isHistoryDrawerOpen, surface: agentSurface,
     conversations: isPuppySurface ? puppyConversations : historyListOwner.current &&
@@ -10874,7 +10878,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   if (nativeAttachments.current.paste !== longPromptAttachment || nativeAttachments.current.drive !== activeDriveSearchSelection) {
     nativeAttachments.current = { paste: longPromptAttachment, drive: activeDriveSearchSelection, revision: nativeAttachments.current.revision + 1 };
   }
-  useNativeDockPort("text", isCanonicalChatRoute && !isPuppySurface && composerDraft.ready && composerDraft.context ? {
+  useNativeDockPort("text", isCanonicalChatActive && !isPuppySurface && composerDraft.ready && composerDraft.context ? {
     projection: {
       context: conversationId ?? composerDraft.context,
       mode: "text", text: input,
@@ -11327,7 +11331,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
             open: isHistoryDrawerOpen, token: getVaultOwnerToken, vaultKey }}
           presentationKey={`${pathname}:${renderedWorkspaceOwnerId}:${agentSurface}:${isVaultUnlocked}`}
           gestureSurfaceRef={transcriptRef}
-          gestureEnabled={isCanonicalChatRoute && hasChatAccess && !isPuppySurface}
+          gestureEnabled={isCanonicalChatActive && hasChatAccess && !isPuppySurface}
           onGestureOpen={() => { historyPrefersNativeFocus.current = true; toggleHistoryDrawer(); }}
           triggerRef={historyDrawerTriggerRef}
           fallbackFocusRef={historyDrawerFallbackRef}
@@ -11489,7 +11493,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   compact paint and full 44px targets. Icons keep their names. */}
               <NativeChatChrome kind="agent-surface" owner={renderedWorkspaceOwnerId}
                 context={chatChromeContext}
-                eligible={isCanonicalChatRoute && hasChatAccess && (customNativePresentationEnabled() || !isHistoryDrawerOpen)}
+                eligible={isCanonicalChatActive && hasChatAccess && (customNativePresentationEnabled() || !isHistoryDrawerOpen)}
                 value={agentSurface} onValueChange={(next) => {
                   if (next === "puppy") enterPuppySurface();
                   else setAgentSurface(next);
@@ -11556,7 +11560,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
           </div>
 
           <OneAgentProfileSheet presenceState={onePresenceState} sessionActions={oneSessionActions} open={isOneProfileOpen} onOpenChange={setIsOneProfileOpen} triggerRef={oneProfileTriggerRef}
-            nativeReady={isCanonicalChatRoute && hasChatAccess && isVaultUnlocked}
+            nativeReady={isCanonicalChatActive && hasChatAccess && isVaultUnlocked}
             modelControl={modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
               ? <OneModelConnection connection={modelPreference} fullWidth />
               : canPickOneModel && modelPreference && !isPuppySurface && !hasInlineModelPicker ? (
@@ -11758,7 +11762,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   // bottom-chrome visibility state used by every other route so
                   // scrolling Chat up/down hides or reveals nav consistently,
                   // without a React render on each frame.
-                  if (isCanonicalChatRoute) {
+                  if (isCanonicalChatActive) {
                     onKaiBottomChromeScroll(scrollTop);
                   }
                 }
@@ -13338,7 +13342,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
             </div>
           </div>
 
-          <AgentDockPortal enabled={isCanonicalChatRoute} active={!isPuppySurface} visible={!showVoiceBar}>
+          <AgentDockPortal enabled={isCanonicalChatRoute} active={!isPuppySurface} routeActive={isCanonicalChatActive} visible={!showVoiceBar}>
           <div
             inert={isHistoryDrawerOpen}
             data-agent-chat-composer-form={
