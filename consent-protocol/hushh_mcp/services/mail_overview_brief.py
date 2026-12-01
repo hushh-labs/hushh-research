@@ -244,8 +244,14 @@ class Packet:
         return hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
 
 
-def build_packet(rows: list[dict[str, Any]], *, now: datetime) -> Packet:
-    """Newest-first rows into aliased messages. Gmail ids never reach the model."""
+def build_packet(
+    rows: list[dict[str, Any]], *, now: datetime, limit: int | None = BRIEF_MAX_MESSAGES
+) -> Packet:
+    """Newest-first rows into aliased messages. Gmail ids never reach the model.
+
+    The shared hub reads one short window in one model call, so it keeps the newest few.
+    The private brief assesses a whole period in batches and passes `limit=None`.
+    """
     ordered: list[tuple[datetime, dict[str, Any]]] = []
     for row in rows:
         try:
@@ -258,7 +264,7 @@ def build_packet(rows: list[dict[str, Any]], *, now: datetime) -> Packet:
     ordered.sort(key=lambda pair: pair[0], reverse=True)
     packet = Packet(today=now.astimezone(timezone.utc).date())
     thread_alias: dict[str, str] = {}
-    for at, row in ordered[:BRIEF_MAX_MESSAGES]:
+    for at, row in ordered if limit is None else ordered[:limit]:
         thread_id = str(row.get("thread_id") or row["message_id"])
         alias = thread_alias.setdefault(thread_id, f"t{len(thread_alias) + 1}")
         packet.messages.append(
@@ -549,7 +555,13 @@ def _items(raw: dict[str, Any], key: str) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def verify_brief(
+# A model never needs to name more than this many items for six messages. It is a guard against
+# a runaway answer, not a cap on what an owner sees.
+_RAW_ITEM_GUARD = 100
+_BENIGN_REJECTIONS = {"already_answered", "counterpart_has_written_since"}
+
+
+def verify_items(
     raw: dict[str, Any],
     packet: Packet,
     *,
@@ -557,19 +569,26 @@ def verify_brief(
     account: str,
     seal: Callable[..., str] = seal_source_id,
 ) -> dict[str, Any]:
-    """Only items whose every claim is in the packet. Rejections are counted, never echoed."""
+    """Every item whose every claim is in the packet, each still tied to its thread.
+
+    No count limit. `flagged` names the threads (None when a rejection names none) where
+    something could not be verified, so a caller that remembers results can leave those out.
+    """
     rejected: dict[str, int] = {}
     incomplete: set[str] = set()
+    flagged: set[str | None] = set()
     attention: list[dict[str, Any]] = []
     seen_threads: set[str] = set()
-    for item in _items(raw, "attention")[: MAX_ATTENTION * 2]:
+    for item in _items(raw, "attention")[:_RAW_ITEM_GUARD]:
         try:
             checked = _verify_attention(
                 item, packet, owner_user_id=owner_user_id, account=account, seal=seal
             )
         except Reject as exc:
-            if str(exc) not in {"already_answered", "counterpart_has_written_since"}:
+            if str(exc) not in _BENIGN_REJECTIONS:
                 incomplete.add("attention")
+                thread = item.get("thread") if isinstance(item, dict) else None
+                flagged.add(thread if isinstance(thread, str) else None)
             rejected[str(exc)] = rejected.get(str(exc), 0) + 1
             continue
         if checked["_thread"] in seen_threads:
@@ -578,16 +597,17 @@ def verify_brief(
         seen_threads.add(checked["_thread"])
         attention.append(checked)
     attention.sort(key=lambda item: item["_sort"])
-    attention = attention[:MAX_ATTENTION]
 
     updates: list[dict[str, Any]] = []
-    for item in _items(raw, "updates")[: MAX_UPDATES * 2]:
+    for item in _items(raw, "updates")[:_RAW_ITEM_GUARD]:
         try:
             checked = _verify_update(
                 item, packet, owner_user_id=owner_user_id, account=account, seal=seal
             )
         except Reject as exc:
             incomplete.add("updates")
+            thread = item.get("thread") if isinstance(item, dict) else None
+            flagged.add(thread if isinstance(thread, str) else None)
             rejected[str(exc)] = rejected.get(str(exc), 0) + 1
             continue
         if checked["_thread"] in seen_threads:
@@ -597,15 +617,39 @@ def verify_brief(
             continue
         seen_threads.add(checked["_thread"])
         updates.append(checked)
-    updates = updates[:MAX_UPDATES]
+    return {
+        "attention": attention,
+        "updates": updates,
+        "rejected": rejected,
+        "incomplete": sorted(incomplete),
+        "flagged": flagged,
+    }
+
+
+def verify_brief(
+    raw: dict[str, Any],
+    packet: Packet,
+    *,
+    owner_user_id: str,
+    account: str,
+    seal: Callable[..., str] = seal_source_id,
+) -> dict[str, Any]:
+    """Only items whose every claim is in the packet. Rejections are counted, never echoed.
+
+    The shared hub's short window: the few most pressing items. The private brief uses
+    `verify_items` and shows every one.
+    """
+    checked = verify_items(raw, packet, owner_user_id=owner_user_id, account=account, seal=seal)
+    attention = checked["attention"][:MAX_ATTENTION]
+    updates = checked["updates"][:MAX_UPDATES]
     for item in attention + updates:
         item.pop("_thread", None)
         item.pop("_sort", None)
     return {
         "attention": attention,
         "updates": updates,
-        "rejected": rejected,
-        "incomplete": sorted(incomplete),
+        "rejected": checked["rejected"],
+        "incomplete": checked["incomplete"],
     }
 
 

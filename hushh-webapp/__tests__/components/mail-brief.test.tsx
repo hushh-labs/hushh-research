@@ -220,17 +220,18 @@ describe("honest states for the brief", () => {
     expect(screen.queryByText(/nothing needs/i)).toBeNull();
   });
 
-  it("says nothing needs you only after a read that found nothing, and how much it checked", () => {
+  it("says nothing needs you only after a read that found nothing, without counting messages or days", () => {
     render(<MailBriefSections {...props({ brief: part(briefOf([], [], 12)) })} />);
-    expect(screen.getByText(/No action found in the 12 messages checked from the last 21 days/)).toBeVisible();
+    expect(screen.getByText("No action found.")).toBeVisible();
+    expect(screen.queryByText(/messages checked|checked from/)).toBeNull();
     expect(screen.getByText("No changes to report.")).toBeVisible();
   });
 
-  it("labels additional matching mail only when Gmail reports another page", () => {
+  it("never says that more messages are left out of the check", () => {
     const brief = briefOf([], [], 24);
     brief.coverage.mayBePartial = true;
     render(<MailBriefSections {...props({ brief: part(brief) })} />);
-    expect(screen.getByText(/More messages match this period/)).toBeVisible();
+    expect(screen.queryByText(/More messages match/)).toBeNull();
   });
 
   it("says there is no recent mail to check when the mailbox window was empty", () => {
@@ -385,20 +386,52 @@ describe("Recent updates", () => {
 });
 
 describe("Recently completed", () => {
-  it("mentions an attachment only when the sent message has it", () => {
-    render(
-      <MailBriefSections
-        {...props({
-          completed: part(
-            completedOf([done({ line: "Attached: pricing.pdf" }), done({ id: "done_2", title: "Quick note sent to Sam", line: null })]),
-          ),
-        })}
-      />,
-    );
+  const several = () => [
+    done({ line: "Attached: pricing.pdf" }),
+    done({ id: "done_2", title: "Quick note sent to Sam", line: null, sentAt: "2026-11-21T09:00:00.000Z" }),
+    done({ id: "done_3", title: "Lease copy received", line: "Received lease.pdf", sentAt: "2026-11-20T09:00:00.000Z", viewLabel: "View email" }),
+  ];
 
-    const rows = screen.getAllByTestId("completed-row");
-    expect(within(rows[0]!).getByText("Attached: pricing.pdf")).toBeVisible();
-    expect(within(rows[1]!).queryByText(/attach/i)).toBeNull();
+  it("shows one completed item as a plain row, not a stack", () => {
+    render(<MailBriefSections {...props({ completed: part(completedOf([done()])) })} />);
+    expect(screen.getAllByTestId("completed-row")).toHaveLength(1);
+    expect(screen.queryByTestId("completed-stack")).toBeNull();
+  });
+
+  it("stacks several completed items under the newest, so the page does not grow with them", () => {
+    render(<MailBriefSections {...props({ completed: part(completedOf(several())) })} />);
+    const stack = screen.getByTestId("completed-stack");
+    expect(within(stack).getByText("Pricing sheet sent to Priya")).toBeVisible();
+    expect(within(stack).getByTestId("completed-stack-count")).toHaveTextContent("3 completed");
+    // Only the newest is on the page; the rest wait inside the stack.
+    expect(screen.queryByText("Quick note sent to Sam")).toBeNull();
+    expect(screen.queryAllByTestId("completed-row")).toHaveLength(0);
+    expect(stack).toHaveAttribute("aria-haspopup", "dialog");
+  });
+
+  it("opens every completed item, card by card, and mentions an attachment only when the sent message has it", () => {
+    render(<MailBriefSections {...props({ completed: part(completedOf(several())) })} />);
+    fireEvent.click(screen.getByTestId("completed-stack"));
+
+    const dialog = screen.getByRole("dialog", { name: "Recently completed" });
+    expect(within(dialog).getByText("3 completed in the last 30 days.")).toBeInTheDocument();
+    const entries = within(dialog).getAllByTestId("completed-entry");
+    expect(entries).toHaveLength(3);
+    expect(within(entries[0]!).getByText("Attached: pricing.pdf")).toBeVisible();
+    expect(within(entries[1]!).queryByText(/attach/i)).toBeNull();
+    expect(within(entries[1]!).getByRole("button", { name: "View sent email" })).toBeVisible();
+    expect(within(entries[2]!).getByRole("button", { name: "View email" })).toBeVisible();
+  });
+
+  it("opens the exact message of the card that was chosen in the dialog", () => {
+    const onViewSent = vi.fn();
+    const items = several();
+    render(<MailBriefSections {...props({ completed: part(completedOf(items)), onViewSent })} />);
+    fireEvent.click(screen.getByTestId("completed-stack"));
+
+    const entries = within(screen.getByRole("dialog", { name: "Recently completed" })).getAllByTestId("completed-entry");
+    fireEvent.click(within(entries[1]!).getByRole("button", { name: "View sent email" }));
+    expect(onViewSent).toHaveBeenCalledWith(items[1]);
   });
 
   it("opens the exact sent message", () => {

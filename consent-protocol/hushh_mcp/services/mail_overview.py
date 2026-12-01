@@ -92,6 +92,11 @@ BRIEF_WINDOW_DAYS = 21
 BRIEF_LIST_LIMIT = 30
 BRIEF_MAX_MESSAGES = 24
 BRIEF_TEXT_BYTES = 1400
+# The private brief lists a whole period, page after page, instead of the newest few. One page is
+# what Gmail returns in one call; the page cap is a safety valve for a runaway listing (30 pages
+# is 3,000 messages), never a limit a mailbox is expected to meet.
+BRIEF_PAGE_SIZE = 100
+BRIEF_MAX_PAGES = 30
 _BRIEF_QUERY = (
     "newer_than:{days}d -category:promotions -category:social -category:forums -in:drafts"
 )
@@ -336,6 +341,48 @@ class OverviewMailReader(GmailMetadataReader):
             lambda client, token: self._brief_listing(client, token, days, limit),
             reads_bodies=False,
         )
+
+    async def brief_listing_all(self, days: int) -> dict[str, str]:
+        """Every message of the period, newest first, frozen before any batch is assessed.
+
+        Pages through Gmail until it has no more. `brief_has_more` is true only when the
+        safety valve stopped the listing first.
+        """
+        if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 90:
+            raise GmailMetadataError("invalid_argument")
+
+        async def body(client, token):
+            threads: dict[str, str] = {}
+            page_token: str | None = None
+            for _ in range(BRIEF_MAX_PAGES):
+                params: dict[str, Any] = {
+                    "maxResults": BRIEF_PAGE_SIZE,
+                    "includeSpamTrash": "false",
+                    "q": _BRIEF_QUERY.format(days=days),
+                    "fields": "messages(id,threadId),nextPageToken",
+                }
+                if page_token:
+                    params["pageToken"] = page_token
+                listing = await self._get(client, token, "/messages", params)
+                entries = listing.get("messages", [])
+                if not isinstance(entries, list) or len(entries) > BRIEF_PAGE_SIZE:
+                    raise GmailMetadataError("invalid_response")
+                for entry in entries:
+                    identity = entry.get("id") if isinstance(entry, dict) else None
+                    if not isinstance(identity, str) or not _ID.fullmatch(identity):
+                        raise GmailMetadataError("invalid_response")
+                    thread = entry.get("threadId") or identity
+                    if not isinstance(thread, str) or not _ID.fullmatch(thread):
+                        raise GmailMetadataError("invalid_response")
+                    threads.setdefault(identity, thread)
+                page_token = listing.get("nextPageToken")
+                if not isinstance(page_token, str) or not page_token:
+                    self.brief_has_more = False
+                    return threads
+            self.brief_has_more = True
+            return threads
+
+        return await self._session(body, reads_bodies=False, deadline=40.0)
 
     async def _brief_listing(self, client, token, days, limit):
         params: dict[str, Any] = {

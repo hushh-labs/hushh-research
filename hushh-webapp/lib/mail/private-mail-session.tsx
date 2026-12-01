@@ -18,7 +18,10 @@ export const MAX_MAIL_ACCOUNTS = 3;
 /** A failed mailbox check tries again by itself, then leaves the next try to the owner. */
 const INVENTORY_RETRY_MS = [2_000, 6_000, 15_000] as const;
 
-const BRIEF_FRESH_MS = 5 * 60_000;
+/** What One shows is checked again this long after the last check, on its own, while the screen is open. */
+const BRIEF_FRESH_MS = 2 * 60_000;
+/** How often an open screen asks whether a check is due. A check that is not due costs nothing. */
+const BRIEF_POLL_MS = 30_000;
 /** A scan that fails is run again by itself, quietly, before the owner is told anything. */
 const BRIEF_RETRY_MS = [2_500, 6_000, 14_000] as const;
 const RECHECK_COOLDOWN_MS = 15_000;
@@ -228,7 +231,10 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       if (pending || !current()) return;
       window.clearTimeout(retryTimer);
       if (!force && Date.now() - (checkedAt.current.get(briefScope) ?? 0) < BRIEF_FRESH_MS) {
-        setSummary({scope: briefScope, updating: false, error: false});
+        setSummary(previous =>
+          previous?.scope === briefScope && !previous.updating && !previous.error
+            ? previous
+            : {scope: briefScope, updating: false, error: false});
         return;
       }
       pending = true;
@@ -243,9 +249,9 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
             const preview = previous ? {
               ...brief,
               attention: [...brief.attention, ...previous.attention.filter(
-                item => !brief.attention.some(fresh => fresh.id === item.id))].slice(0, 8),
+                item => !brief.attention.some(fresh => fresh.id === item.id))],
               updates: [...brief.updates, ...previous.updates.filter(
-                item => !brief.updates.some(fresh => fresh.id === item.id))].slice(0, 5),
+                item => !brief.updates.some(fresh => fresh.id === item.id))],
             } : brief;
             return { ...old, [briefScope]: { ...old[briefScope], brief: preview } };
           });
@@ -279,9 +285,12 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     const wake = () => { if (document.visibilityState === "visible") update(); };
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
+    // New mail is picked up while the screen stays open, not only when it is opened again.
+    const poll = window.setInterval(wake, BRIEF_POLL_MS);
     return () => {
       abort.abort();
       window.clearTimeout(retryTimer);
+      window.clearInterval(poll);
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };

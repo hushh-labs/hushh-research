@@ -22,7 +22,6 @@ import type {
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
 import {
-  formatSentStamp,
   formatUpdatedTime,
   mailBriefFailureCopy,
   type MailFailureCopy,
@@ -30,6 +29,7 @@ import {
 import type { ReceiptPriceUpdate } from "@/lib/mail/receipt-price-update";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import styles from "./mail-brief.module.css";
+import { CompletedStack } from "./mail-completed-stack";
 import type { WhyTarget } from "./mail-brief-why";
 
 /** What a draft button asks for. `key` ties the button to its busy and failure state. */
@@ -274,29 +274,6 @@ function ReceiptUpdateRow({
   );
 }
 
-function CompletedRow({ item, onView }: { item: CompletedItem; onView: (item: CompletedItem) => void }) {
-  return (
-    <li className={styles.row} data-testid="completed-row">
-      <span className={`${styles.rowIcon} ${styles.rowDone}`} aria-hidden="true">
-        <CheckCircle2 className="size-5" />
-      </span>
-      <div className={styles.rowText}>
-        <h3 className={styles.rowTitle}>{item.title}</h3>
-        {item.line ? <p className={styles.rowLine}>{item.line}</p> : null}
-        <p className={styles.rowStamp}>{formatSentStamp(item.sentAt)}</p>
-        <button
-          type="button"
-          className={styles.link}
-          onClick={() => onView(item)}
-          data-testid="view-sent-email"
-        >
-          {item.viewLabel ?? "View sent email"}
-        </button>
-      </div>
-    </li>
-  );
-}
-
 export type MailBriefSectionsProps = {
   inlineSuggestions?: boolean;
   brief: BriefPart<MailBrief>;
@@ -384,11 +361,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
         {brief.data?.incomplete?.includes("attention") ? <SectionState {...state}>Some actions could not be verified.</SectionState> : null}
         {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention") && !attention.length ? (
           <SectionState {...state}>
-            {brief.data.coverage.messages === 0
-              ? "No recent mail to check yet."
-              : `No action found in the ${brief.data.coverage.messages} ${
-                  brief.data.coverage.messages === 1 ? "message" : "messages"
-                } checked from the last ${brief.data.coverage.windowDays} days.`}
+            {brief.data.coverage.messages === 0 ? "No recent mail to check yet." : "No action found."}
           </SectionState>
         ) : null}
       </section>
@@ -441,22 +414,13 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             <div className={styles.skeleton} aria-busy="true" aria-label="Checking what was sent" />
           ) : null}
           {completedFailure && !completed.data ? <SectionState failure={completedFailure} {...state} /> : null}
-          {completed.data?.items.length ? (
-            <ul className={styles.panel} data-testid="completed-list">
-              {completed.data.items.map((item) => (
-                <CompletedRow key={item.id} item={item} onView={props.onViewSent} />
-              ))}
-            </ul>
-          ) : null}
+          {completed.data?.items.length ? <CompletedStack items={completed.data.items} onView={props.onViewSent} /> : null}
           {completed.data && !completed.data.items.length ? (
             <SectionState {...state}>{props.inlineSuggestions ? "No completed mail follow-ups in the last 30 days." : "Nothing sent through One in the last 30 days."}</SectionState>
           ) : null}
         </section>
       </div>
 
-      {brief.data?.coverage.mayBePartial ? (
-        <p className={styles.updated}>More messages match this period. Use Search to find them.</p>
-      ) : null}
       {Number.isFinite(fetchedAt) ? (
         <p className={styles.updated} data-testid="brief-updated">
           Updated {formatUpdatedTime(fetchedAt)}

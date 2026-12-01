@@ -322,6 +322,71 @@ async function openBrief(page: import("@playwright/test").Page, input: { width: 
   return overview;
 }
 
+for (const width of [1440, 1024, 768, 430, 393, 360]) {
+  test(`Recently completed is one stack that opens into every item at ${width}px`, async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/api/kai/gmail/receipts/notice*", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: { code: "GMAIL_RECEIPT_NOTICE_UNAVAILABLE" } }) }));
+    await openOverview(page, { width, height: width >= 768 ? 1000 : 852, tools: false, shell: true, attrs: 'data-brief="stack"' });
+    const overview = page.getByRole("tabpanel", { name: "Overview" });
+    const stack = overview.getByTestId("completed-stack");
+    await expect(stack).toBeVisible();
+    // The section no longer grows with the list: one card with a thin edge, never five.
+    await expect(overview.getByTestId("completed-row")).toHaveCount(0);
+    await expect(stack).toContainText("Pricing sheet sent to Priya");
+    await expect(stack).toContainText("5 completed");
+    const box = (await stack.boundingBox())!;
+    expect(box.height).toBeLessThan(width >= 768 ? 190 : 230);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await stack.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`completed-stack-${width}.png`) });
+
+    await stack.click();
+    const dialog = page.getByRole("dialog", { name: "Recently completed" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("5 completed in the last 30 days.");
+    const entries = dialog.getByTestId("completed-entry");
+    await expect(entries).toHaveCount(5);
+    // The sheet slides in; measure it once it has stopped.
+    await dialog.evaluate(element => Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => undefined))));
+    const dialogBox = (await dialog.boundingBox())!;
+    expect(dialogBox.x).toBeGreaterThanOrEqual(-1);
+    expect(dialogBox.x + dialogBox.width).toBeLessThanOrEqual(width + 1);
+    expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual((width >= 768 ? 1000 : 852) + 1);
+    for (let index = 0; index < 5; index += 1) {
+      const entry = (await entries.nth(index).boundingBox())!;
+      expect(entry.x + entry.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width + 1);
+    }
+    await expect(entries.nth(2)).toContainText("Receive signed lease copy from Maya");
+    await page.screenshot({ path: testInfo.outputPath(`completed-dialog-${width}.png`) });
+
+    // Each card opens its own email, on top, and closing it returns to the cards.
+    await entries.nth(0).getByTestId("view-sent-email").click();
+    await expect(page.getByTestId("brief-message-body")).toContainText("Attached is the approved pricing sheet.");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("brief-message-body")).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(stack).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+}
+
+test("Recently completed stack shakes when the pointer rests on it, and stays still when motion is reduced", async ({ page }) => {
+  await page.route("**/api/kai/gmail/receipts/notice*", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: { code: "GMAIL_RECEIPT_NOTICE_UNAVAILABLE" } }) }));
+  await openOverview(page, { width: 1280, height: 900, tools: false, shell: true, attrs: 'data-brief="stack"' });
+  const stack = page.getByRole("tabpanel", { name: "Overview" }).getByTestId("completed-stack");
+  await expect(stack).toBeVisible();
+  const moving = () => stack.evaluate(element => element.querySelectorAll("span").length > 0 && element.getAnimations({ subtree: true }).some(animation => (animation as CSSAnimation).animationName?.includes("completedGiggle")));
+  await stack.hover();
+  await expect.poll(moving).toBe(false);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.mouse.move(5, 5);
+  await stack.hover();
+  await expect.poll(moving).toBe(true);
+});
+
 for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
   test(`Mail Overview lays out the approved brief at ${width}px`, async ({ page }, testInfo) => {
     const errors: string[] = [];
@@ -514,7 +579,7 @@ test("Mail Overview: 'All N in Follow-ups' shows the real count and opens those 
 });
 
 for (const [scenario, expectations] of [
-  ["empty", ["No action found in the 14 messages checked", "No changes to report.", "Nothing sent through One in the last 30 days."]],
+  ["empty", ["No action found.", "No changes to report.", "Nothing sent through One in the last 30 days."]],
   ["failed", ["One couldn't check your mail just now. Try again."]],
 ] as const) {
   test(`Mail Overview says "${scenario}" truthfully, section by section`, async ({ page }) => {
