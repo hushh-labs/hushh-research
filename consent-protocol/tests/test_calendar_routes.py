@@ -365,3 +365,61 @@ def test_calendar_proposal_preserves_omission_and_explicit_removal(monkeypatch, 
             assert payload[field] == changes[field]
         else:
             assert field not in payload
+
+
+def _registry_row(deployment_target, profile):
+    state = {"profile": profile} if profile else {}
+    return {
+        "deployment_target": deployment_target,
+        "backend_metadata": {"googleConnectorTransition": state} if state else {},
+    }
+
+
+@pytest.mark.parametrize(
+    "target,profile,private",
+    [
+        # Custody moved to the private agent: hosted pods and owner clouds alike.
+        ("ace", "hussh_web", True),
+        ("user_gcp", "", False),
+        ("user_gcp", "hussh_ios", True),
+        # No transition recorded, or a profile that does not apply to this placement.
+        ("ace", "", False),
+        ("", "hussh_web", False),
+    ],
+)
+def test_calendar_status_tells_the_client_when_google_custody_is_private(
+    monkeypatch, target, profile, private
+):
+    from types import SimpleNamespace
+
+    service = type(
+        "Service",
+        (),
+        {
+            "calendar_accounts_status": AsyncMock(
+                return_value={"connected": False, "accounts": [], "account_limit": 5}
+            ),
+            "_execute_raw_async": AsyncMock(
+                return_value=SimpleNamespace(data=[_registry_row(target, profile)])
+            ),
+        },
+    )()
+    monkeypatch.setattr(calendar, "get_google_connection_service", lambda: service)
+    response = TestClient(_app()).get("/api/one/calendar/status/calendar-user")
+    assert response.status_code == 200
+    assert response.json().get("private_agent_required", False) is private
+    assert response.json()["accounts"] == []
+
+
+def test_calendar_status_survives_an_unreadable_custody_probe(monkeypatch):
+    service = type(
+        "Service",
+        (),
+        {
+            "calendar_accounts_status": AsyncMock(return_value={"connected": True, "accounts": []}),
+            "_execute_raw_async": AsyncMock(side_effect=RuntimeError("database unavailable")),
+        },
+    )()
+    monkeypatch.setattr(calendar, "get_google_connection_service", lambda: service)
+    response = TestClient(_app()).get("/api/one/calendar/status/calendar-user")
+    assert response.status_code == 200 and "private_agent_required" not in response.json()

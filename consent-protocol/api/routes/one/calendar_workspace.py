@@ -22,6 +22,8 @@ from api.routes.one.calendar_workspace_models import (
     CalendarConflictConfirmRequest,
     CalendarConflictReviewRequest,
     CalendarDay,
+    CalendarHoldRelease,
+    CalendarHolds,
     CalendarInsightsDay,
     CalendarInvitationsWindow,
     CalendarMeetingDownload,
@@ -33,6 +35,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarPublicOptions,
     CalendarRsvpConfirm,
     CalendarRsvpReview,
+    CalendarSync,
     CalendarWorkspaceAttendanceConfirm,
     CalendarWorkspaceAttendanceReview,
     CalendarWorkspaceConflictConfirm,
@@ -611,3 +614,95 @@ async def meeting_context(
         artifacts=_artifacts,
         http_error=_http,
     )
+
+
+def _holds(account_id: str):
+    from hushh_mcp.services.calendar_holds import CalendarHoldService
+
+    schedule = _selected_schedule(account_id)
+    return schedule.calendar, CalendarHoldService(calendar=schedule.calendar, db=schedule.db)
+
+
+@router.post("/holds")
+async def calendar_holds(
+    payload: CalendarHolds,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase),
+):
+    """The owner's open holds, brought up to date first: expired holds are removed and an
+    organizer's accepted invitation for exactly the held time clears its hold."""
+    from hushh_mcp.services.calendar_holds import hold_hours
+
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        calendar, holds = _holds(payload.account_id)
+        binding = await calendar.connections.read_grant_binding(
+            user_id=firebase_uid, service="calendar"
+        )
+        return {
+            "holds": await holds.reconcile(user_id=firebase_uid, binding=binding),
+            "hold_hours": hold_hours(),
+        }
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/holds/release")
+async def calendar_hold_release(
+    payload: CalendarHoldRelease,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase),
+):
+    """Withdraw a hold. It stays listed until Google confirms the event is gone."""
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        calendar, holds = _holds(payload.account_id)
+        binding = await calendar.connections.read_grant_binding(
+            user_id=firebase_uid, service="calendar"
+        )
+        return {
+            "hold": await holds.release(
+                user_id=firebase_uid,
+                hold_id=payload.hold_id,
+                reason="withdrawn",
+                binding=binding,
+            )
+        }
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/sync")
+async def calendar_sync(
+    payload: CalendarSync,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase),
+):
+    """Sync this account's primary calendar from Google, then list identifiers and times that
+    changed after ``since_seq``. Titles and attendees are never stored: read the live event."""
+    from hushh_mcp.services.calendar_sync import CalendarSyncService
+
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        schedule = _selected_schedule(payload.account_id)
+        binding = await schedule.calendar.connections.read_grant_binding(
+            user_id=firebase_uid, service="calendar"
+        )
+        if binding is None:
+            raise GoogleConnectionError(
+                "Connect Google Calendar first.",
+                status_code=403,
+                reason_code="calendar_not_connected",
+            )
+        service = CalendarSyncService(calendar=schedule.calendar, db=schedule.db)
+        outcome = (
+            await service.sync(user_id=firebase_uid, calendar_id="primary", binding=binding)
+            if payload.run
+            else None
+        )
+        changes = await service.changes_since(
+            user_id=firebase_uid, calendar_id="primary", since=payload.since_seq
+        )
+        return {"sync": outcome, **changes}
+    except Exception as exc:
+        raise _http(exc) from exc

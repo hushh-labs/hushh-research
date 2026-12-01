@@ -631,4 +631,16 @@ describe("Gmail receipt presentation", () => {
       ),
     ).toHaveLength(2);
   });
+
+  it("formats INR with en-IN grouping and preserves 0/2/3 ISO-4217 decimals without applying lakh grouping to USD", async () => {
+    const { formatMinor } = await import("@/lib/mail/receipt-money");
+    expect(formatMinor(12345600, "INR")).toBe("₹1,23,456");
+    expect(formatMinor(12345600, "USD")).toBe("$123,456");
+    expect(formatMinor(12800, "JPY")).toBe("¥12,800");
+    expect(formatMinor(12500, "KWD")).toMatch(/12\.500/);
+    expect(formatReceiptAmount("JPY", 12800, "12800")).toMatch(/12,800/);
+    expect(formatReceiptAmount("JPY", 12800, "12800")).not.toContain(".00");
+    expect(formatReceiptAmount("KWD", 12.5, "12.500")).toMatch(/12\.500/);
+    expect(formatReceiptAmount("$", 42.1, "42.10")).toBe("$42.10");
+  });
 });

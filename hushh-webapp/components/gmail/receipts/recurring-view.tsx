@@ -111,6 +111,18 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
   const ready = status === "ready";
   const chosenCount = cards.filter((item) => !item.tracked && selected.has(item.key)).length;
 
+  const observedCurrencies = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          rows
+            .map((row) => String(row.currency ?? "").trim().toUpperCase())
+            .filter((code) => /^[A-Z]{3}$/.test(code)),
+        ),
+      ),
+    [rows],
+  );
+
   return (
     <div className="space-y-4" data-testid="recurring-view" role="tabpanel" id="receipts-panel-recurring" aria-labelledby="receipts-view-recurring">
       <div className="space-y-2">
@@ -238,7 +250,7 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
         </section>
       ) : null}
 
-      <AddBillSheet open={sheet?.kind === "add"} onClose={() => setSheet(null)} />
+      <AddBillSheet open={sheet?.kind === "add"} onClose={() => setSheet(null)} currencies={observedCurrencies} />
       <DateSheet bill={sheet?.kind === "date" ? sheet.bill : null} onClose={() => setSheet(null)} />
       <StopSheet bill={sheet?.kind === "stop" ? sheet.bill : null} onClose={() => setSheet(null)} />
       <BillDetailSheet

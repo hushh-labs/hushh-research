@@ -121,6 +121,8 @@ const OWNER_POD_ROUTES = new Set([
   "tasks/review",
   "tasks/continue",
   "calendar/events",
+  "calendar/schedule/today",
+  "calendar/schedule/availability",
   "gmail/todos",
   "gmail/followups/account",
   "gmail/followups/recent",
@@ -337,8 +339,8 @@ export async function ownerPodRequest(
       (session.role !== "app" || !session.scopes.includes(route.endsWith("/write") ? "pod.act" : "pkm.read") || method !== "POST")) {
     throw new Error("POD_MAIL_STATE_REQUEST_REFUSED");
   }
-  if (route.startsWith("gmail/followups/") || ["calendar/events", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
-    const post = route.startsWith("gmail/followups/") || route === "calendar/events" || route === "todos/suggestions";
+  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
+    const post = route.startsWith("gmail/followups/") || route.startsWith("calendar/") || route === "todos/suggestions";
     if (session.role !== "app" || !session.scopes.includes("pkm.read") ||
       method !== (post ? "POST" : "GET") || (!post && body != null)) {
       throw new Error("POD_TASK_SOURCE_READ_REFUSED");

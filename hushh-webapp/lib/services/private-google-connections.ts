@@ -88,6 +88,8 @@ export type PrivateGoogleStatus = {
   status: 'connected' | 'needs_reauth' | 'absent';
   accessLevel: 'read' | 'manage' | null;
   capabilities: { read: boolean; manage: boolean; readOther?: boolean; calendarList?: boolean };
+  /** The owner's own Google address. Reported for Calendar only, never for another connector. */
+  accountEmail?: string;
 };
 
 export type PrivateMailAccount = PrivateGoogleStatus & {
@@ -141,6 +143,8 @@ export async function privateGoogleStatus(connector: GoogleConnector, signal?: A
       ...(connector === 'contacts' && { readOther: connected && value.capabilities?.readOther === true }),
       ...(connector === 'calendar' && { calendarList: connected && value.capabilities?.calendarList === true }),
     },
+    ...(connector === 'calendar' && connected && typeof value.accountEmail === 'string' && /^[^\s@]{1,64}@[^\s@]{1,255}$/.test(value.accountEmail)
+      ? { accountEmail: value.accountEmail } : {}),
   };
 }
 

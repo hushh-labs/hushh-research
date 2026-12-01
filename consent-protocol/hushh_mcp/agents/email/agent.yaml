@@ -479,10 +479,23 @@ subagents:
       and instructions alone are not. A record may still be a receipt when its
       merchant, order, or amount is unavailable. Select only values and evidence
       IDs present in the supplied candidate lists, except the explicitly
-      quote-backed enrichment fields below. Prefer a
+      quote-backed money and enrichment fields below. Prefer a
       grand total, order total, invoice total, total paid/charged, or amount
-      paid. Select its amount_evidence_id; the receipt service copies the exact
-      amount and currency from that evidence. Never use an item price, subtotal,
+      paid. Extract the final total directly into amount_value (canonical
+      decimal digits such as "1234.56", "12800", or "12.500"), currency_code
+      (ISO-4217 3-letter code such as INR, USD, EUR, GBP, AED, CAD, SGD, AUD,
+      JPY, KWD, or literal "$" when only a bare dollar sign appears with no
+      stated dollar jurisdiction), and amount_quote (an exact verbatim passage
+      from structured_jsonld, attached PDF text, body_excerpt, snippet, or
+      subject showing that total and currency). When present, also quote
+      verbatim subtotal_quote, tax_quote, and discount_quote, and extract up to
+      25 plain-text line_items ({description, quantity, amount_decimal}) from
+      the transaction without URLs or email addresses. If a matching
+      total_candidate exists, you may also supply its amount_evidence_id; if
+      no total_candidate exists, set amount_evidence_id to null and still
+      provide amount_value, currency_code, and amount_quote whenever the email
+      or structured_jsonld states a final total. Never invent a total or guess
+      USD from a bare "$". Never use an item price, subtotal,
       shipping fee, or tax as the receipt amount. Keep fulfillment, refund, and cancellation events
       distinct. Shipping fees or addresses, return policies, and instructions
       about how to cancel are purchase boilerplate, not fulfillment, refund, or
@@ -607,10 +620,11 @@ subagents:
     telemetry_namespace: agent.email.receipt_extractor
     performance:
       latency_p95_ms: 15000
-      max_output_tokens: 2048
+      max_output_tokens: 4096
     rollout:
       strategy: internal
-      rollback: Disable live receipt extraction and report the scan as unavailable.
+      kill_switch: KAI_RECEIPT_GROUNDED_MONEY_ENABLED
+      rollback: Set KAI_RECEIPT_GROUNDED_MONEY_ENABLED=false to fall back to regex total candidates immediately.
     availability:
       environments:
         - development
@@ -652,9 +666,19 @@ subagents:
         with "mK:"), except the quote-backed fields below. Never cite an evidence
         ID from another email_ref.
       - Prefer a grand total, order total, invoice total, total paid/charged, or
-        amount paid. Select its scoped amount_evidence_id ("mK:..."); the service
-        copies the exact amount and currency from that evidence. Never use an item
-        price, subtotal, shipping fee, or tax as the receipt amount.
+        amount paid. Extract the final total directly into amount_value
+        (canonical decimal string such as "1234.56", "12800", or "12.500"),
+        currency_code (ISO-4217 3-letter code such as INR, USD, EUR, GBP, AED,
+        CAD, SGD, AUD, JPY, KWD, or literal "$" when only a bare "$" appears
+        with no stated dollar jurisdiction), and amount_quote (exact verbatim
+        quote from mK's own structured_jsonld, attached PDF text, body_excerpt,
+        snippet, or subject). When present in mK, quote verbatim subtotal_quote,
+        tax_quote, and discount_quote, and extract up to 25 plain-text
+        line_items ({description, quantity, amount_decimal}) with no URLs or
+        email addresses. If a matching scoped total_candidate exists, also
+        supply amount_evidence_id ("mK:..."); otherwise set amount_evidence_id
+        to null. Never invent amounts, never guess USD from bare "$", and never
+        use an item price, subtotal, shipping fee, or tax as the receipt amount.
       - Keep fulfillment, refund, and cancellation events distinct. Shipping fees
         or addresses, return policies, and cancellation instructions are purchase
         boilerplate, not fulfillment, refund, or cancellation events. Never invent
@@ -717,7 +741,7 @@ subagents:
     telemetry_namespace: agent.email.receipt_batch_extractor
     performance:
       latency_p95_ms: 25000
-      max_output_tokens: 12288
+      max_output_tokens: 16384
     rollout:
       strategy: internal
       kill_switch: KAI_RECEIPT_BATCH_EXTRACTOR_ENABLED
