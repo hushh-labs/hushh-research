@@ -1590,6 +1590,7 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
   const [browserTasksRefresh, setBrowserTasksRefresh] = useState(0);
   const [browserLaunchSignal, setBrowserLaunchSignal] = useState(0);
   const [browserTaskAnchors, setBrowserTaskAnchors] = useState<Record<string, string>>({});
+  const [appActionAnchorHost, setAppActionAnchorHost] = useState<HTMLDivElement | null>(null);
   const [specialistAnchorHost, setSpecialistAnchorHost] = useState<HTMLDivElement | null>(null);
   const [browserReviewCount, setBrowserReviewCount] = useState(0);
   const [browserOpenReviewSignal, setBrowserOpenReviewSignal] = useState(0);
@@ -11195,39 +11196,12 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
       pendingAppAction?.anchorMessageId &&
       visibleMessageIdSet.has(pendingAppAction.anchorMessageId),
   );
-  const renderPendingAppActionCard = () =>
-    pendingAppAction && !pendingAppActionDuplicatesAskCard ? (
-      <SpecialistDirectiveCard
-        summary={
-          pendingAppAction.event.message ||
-          `One is ready to ${pendingAppAction.event.label || "continue"}. Nothing runs until you confirm.`
-        }
-        confirmLabel={pendingAppAction.event.label || "Run"}
-        busy={appActionBusy}
-        reviewPulse={reviewPulseState.active}
-        reviewNudge={reviewPulseState.nudge}
-        onConfirm={async () => {
-          const pending = pendingAppAction;
-          if (!pending || appActionBusy) return;
-          setAppActionBusy(true);
-          try {
-            await pending.execute();
-            setPendingAppAction(null);
-          } catch {
-            setPendingAppAction(null);
-            addErrorMessage("The app could not complete the confirmed action.");
-          } finally {
-            setAppActionBusy(false);
-          }
-        }}
-        onCancel={() => {
-          const pending = pendingAppAction;
-          setPendingAppAction(null);
-          void pending.cancel?.().catch(() => undefined);
-          toast.info("Action cancelled. Nothing was changed.");
-        }}
-      />
-    ) : null;
+  const portalIfAnchored = (
+    anchored: boolean,
+    host: HTMLDivElement | null,
+    node: ReactNode,
+  ): ReactNode =>
+    node === null ? null : anchored ? (host ? createPortal(node, host) : null) : node;
 
   const canRenderGoalPlanReview = Boolean(
     areGoalsAvailable() &&
@@ -12441,9 +12415,9 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                   {activeMcpReviewAnchored && activeMcpReview?.activityMessageId === message.id
                     ? renderMcpReviewCardItem(activeMcpReview)
                     : null}
-                  {pendingAppActionAnchored && pendingAppAction?.anchorMessageId === message.id
-                    ? renderPendingAppActionCard()
-                    : null}
+                  {pendingAppActionAnchored && pendingAppAction?.anchorMessageId === message.id ? (
+                    <div ref={setAppActionAnchorHost} />
+                  ) : null}
                   {goalPlanIsAnchored && goalPlanReview?.assistantId === message.id
                     ? renderGoalPlanCardItem()
                     : null}
@@ -12476,9 +12450,42 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                 ? renderMcpReviewCardItem(activeMcpReview)
                 : null}
 
-              {canRenderPendingAppAction && !pendingAppActionAnchored
-                ? renderPendingAppActionCard()
-                : null}
+              {pendingAppAction && !pendingAppActionDuplicatesAskCard ? (
+                portalIfAnchored(
+                  pendingAppActionAnchored,
+                  appActionAnchorHost,
+                  <SpecialistDirectiveCard
+                    summary={
+                      pendingAppAction.event.message ||
+                      `One is ready to ${pendingAppAction.event.label || "continue"}. Nothing runs until you confirm.`
+                    }
+                    confirmLabel={pendingAppAction.event.label || "Run"}
+                    busy={appActionBusy}
+                    reviewPulse={reviewPulseState.active}
+                    reviewNudge={reviewPulseState.nudge}
+                    onConfirm={async () => {
+                      const pending = pendingAppAction;
+                      if (!pending || appActionBusy) return;
+                      setAppActionBusy(true);
+                      try {
+                        await pending.execute();
+                        setPendingAppAction(null);
+                      } catch {
+                        setPendingAppAction(null);
+                        addErrorMessage("The app could not complete the confirmed action.");
+                      } finally {
+                        setAppActionBusy(false);
+                      }
+                    }}
+                    onCancel={() => {
+                      const pending = pendingAppAction;
+                      setPendingAppAction(null);
+                      void pending.cancel?.().catch(() => undefined);
+                      toast.info("Action cancelled. Nothing was changed.");
+                    }}
+                  />,
+                )
+              ) : null}
 
               {canRenderGoalPlanReview && !goalPlanIsAnchored
                 ? renderGoalPlanCardItem()
@@ -12487,15 +12494,10 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
               {canRenderFileScheduleReview && !fileScheduleIsAnchored
                 ? renderFileScheduleCardItem()
                 : null}
-              {((specialistNode: ReactNode) =>
-                specialistNode === null
-                  ? null
-                  : specialistDirectiveIsAnchored
-                    ? specialistAnchorHost
-                      ? createPortal(specialistNode, specialistAnchorHost)
-                      : null
-                    : specialistNode)(
-                pendingSpecialistDirective && !calendarConnectDirective ? (
+              {pendingSpecialistDirective && !calendarConnectDirective ? (
+                portalIfAnchored(
+                  specialistDirectiveIsAnchored,
+                  specialistAnchorHost,
                 getConsentRequiredPayload(pendingSpecialistDirective) ? (
                   <SpecialistConsentRequiredCard
                     agentId={
@@ -13295,10 +13297,9 @@ export function AgentChatWorkspace({ className }: AgentChatWorkspaceProps) {
                         status: "cancelled",
                       });
                     }}
-                  />
+                  />,
                 )
-              ) : null
-              )}
+              ) : null}
 
               {trailingSpecialistLoadingMessages.map((message) => (
                 <Fragment key={message.id}>
