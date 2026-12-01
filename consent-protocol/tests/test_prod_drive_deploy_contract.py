@@ -54,11 +54,14 @@ def test_production_dispatch_is_opt_in_and_worker_precedes_app_traffic():
     )
     worker = next(step for step in steps if step.get("id") == "deploy-drive-worker")
     assert "steps.drive-mode.outputs.active == 'true'" in worker["if"]
+    assert "document-mode.outputs.configured" not in worker["if"]
+    assert "maintenance_required" not in worker["if"]
     assert worker["env"]["RELEASE_RUN_ATTEMPT"] == (
         "${{ steps.staged-worker.outputs.loaded == 'true' && steps.staged-worker.outputs.attempt || github.run_attempt }}"
     )
     promote = next(step for step in steps if step.get("id") == "promote-traffic")
     assert "steps.deploy-drive-worker.outcome == 'success'" in promote["if"]
+    assert "document-mode.outputs.configured" not in promote["if"]
     assert any(step.get("id") == "rollback-drive-worker" for step in steps)
 
 

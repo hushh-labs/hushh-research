@@ -214,10 +214,6 @@ tests/services/test_connector_feature_admission.py
 tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
 tests/services/test_gmail_chat_tools.py
-tests/services/test_mail_overview.py
-tests/test_mail_overview_routes.py
-tests/services/test_mail_overview_brief.py
-tests/test_mail_overview_brief_routes.py
 tests/services/test_email_delegated_read.py
 tests/services/test_receipt_memory_read.py
 tests/test_email_agent_a2a.py
@@ -1391,8 +1387,8 @@ tests/test_pod_drive_local.py
 tests/test_pod_external_ingress_admission_strict.py
 tests/test_pod_gmail_doorbell.py
 tests/test_pod_gmail_local.py
-tests/test_pod_mail_followups.py
 tests/test_pod_mail_receipts.py
+tests/test_pod_mail_followups.py
 tests/test_pod_mail_accounts.py
 tests/test_pod_mail_account_doors.py
 tests/test_pod_gmail_push_config.py
@@ -1789,10 +1785,14 @@ tests/test_shared_to_ace_continuity.py
 tests/test_simulation_phone_lane.py
 tests/test_ace_lifecycle_deletion_and_byoc.py
 
+# Wave A: 90-day encrypted chat staging, ADK 2.15 artifacts/compaction, and Morphy-One A2UI deliverable previews.
+tests/test_chat_multimodal_staging_and_adk_artifacts.py
+
 # #9736 Phase 2 Unified Zero-Knowledge Information Exchange & Single-Item Secrets Authority.
 tests/services/test_information_exchange_reader_and_assessor.py
 tests/services/test_information_exchange_escrow_and_secrets.py
 tests/test_information_exchange_routes.py
-
-# Wave A: 90-day encrypted chat staging and ADK 2.15 multimodal artifacts.
-tests/test_chat_multimodal_staging_and_adk_artifacts.py
+tests/services/test_mail_overview.py
+tests/test_mail_overview_routes.py
+tests/services/test_mail_overview_brief.py
+tests/test_mail_overview_brief_routes.py

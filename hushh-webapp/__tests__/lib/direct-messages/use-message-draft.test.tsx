@@ -4,7 +4,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useMessageDraft } from "@/lib/direct-messages/use-message-draft";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 it.each(["new typing", ""])("late recovery cannot overwrite an editor change (%s)", async typed => {
   let resolve!: (text: string) => void;
   vi.spyOn(MessagesDraftService, "read").mockReturnValue(new Promise<string>(done => { resolve = done; }));
@@ -54,9 +57,10 @@ it("persists typing entered before fresh history admission once the thread is re
 });
 
 it("warns before browser unload while the latest draft write is pending", async () => {
+  vi.useFakeTimers();
   vi.spyOn(MessagesDraftService, "read").mockResolvedValue(null);
   let resolve!: (saved: boolean) => void;
-  vi.spyOn(MessagesDraftService, "write").mockReturnValue(new Promise<boolean>(done => { resolve = done; }));
+  const write = vi.spyOn(MessagesDraftService, "write").mockReturnValue(new Promise<boolean>(done => { resolve = done; }));
   const { result, unmount } = renderHook(() => {
     const [value, setValue] = useState("");
     return useMessageDraft({ userId: "draft-hook-owner", scope: "reload", vaultKey: "ab".repeat(32), enabled: true, value, setValue });
@@ -65,9 +69,33 @@ it("warns before browser unload while the latest draft write is pending", async 
   const pending = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(pending);
   expect(pending.defaultPrevented).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+  expect(write).toHaveBeenCalledTimes(1);
   await act(async () => resolve(true));
   const saved = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(saved);
   expect(saved.defaultPrevented).toBe(false);
+  unmount();
+});
+
+it("debounces rapid typing into a single durable draft write", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(MessagesDraftService, "read").mockResolvedValue(null);
+  const write = vi.spyOn(MessagesDraftService, "write").mockResolvedValue(true);
+  const { result, unmount } = renderHook(() => {
+    const [value, setValue] = useState("");
+    const control = useMessageDraft({ userId: "draft-hook-owner", scope: "debounce", vaultKey: "ab".repeat(32), enabled: true, value, setValue });
+    return { value, control };
+  });
+  act(() => {
+    result.current.control.update("h");
+    result.current.control.update("he");
+    result.current.control.update("hello");
+  });
+  expect(result.current.value).toBe("hello");
+  expect(write).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(write.mock.calls[0]?.[3]).toBe("hello");
   unmount();
 });

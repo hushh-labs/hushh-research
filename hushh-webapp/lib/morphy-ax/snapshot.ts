@@ -1,11 +1,23 @@
 import type { OneVoiceContextSnapshot } from "@/lib/voice/screen-context-builder";
 
-import type { MorphyAxSnapshotV1 } from "./types";
+import type { MorphyAxA2uiSummaryV1, MorphyAxSnapshotV1 } from "./types";
 
 export function buildMorphyAxSnapshot(
   voice: OneVoiceContextSnapshot,
-  access?: { signedIn?: boolean; accent?: "blue" | "gold" },
+  access?: {
+    signedIn?: boolean;
+    accent?: "blue" | "gold";
+    a2uiSurfaces?: MorphyAxA2uiSummaryV1;
+  },
 ): MorphyAxSnapshotV1 {
+  const a2uiSurfaces = access?.a2uiSurfaces
+    ? {
+        surface_ids: [...access.a2uiSurfaces.surface_ids],
+        visible_control_ids: [...access.a2uiSurfaces.visible_control_ids],
+        available_action_ids: [...access.a2uiSurfaces.available_action_ids],
+        redacted_secret_field_count: access.a2uiSurfaces.redacted_secret_field_count,
+      }
+    : undefined;
   return {
     schema_version: "morphy_ax_snapshot.v1",
     snapshot_id: `ax_${voice.snapshot_id}`,
@@ -42,6 +54,7 @@ export function buildMorphyAxSnapshot(
         ...voice.onboarding,
         setup_capability_ids: [...voice.onboarding.setup_capability_ids],
       },
+      ...(a2uiSurfaces ? { a2ui_surfaces: a2uiSurfaces } : {}),
     },
     tools: {
       available_action_ids: [...voice.available_action_ids],

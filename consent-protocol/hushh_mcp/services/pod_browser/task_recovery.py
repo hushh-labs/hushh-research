@@ -36,6 +36,7 @@ async def checkpoint_browser_task(
             "downloads": (),
             "credential_request": None,
             "credential_entry_active": False,
+            "login_capture": None,
         }
     )
     payload = {"request_id": task.request_id, "snapshot": value.model_dump(mode="json")}
@@ -114,7 +115,12 @@ async def settle_closed_checkpoint(log: BrowserTaskLogPort, payload: dict) -> No
 async def recover_browser_tasks(
     log: BrowserTaskLogPort, owner_id: str, pod_id: str, *, incarnation: str
 ) -> tuple[dict[str, BrowserTaskSnapshot], dict[str, str]]:
-    records = await log.replay()
+    from hushh_mcp.services.pod_commit_log import PodCommitLog
+    from hushh_mcp.services.pod_recovery_projection import replay_owner_records
+
+    records = (
+        await replay_owner_records(log) if isinstance(log, PodCommitLog) else await log.replay()
+    )
     if len(records) > 30000:
         raise BrowserRefused("BROWSER_TASK_HISTORY_LIMIT")
     recovered: dict[str, BrowserTaskSnapshot] = {}

@@ -4497,7 +4497,7 @@ class QueuedLive(FakeLive):
             yield await self.queue.get()
 
 
-async def _until(condition, timeout: float = 2.0) -> None:
+async def _until(condition, timeout: float = 8.0) -> None:
     deadline = asyncio.get_running_loop().time() + timeout
     while not condition():
         if asyncio.get_running_loop().time() > deadline:

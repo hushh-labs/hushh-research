@@ -451,7 +451,7 @@ export async function deleteEncryptedOwnerUiRecords(
   } else {
     for (const [key, entry] of memoryRecords.entries()) {
       const ownerMatches = !cleanOwner || entry.ownerId === cleanOwner;
-      const prefixMatches = matchesNamespace(entry.namespace);
+      const prefixMatches = !cleanPrefix || matchesNamespace(entry.namespace);
       if (ownerMatches && prefixMatches) {
         writeSeqByKey.set(key, (writeSeqByKey.get(key) ?? 0) + 1);
         memoryRecords.delete(key);
@@ -461,7 +461,7 @@ export async function deleteEncryptedOwnerUiRecords(
     for (const key of writeSeqByKey.keys()) {
       const [recOwner = "", recNs = ""] = key.split("::");
       const ownerMatches = !cleanOwner || recOwner === cleanOwner;
-      const prefixMatches = matchesNamespace(recNs);
+      const prefixMatches = !cleanPrefix || matchesNamespace(recNs);
       if (ownerMatches && prefixMatches) {
         writeSeqByKey.set(key, (writeSeqByKey.get(key) ?? 0) + 1);
         plaintextDigestByKey.delete(key);

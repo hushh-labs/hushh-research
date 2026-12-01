@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import time
 from typing import TYPE_CHECKING, Protocol, cast
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from playwright.async_api import (
@@ -39,6 +41,42 @@ from .session_state import RememberedState
 
 class BrowserFetchPort(Protocol):
     async def fetch(self, request: BrowserRequest) -> BrowserResponse: ...
+
+
+_TELEMETRY_BEACON_HOSTS = frozenset(
+    {
+        "cloudflareinsights.com",
+        "static.cloudflareinsights.com",
+        "stats.wp.com",
+        "www.google-analytics.com",
+        "analytics.google.com",
+        "region1.google-analytics.com",
+    }
+)
+_TELEMETRY_BEACON_PATH_PREFIXES = (
+    "/cdn-cgi/rum",
+    "/gen_204",
+    "/generate_204",
+    "/client_204",
+    "/g/collect",
+    "/j/collect",
+    "/ccm/collect",
+)
+
+
+def _is_telemetry_beacon_url(raw_url: str) -> bool:
+    try:
+        parsed = urlsplit(raw_url)
+    except Exception:
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    path = parsed.path or ""
+    if host in _TELEMETRY_BEACON_HOSTS:
+        return True
+    return any(
+        path == prefix or path.startswith(f"{prefix}/")
+        for prefix in _TELEMETRY_BEACON_PATH_PREFIXES
+    )
 
 
 _WEBAUTHN_REJECT_INIT_SCRIPT = """
@@ -88,6 +126,7 @@ class PlaywrightExecutor:
         self._closed = False
         self._cdp: CDPSession | None = None
         self._scope: BrowserExecutionScope | None = None
+        self._active_operation: str | None = None
         self._requests: set[asyncio.Task] = set()
         self._navigation_target: tuple[int, str] | None = None
         self._captured_navigation: tuple[int, str] | None = None
@@ -96,6 +135,9 @@ class PlaywrightExecutor:
         self._credential_targets = None
         self._credential_operation = None
         self._credential_requests: set[str] = set()
+        self._last_safe_png: tuple[int, int, bytes] | None = None
+        self._pending_owner_login = None
+        self._ready_owner_login = None
 
     def _request_paused(self, event: dict) -> None:
         # Capture synchronously at delivery. Never consult a later input's
@@ -128,6 +170,20 @@ class PlaywrightExecutor:
         if cdp is None or self._closed:
             return
         try:
+            resource_type = event.get("resourceType")
+            if resource_type in {"Ping", "CSPReport"}:
+                raise BrowserRefused("BROWSER_BACKGROUND_BEACON_BLOCKED")
+            if (
+                self._credential_targets is None
+                and resource_type != "Document"
+                and request.get("method") not in {"GET", "HEAD"}
+                and (
+                    self._active_operation
+                    in {"navigate", "observe", "scroll", "hover", "wait", "resize"}
+                    or _is_telemetry_beacon_url(str(request.get("url") or ""))
+                )
+            ):
+                raise BrowserRefused("BROWSER_BACKGROUND_BEACON_BLOCKED")
             if (
                 self._credential_targets is not None
                 and self._credential_targets.submitting
@@ -311,6 +367,51 @@ class PlaywrightExecutor:
         finally:
             self._navigation_target = self._captured_navigation = None
 
+    async def _inspect_owner_login(self, page: Page, *, pre_action: bool) -> bool:
+        if not (self._chromium_sandbox or self._outer_isolated):
+            return False
+        from .login_capture import TransientCapturedLogin, inspect_owner_login_dom
+
+        inspected = await inspect_owner_login_dom(page)
+        password_focused = bool(inspected.get("passwordFocused"))
+        has_nonempty_password = bool(inspected.get("hasNonEmptyPassword"))
+        candidate = inspected.get("candidate")
+        if isinstance(candidate, dict):
+            origin = candidate.get("origin")
+            username = candidate.get("username")
+            password = candidate.get("password")
+            if isinstance(origin, str) and isinstance(username, str) and isinstance(password, str):
+                try:
+                    captured = TransientCapturedLogin.create(
+                        origin=origin, username=username, password=password
+                    )
+                except BrowserRefused:
+                    captured = None
+                if captured is not None:
+                    if self._pending_owner_login is not None:
+                        self._pending_owner_login.wipe()
+                    self._pending_owner_login = captured
+        elif not pre_action and not has_nonempty_password and self._pending_owner_login is not None:
+            promoted = self._pending_owner_login
+            self._pending_owner_login = None
+            promoted.refresh_ttl()
+            if self._ready_owner_login is not None:
+                self._ready_owner_login.wipe()
+            self._ready_owner_login = promoted
+        return password_focused
+
+    def take_ready_owner_login(self, *, promote_pending: bool = False):
+        if promote_pending and self._pending_owner_login is not None:
+            promoted = self._pending_owner_login
+            self._pending_owner_login = None
+            promoted.refresh_ttl()
+            if self._ready_owner_login is not None:
+                self._ready_owner_login.wipe()
+            self._ready_owner_login = promoted
+        ready = self._ready_owner_login
+        self._ready_owner_login = None
+        return ready
+
     async def execute(
         self, action: BrowserAction, *, scope: BrowserExecutionScope | None = None
     ) -> BrowserFrame:
@@ -322,17 +423,91 @@ class PlaywrightExecutor:
             raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN")
         try:
             self._scope = scope
+            self._active_operation = action.operation
             self._redirects.begin_action()
             timeout_ms = scope.remaining() * 1000 if scope is not None else 15000
+            owner_scope = scope is not None and scope.actor == "owner"
+            if owner_scope and action.operation in {"click", "keys", "navigate"}:
+                await self._inspect_owner_login(page, pre_action=True)
             await perform_action(page, action, timeout_ms, self._navigate_with_download)
+            if (
+                owner_scope
+                and self._pending_owner_login is not None
+                and action.operation in {"click", "keys"}
+            ):
+                await asyncio.sleep(0.05)
             await self._settle_requests()
             await self._redirects.wait_for_document(
                 page, scope.remaining() * 1000 if scope is not None else timeout_ms
             )
             await self._settle_requests()
-            png = await page.screenshot(
-                type="png", timeout=scope.remaining() * 1000 if scope is not None else 10000
+            password_focused = (
+                await self._inspect_owner_login(page, pre_action=False) if owner_scope else False
             )
+            vp_width = _argument(page.viewport_size)["width"]
+            vp_height = _argument(page.viewport_size)["height"]
+            if password_focused:
+                from .login_capture import SAFE_PAUSED_PNG
+
+                png = (
+                    self._last_safe_png[2]
+                    if self._last_safe_png is not None
+                    and self._last_safe_png[:2] == (vp_width, vp_height)
+                    else SAFE_PAUSED_PNG
+                )
+            else:
+                png: bytes | None = None
+                last_shot_exc: Exception | None = None
+                for retry_idx, backoff_s in enumerate((0.0, 0.12, 0.25, 0.45)):
+                    if retry_idx > 0:
+                        wait_load = getattr(page, "wait_for_load_state", None)
+                        if callable(wait_load):
+                            try:
+                                await wait_load(
+                                    "domcontentloaded",
+                                    timeout=min(
+                                        2500.0,
+                                        max(400.0, scope.remaining() * 1000 if scope else 2500.0),
+                                    ),
+                                )
+                            except Exception:
+                                pass
+                        await asyncio.sleep(backoff_s)
+                        await self._settle_requests()
+                        password_focused = (
+                            await self._inspect_owner_login(page, pre_action=False)
+                            if owner_scope
+                            else False
+                        )
+                        if password_focused:
+                            from .login_capture import SAFE_PAUSED_PNG
+
+                            png = (
+                                self._last_safe_png[2]
+                                if self._last_safe_png is not None
+                                and self._last_safe_png[:2] == (vp_width, vp_height)
+                                else SAFE_PAUSED_PNG
+                            )
+                            break
+                    shot_timeout = scope.remaining() * 1000 if scope is not None else 10000
+                    try:
+                        png = await page.screenshot(type="png", timeout=shot_timeout)
+                        self._last_safe_png = (vp_width, vp_height, png)
+                        break
+                    except Exception as shot_exc:
+                        last_shot_exc = shot_exc
+                if png is None:
+                    if (
+                        not page.is_closed()
+                        and not self._uncertain
+                        and self._last_safe_png is not None
+                        and self._last_safe_png[:2] == (vp_width, vp_height)
+                    ):
+                        png = self._last_safe_png[2]
+                    elif last_shot_exc is not None:
+                        raise last_shot_exc
+                    else:
+                        raise BrowserRefused("BROWSER_ACTION_FAILED")
             await self._settle_requests()
             if self._uncertain:
                 raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN")
@@ -340,8 +515,8 @@ class PlaywrightExecutor:
                 public_origin(page.url.split("#", 1)[0])
             return BrowserFrame(
                 sequence=action.sequence,
-                width=_argument(page.viewport_size)["width"],
-                height=_argument(page.viewport_size)["height"],
+                width=vp_width,
+                height=vp_height,
                 url=page.url,
                 png=png,
             )
@@ -358,10 +533,19 @@ class PlaywrightExecutor:
             raise BrowserRefused("BROWSER_ACTION_FAILED") from None
         finally:
             self._scope = None
+            self._active_operation = None
 
     async def close(self) -> None:
         self._closed = True
+        self._active_operation = None
         self._credential_requests.clear()
+        self._last_safe_png = None
+        if self._pending_owner_login is not None:
+            self._pending_owner_login.wipe()
+            self._pending_owner_login = None
+        if self._ready_owner_login is not None:
+            self._ready_owner_login.wipe()
+            self._ready_owner_login = None
         pending = tuple(task for task in self._requests if task is not asyncio.current_task())
         for task in pending:
             task.cancel()
@@ -385,11 +569,25 @@ class PlaywrightExecutor:
         if binder is not None:
             binder(check)
 
+    async def _refresh_main_frame_id(self) -> str | None:
+        if self._cdp is None:
+            return self._main_frame_id
+        try:
+            tree = await self._cdp.send("Page.getFrameTree")
+            if isinstance(tree, dict):
+                frame_id = tree.get("frameTree", {}).get("frame", {}).get("id")
+                if isinstance(frame_id, str) and frame_id:
+                    self._main_frame_id = frame_id
+        except Exception:
+            pass
+        return self._main_frame_id
+
     async def require_clear_secret_inputs(self) -> None:
         from .playwright_credentials import require_clear_inputs
 
         if self._page is None or self._page.is_closed():
             raise BrowserRefused("BROWSER_NOT_INITIALIZED")
+        await self._refresh_main_frame_id()
         await require_clear_inputs(self._page, cdp=self._cdp, frame_id=self._main_frame_id)
 
     async def fill_credentials(self, request, lease, *, scope, check) -> dict:
@@ -421,9 +619,23 @@ class PlaywrightExecutor:
             await targets.verify()
             self._redirects.begin_action()
             await targets.fill_submit(lease, check=check)
+            if targets.navigation_cleanup is not None:
+                await targets.navigation_cleanup.require_receipt()
+                targets.original_cleared = True
+            submit_deadline = time.monotonic() + min(5.0, scope.remaining())
+            while (
+                not self._credential_requests
+                and not self._requests
+                and not self._uncertain
+                and time.monotonic() < submit_deadline
+            ):
+                await asyncio.sleep(0.02)
             await self._settle_requests()
             await self._redirects.wait_for_document(page, scope.remaining() * 1000)
             await self._settle_requests()
+            refreshed_frame = await self._refresh_main_frame_id()
+            if refreshed_frame is not None and targets.navigation_cleanup is not None:
+                targets.navigation_cleanup.frame_id = refreshed_frame
             if self._uncertain:
                 raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN")
             await check()

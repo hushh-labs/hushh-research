@@ -1054,6 +1054,9 @@ def _compose_one_instruction_parts(
 ) -> tuple[str, str, str]:
     state = getattr(context, "state", None)
     state_getter = getattr(state, "get", None)
+    from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
+    from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
+    from hushh_mcp.one_adk.portfolio_context_contract import STATE_NATIVE_PORTFOLIO_READ
     from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 
     location_review = callable(state_getter) and state_getter(STATE_LOCATION_CHAT_REVIEW) is True
@@ -1064,11 +1067,58 @@ def _compose_one_instruction_parts(
         if location_review and callable(state_getter)
         else ONE_IDENTITY_INSTRUCTION
     )
-    if (
+    typed_finance_chat = (
         callable(state_getter)
         and state_getter(STATE_EXECUTION_SURFACE) == "typed_chat"
         and state_getter(STATE_USER_ID)
+    )
+    if typed_finance_chat:
+        identity_instruction += (
+            "\n\nPORTFOLIO ANSWERS: For a card-only request, briefly acknowledge the view. "
+            "A card offer supplies no figures to repeat. For an allocation answer, preserve "
+            "the exact categories, amounts, percentages, currency and total supplied by "
+            "read_portfolio_context. State when a requested amount is unavailable. Never "
+            "reclassify holdings or estimate missing amounts from the percentages."
+        )
+    if (
+        callable(state_getter)
+        and typed_finance_chat
+        and state_getter(STATE_NATIVE_VISUAL_CHAT) is True
     ):
+        identity_instruction += (
+            "\n\nFINANCE IN CHAT: For an interactive view of the active saved portfolio, use "
+            "the visual tool with a SavedPortfolio root and the requested section. The app "
+            "loads the owner’s information; the card alone gives you no holdings or balances. "
+            "Use approved source information for answers and explain when you cannot read it. "
+            "For an import request, offer a FinancePortfolioUpload root. The person chooses "
+            "the statement and the app verifies and saves it. For a sharing request, offer "
+            "FinanceShareProposal for the requested audience. The app lets the person choose "
+            "recipients and confirm the exact share. For a request to view Finance someone "
+            "shared with the person, offer FinanceShareProposal with audience received. "
+            "The person chooses which received share to open in the app. For a stock analysis request, offer "
+            "FinanceStockPreview with one ticker; the person confirms the debate in Chat. "
+            "For U.S. market gainers, losers, or movers, offer a MarketSnapshot root with "
+            "view gainers, losers, or movers, respectively. To switch portfolios or delete a "
+            "saved statement, offer FinancePortfolioPicker with the appropriate mode; the person "
+            "chooses the source in the app. To connect or refresh a linked bank, offer "
+            "FinancePlaidConnection. Do not claim that an offer executed."
+        )
+        if state_getter(STATE_DEV_FINANCE_VISUALS) is True:
+            identity_instruction += (
+                " With send_a2ui_json_to_client, pass the component name and only "
+                "its required selection. Use section for SavedPortfolio, view for "
+                "MarketSnapshot, ticker for FinanceStockPreview, mode for the "
+                "portfolio picker, and audience for a sharing offer. The tool "
+                "constructs the surface and does not accept layouts or portfolio values."
+            )
+        if state_getter(STATE_NATIVE_PORTFOLIO_READ) is True:
+            identity_instruction += (
+                " For factual portfolio questions, call read_portfolio_context alone with detail "
+                "expanded. Use active for the current saved selection, including after reopening "
+                "this conversation. Use last_card only for a specific earlier card. Name the "
+                "reported source and date when supplied. Answer from the tool result."
+            )
+    elif callable(state_getter) and typed_finance_chat:
         identity_instruction += (
             "\n\nFINANCE IN CHAT: Keep these in Chat. Call show_market_gainers for U.S. or "
             "unspecified gainers; acknowledge the card without claiming quotes or ranks. "
@@ -1092,12 +1142,19 @@ def _compose_one_instruction_parts(
                 "interactive view of their holdings, allocation, or performance. Live prices "
                 "and news use the market tools."
             )
+            if state_getter(STATE_PORTFOLIO_CONTEXT_ENABLED) == 2:
+                identity_instruction += (
+                    " Set detail to expanded for this tool. For holdings, distinguish "
+                    "investment_rows from grouped total_count and unique_tickers. "
+                    "Use the reported counts even when the detailed rows are limited. "
+                    "Explain the counts in plain language. If unique_tickers is null, "
+                    "say the distinct ticker count is unknown."
+                )
         else:
             identity_instruction += (
                 " For portfolio holdings, allocation, performance or sources, call "
                 "show_portfolio_card."
             )
-
         if state_getter(STATE_PORTFOLIO_SWITCH_ENABLED):
             identity_instruction += (
                 " To switch the active portfolio or choose another saved statement or linked "

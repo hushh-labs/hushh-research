@@ -59,6 +59,11 @@ from hushh_mcp.one_adk.consent_continuation import (
     ConsentContinuationError,
     continued_outcomes,
 )
+from hushh_mcp.one_adk.conversation_search import (
+    ConversationSearchRequest,
+    InvalidSearchCursor,
+    search_conversations,
+)
 from hushh_mcp.one_adk.conversation_titles import ensure_conversation_titles
 from hushh_mcp.one_adk.email_memory_turn import admit_email_memory
 from hushh_mcp.one_adk.encrypted_session_service import EncryptedAdkSessionService
@@ -139,10 +144,6 @@ from hushh_mcp.one_adk.location_chat_proposal import (
 )
 from hushh_mcp.one_adk.mcp_call_approval import STATE_MCP_APPROVAL, admit_resume_receipt
 from hushh_mcp.one_adk.mcp_turn_scope import STATE_MCP_CONFIGURATION, admit_turn_configurations
-from hushh_mcp.one_adk.multimodal_attachments import (
-    STATE_CHAT_ATTACHMENTS,
-    validate_turn_attachments,
-)
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT, admit_nws_report
 from hushh_mcp.one_adk.owner_style import STATE_OWNER_STYLE, OwnerStyleError, admit_owner_style
 from hushh_mcp.one_adk.pending_email_draft import (
@@ -161,9 +162,10 @@ from hushh_mcp.one_adk.plaid_turn_admission import (
 )
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PORTFOLIO_CONTEXT_DESCRIPTION,
-    PORTFOLIO_CONTEXT_PARAMETERS,
     PORTFOLIO_CONTEXT_TOOL,
     STATE_PORTFOLIO_CONTEXT_ENABLED,
+    portfolio_context_parameters,
+    portfolio_context_version,
 )
 from hushh_mcp.one_adk.queued_input import QueuedInputError
 from hushh_mcp.one_adk.queued_input import registry as queued_input_registry
@@ -502,17 +504,15 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
                 parameters=ACCOUNT_CONTEXT_PARAMETERS,
             )
         )
-    portfolio_contract = forwarded.pop("portfolioContextContract", None)
+    requested_portfolio_version = portfolio_context_version(forwarded)
     portfolio_switch_contract = forwarded.pop("portfolioSwitchContract", None)
-    portfolio_enabled = bool(
-        token and user_id and type(portfolio_contract) is int and portfolio_contract == 1
-    )
-    if portfolio_enabled:
+    portfolio_version = requested_portfolio_version if token and user_id else 0
+    if portfolio_version:
         input_data.tools.append(
             Tool(
                 name=PORTFOLIO_CONTEXT_TOOL,
                 description=PORTFOLIO_CONTEXT_DESCRIPTION,
-                parameters=PORTFOLIO_CONTEXT_PARAMETERS,
+                parameters=portfolio_context_parameters(portfolio_version),
             )
         )
     drive_search_selection = await _admit_drive_search_selection(
@@ -735,7 +735,7 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
         **email_memory,
         STATE_NWS_REPORT: admit_nws_report(forwarded, owner_admitted=bool(token and user_id)),
         STATE_ACCOUNT_CONTEXT_ENABLED: account_enabled,
-        STATE_PORTFOLIO_CONTEXT_ENABLED: portfolio_enabled,
+        STATE_PORTFOLIO_CONTEXT_ENABLED: portfolio_version,
         STATE_PORTFOLIO_SWITCH_ENABLED: bool(
             token
             and user_id
@@ -761,7 +761,6 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
         STATE_PLAID_POSTURE: plaid_posture,
         STATE_PLAID_CLIENT_READY: plaid_client_ready,
         STATE_PLAID_RESULT: plaid_result,
-        STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         **({"hussh:thread_title": "One"} if forwarded.get("mainChat") is True else {}),
     }
 
@@ -1060,6 +1059,31 @@ async def export_migration_sessions(
         },
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.post("/api/one/agent-chat/search", dependencies=HUB_CHAT_GUARD)
+async def search_chat_history(
+    input: ConversationSearchRequest,
+    request: Request,
+    token: dict = Depends(require_vault_owner_chat_key),
+):
+    owner = str(token["user_id"])
+
+    async def admitted():
+        return None  # Existing dependency binds this request to its owner's chat key.
+
+    try:
+        result = await search_conversations(
+            input,
+            owner=owner,
+            sessions=_shared_sessions(),
+            consent=lambda session: _consent_access_for_history(owner, session.state),
+            check_access=admitted,
+            disconnected=request.is_disconnected,
+        )
+    except InvalidSearchCursor:
+        raise HTTPException(400, detail="Invalid search continuation") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/one/agent-chat/conversations/{user_id}", dependencies=HUB_CHAT_GUARD)

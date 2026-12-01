@@ -267,14 +267,20 @@ async def test_confidential_sandbox_gcp_ace_from_environment_resident_inpod_and_
     dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile.pod").read_text(
         encoding="utf-8"
     )
+    inpod_dockerfile = (
+        Path(__file__).resolve().parents[1] / "browser_runtime" / "Dockerfile.inpod"
+    ).read_text(encoding="utf-8")
     for required_copy in (
         "playwright_credentials.py",
         "playwright_secret_cleanup.py",
+        "login_capture.py",
         "credential_transient.py",
         "pod_sealed_envelope.py",
         "browser_runtime/credential_probe.py",
     ):
         assert required_copy in dockerfile
+    assert "login_capture.py" in inpod_dockerfile
+    assert "from hushh_mcp.services.pod_browser.login_capture import" in dockerfile
 
 
 async def test_playwright_hardening_and_sentinel_connect_open_public_web(monkeypatch, tmp_path):
@@ -354,6 +360,7 @@ async def test_playwright_hardening_and_sentinel_connect_open_public_web(monkeyp
     )
     try:
         assert isinstance(broker._pool, httpcore.AsyncHTTPProxy)
+        assert broker._pool._retries == 2
         for forbidden_url in (
             "http://example.com/",
             "https://127.0.0.1/",
@@ -373,8 +380,10 @@ async def test_playwright_hardening_and_sentinel_connect_open_public_web(monkeyp
         permit = await net_auth.authorize_request(bound, get_req, get_req.commitment())
         assert permit.effect_receipt_required is False
 
-        # Non-idempotent POST still triggers disclose owner approval.
+        # Non-idempotent POST still triggers disclose owner approval for agent actor,
+        # while direct owner takeover POST records an effect receipt without deadlocking on disclose.
         from hushh_mcp.services.pod_browser.contracts import BrowserExecutionScope
+        from hushh_mcp.services.pod_browser.playwright_executor import _is_telemetry_beacon_url
 
         post_req = BrowserRequest(
             url="https://news.ycombinator.com/submit",
@@ -386,6 +395,25 @@ async def test_playwright_hardening_and_sentinel_connect_open_public_web(monkeyp
         )
         with pytest.raises(BrowserRefused, match="BROWSER_OWNER_APPROVAL_REQUIRED"):
             await net_auth.authorize_request(bound, post_req, post_req.commitment())
+
+        owner_post_req = BrowserRequest(
+            url="https://practicetestautomation.com/authenticate",
+            method="POST",
+            body=b"username=student",
+            scope=BrowserExecutionScope(
+                sequence=2, control_epoch=2, actor="owner", deadline_at=bound.expires_at
+            ),
+        )
+        owner_permit = await net_auth.authorize_request(
+            bound, owner_post_req, owner_post_req.commitment()
+        )
+        assert owner_permit.effect_receipt_required is True
+        assert _is_telemetry_beacon_url("https://practicetestautomation.com/cdn-cgi/rum?") is True
+        assert _is_telemetry_beacon_url("https://www.google.com/gen_204?atyp=i") is True
+        assert (
+            _is_telemetry_beacon_url("https://practicetestautomation.com/logged-in-successfully/")
+            is False
+        )
 
         # Action authority admits public navigate without destination refusal, blocks typing without disclose.
         act_auth = BrowserExecutionAuthority(bound, consent, journal, policy)
@@ -454,3 +482,28 @@ async def test_playwright_hardening_and_sentinel_connect_open_public_web(monkeyp
     assert snap.approved_origins == ("https://docs.playwright.dev",)
     assert BrowserTaskRequest(request_id="req_empty_origins", goal="Browse").allowed_origins == ()
     await fixture.runtime.drain()
+
+    # 4. Paused blank UI Browser launch (allowed_origins=(), start_paused=True) observes without url=None validation failure.
+    paused_fixture = task_runtime_fixture(monkeypatch)
+    paused_fixture.runtime._open_public_web = True
+    try:
+        paused_started = await paused_fixture.runtime.start(
+            paused_fixture.owner,
+            BrowserTaskRequest(
+                request_id="req_open_web_paused_blank",
+                goal="Interactive owner browser session",
+                allowed_origins=(),
+                start_paused=True,
+            ),
+        )
+        paused_task = paused_fixture.runtime._tasks[paused_started.binding.task_id]
+        await paused_task.worker
+        paused_snap = await paused_fixture.runtime.read(
+            paused_fixture.owner, paused_started.binding.task_id
+        )
+        assert paused_snap.phase == "needs_owner"
+        assert paused_snap.code == "BROWSER_AGENT_HALTED"
+        assert paused_snap.control_owner == "owner"
+        assert paused_snap.next_sequence == 2
+    finally:
+        await paused_fixture.runtime.drain()

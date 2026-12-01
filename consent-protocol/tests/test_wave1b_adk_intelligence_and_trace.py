@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from ag_ui.core import ToolCallResultEvent, ToolCallStartEvent
+from google.adk.events import Event
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import Runner
@@ -34,8 +35,11 @@ from hushh_mcp.one_adk.external_read_boundary import (
     untrusted_external_read_active,
 )
 from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+from hushh_mcp.one_adk.native_chat_output import encode_native_activity_frames
+from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
 from hushh_mcp.one_adk.output_privacy import drop_replayed_tool_placeholders
 from hushh_mcp.services import product_activity as activity_sink
+from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
 
 
 class _ScriptedModel(BaseLlm):
@@ -623,3 +627,58 @@ async def test_safe_adk_trace_wire_and_native_stream_parity():
     assert projected is not None
     assert secret not in projected.model_dump_json()
     assert projected.metadata == {"adk_trace": trace}
+
+    # Native ADK stream emits matching activity frames when announce_start=True.
+    async def source():
+        yield Event(
+            author="one",
+            content=types.Content(
+                role="model",
+                parts=[
+                    types.Part(text="Checking Gmail threads.", thought=True),
+                    types.Part(
+                        function_call=types.FunctionCall(
+                            id="nc-1", name="gmail_search_mail", args={"query": secret}
+                        )
+                    ),
+                ],
+            ),
+        )
+        yield Event(
+            author="one",
+            content=types.Content(
+                role="user",
+                parts=[
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id="nc-1", name="gmail_search_mail", response=raw_gmail
+                        )
+                    )
+                ],
+            ),
+        )
+        yield Event(
+            author="one",
+            content=types.Content(role="model", parts=[types.Part(text="Found 2 threads.")]),
+        )
+
+    frames = [
+        frame
+        async for frame in native_chat_frames(
+            source,
+            owner_id="owner",
+            conversation_id="native-conv",
+            require_access=AsyncMock(),
+            settle=AsyncMock(),
+            admission=PodUpgradeAdmission(log_resolver=lambda: None),
+            incarnation="wave1b-test",
+            announce_start=True,
+        )
+    ]
+    joined = b"".join(frames).decode("utf-8")
+    assert secret not in joined
+    assert '"phase":"thought"' in joined
+    assert '"phase":"start","callId":"nc-1","tool":"gmail_search_mail"' in joined
+    assert '"phase":"result","callId":"nc-1","tool":"gmail_search_mail"' in joined
+    assert '"item_count":2' in joined
+    assert encode_native_activity_frames(Event(author="one")) == b""

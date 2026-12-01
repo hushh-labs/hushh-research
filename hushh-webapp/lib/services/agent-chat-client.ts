@@ -274,9 +274,11 @@ export type AgentSource = {
 };
 
 export type AgentChatStreamHandlers = {
+  /** Complete projection of one live native turn. Keep surface payloads out of history. */
+  onNativeOutput?: (output: import("@/lib/a2ui/native-adk-visual-stream").NativeAdkTurnOutput) => void;
   onGoalPlanProposal?: (proposal: GoalPlanInput) => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
-  onBrowserTaskCreated?: () => void;
+  onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
   onReceiptPrivate?: (kind?: "portfolio" | "account") => void;
   /** At most once per turn: receipts need Gmail connected, or a sync on this device. */
@@ -1701,7 +1703,8 @@ async function streamAgentChatAttempt(input: {
   signal?: AbortSignal;
   handlers?: AgentChatStreamHandlers;
   /** A keyed native interrupt recovered from the pod; never a new user turn. */
-  resumeMcpReview?: { interruptId: string; reference: McpCallReviewReference; approval: McpCallApproval | null };
+  resumeMcpReview?: { interruptId: string; reference: McpCallReviewReference; approval: McpCallApproval | null;
+    transport?: "native-adk-v1" };
 }, carriedAttempt?: ProductAttempt | null): Promise<{
   conversationId: string | null;
   model: string | null;
@@ -1781,6 +1784,113 @@ async function streamAgentChatAttempt(input: {
     for (const item of mcpConfigurations) connectorNames.set(item.connectorId, item.displayName);
     return { mcpConfigurations };
   };
+  const nativeResume = recovered?.transport === "native-adk-v1";
+  const officialNative = process.env.NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT === "1";
+  // A Dev browser may try Finance visuals only against a private runtime that
+  // advertises the installed preview. Ordinary releases still use the SDK gate.
+  const devFinanceVisuals = !officialNative && process.env.NEXT_PUBLIC_APP_ENV === "dev" &&
+    input.mainChat === true && Boolean(handlers.onNativeOutput);
+  // Candidate rollout: existing placements and unsupported continuation types
+  // keep their current transport until their native contracts are available.
+  const nativeFreshTurn = (officialNative || devFinanceVisuals) &&
+    !recovered && !input.attachments?.length && !input.consentContinuation && !input.financeShare &&
+    !input.feedAttention && !input.personSelectionHandle && !input.gmailInformationRequestWorkflowId &&
+    !input.driveSearchSelection && !input.pendingEmailDraft && !input.emailMemoryProjection &&
+    !input.emailMemoryCommit;
+  if (nativeResume || nativeFreshTurn) {
+    const {
+      admitsNativeCloudChat, streamNativeCloudChat, NATIVE_CLOUD_CHAT_TRANSPORT, DEV_FINANCE_VISUAL_MODE,
+    } = await import("./native-cloud-chat");
+    const visualMode = devFinanceVisuals ? DEV_FINANCE_VISUAL_MODE : undefined;
+    const headers = { Authorization: `Bearer ${input.vaultOwnerToken}`, "Content-Type": "application/json",
+      ...(await oneChatKeyHeaders(input.vaultKey)) };
+    const admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, input.signal,
+      !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
+      visualMode,
+    ).catch(() => false);
+    assertTurnSessionCurrent();
+    if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
+    if (admitted) {
+      const [connectors, turnLocation] = await Promise.all([connectorProjection(), resolveTurnLocation()]);
+      assertTurnSessionCurrent();
+      const approval = recovered?.approval;
+      const runId = crypto.randomUUID();
+      const portfolio = visualMode && !recovered && input.vaultKey && input.vaultOwnerToken
+        ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
+        : undefined;
+      const wireMediaAttachments = input.mediaAttachments?.length
+        ? stripAttachmentPreviewUrls(input.mediaAttachments)
+        : [];
+      const body = JSON.stringify({
+        transport: NATIVE_CLOUD_CHAT_TRANSPORT,
+        ...(visualMode ? { visualMode } : {}),
+        ...(portfolio ? { portfolioContext: true } : {}),
+        threadId,
+        runId,
+        ...(recovered ? { decision: { interruptId: recovered.interruptId, confirmed: Boolean(approval) } }
+          : {
+              ...(input.message.trim() ? { message: input.message } : {}),
+              ...(wireMediaAttachments.length ? { attachments: wireMediaAttachments } : {}),
+            }),
+        forwardedProps: {
+          ...connectors, timezone, turnLocation, communicationPreferences, screenContext: input.screenContext,
+          specialistFocus: input.specialistFocus, mainChat: input.mainChat,
+          ...(wireMediaAttachments.length ? { chatAttachments: wireMediaAttachments } : {}),
+          ...(!nativeResume ? locationReviewProps : {}),
+          ...(approval ? { mcpApproval: {
+            directiveId: approval.directiveId, connectorId: approval.connectorId, toolName: approval.toolName,
+            pendingHandle: approval.pendingHandle, receipt: approval.receipt,
+          } } : {}),
+        },
+      });
+      const begun = Date.now();
+      const transportAbort = new AbortController();
+      let detached = false;
+      const detach = () => { detached = true; transportAbort.abort(); };
+      const cancel = () => {
+        if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detach();
+        else transportAbort.abort();
+      };
+      const unregister = registerAttachedAgentTurn({ ownerId: input.userId, conversationId: threadId, detach });
+      input.signal?.addEventListener("abort", cancel, { once: true });
+      const current = () => turnSessionCurrent() && !transportAbort.signal.aborted;
+      try {
+        const output = await streamNativeCloudChat({
+          request: { method: "POST", headers, body, signal: transportAbort.signal },
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, handlers, portfolio,
+          locationChatReview: !nativeResume && input.locationChatReview,
+        });
+        if (output.status === "error") throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+        if (!handlers.onNativeOutput && output.settledText) handlers.onToken?.(output.settledText);
+        const interrupted = output.status === "awaiting_review";
+        if (interrupted) {
+          const { recoverMcpReviews } = await import("@/lib/agent/mcp-review-recovery");
+          const reviews = await recoverMcpReviews({
+            userId: input.userId, vaultOwnerToken: input.vaultOwnerToken, vaultKey: input.vaultKey,
+            loadConnectorConfigurations: input.loadConnectorConfigurations, conversationId: threadId,
+            transport: NATIVE_CLOUD_CHAT_TRANSPORT, handlers, isCurrent: current,
+          });
+          if (!current() || !reviews.length) throw new Error("Reconnect to restore the connector review.");
+          for (const review of reviews) handlers.onMcpReview?.(review);
+          handlers.onInterrupt?.({ conversationId: threadId });
+        } else {
+          handlers.onComplete?.({ conversationId: threadId });
+        }
+        return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
+      } catch (error) {
+        if (detached) return { conversationId: threadId, model: null, text: "", interrupted: false, detached };
+        const refusal = error instanceof Error ? chatKeyRefusalCode(error.message) : null;
+        if (refusal) throw routeChatKeyRefusal(refusal, mcpVaultEpoch);
+        if (error instanceof Error && error.message === "AGENT_STREAM_INCOMPLETE") {
+          throw new AgentChatStreamLostError(threadId, begun);
+        }
+        throw error;
+      } finally {
+        input.signal?.removeEventListener("abort", cancel);
+        unregister();
+      }
+    }
+  }
   // Callers may have started their catalog read beside Soul preparation. For
   // other callers, overlap it with the derived key and optional location read.
   const initialConnectorProjection = connectorProjection();
@@ -2694,7 +2804,7 @@ async function streamAgentChatAttempt(input: {
       }
       if (toolName === "start_browser_task") {
         const result = browserTaskProgress(event.content, input.userId);
-        if (result.accepted) handlers.onBrowserTaskCreated?.();
+        if (result.accepted) handlers.onBrowserTaskCreated?.(result.taskId);
         emitToolResult({ ...toolPayload(event.toolCallId, toolName, {}), ...result.event });
         return;
       }
@@ -3261,6 +3371,7 @@ async function streamAgentChatAttempt(input: {
         emailDraftContract: 2, emailAgentContract: 1, calendarReviewContract: 1, emailReadReceiptContract: 2,
         ...(portfolioContextEnabled ? {
           portfolioContextContract: PORTFOLIO_CONTEXT_CONTRACT,
+          portfolioContextExpanded: true,
           portfolioSwitchContract: PORTFOLIO_SWITCH_CONTRACT,
         } : {}),
         ...(sharedWikiSession ? { wikiClientReady: true } : {}),
@@ -3299,7 +3410,7 @@ async function streamAgentChatAttempt(input: {
         content: JSON.stringify({ schema: "receipt_result.v1", operation: item.toolName, ephemeral_result: true }) })));
       await runUntilTerminal({ tools, context: [], forwardedProps: {
         timezone, screenContext: input.screenContext, communicationPreferences, receiptToolResults, emailDraftContract: 2, emailAgentContract: 1, calendarReviewContract: 1, emailReadReceiptContract: 2,
-        ...(portfolioRead ? { portfolioContextContract: PORTFOLIO_CONTEXT_CONTRACT } : {}),
+        ...(portfolioRead ? { portfolioContextContract: PORTFOLIO_CONTEXT_CONTRACT, portfolioContextExpanded: true } : {}),
         ...(accountRead ? { accountContextContract: ACCOUNT_CONTEXT_CONTRACT } : {}),
       } });
       if (!receiptSessionCurrent()) throw new Error(`${privateReadLabel} authority changed. Ask again.`);
@@ -3584,6 +3695,52 @@ export async function streamAgentIntro(input: {
  */
 export function createQueuedInputPorts(getVaultOwnerToken: () => string | null, isCurrent?: () => boolean): QueuedInputPorts {
   return queuedInputPorts(getVaultOwnerToken, readError, isCurrent);
+}
+
+export class AgentChatSearchUnavailableError extends Error {
+  constructor() { super("Message search is not available on this agent yet."); }
+}
+
+export type AgentChatSearchResult = {
+  conversation: AgentChatConversation;
+  messageId: string | null;
+  excerpt: string;
+  createdAt: number | string | null;
+};
+export type AgentChatSearchPage = {
+  results: AgentChatSearchResult[]; nextCursor: string | null; incomplete: boolean;
+};
+
+export async function searchAgentChatHistory(input: {
+  query: string; cursor?: string; vaultOwnerToken: string; vaultKey: string; signal?: AbortSignal;
+}): Promise<AgentChatSearchPage> {
+  const owner = snapshotValidatedAuthSessionOwner();
+  const epoch = snapshotVaultSessionEpoch();
+  const current = () => !!owner && isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch);
+  input.signal?.throwIfAborted();
+  if (!current()) throw new Error("Chat search session changed");
+  const response = await sendWithChatKey(async () => {
+    const result = await ApiService.searchAgentChatHistory(input);
+    input.signal?.throwIfAborted();
+    if (!current()) throw new Error("Chat search session changed");
+    return result;
+  });
+  input.signal?.throwIfAborted();
+  if (!current()) throw new Error("Chat search session changed");
+  if (response.status === 404 || response.status === 405) throw new AgentChatSearchUnavailableError();
+  if (!response.ok) throw new Error("Chat search is unavailable. Please try again.");
+  const page = await response.json() as AgentChatSearchPage;
+  input.signal?.throwIfAborted();
+  if (!current()) throw new Error("Chat search session changed");
+  if (!Array.isArray(page.results) || page.results.length > 20 ||
+      !(page.nextCursor === null || typeof page.nextCursor === "string" && page.nextCursor.length <= 1024) ||
+      typeof page.incomplete !== "boolean" || page.results.some(row =>
+        !row?.conversation || typeof row.conversation.id !== "string" ||
+        !(row.messageId === null || typeof row.messageId === "string") ||
+        typeof row.excerpt !== "string" || row.excerpt.length > 222)) {
+    throw new Error("Chat search response is unavailable. Please try again.");
+  }
+  return page;
 }
 
 export async function listAgentChatConversations(input: {

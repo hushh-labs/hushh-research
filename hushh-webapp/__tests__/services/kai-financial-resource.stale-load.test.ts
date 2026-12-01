@@ -20,12 +20,11 @@ vi.mock("@/lib/cache/request-audit-log", () => ({ logRequestAudit: vi.fn() }));
 
 import { bumpPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
 import { KaiFinancialResourceService } from "@/lib/kai/kai-financial-resource";
-import { setActiveStatementSnapshot } from "@/lib/kai/brokerage/financial-sources";
 import { applyConnectionLink, applySnapshot } from "@/lib/kai/plaid-vault/projection";
 import { activePortfolioChatView, readPortfolioContext, rememberPortfolioCard } from "@/lib/kai/portfolio-chat-context";
 import { CacheService } from "@/lib/services/cache-service";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { FIRST_PLATYPUS, NOW, firstPlatypusSnapshot } from "../lib/plaid-vault/fixtures";
+import { firstPlatypusSnapshot, FIRST_PLATYPUS, NOW } from "../lib/plaid-vault/fixtures";
 
 const PARAMS = { userId: "owner", vaultOwnerToken: "vot", vaultKey: "vk" };
 const BEFORE = { portfolio: { holdings: [{ symbol: "OLD", name: "Old Shares", quantity: 1, market_value: 1 }] } };
@@ -124,41 +123,6 @@ describe("a Kai finance read that races a write", () => {
     expect(card?.positions.map(({ facts }) => facts.market_value)).toEqual([100, 25, null]);
   });
 
-  it("uses the saved statement for cards and answers after switching away from linked holdings", async () => {
-    const initial = applyConnectionLink({
-      sources: {
-        active_source: "plaid",
-        statement: { snapshots: [{ id: "saved-statement", canonical_v2: AFTER.portfolio }] },
-      },
-    }, {
-      item_id: "item_fp", access_token: "test-token", institution: FIRST_PLATYPUS, products: ["investments"],
-    }, NOW);
-    const linked = applySnapshot(initial, "item_fp", firstPlatypusSnapshot("item_fp", "fp"), NOW);
-    const selected = setActiveStatementSnapshot(linked, "saved-statement", NOW);
-    expect(selected).toBeTruthy();
-    const session = { ...PARAMS, threadId: "switched-thread" };
-    const request = { section: "holdings", source: "active" } as const;
-
-    mocks.prepareDomainWriteContext.mockResolvedValueOnce({ domainData: linked, baseFullBlob: {} });
-    const before = await KaiFinancialResourceService.readForAnswer(PARAMS, () => true);
-    expect(before?.resource).toMatchObject({ activeSource: "plaid", availableSources: ["statement", "plaid"] });
-
-    const release = deferredRead();
-    const pendingCard = KaiFinancialResourceService.readForAnswer(PARAMS, () => true);
-    // The source change already landed. Post-save cache and unrelated domain work can still run.
-    KaiFinancialResourceService.invalidate(PARAMS.userId);
-    bumpPkmInvalidationEpoch(PARAMS.userId, "profile");
-    release(selected!);
-    const cardRead = await pendingCard;
-    expect(cardRead?.isCurrent()).toBe(true);
-    expect(cardRead?.resource).toMatchObject({ activeSource: "statement", holdings: ["NEW"] });
-
-    mocks.prepareDomainWriteContext.mockResolvedValueOnce({ domainData: selected, baseFullBlob: {} });
-    await expect(readPortfolioContext(session, request, () => true)).resolves.toMatchObject({
-      status: "ok", source: "statement", holdings: { positions: [{ name: "New Shares", market_value: 2 }] },
-    });
-  });
-
   it("reads current facts but refuses a changed card or another vault session", async () => {
     const session = { ...PARAMS, threadId: "card" };
     mocks.prepareDomainWriteContext.mockResolvedValueOnce({ domainData: BEFORE, baseFullBlob: {} });
@@ -185,6 +149,70 @@ describe("a Kai finance read that races a write", () => {
     });
     expect(mocks.prepareDomainWriteContext).toHaveBeenCalledTimes(4);
     expect(mocks.secureWrite).not.toHaveBeenCalled();
+  });
+
+  it("uses the selected 52-row statement for its card and follow-up when Plaid is also linked", async () => {
+    const connection = applyConnectionLink(null, {
+      item_id: "sample", access_token: "fixture-only", institution: FIRST_PLATYPUS, products: ["investments"],
+    }, NOW);
+    const linked = applySnapshot(connection, "sample", firstPlatypusSnapshot("sample", "sample"), NOW);
+    const statement = {
+      id: "selected",
+      canonical_v2: {
+        account_info: { currency: "USD" },
+        holdings: Array.from({ length: 52 }, (_, index) => ({
+          symbol: `HOLD${index + 1}`,
+          name: `Test holding ${index + 1}`,
+          identifier_type: "ticker",
+          quantity: 1,
+          market_value: 52 - index,
+        })),
+      },
+    };
+    const domain = (activeSnapshotId: string) => ({
+      ...linked,
+      sources: {
+        active_source: "statement",
+        statement: { active_snapshot_id: activeSnapshotId, snapshots: [statement] },
+      },
+    });
+    const load = (activeSnapshotId: string) => mocks.prepareDomainWriteContext.mockResolvedValueOnce({
+      domainData: domain(activeSnapshotId), baseFullBlob: {},
+    });
+    const request = { source: "active", section: "holdings" } as const;
+    const session = { ...PARAMS, threadId: "finance" };
+    load("selected");
+    const read = await KaiFinancialResourceService.readForAnswer(PARAMS, () => true);
+    expect(read?.resource.plaidPortfolio?.holdings?.length).toBeGreaterThan(0);
+    expect(read?.resource.activeSource).toBe("statement");
+    expect(activePortfolioChatView(read!.resource)?.positions).toHaveLength(52);
+
+    load("selected");
+    const legacy = await readPortfolioContext(session, request, () => true);
+    const legacyHoldings = "holdings" in legacy ? legacy.holdings : undefined;
+    expect(legacyHoldings?.positions).toHaveLength(40);
+    expect(legacyHoldings).not.toHaveProperty("investment_rows");
+
+    load("selected");
+    const expanded = await readPortfolioContext(session, { ...request, detail: "expanded" }, () => true);
+    expect(expanded).toMatchObject({
+      status: "ok", source: "statement",
+      holdings: { investment_rows: 52, total_count: 52, matched_count: 52, unique_tickers: 52 },
+    });
+    const expandedPositions = "holdings" in expanded ? expanded.holdings?.positions : undefined;
+    expect(expandedPositions).toHaveLength(52);
+    expect(expandedPositions?.at(-1)?.ticker).toBe("HOLD52");
+
+    load("selected");
+    await expect(readPortfolioContext(session, { ...request, ticker: "HOLD52", detail: "expanded" }, () => true)).resolves.toMatchObject({
+      status: "ok", source: "statement", holdings: { total_count: 52, matched_count: 1,
+        positions: [{ ticker: "HOLD52", market_value: 1 }] },
+    });
+    load("deleted");
+    await expect(readPortfolioContext(session, request, () => true)).resolves.toEqual({
+      status: "unavailable", reason: "source_unavailable",
+    });
+    expect(KaiFinancialResourceService.activeSavedSource(PARAMS.userId, domain("deleted"))).toBeNull();
   });
 
   it("uses saved currency and treats missing prices and positions as unknown", async () => {
@@ -219,11 +247,18 @@ describe("a Kai finance read that races a write", () => {
         analytics_v2: { allocation_mix: [{ bucket: "equity", value: 60 }, { bucket: "fixed_income", value: 40 }] },
       },
     };
-    mocks.prepareDomainWriteContext.mockResolvedValueOnce({ domainData, baseFullBlob: {} });
-    await expect(readPortfolioContext({ ...PARAMS, threadId: "allocation" }, {
-      section: "allocation", source: "active",
-    }, () => true)).resolves.toMatchObject({
+    mocks.prepareDomainWriteContext.mockResolvedValue({ domainData, baseFullBlob: {} });
+    const session = { ...PARAMS, threadId: "allocation" };
+    const request = { section: "allocation", source: "active" } as const;
+    const legacy = await readPortfolioContext(session, request, () => true);
+    expect(legacy).toMatchObject({
       status: "ok", allocation: [{ bucket: "Equities", percent: 60 }, { bucket: "Fixed Income", percent: 40 }],
+    });
+    expect(legacy).not.toHaveProperty("allocation.0.value");
+    expect(legacy).not.toHaveProperty("allocation_total");
+    await expect(readPortfolioContext(session, request, () => true, { allocationValues: true })).resolves.toMatchObject({
+      status: "ok", currency: "USD", allocation_total: 100,
+      allocation: [{ bucket: "Equities", percent: 60, value: 60 }, { bucket: "Fixed Income", percent: 40, value: 40 }],
     });
   });
 });

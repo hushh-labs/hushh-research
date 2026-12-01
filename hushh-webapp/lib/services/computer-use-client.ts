@@ -279,7 +279,12 @@ export class ComputerUseClient {
   }
 
   async start(
-    input: { requestId: string; goal: string; allowedOrigins: string[] },
+    input: {
+      requestId: string;
+      goal: string;
+      allowedOrigins: string[];
+      startPaused?: boolean;
+    },
     signal: AbortSignal,
   ): Promise<ComputerUseSnapshot> {
     return boundedOwnerRequest(signal, (request) =>
@@ -288,7 +293,12 @@ export class ComputerUseClient {
   }
 
   private async startTask(
-    input: { requestId: string; goal: string; allowedOrigins: string[] },
+    input: {
+      requestId: string;
+      goal: string;
+      allowedOrigins: string[];
+      startPaused?: boolean;
+    },
     signal: AbortSignal,
   ): Promise<ComputerUseSnapshot> {
     if (!this.available || !this.admission || !this.incarnation)
@@ -307,6 +317,7 @@ export class ComputerUseClient {
         goal: input.goal,
         allowed_origins: input.allowedOrigins,
         fields: [],
+        ...(input.startPaused ? { start_paused: true } : {}),
       }),
     });
     if (!response.ok) throw new Error("BROWSER_TASK_UNAVAILABLE");
@@ -393,7 +404,7 @@ function browserCoordination(value: unknown, binding: ComputerUseBinding, purpos
     || selected.task_id !== binding.taskId || selected.incarnation !== binding.incarnation
     || selected.environment !== binding.environment || !Number.isSafeInteger(selected.expires_at)
     || (selected.expires_at as number) <= Date.now() / 1000
-    || source.purpose !== purpose || !["model_process", "disclose", "session_remember", "session_restore", "provider_safety"].includes(String(purpose))
+    || source.purpose !== purpose || !["model_process", "disclose", "session_remember", "session_restore", "provider_safety", "credential_fill"].includes(String(purpose))
     || typeof source.commitment !== "string" || !/^[a-f0-9]{64}$/.test(source.commitment)
     || !allowedSourceEnvs.includes(String(source.environment))
     || typeof source.pod_key_id !== "string" || !source.pod_key_id || source.pod_key_id.length > 128

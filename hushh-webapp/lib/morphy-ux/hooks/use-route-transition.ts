@@ -691,10 +691,10 @@ export function useRouteTransition() {
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof win.requestIdleCallback === "function") {
-      const id = win.requestIdleCallback(warmVisibleLinks, { timeout: 500 });
+      const id = win.requestIdleCallback(warmVisibleLinks, { timeout: 1500 });
       return () => win.cancelIdleCallback?.(id);
     }
-    const timer = window.setTimeout(warmVisibleLinks, 120);
+    const timer = window.setTimeout(warmVisibleLinks, 1200);
     return () => window.clearTimeout(timer);
   }, [pathname, router]);
 

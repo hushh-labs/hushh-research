@@ -37,24 +37,35 @@ class BrowserDownloads:
         return (self._offer,) if self._offer is not None and self._receipt is None else ()
 
     def capture(self, response: BrowserResponse) -> BrowserResponse:
-        values = [v for n, v in response.headers if n.lower() == "content-disposition"]
-        if not values or not 200 <= response.status < 300:
+        if not 200 <= response.status < 300:
             return response
-        if len(values) != 1:
+        disposition_values = [v for n, v in response.headers if n.lower() == "content-disposition"]
+        content_types = [v for n, v in response.headers if n.lower() == "content-type"]
+        if len(disposition_values) > 1:
             raise BrowserRefused("BROWSER_DOWNLOAD_INVALID")
+
         header = Message()
-        header["Content-Disposition"] = values[0]
-        if header.get_content_disposition() != "attachment":
+        is_attachment = False
+        if disposition_values:
+            header["Content-Disposition"] = disposition_values[0]
+            is_attachment = header.get_content_disposition() == "attachment"
+
+        is_inline_pdf = any(
+            ct.split(";", 1)[0].strip().lower() == "application/pdf" for ct in content_types
+        ) and response.body.startswith(b"%PDF-")
+
+        if not is_attachment and not is_inline_pdf:
             return response
         if self._offer is not None:
             raise BrowserRefused("BROWSER_DOWNLOAD_LIMIT")
         from hushh_mcp.services.pod_files.contracts import display_name
 
-        name = header.get_filename() or "download"
+        default_name = "statement.pdf" if is_inline_pdf else "download"
+        name = (header.get_filename() if disposition_values else None) or default_name
         try:
             display_name(name)
         except Exception:
-            name = "download"
+            name = default_name
         self._offer = BrowserDownloadOffer(
             download_id=uuid4().hex,
             name=name,
