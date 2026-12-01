@@ -1,0 +1,730 @@
+"""Overview and Follow-ups synchronization of a private mailbox, over a simulated Gmail.
+
+The mailbox here is a small in-memory Gmail: messages in conversations, a history of what changed,
+paging, a history position that can expire. The log is a sealed object store that can be fenced.
+Messages are synthetic. The model is a stand-in that reads the prompt it is given, so what is
+measured is what is sent to it, how many Gmail reads were made, and what was saved.
+"""
+
+import json
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import HTTPException
+
+from hushh_mcp.services import private_mail_brief_batches as batches
+from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+from hushh_mcp.services.mail_overview import MailHistoryExpired, MailOverviewError
+from hushh_mcp.services.pod_mail_sync_state import (
+    LEDGER_KEY,
+    SealedStore,
+    VolatileStore,
+    forget_mailbox,
+)
+
+KEY = b"x" * 32
+NOW = time.time()
+DAY = 86400
+BODY_MARKER = "UNIQUE-BODY-TEXT-THAT-IS-NEVER-STORED"
+
+
+class Objects:
+    """A versioned object store."""
+
+    def __init__(self):
+        self.data, self.version = {}, {}
+
+    async def get_bounded_with_generation(self, key, *, max_bytes):
+        return self.data.get(key), self.version.get(key, "")
+
+    async def put_if_generation(self, key, blob, generation):
+        if self.version.get(key, "") != generation:
+            return None
+        self.data[key] = blob
+        self.version[key] = str(int(self.version.get(key) or 0) + 1)
+        return self.version[key]
+
+
+class Log:
+    """What the store needs of the pod's commit log. Sealing is plain JSON so tests can look inside."""
+
+    def __init__(self, hushh_id="hid"):
+        self._owner_id = hushh_id
+        self._store = Objects()
+        self.open = True
+
+    async def require_open(self):
+        if not self.open:
+            raise RuntimeError("the log is fenced")
+
+    def _seal(self, record):
+        return json.dumps(record, sort_keys=True).encode()
+
+    def _unseal(self, blob):
+        return json.loads(blob)
+
+
+class Mailbox:
+    """A tiny Gmail: newest-first paging, conversations, and a history of what changed."""
+
+    def __init__(self, page=100, history_page=500):
+        self.messages, self.changes, self.hid = {}, [], 1000
+        self.expired_before = 0
+        self.page, self.history_page_size = page, history_page
+        self.calls, self.queries, self.fail = Counter(), [], {}
+
+    def add(self, message, thread, *, days=0.0, text="Synthetic note", sent=False, labels=()):
+        self.messages[message] = dict(
+            thread=thread,
+            at=int(NOW - days * DAY),
+            text=text,
+            sent=sent,
+            labels=set(labels) | ({"SENT"} if sent else {"INBOX"}),
+        )
+        self._changed(thread)
+
+    def delete(self, message):
+        thread = self.messages.pop(message)["thread"]
+        self._changed(thread)
+
+    def _changed(self, thread):
+        self.hid += 1
+        self.changes.append((self.hid, thread))
+
+    def _members(self, thread):
+        found = [
+            (m["at"], mid)
+            for mid, m in self.messages.items()
+            if m["thread"] == thread and not ({"DRAFT", "TRASH", "SPAM"} & m["labels"])
+        ]
+        return [{"id": mid, "at": at} for at, mid in sorted(found)]
+
+    def reader(self):
+        box = self
+        reader = SimpleNamespace(api_calls=0)
+
+        async def scan_page(*, query, page_token, with_baseline):
+            box.calls["scan_page"] += 1
+            box.queries.append(query)
+            if box.fail.get("scan_page"):
+                raise box.fail["scan_page"]
+            low = high = None
+            for word in query.split():
+                if word.startswith("after:"):
+                    low = int(word[6:])
+                if word.startswith("before:"):
+                    high = int(word[7:])
+            ordered = sorted(
+                ((m["at"], mid, m["thread"]) for mid, m in box.messages.items()), reverse=True
+            )
+            ordered = [
+                row
+                for row in ordered
+                if (low is None or row[0] > low)
+                and (high is None or row[0] < high)
+                and not ({"DRAFT", "TRASH", "SPAM"} & box.messages[row[1]]["labels"])
+            ]
+            start = int(page_token or 0)
+            window = ordered[start : start + box.page]
+            threads = list(dict.fromkeys(thread for _, _, thread in window))
+            reader.api_calls += 1 + len(threads) + (1 if with_baseline else 0)
+            box.calls["thread_get"] += len(threads)
+            return {
+                "threads": {t: {"members": box._members(t) or None} for t in threads},
+                "next": str(start + box.page) if start + box.page < len(ordered) else None,
+                "baseline": str(box.hid) if with_baseline else None,
+                "total": len({t for _, _, t in ordered}),
+            }
+
+        async def thread_states(ids):
+            box.calls["thread_states"] += len(ids)
+            reader.api_calls += len(ids)
+            return {t: box._members(t) or None for t in ids}
+
+        async def history_page(*, start, page_token):
+            box.calls["history_page"] += 1
+            reader.api_calls += 1
+            if int(start) < box.expired_before:
+                raise MailHistoryExpired
+            changed = list(dict.fromkeys(t for hid, t in box.changes if hid > int(start)))
+            offset = int(page_token or 0)
+            window = changed[offset : offset + box.history_page_size]
+            more = offset + box.history_page_size < len(changed)
+            return {
+                "threads": window,
+                "history_id": str(box.hid),
+                "next": str(offset + box.history_page_size) if more else None,
+            }
+
+        async def brief_batch(ids):
+            box.calls["brief_batch"] += 1
+            box.calls["body_fetch"] += len(ids)
+            reader.api_calls += len(ids)
+            if box.fail.get("brief_batch"):
+                failure = box.fail["brief_batch"]
+                if box.calls["brief_batch"] >= failure["at"]:
+                    raise failure["error"]
+            return [
+                dict(
+                    message_id=mid,
+                    thread_id=box.messages[mid]["thread"],
+                    direction="sent" if box.messages[mid]["sent"] else "received",
+                    subject="Fixture",
+                    received_at=datetime.fromtimestamp(
+                        box.messages[mid]["at"], timezone.utc
+                    ).isoformat(),
+                    text=box.messages[mid]["text"],
+                )
+                for mid in ids
+                if mid in box.messages
+            ]
+
+        reader.scan_page, reader.thread_states = scan_page, thread_states
+        reader.history_page, reader.brief_batch = history_page, brief_batch
+        return reader
+
+
+class Model:
+    """Reads the prompt and asks about every conversation whose newest message is a question."""
+
+    def __init__(self, monkeypatch, *, quote="Synthetic question"):
+        self.prompts, self.quote = [], quote
+        monkeypatch.setattr(batches.brief, "_run_gene", self)
+
+    async def __call__(self, prompt, *args, **kwargs):
+        messages = json.loads(prompt)["messages"]
+        self.prompts.append(messages)
+        newest = {}
+        for message in messages:
+            newest.setdefault(message["thread"], message)
+        delivered = [m for m in newest.values() if "Delivery confirmed" in m["text"]]
+        return {
+            "updates": [
+                {
+                    "thread": message["thread"],
+                    "kind": "received",
+                    "after": {"ref": message["ref"], "quote": "Delivery confirmed"},
+                    "title": "Delivered",
+                    "line": "The parcel arrived.",
+                }
+                for message in delivered
+            ],
+            "attention": [
+                {
+                    "thread": message["thread"],
+                    "kind": "reply",
+                    "evidence": [{"ref": message["ref"], "quote": self.quote}],
+                    "title": "Reply to the question",
+                    "reason": "A question is pending.",
+                }
+                for message in newest.values()
+                if message["from"] != "owner" and "Synthetic question" in message["text"]
+            ],
+        }
+
+    @property
+    def messages(self):
+        return sum(len(prompt) for prompt in self.prompts)
+
+
+def sync(box, store, *, credential="grant", subject="subject", **options):
+    async def run():
+        return [
+            frame
+            async for frame in batches.brief_batches(
+                box.reader,
+                AsyncMock(),
+                "owner",
+                "slot",
+                credential,
+                KEY,
+                "consent",
+                object,
+                subject=subject,
+                store=store,
+                **options,
+            )
+        ]
+
+    return run()
+
+
+def pod():
+    log = Log()
+    return log, SealedStore(log, owner="owner", hushh_id="hid")
+
+
+@pytest.fixture(autouse=True)
+def _forget_volatile_mail():
+    batches.forget_assessments()
+    yield
+    batches.forget_assessments()
+
+
+def questions(box, count, *, start=0, days=1.0):
+    for n in range(start, start + count):
+        box.add(f"m{n:05d}", f"t{n:05d}", days=days + n / 100000, text="Synthetic question")
+
+
+# -- the first scan ----------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_mailbox_of_over_3000_messages_is_read_to_the_end_with_nothing_left_out(
+    monkeypatch,
+):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    for n in range(3150):
+        box.add(
+            f"m{n:05d}",
+            f"t{n:05d}",
+            days=1 + n / 1000,
+            text=BODY_MARKER if n % 10 else "Synthetic question",
+        )
+    frames = await sync(box, store)
+
+    last = frames[-1]
+    assert last["scan"]["complete"] and not last["scan"]["paused"]
+    assert last["coverage"] == {"messages": 3150, "window_days": 0, "may_be_partial": False}
+    assert len(last["attention"]) == 315
+    assert model.messages == 3150
+    assert box.calls["scan_page"] == 32
+    assert box.calls["body_fetch"] == 3150
+
+
+@pytest.mark.asyncio
+async def test_an_unresolved_request_older_than_30_days_stays_whatever_arrives_after_it(
+    monkeypatch,
+):
+    Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    box.add("old", "tOld", days=75, text="Synthetic question")
+    for n in range(300):
+        box.add(f"n{n}", f"tn{n}", days=1 + n / 1000)
+    first = (await sync(box, store))[-1]
+    assert [item["title"] for item in first["attention"]] == ["Reply to the question"]
+    for n in range(300, 700):
+        box.add(f"n{n}", f"tn{n}", days=0.5 + n / 100000)
+    later = (await sync(box, store))[-1]
+    assert [item["id"] for item in later["attention"]] == [i["id"] for i in first["attention"]]
+
+
+# -- not repeating work ------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_with_nothing_new_costs_one_history_read_and_no_model_call(monkeypatch):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 40)
+    await sync(box, store)
+    assert model.messages == 40
+    box.calls.clear()
+
+    again = await sync(box, store)
+
+    assert model.messages == 40
+    assert box.calls == Counter({"history_page": 1})
+    assert again[-1]["scan"]["complete"] and len(again[-1]["attention"]) == 40
+
+
+@pytest.mark.asyncio
+async def test_a_burst_and_a_reply_to_an_old_conversation_assess_only_those_conversations(
+    monkeypatch,
+):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 200, days=20)
+    first = (await sync(box, store))[-1]
+    assert len(first["attention"]) == 200
+    spent = model.messages
+    box.calls.clear()
+
+    # A burst of 30 new conversations, one more message in an old one, and the owner's reply
+    # settling another.
+    for n in range(30):
+        box.add(f"new{n}", f"tnew{n}", days=0.1, text="Synthetic question")
+    box.add("more", "t00003", days=0.05, text="Synthetic question")
+    box.add("reply", "t00004", days=0.04, sent=True, text="Done, thanks")
+    after = (await sync(box, store))[-1]
+
+    assert box.calls["thread_states"] == 32
+    assert model.messages - spent == 30 + 2 + 2
+    assert box.calls["body_fetch"] == 30 + 2 + 2
+    assert len(after["attention"]) == 200 + 30 - 1
+    # The answered conversation is settled. The one that gained a question is shown under its
+    # newer message. Every other card is exactly the one it was.
+    gone = {item["id"] for item in first["attention"]} - {item["id"] for item in after["attention"]}
+    assert len(gone) == 2
+    assert (
+        len(
+            {item["id"] for item in first["attention"]}
+            & {item["id"] for item in after["attention"]}
+        )
+        == 198
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_that_is_deleted_stops_being_asked_of_the_owner(monkeypatch):
+    Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 3)
+    await sync(box, store)
+    box.delete("m00001")
+    after = (await sync(box, store))[-1]
+    assert len(after["attention"]) == 2
+    assert after["coverage"]["messages"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_message_moved_to_trash_leaves_its_conversation(monkeypatch):
+    Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 2)
+    await sync(box, store)
+    box.messages["m00000"]["labels"].add("TRASH")
+    box._changed("t00000")
+    assert len((await sync(box, store))[-1]["attention"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_passing_update_fades_with_the_message_behind_it_but_an_open_action_does_not(
+    monkeypatch,
+):
+    Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    box.add("recent", "tRecent", days=3, text="Delivery confirmed")
+    box.add("old", "tOld", days=40, text="Delivery confirmed")
+    box.add("ask", "tAsk", days=40, text="Synthetic question")
+    last = (await sync(box, store))[-1]
+    assert [item["title"] for item in last["updates"]] == ["Delivered"]
+    assert len(last["attention"]) == 1  # the 40-day-old request is still the owner's to answer
+
+
+# -- interruption, restart, a lost position -----------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_interrupted_first_scan_resumes_without_assessing_anything_twice(monkeypatch):
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(page=100), pod()
+    questions(box, 250)
+    # A body read fails part way through the second page's conversations.
+    box.fail["brief_batch"] = dict(at=20, error=GmailMetadataError("invalid_response"))
+    with pytest.raises(GmailMetadataError):
+        await sync(box, store)
+    saved = json.loads(log._store.data[LEDGER_KEY])["mailboxes"]["grant"]
+    # The first page was complete and saved, so the position is the second. The second page is
+    # not marked done, and what was assessed of it is already kept.
+    assert saved["scan"]["state"] == "first" and saved["scan"]["page"] == "100"
+    assert 100 < len(saved["threads"]) < 200
+
+    box.fail.clear()
+    final = (await sync(box, store))[-1]
+    assert final["scan"]["complete"] and len(final["attention"]) == 250
+    assert model.messages == 250  # every conversation was assessed exactly once
+
+
+@pytest.mark.asyncio
+async def test_a_runtime_restart_shows_the_saved_picture_before_gmail_is_asked(monkeypatch):
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 25)
+    await sync(box, store)
+
+    restarted = SealedStore(log, owner="owner", hushh_id="hid")
+    box.calls.clear()
+    stream = batches.brief_batches(
+        box.reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=restarted,
+    )  # fmt: skip
+    first = await anext(stream)
+    assert first["scan"]["saved"] and not first["scan"]["complete"]
+    assert len(first["attention"]) == 25
+    assert box.calls == Counter()
+    rest = [frame async for frame in stream]
+    assert rest[-1]["scan"]["complete"] and model.messages == 25
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_uses_its_time_pauses_and_the_next_one_carries_on(monkeypatch):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(page=10), pod()
+    questions(box, 60)
+    ticks = iter(range(10, 10_000, 10))
+    paused = await sync(box, store, clock=lambda: next(ticks), budget=35)
+    assert paused[-1]["scan"]["paused"] and not paused[-1]["scan"]["complete"]
+    assert 0 < model.messages < 60
+
+    done = (await sync(box, store))[-1]
+    assert done["scan"]["complete"] and len(done["attention"]) == 60
+    assert model.messages == 60
+
+
+@pytest.mark.asyncio
+async def test_a_history_position_gmail_no_longer_holds_is_recovered_from_the_last_complete_point(
+    monkeypatch,
+):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 30, days=40)
+    box.add("gone", "tGone", days=45, text="Synthetic question")
+    await sync(box, store)
+    assert model.messages == 31
+    # While the position is lost: a conversation is deleted and two arrive.
+    box.delete("gone")
+    box.add("fresh1", "tFresh1", days=0.2, text="Synthetic question")
+    box.add("fresh2", "tFresh2", days=0.1, text="Synthetic question")
+    box.expired_before = box.hid
+    box.calls.clear()
+    box.queries.clear()
+
+    after = (await sync(box, store))[-1]
+
+    assert after["scan"]["complete"] and len(after["attention"]) == 32
+    assert model.messages == 31 + 2
+    # Only mail since the last complete point, less a day, was listed again.
+    assert box.queries and all("after:" in query for query in box.queries)
+    assert box.calls["body_fetch"] == 2
+
+
+# -- who the saved state belongs to -------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_mailboxes_keep_separate_state_and_a_disconnect_forgets_only_its_own(monkeypatch):
+    model = Model(monkeypatch)
+    one, two = Mailbox(), Mailbox()
+    log, store = pod()
+    questions(one, 5)
+    questions(two, 7)
+    await sync(one, store, credential="grant-one", subject="one")
+    await sync(two, store, credential="grant-two", subject="two")
+    assert model.messages == 12
+
+    await store.forget("grant-one")
+    again_two = await sync(two, store, credential="grant-two", subject="two")
+    assert model.messages == 12  # the other mailbox was untouched
+    assert len(again_two[-1]["attention"]) == 7
+    again_one = await sync(one, store, credential="grant-one", subject="one")
+    assert model.messages == 17  # a forgotten mailbox starts over
+    assert len(again_one[-1]["attention"]) == 5
+
+
+@pytest.mark.asyncio
+async def test_saved_state_is_not_reused_for_another_google_account_under_the_same_grant(
+    monkeypatch,
+):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 4)
+    await sync(box, store, subject="first-account")
+    await sync(box, store, subject="second-account")
+    assert model.messages == 8
+
+
+@pytest.mark.asyncio
+async def test_a_different_model_choice_assesses_everything_again(monkeypatch):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 6)
+    revision = {"now": 1}
+    monkeypatch.setattr(batches, "ai_selection_revision", lambda: revision["now"])
+    await sync(box, store)
+    await sync(box, store)
+    assert model.messages == 6
+    revision["now"] = 2
+    await sync(box, store)
+    assert model.messages == 12
+
+
+@pytest.mark.asyncio
+async def test_a_selection_that_changes_during_a_run_saves_nothing_from_that_run(monkeypatch):
+    Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 6)
+    revision = {"now": 1}
+    monkeypatch.setattr(batches, "ai_selection_revision", lambda: revision["now"])
+
+    real = batches.brief._run_gene
+
+    async def switching(*args, **kwargs):
+        revision["now"] = 2
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(batches.brief, "_run_gene", switching)
+    with pytest.raises(GmailMetadataError):
+        await sync(box, store)
+    assert LEDGER_KEY not in log._store.data
+
+
+# -- what is stored -----------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_what_is_stored_is_findings_and_positions_never_message_text(monkeypatch):
+    Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    box.add("a", "tA", days=1, text="Synthetic question " + BODY_MARKER)
+    box.add("b", "tB", days=2, text=BODY_MARKER)
+    await sync(box, store)
+
+    raw = log._store.data[LEDGER_KEY].decode()
+    assert BODY_MARKER not in raw and "Fixture" not in raw
+    saved = json.loads(raw)["mailboxes"]["grant"]
+    assert set(saved) == {"subject", "fingerprint", "scan", "history", "threads"}
+    quote = saved["threads"]["tA"][2][0]["evidence"][0]["quote"]
+    assert quote == "Synthetic question"
+    assert saved["threads"]["tB"][2:4] == [[], []]  # assessed, nothing to show, nothing kept
+
+
+@pytest.mark.asyncio
+async def test_a_fenced_log_is_not_written_and_the_check_still_works(monkeypatch):
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 3)
+    log.open = False
+    frames = await sync(box, store)
+    assert len(frames[-1]["attention"]) == 3 and model.messages == 3
+    assert LEDGER_KEY not in log._store.data
+
+
+@pytest.mark.asyncio
+async def test_a_writer_that_lost_the_race_keeps_the_other_mailboxs_state(monkeypatch):
+    Model(monkeypatch)
+    one, two = Mailbox(), Mailbox()
+    log, store = pod()
+    questions(one, 2)
+    questions(two, 2)
+    await sync(one, store, credential="grant-one", subject="one")
+    other = SealedStore(log, owner="owner", hushh_id="hid")
+    await sync(two, other, credential="grant-two", subject="two")
+    kept = set(json.loads(log._store.data[LEDGER_KEY])["mailboxes"])
+    assert kept == {"grant-one", "grant-two"}
+
+
+@pytest.mark.asyncio
+async def test_the_store_is_refused_for_a_log_that_belongs_to_another_owner():
+    with pytest.raises(ValueError):
+        SealedStore(Log("someone-else"), owner="owner", hushh_id="hid")
+
+
+@pytest.mark.asyncio
+async def test_a_disconnect_removes_the_saved_mailbox(monkeypatch):
+    from hushh_mcp.services import pod_mail_sync_state as state
+
+    Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 2)
+    await sync(box, store)
+    monkeypatch.setattr(state, "resolve_store", lambda owner: store)
+    await forget_mailbox("owner", "grant")
+    assert "grant" not in json.loads(log._store.data[LEDGER_KEY])["mailboxes"]
+
+
+# -- findings that cannot be verified, and the model call ---------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_that_could_not_be_verified_is_assessed_again_later_not_every_check(
+    monkeypatch,
+):
+    model = Model(monkeypatch, quote="Something nobody wrote")
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 2)
+    clock = {"now": NOW}
+    options = dict(wall=lambda: clock["now"])
+    last = (await sync(box, store, **options))[-1]
+    assert last["incomplete"] == ["attention"] and last["attention"] == []
+    await sync(box, store, **options)
+    assert model.messages == 2  # not on every check
+    clock["now"] += 7 * 3600
+    await sync(box, store, **options)
+    assert model.messages == 4
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_model_call_is_retried_and_one_that_keeps_failing_is_not_retried_forever(
+    monkeypatch,
+):
+    monkeypatch.setattr(batches, "_MODEL_RETRY_PAUSE_SECONDS", 0)
+    calls = []
+
+    async def flaky(prompt, *args, **kwargs):
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise MailOverviewError("BRIEF_UNAVAILABLE", "One can't check right now.", 503)
+        return {"attention": [], "updates": []}
+
+    monkeypatch.setattr(batches.brief, "_run_gene", flaky)
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 3)
+    frames = await sync(box, store)
+    assert frames[-1]["scan"]["complete"] and len(calls) == 2
+
+    for code, expected in (("BRIEF_UNAVAILABLE", 3), ("BRIEF_TIMEOUT", 1)):
+        calls.clear()
+
+        async def failing(prompt, *args, _code=code, **kwargs):
+            calls.append(prompt)
+            raise MailOverviewError(_code, "Not now.", 503)
+
+        monkeypatch.setattr(batches.brief, "_run_gene", failing)
+        other, (_, fresh) = Mailbox(), pod()
+        questions(other, 1)
+        with pytest.raises(MailOverviewError) as failure:
+            await sync(other, fresh)
+        assert failure.value.code == code and len(calls) == expected
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_is_busy_is_tried_once_more_and_a_revoked_grant_stops_the_scan(
+    monkeypatch,
+):
+    Model(monkeypatch)
+    box, (_log, store) = Mailbox(page=6), pod()
+    questions(box, 18)
+    box.fail["brief_batch"] = dict(at=2, error=GmailMetadataError("retryable"))
+    real = box.reader
+
+    def reader():
+        made = real()
+        original = made.brief_batch
+
+        async def once(ids):
+            try:
+                return await original(ids)
+            finally:
+                box.fail.pop("brief_batch", None)
+
+        made.brief_batch = once
+        return made
+
+    box.reader = reader
+    assert (await sync(box, store))[-1]["scan"]["complete"]
+
+    revoked = AsyncMock(side_effect=[None, None, HTTPException(409)])
+    box2, (_, store2) = Mailbox(page=6), pod()
+    questions(box2, 18)
+    stream = batches.brief_batches(
+        box2.reader, revoked, "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store2,
+    )  # fmt: skip
+    with pytest.raises(HTTPException):
+        _ = [frame async for frame in stream]
+
+
+@pytest.mark.asyncio
+async def test_without_a_durable_store_a_runtime_still_skips_what_it_already_assessed(monkeypatch):
+    model = Model(monkeypatch)
+    box, store = Mailbox(), VolatileStore()
+    questions(box, 5)
+    await sync(box, store)
+    await sync(box, store)
+    assert model.messages == 5

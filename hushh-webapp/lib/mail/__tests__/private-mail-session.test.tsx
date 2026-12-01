@@ -211,3 +211,46 @@ it("bounds automatic grant rechecks with cooldown and circuit breaker while keep
     vi.useRealTimers();
   }
 });
+
+
+it("carries on by itself when a scan pauses to save its place, and calls repeated pauses with nothing read a stall", async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.clear();
+    mocks.brief.mockReset();
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+    mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
+    mocks.tasks.mockResolvedValue({tasks: []});
+    const paused = (read: number) => ({account: "A", attention: [], updates: [], coverage: {messages: read}, scanInProgress: true, scanPaused: true, scanProgress: {checked: read, total: 900}});
+    function Watch() {
+      const session = usePrivateMailSession()!;
+      return <><p>{"updating:" + String(session.briefUpdating)}</p><p>{"error:" + String(session.briefError)}</p><p>{"read:" + String(session.brief?.coverage.messages ?? "none")}</p></>;
+    }
+    mocks.brief.mockResolvedValueOnce(paused(100)).mockResolvedValueOnce(paused(200))
+      .mockResolvedValueOnce({account: "A", attention: [], updates: [], coverage: {messages: 300}});
+    render(<PrivateMailSessionProvider><Watch /></PrivateMailSessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    // The first pause keeps what it found on screen and does not look like a failure.
+    expect(mocks.brief).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("read:100")).toBeDefined();
+    expect(screen.getByText("updating:true")).toBeDefined();
+    expect(screen.getByText("error:false")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(mocks.brief).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("read:300")).toBeDefined();
+    expect(screen.getByText("updating:false")).toBeDefined();
+
+    // Pauses that read nothing new are a stall, not progress.
+    cleanup();
+    mocks.brief.mockReset();
+    mocks.brief.mockResolvedValue(paused(100));
+    render(<PrivateMailSessionProvider><Watch /></PrivateMailSessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    for (let pause = 0; pause < 6; pause += 1) await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(mocks.brief).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("error:true")).toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});

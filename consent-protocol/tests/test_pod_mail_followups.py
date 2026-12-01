@@ -122,6 +122,63 @@ async def test_exact_request_and_received_attachment(
         gene.assert_not_awaited()
 
 
+@pytest.fixture(autouse=True)
+def _forget_judged_replies():
+    mail._CHECKED.clear()
+    yield
+    mail._CHECKED.clear()
+
+
+@pytest.mark.asyncio
+async def test_replies_that_did_not_settle_a_promise_are_judged_once_until_something_new_arrives(
+    monkeypatch,
+):
+    rows = [
+        row("mail:1", REQUEST["quote"], "2026-11-19T11:00:00Z"),
+        row("mail:2", "Working on it.", "2026-11-20T11:00:00Z"),
+    ]
+    held = SimpleNamespace(
+        credential_id="slot-c", account_subject="subject-c", account_id="mail-c", status="connected"
+    )
+    monkeypatch.setattr(mail.credentials, "active_mail_account", lambda slot: held)
+    monkeypatch.setattr(mail, "resolve_pod_log_key", lambda: KEY)
+    reads = SimpleNamespace(count=0)
+
+    def reader(**kwargs):
+        reads.count += 1
+        return SimpleNamespace(
+            read_threads=AsyncMock(
+                return_value={"untrusted_external_content": rows, "truncated": False}
+            ),
+            offered_message_ids=lambda: ("abcd", *(f"ef0{n}" for n in range(1, len(rows)))),
+            offered_thread_ids=lambda: ("cafe",) * len(rows),
+            require_current=AsyncMock(),
+        )
+
+    monkeypatch.setattr(mail, "GmailMetadataReader", reader)
+    gene = AsyncMock(return_value={"match": None})
+    monkeypatch.setattr(mail, "run_email_gene", gene)
+    token = "fixture"
+
+    async def check():
+        return await mail.run_mail(
+            "check",
+            mail.Tracked(**REQUEST),
+            owner="owner",
+            check=AsyncMock(),
+            consent_token=token,
+            model_factory=lambda: object(),
+        )
+
+    for _ in range(3):
+        assert (await check())["source"] is None
+    assert gene.await_count == 1  # three watch ticks, one judgement
+
+    rows.append(row("mail:3", "Here is a status update.", "2026-11-21T11:00:00Z"))
+    assert (await check())["source"] is None
+    assert gene.await_count == 2  # a new reply is judged, with the first one
+
+
 async def _check_with_attachment(monkeypatch, *, mime, parser, content=b"%PDF fixture"):
     """A reply that carries the promised file, checked with the given reader behaviour."""
     rows = [
@@ -579,385 +636,6 @@ async def test_open_selected_email_read_only_summary_and_original(monkeypatch, s
     else:
         gene.assert_not_awaited()
         assert "summary" not in result
-
-
-@pytest.mark.asyncio
-async def test_progressive_brief_freezes_window_and_assesses_split_threads_together(monkeypatch):
-    import json
-
-    from hushh_mcp.services import private_mail_brief_batches as batches
-
-    threads = {str(i): str(i) for i in range(24)}
-    threads["6"] = "0"
-    reads, packets = [], []
-
-    async def fetch(ids):
-        reads.append(ids)
-        return [
-            dict(
-                message_id=i,
-                thread_id=threads[i],
-                subject="Fixture",
-                received_at="2026-11-29T11:00:00Z",
-                text="Synthetic question",
-            )
-            for i in ids
-        ]
-
-    async def gene(prompt, *args, **kwargs):
-        messages = json.loads(prompt)["messages"]
-        packets.append(messages)
-        first = messages[0]
-        return {
-            "attention": [
-                {
-                    "thread": first["thread"],
-                    "kind": "reply",
-                    "evidence": [{"ref": first["ref"], "quote": "Synthetic question"}],
-                    "title": "Reply to the question",
-                    "reason": "A question is pending.",
-                }
-            ],
-            "updates": [],
-        }
-
-    reader = SimpleNamespace(
-        brief_listing_all=AsyncMock(return_value=threads), brief_has_more=True, brief_batch=fetch
-    )
-    monkeypatch.setattr(batches.brief, "_run_gene", gene)
-    stream = batches.brief_batches(
-        lambda: reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object
-    )
-    first = await anext(stream)
-    assert first["scan"] == {"checked": 6, "total": 24, "complete": False}
-    assert len(first["attention"]) == 1
-    assert len(reads) == 1
-    assert all(m["ref"] != "m1" for m in packets[0])
-    remaining = [frame async for frame in stream]
-    assert [frame["scan"]["checked"] for frame in remaining] == [12, 18, 24]
-    assert remaining[-1]["scan"]["complete"]
-    assert remaining[-1]["coverage"]["may_be_partial"]
-    assert len(remaining[-1]["attention"]) == 4
-    assert first["attention"][0]["id"] in {item["id"] for item in remaining[-1]["attention"]}
-    assert [i for batch in reads for i in batch] == list(threads)
-    assert {m["ref"] for m in packets[1] if m["thread"] == "t1"} == {"m1", "m7"}
-    assert sum(map(len, packets)) == 24
-    reader.brief_listing_all.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_brief_retries_only_failed_batch_and_stops_on_revocation():
-    from hushh_mcp.services import private_mail_brief_batches as batches
-    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
-
-    ids = [str(i) for i in range(18)]
-    reader = SimpleNamespace(
-        brief_listing_all=AsyncMock(return_value={i: i for i in ids}),
-        brief_batch=AsyncMock(side_effect=[[], GmailMetadataError("retryable"), [], []]),
-        brief_has_more=False,
-    )
-    check = AsyncMock()
-    stream = batches.brief_batches(
-        lambda: reader, check, "owner", "slot", "grant", KEY, "consent", object
-    )
-    assert (await anext(stream))["scan"]["checked"] == 6
-    assert (await anext(stream))["scan"]["checked"] == 12
-    check.side_effect = HTTPException(409)
-    with pytest.raises(HTTPException):
-        await anext(stream)
-    assert [c.args[0] for c in reader.brief_batch.await_args_list] == [
-        ids[:6],
-        ids[6:12],
-        ids[6:12],
-        ids[12:],
-    ]
-
-
-@pytest.mark.asyncio
-async def test_a_dropped_model_call_is_retried_instead_of_ending_the_scan(monkeypatch):
-    from hushh_mcp.services import private_mail_brief_batches as batches
-    from hushh_mcp.services.mail_overview import MailOverviewError
-
-    monkeypatch.setattr(batches, "_MODEL_RETRY_PAUSE_SECONDS", 0)
-    calls = []
-
-    async def gene(prompt, *args, **kwargs):
-        calls.append(prompt)
-        if len(calls) == 1:
-            raise MailOverviewError("BRIEF_UNAVAILABLE", "One can't check right now.", 503)
-        return {"attention": [], "updates": []}
-
-    monkeypatch.setattr(batches.brief, "_run_gene", gene)
-    ids = [str(i) for i in range(6)]
-
-    async def fetch(batch):
-        return [
-            dict(
-                message_id=i,
-                thread_id=i,
-                subject="Fixture",
-                received_at="2026-11-29T11:00:00Z",
-                text="Synthetic note",
-            )
-            for i in batch
-        ]
-
-    reader = SimpleNamespace(
-        brief_listing_all=AsyncMock(return_value={i: i for i in ids}),
-        brief_batch=fetch,
-        brief_has_more=False,
-    )
-    frames = [
-        frame
-        async for frame in batches.brief_batches(
-            lambda: reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object
-        )
-    ]
-    assert [frame["scan"]["complete"] for frame in frames] == [True]
-    assert len(calls) == 2
-
-
-@pytest.mark.asyncio
-async def test_a_model_call_that_keeps_failing_or_times_out_is_not_retried_forever(monkeypatch):
-    from hushh_mcp.services import private_mail_brief_batches as batches
-    from hushh_mcp.services.mail_overview import MailOverviewError
-
-    monkeypatch.setattr(batches, "_MODEL_RETRY_PAUSE_SECONDS", 0)
-
-    async def fetch(batch):
-        return [
-            dict(
-                message_id=i,
-                thread_id=i,
-                subject="Fixture",
-                received_at="2026-11-29T11:00:00Z",
-                text="Synthetic note",
-            )
-            for i in batch
-        ]
-
-    def reader():
-        return SimpleNamespace(
-            brief_listing_all=AsyncMock(return_value={"0": "0"}),
-            brief_batch=fetch,
-            brief_has_more=False,
-        )
-
-    for code, expected_calls in (("BRIEF_UNAVAILABLE", 3), ("BRIEF_TIMEOUT", 1)):
-        calls = []
-
-        async def gene(prompt, *args, _code=code, _calls=calls, **kwargs):
-            _calls.append(prompt)
-            raise MailOverviewError(_code, "Not now.", 503)
-
-        monkeypatch.setattr(batches.brief, "_run_gene", gene)
-        shared = reader()
-        with pytest.raises(MailOverviewError) as failure:
-            _ = [
-                frame
-                async for frame in batches.brief_batches(
-                    lambda shared=shared: shared,
-                    AsyncMock(),
-                    "owner",
-                    "slot",
-                    "grant",
-                    KEY,
-                    "consent",
-                    object,
-                )
-            ]
-        assert failure.value.code == code
-        assert len(calls) == expected_calls
-
-
-@pytest.fixture(autouse=True)
-def _forget_assessed_mail():
-    from hushh_mcp.services import private_mail_brief_batches as batches
-
-    batches.forget_assessments()
-    yield
-    batches.forget_assessments()
-
-
-def _period(ids, *, threads=None, reads=None, fail_at=None):
-    """A reader over `ids` (newest first). `threads` maps a message to its conversation."""
-    threads = threads or {i: i for i in ids}
-    calls = []
-
-    async def fetch(batch):
-        calls.append(list(batch))
-        if fail_at is not None and len(calls) == fail_at:
-            from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
-
-            raise GmailMetadataError("invalid_response")
-        if reads is not None:
-            reads.append(list(batch))
-        return [
-            dict(
-                message_id=i,
-                thread_id=threads[i],
-                subject="Fixture",
-                received_at="2026-11-29T11:00:00Z",
-                text="Synthetic question",
-            )
-            for i in batch
-        ]
-
-    return SimpleNamespace(
-        brief_listing_all=AsyncMock(return_value=threads), brief_has_more=False, brief_batch=fetch
-    )
-
-
-def _asks_about_every_conversation(prompts):
-    import json
-
-    async def gene(prompt, *args, **kwargs):
-        messages = json.loads(prompt)["messages"]
-        prompts.append(messages)
-        first = {}
-        for message in messages:
-            first.setdefault(message["thread"], message)
-        return {
-            "attention": [
-                {
-                    "thread": message["thread"],
-                    "kind": "reply",
-                    "evidence": [{"ref": message["ref"], "quote": "Synthetic question"}],
-                    "title": "Reply to the question",
-                    "reason": "A question is pending.",
-                }
-                for message in first.values()
-            ],
-            "updates": [],
-        }
-
-    return gene
-
-
-async def _check(batches, reader):
-    return [
-        frame
-        async for frame in batches.brief_batches(
-            lambda: reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object
-        )
-    ]
-
-
-@pytest.mark.asyncio
-async def test_a_whole_period_is_read_with_no_cap_on_messages_or_items(monkeypatch):
-    from hushh_mcp.services import private_mail_brief_batches as batches
-
-    prompts = []
-    monkeypatch.setattr(batches.brief, "_run_gene", _asks_about_every_conversation(prompts))
-    ids = [f"m{n:03d}" for n in range(60)]
-    frames = await _check(batches, _period(ids))
-
-    last = frames[-1]
-    assert last["scan"] == {"checked": 60, "total": 60, "complete": True}
-    assert last["coverage"]["messages"] == 60
-    # More than the old 24 messages, more than the old 8 attention items.
-    assert len(last["attention"]) == 60
-    assert sum(len(p) for p in prompts) == 60
-    assert len(frames) == 10
-
-
-@pytest.mark.asyncio
-async def test_a_repeat_check_sends_only_new_or_changed_conversations_to_the_model(monkeypatch):
-    from hushh_mcp.services import private_mail_brief_batches as batches
-
-    prompts = []
-    monkeypatch.setattr(batches.brief, "_run_gene", _asks_about_every_conversation(prompts))
-    ids = [f"m{n:03d}" for n in range(12)]
-    first = (await _check(batches, _period(ids)))[-1]
-    assert len(prompts) == 2
-
-    reads = []
-    again = (await _check(batches, _period(ids, reads=reads)))[-1]
-    assert len(prompts) == 2 and reads == []
-    assert again["scan"] == {"checked": 12, "total": 12, "complete": True}
-    assert [i["id"] for i in again["attention"]] == [i["id"] for i in first["attention"]]
-    assert all("_sort" not in i and "_thread" not in i for i in again["attention"])
-
-    # A new conversation arrives and an old one gets a second message: those two, and only those.
-    grown = ["new001", *ids, "m003b"]
-    threads = {i: i for i in grown}
-    threads["m003b"] = "m003"
-    reads = []
-    after = (await _check(batches, _period(grown, threads=threads, reads=reads)))[-1]
-    assert sorted(i for batch in reads for i in batch) == ["m003", "m003b", "new001"]
-    assert len(prompts) == 3
-    assert len(after["attention"]) == 13
-    assert after["scan"] == {"checked": 14, "total": 14, "complete": True}
-
-
-@pytest.mark.asyncio
-async def test_a_scan_that_was_cut_off_carries_on_from_what_it_had_assessed(monkeypatch):
-    from hushh_mcp.services import private_mail_brief_batches as batches
-    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
-
-    prompts = []
-    monkeypatch.setattr(batches.brief, "_run_gene", _asks_about_every_conversation(prompts))
-    ids = [f"m{n:03d}" for n in range(18)]
-    with pytest.raises(GmailMetadataError):
-        await _check(batches, _period(ids, fail_at=3))
-    assert sum(len(p) for p in prompts) == 12
-
-    reads = []
-    frames = await _check(batches, _period(ids, reads=reads))
-    assert reads == [ids[12:]]
-    assert sum(len(p) for p in prompts) == 18
-    assert len(frames[-1]["attention"]) == 18
-
-
-@pytest.mark.asyncio
-async def test_a_different_model_choice_forgets_what_was_assessed(monkeypatch):
-    from hushh_mcp.services import private_mail_brief_batches as batches
-
-    prompts = []
-    monkeypatch.setattr(batches.brief, "_run_gene", _asks_about_every_conversation(prompts))
-    ids = [f"m{n:03d}" for n in range(6)]
-    revision = {"now": 1}
-    monkeypatch.setattr(batches, "ai_selection_revision", lambda: revision["now"])
-    await _check(batches, _period(ids))
-    await _check(batches, _period(ids))
-    assert len(prompts) == 1
-    revision["now"] = 2
-    await _check(batches, _period(ids))
-    assert len(prompts) == 2
-
-
-@pytest.mark.asyncio
-async def test_a_conversation_that_could_not_be_verified_is_assessed_again(monkeypatch):
-    import json
-
-    from hushh_mcp.services import private_mail_brief_batches as batches
-
-    prompts = []
-
-    async def gene(prompt, *args, **kwargs):
-        messages = json.loads(prompt)["messages"]
-        prompts.append(messages)
-        return {
-            "attention": [
-                {
-                    "thread": message["thread"],
-                    "kind": "reply",
-                    # Not in the message, so verification refuses it.
-                    "evidence": [{"ref": message["ref"], "quote": "Something nobody wrote"}],
-                    "title": "Reply to the question",
-                    "reason": "A question is pending.",
-                }
-                for message in messages
-            ],
-            "updates": [],
-        }
-
-    monkeypatch.setattr(batches.brief, "_run_gene", gene)
-    ids = ["m001", "m002"]
-    last = (await _check(batches, _period(ids)))[-1]
-    assert last["incomplete"] == ["attention"] and last["attention"] == []
-    await _check(batches, _period(ids))
-    assert len(prompts) == 2
 
 
 @pytest.mark.asyncio

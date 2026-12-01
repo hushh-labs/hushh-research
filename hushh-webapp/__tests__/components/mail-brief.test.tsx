@@ -316,6 +316,19 @@ describe("Recent updates while a scan runs", () => {
     expect(screen.queryByText("No changes to report.")).toBeNull();
   });
 
+  it("says how far a first scan has got, and never calls a mailbox empty while it is still being read", () => {
+    const first: MailBrief = {
+      ...briefOf([]),
+      scanInProgress: true,
+      scanProgress: { checked: 1200, total: 8000 },
+    };
+    render(<MailBriefSections {...props({ brief: part(first) })} />);
+    const section = screen.getByRole("region", { name: "Needs your attention" });
+    expect(section).toHaveTextContent("Checking… 1,200 of about 8,000 conversations");
+    expect(screen.queryByText("No action found.")).toBeNull();
+    expect(screen.queryByText("No changes to report.")).toBeNull();
+  });
+
   it("says it is checking before the first scan answers", () => {
     render(<MailBriefSections {...props({ brief: part<MailBrief>(null, { status: "loading" }) })} />);
     expect(screen.getByRole("region", { name: "Recent updates" })).toHaveTextContent("Checking…");

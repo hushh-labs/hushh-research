@@ -50,6 +50,7 @@ from hushh_mcp.services.gmail_message_text import (
     message_text,
 )
 from hushh_mcp.services.gmail_metadata_reader import (
+    _BODY_BUDGET,
     _FULL_FIELDS,
     _HEADERS,
     _ID,
@@ -92,14 +93,20 @@ BRIEF_WINDOW_DAYS = 21
 BRIEF_LIST_LIMIT = 30
 BRIEF_MAX_MESSAGES = 24
 BRIEF_TEXT_BYTES = 1400
-# The private brief lists a whole period, page after page, instead of the newest few. One page is
-# what Gmail returns in one call; the page cap is a safety valve for a runaway listing (30 pages
-# is 3,000 messages), never a limit a mailbox is expected to meet.
+# The private brief reads the whole mailbox, newest first, one Gmail page at a time. A page is what
+# Gmail returns in one call. Nothing here counts messages or days: the reader stops only when Gmail
+# has no more pages, and the caller keeps its place between runs.
 BRIEF_PAGE_SIZE = 100
-BRIEF_MAX_PAGES = 30
-_BRIEF_QUERY = (
-    "newer_than:{days}d -category:promotions -category:social -category:forums -in:drafts"
-)
+BRIEF_SCAN_QUERY = "-category:promotions -category:social -category:forums -in:drafts"
+_BRIEF_QUERY = "newer_than:{days}d " + BRIEF_SCAN_QUERY
+# A conversation is told apart from the others by its messages. Drafts, Spam and Trash are not
+# part of it: a message in Trash is deleted for the owner.
+_NOT_IN_CONVERSATION = frozenset({"DRAFT", "TRASH", "SPAM"})
+_THREAD_FIELDS = "id,messages(id,labelIds,internalDate)"
+_THREAD_MEMBER_PAGE = 50
+_HISTORY_PAGE_SIZE = 500
+_HISTORY_TYPES = ("messageAdded", "messageDeleted", "labelAdded", "labelRemoved")
+_HISTORY_ID = re.compile(r"\d{1,30}\Z")
 _ATTACHMENT_NAME_BYTES = 120
 _NO_SUBJECT = "(no subject)"
 _NO_SENDER = "Unknown sender"
@@ -110,6 +117,17 @@ SEARCH_SCOPE = {
     "mailbox": "all_mail",
     "label": "All mail (Spam and Trash excluded)",
 }
+
+
+_PAGE_TOKEN = re.compile(r"[A-Za-z0-9_=.~+/-]{1,2048}\Z")
+
+
+def _is_page_token(value: Any) -> bool:
+    return isinstance(value, str) and bool(_PAGE_TOKEN.match(value))
+
+
+class MailHistoryExpired(RuntimeError):
+    """Gmail no longer holds the history position a check started from. Value-free."""
 
 
 class MailOverviewError(RuntimeError):
@@ -342,47 +360,183 @@ class OverviewMailReader(GmailMetadataReader):
             reads_bodies=False,
         )
 
-    async def brief_listing_all(self, days: int) -> dict[str, str]:
-        """Every message of the period, newest first, frozen before any batch is assessed.
+    api_calls: int = 0
 
-        Pages through Gmail until it has no more. `brief_has_more` is true only when the
-        safety valve stopped the listing first.
+    async def _get(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Counted, so a check can say how many Gmail calls it made."""
+        self.api_calls += 1
+        return await super()._get(*args, **kwargs)
+
+    async def scan_page(
+        self, *, query: str, page_token: str | None, with_baseline: bool
+    ) -> dict[str, Any]:
+        """One Gmail page of the mailbox, newest first, with the exact messages of each conversation.
+
+        `with_baseline` first reads the mailbox's current `historyId`, before the listing, so
+        changes that arrive while a long first scan runs are caught by the history read after it.
+        Read-only; no message body is fetched.
         """
-        if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 90:
+        if (
+            not isinstance(query, str)
+            or len(query.encode("utf-8")) > _QUERY_BYTES
+            or any(ord(char) < 32 for char in query)
+            or (page_token is not None and not _is_page_token(page_token))
+        ):
             raise GmailMetadataError("invalid_argument")
 
         async def body(client, token):
-            threads: dict[str, str] = {}
-            page_token: str | None = None
-            for _ in range(BRIEF_MAX_PAGES):
-                params: dict[str, Any] = {
-                    "maxResults": BRIEF_PAGE_SIZE,
-                    "includeSpamTrash": "false",
-                    "q": _BRIEF_QUERY.format(days=days),
-                    "fields": "messages(id,threadId),nextPageToken",
-                }
-                if page_token:
-                    params["pageToken"] = page_token
-                listing = await self._get(client, token, "/messages", params)
-                entries = listing.get("messages", [])
-                if not isinstance(entries, list) or len(entries) > BRIEF_PAGE_SIZE:
+            baseline = total = None
+            if with_baseline:
+                profile = await self._get(
+                    client, token, "/profile", {"fields": "historyId,threadsTotal"}
+                )
+                baseline = str(profile.get("historyId") or "")
+                if not _HISTORY_ID.match(baseline):
                     raise GmailMetadataError("invalid_response")
-                for entry in entries:
-                    identity = entry.get("id") if isinstance(entry, dict) else None
-                    if not isinstance(identity, str) or not _ID.fullmatch(identity):
-                        raise GmailMetadataError("invalid_response")
-                    thread = entry.get("threadId") or identity
+                count = profile.get("threadsTotal")
+                total = count if isinstance(count, int) and not isinstance(count, bool) else None
+            params: dict[str, Any] = {
+                "maxResults": BRIEF_PAGE_SIZE,
+                "includeSpamTrash": "false",
+                "q": query,
+                "fields": "messages(id,threadId),nextPageToken",
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            listing = await self._get(client, token, "/messages", params)
+            entries = listing.get("messages", [])
+            if not isinstance(entries, list) or len(entries) > BRIEF_PAGE_SIZE:
+                raise GmailMetadataError("invalid_response")
+            order: list[str] = []
+            for entry in entries:
+                identity = entry.get("id") if isinstance(entry, dict) else None
+                if not isinstance(identity, str) or not _ID.fullmatch(identity):
+                    raise GmailMetadataError("invalid_response")
+                thread = entry.get("threadId") or identity
+                if not isinstance(thread, str) or not _ID.fullmatch(thread):
+                    raise GmailMetadataError("invalid_response")
+                if thread not in order:
+                    order.append(thread)
+            following = listing.get("nextPageToken")
+            if following is not None and not _is_page_token(following):
+                raise GmailMetadataError("invalid_response")
+            return {
+                "threads": await self._thread_members(client, token, order),
+                "next": following or None,
+                "baseline": baseline,
+                "total": total,
+            }
+
+        return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=40.0)
+
+    async def thread_states(self, thread_ids: list[str]) -> dict[str, list[dict[str, Any]] | None]:
+        """The messages now in each conversation, or None for one that is gone.
+
+        A conversation with nothing left in it (every message deleted, in Spam or only a draft)
+        is gone for the owner. One that cannot be read is an error, never a missing one.
+        """
+        if (
+            not 1 <= len(thread_ids) <= _THREAD_MEMBER_PAGE
+            or len(set(thread_ids)) != len(thread_ids)
+            or any(not isinstance(item, str) or not _ID.fullmatch(item) for item in thread_ids)
+        ):
+            raise GmailMetadataError("invalid_argument")
+
+        async def body(client, token):
+            return await self._thread_members(client, token, thread_ids)
+
+        return {
+            thread: info["members"]
+            for thread, info in (
+                await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=30.0)
+            ).items()
+        }
+
+    async def _thread_members(self, client, token, thread_ids: list[str]) -> dict[str, Any]:
+        async def fetch(thread_id: str) -> dict[str, Any]:
+            try:
+                payload = await self._get(
+                    client,
+                    token,
+                    f"/threads/{thread_id}",
+                    {"format": "minimal", "fields": _THREAD_FIELDS},
+                    recheck=False,
+                )
+            except GmailMetadataError as exc:
+                if exc.code == "source_changed":
+                    return {"id": thread_id, "messages": []}
+                raise
+            if payload.get("id") != thread_id:
+                raise GmailMetadataError("invalid_response")
+            return payload
+
+        await self.require_current()
+        payloads = await in_listing_order(thread_ids, fetch)
+        await self.require_current()
+        states: dict[str, Any] = {}
+        for thread_id, payload in zip(thread_ids, payloads, strict=True):
+            messages = payload.get("messages") or []
+            if not isinstance(messages, list):
+                raise GmailMetadataError("invalid_response")
+            members: list[dict[str, Any]] = []
+            for message in messages:
+                identity = message.get("id") if isinstance(message, dict) else None
+                labels = message.get("labelIds") or [] if isinstance(message, dict) else []
+                if not isinstance(identity, str) or not _ID.fullmatch(identity):
+                    raise GmailMetadataError("invalid_response")
+                if not isinstance(labels, list) or _NOT_IN_CONVERSATION.intersection(labels):
+                    continue
+                try:
+                    at = int(message.get("internalDate") or 0) // 1000
+                except (TypeError, ValueError):
+                    at = 0
+                members.append({"id": identity, "at": at})
+            states[thread_id] = {"members": members or None}
+        return states
+
+    async def history_page(self, *, start: str, page_token: str | None) -> dict[str, Any]:
+        """Which conversations changed since `start`: one Gmail history page.
+
+        Gmail answers 404 when it no longer holds `start`; that is `MailHistoryExpired`, and the
+        caller reads the mailbox again from its last complete point. Read-only.
+        """
+        if not isinstance(start, str) or not _HISTORY_ID.match(start):
+            raise GmailMetadataError("invalid_argument")
+        if page_token is not None and not _is_page_token(page_token):
+            raise GmailMetadataError("invalid_argument")
+
+        async def body(client, token):
+            params: dict[str, Any] = {
+                "startHistoryId": start,
+                "historyTypes": list(_HISTORY_TYPES),
+                "maxResults": _HISTORY_PAGE_SIZE,
+                "fields": "history(messages(id,threadId)),nextPageToken,historyId",
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            try:
+                page = await self._get(client, token, "/history", params)
+            except GmailMetadataError as exc:
+                if exc.code == "source_changed":
+                    raise MailHistoryExpired from None
+                raise
+            newest = str(page.get("historyId") or "")
+            following = page.get("nextPageToken")
+            if not _HISTORY_ID.match(newest) or (
+                following is not None and not _is_page_token(following)
+            ):
+                raise GmailMetadataError("invalid_response")
+            threads: list[str] = []
+            for record in page.get("history") or []:
+                for message in (record or {}).get("messages") or []:
+                    thread = (message or {}).get("threadId") or (message or {}).get("id")
                     if not isinstance(thread, str) or not _ID.fullmatch(thread):
                         raise GmailMetadataError("invalid_response")
-                    threads.setdefault(identity, thread)
-                page_token = listing.get("nextPageToken")
-                if not isinstance(page_token, str) or not page_token:
-                    self.brief_has_more = False
-                    return threads
-            self.brief_has_more = True
-            return threads
+                    if thread not in threads:
+                        threads.append(thread)
+            return {"threads": threads, "history_id": newest, "next": following or None}
 
-        return await self._session(body, reads_bodies=False, deadline=40.0)
+        return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=30.0)
 
     async def _brief_listing(self, client, token, days, limit):
         params: dict[str, Any] = {

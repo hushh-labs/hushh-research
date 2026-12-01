@@ -293,6 +293,16 @@ export type MailBriefSectionsProps = {
   onUnlock: () => void;
 };
 
+/** While a mailbox is read for the first time: how far it has got, when the size is known. */
+export function scanLine(brief: MailBrief): string {
+  const progress = brief.scanProgress;
+  if (!progress || progress.checked <= 0) return "Checking…";
+  const done = progress.checked.toLocaleString("en-US");
+  return progress.total
+    ? `Checking… ${done} of about ${progress.total.toLocaleString("en-US")} conversations`
+    : `Checking… ${done} conversations read`;
+}
+
 export function MailBriefSections(props: MailBriefSectionsProps) {
   const { brief, completed, receiptUpdates } = props;
   const failureOf = (part: BriefPart<unknown>) =>
@@ -326,7 +336,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             </button>
           ) : null}
         </div>
-        {brief.data?.scanInProgress && !briefFailure && !attention.length ? <p className={styles.state} role="status">Checking…</p> : null}
+        {brief.data?.scanInProgress && !briefFailure && !attention.length ? <p className={styles.state} role="status">{scanLine(brief.data)}</p> : null}
         {briefLoading ? (
           <p className={styles.state} role="status" aria-label="Checking recent mail">Checking recent mail…</p>
         ) : null}
