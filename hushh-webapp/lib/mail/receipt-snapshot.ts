@@ -123,11 +123,13 @@ export async function captureReceiptSnapshot(items: readonly ReceiptListItem[], 
   for (const row of buildRecentReceiptRows(items, account)) {
     const members = row.sourceReceiptKeys.map(key => items.find(i => (i.source_id || i.receipt_key || String(i.id)) === key)!);
     const primary = members.find(i => (i.source_id || i.receipt_key || String(i.id)) === row.primaryReceiptKey)!;
+    // The saved amount is the exact amount of the source the row's amount and currency came from.
+    const priced = (row.amountSourceKey && members.find(i => (i.source_id || i.receipt_key || String(i.id)) === row.amountSourceKey)) || primary;
     rows.push({
       ref: await receiptAccountBinding(`group:${row.id}`), display_id: row.id, primary_event_ref: refs.get(row.primaryReceiptKey)!,
       merchant: row.merchantName, category: row.category, display_kind: row.displayKind,
       brand: row.brandKey ?? null,
-      amount: decimal(primary), currency: row.currency, transaction_date: row.receiptDate,
+      amount: decimal(priced), currency: row.currency, transaction_date: row.receiptDate,
       identifiers: row.identifiers.map(i => ({ kind: i.kind, value: i.value })), status: row.status, recurrence: row.recurrence,
       attention_state: row.attentionState, attention_reason: row.attentionReason, attention_is_prediction: row.attentionIsPrediction,
       attention_date: row.attentionDate, document_kind: row.documentKind ?? null, confidence: row.confidence,
@@ -149,6 +151,10 @@ export function receiptSnapshotRows(snapshot: ReceiptSnapshot): RecentReceiptRow
     return { id: r.display_id, archived: snapshot.sync?.archive_refs.includes(r.ref) ?? false, sourceUnavailable: r.events.every(e => snapshot.sync?.unavailable.includes(e.ref)), primaryReceiptId: index, primaryReceiptKey: r.primary_event_ref,
       merchantName: r.merchant, category: r.category, displayKind: r.display_kind, brandKey: brand?.merchantId ?? null, logoDomain: brand?.logoDomain ?? null,
       amount: r.amount === null ? null : Number(r.amount), currency: r.currency,
+      // The saved events still carry each source's own amount and status, which is all these two need.
+      amountSourceKey: r.amount === null || !r.currency ? null
+        : (r.events.find(e => e.status === "paid" && e.amount === r.amount && e.currency === r.currency) ?? r.events.find(e => e.amount === r.amount && e.currency === r.currency))?.ref ?? null,
+      paymentConfirmed: r.events.some(e => e.status === "paid"),
       searchText: [r.merchant, r.category, r.status, r.recurrence, r.document_kind, r.attention_state, r.attention_reason, ...r.events.flatMap(e => [e.status, e.document_kind]), ...r.identifiers.map(i => i.value)].filter(Boolean).join(" "),
       secondaryText: r.events.every(e => snapshot.sync?.unavailable.includes(e.ref)) ? "Source unavailable · " + secondaryText : secondaryText, secondaryDetail: r.display_kind === "merchant" && r.category !== "Other" && r.category !== "Uncategorized" ? r.category : null,
       secondaryMeta: secondaryText, sourceReceiptIds: r.events.map((_, j) => j), sourceReceiptKeys: r.events.map(e => e.ref), identifiers: r.identifiers,

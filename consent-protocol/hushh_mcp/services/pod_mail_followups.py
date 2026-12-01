@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 from datetime import datetime, timezone
 from email.utils import getaddresses
 from functools import partial
@@ -22,6 +23,8 @@ from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMe
 from hushh_mcp.services.mail_promise_date import promise_deadline
 from hushh_mcp.services.mail_source_identity import open_source_id, seal_source_id
 from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+
+_logger = logging.getLogger(__name__)
 
 
 def _refuse(status, code):
@@ -164,6 +167,13 @@ class DocumentProof(BaseModel):
 
 
 async def verify_document(reader, identity, filename, request, owner, consent_token, model_factory):
+    """Whether the attached file is the promised document.
+
+    Returns "verified", "mismatch" (it was read and is not it) or "unreadable". A file this agent
+    cannot read, in a type it does not read, too long, or where no reader is reachable, is never an
+    error: the owner reviews it (the same outcome the type check always named, MAIL_DOCUMENT_REVIEW_REQUIRED)
+    instead of the check failing again every minute. Only a changed message or mailbox still refuses.
+    """
     from hushh_mcp.services.mail_attachment_parser import parse_mail_attachment
 
     blob = await reader.get_attachment_bytes(message_id=identity, filename=filename)
@@ -175,20 +185,25 @@ async def verify_document(reader, identity, filename, request, owner, consent_to
         raise _refuse(409, "MAIL_DOCUMENT_CHANGED")
     mime = blob["mime_type"].lower()
     if mime not in {"application/pdf", "text/csv", "application/csv", "text/plain"}:
-        raise _refuse(422, "MAIL_DOCUMENT_REVIEW_REQUIRED")
+        return "unreadable"
     if mime == "text/plain":
         if len(blob["content"]) > 16000:
-            raise _refuse(422, "MAIL_DOCUMENT_REVIEW_REQUIRED")
+            return "unreadable"
         content = blob["content"].decode("utf-8")
     else:
-        parsed = await parse_mail_attachment(
-            blob["content"], "text/csv" if mime == "application/csv" else mime
-        )
+        try:
+            parsed = await parse_mail_attachment(
+                blob["content"], "text/csv" if mime == "application/csv" else mime
+            )
+        except Exception as error:  # noqa: BLE001 - any reader failure means the owner reviews it
+            # Only the kind of failure is recorded, never the file or its text.
+            _logger.warning("mail_followup_document_unreadable reason=%s", type(error).__name__)
+            return "unreadable"
         content = "\n".join(parsed.pages)
         if parsed.truncated:
-            raise _refuse(422, "MAIL_DOCUMENT_REVIEW_REQUIRED")
+            return "unreadable"
     if not content.strip() or len(content) > 16000:
-        raise _refuse(422, "MAIL_DOCUMENT_REVIEW_REQUIRED")
+        return "unreadable"
     result = await run_email_gene(
         gene_id="agent_email_followup_extractor",
         user_id=owner,
@@ -208,7 +223,9 @@ async def verify_document(reader, identity, filename, request, owner, consent_to
     )
     evidence = DocumentProof.model_validate(result).evidence
     await reader.require_current()
-    return bool(evidence and evidence.strip() and content.count(evidence) == 1)
+    return (
+        "verified" if evidence and evidence.strip() and content.count(evidence) == 1 else "mismatch"
+    )
 
 
 def obligation_key(connection, source, quote):
@@ -503,18 +520,20 @@ async def assess_mail(
             found = verified_match(match, eligible, selection.document)
             if match and not found:
                 raise _refuse(422, "MAIL_MATCH_UNVERIFIED")
-        if (
-            found
-            and selection.document
-            and not await verify_document(
+        review = False
+        if found and selection.document:
+            verdict = await verify_document(
                 new_reader(), found, match.filename, selection, owner, consent_token, model_factory
             )
-        ):
-            found = None
+            if verdict == "mismatch":
+                found = None
+            # A document this agent cannot read still arrived: the owner is asked to check it.
+            review = verdict == "unreadable"
         await reader.require_current()
         return {
             "source": source_ref(found) if found else None,
             "filename": match.filename if found else None,
+            **({"review": True} if found and review else {}),
         }
     if ids != (source.message_id,):
         raise _refuse(409, "MAIL_SOURCE_CHANGED")

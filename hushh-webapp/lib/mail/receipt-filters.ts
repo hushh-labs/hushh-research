@@ -79,7 +79,7 @@ function matchesType(row: RecentReceiptRow, type: TypeFilter): boolean {
   const kind = receiptMoneyKind(row);
   switch (type) {
     case "all": return true;
-    case "paid": return row.status === "paid" || row.status === "delivered" || (!row.status && kind === "payment");
+    case "paid": return row.status === "paid" || row.status === "delivered" || kind === "payment";
     case "recurring": return row.recurrence === "recurring";
     case "refunds": return kind === "refund";
     case "overdue": return row.status === "overdue";

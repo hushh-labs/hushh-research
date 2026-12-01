@@ -140,6 +140,7 @@ function mailFollowupsClient() {
             .regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/)
             .nullable(),
           filename: z.string().max(255).nullable(),
+          review: z.boolean().optional(),
         }),
         signal,
       ),
