@@ -643,6 +643,21 @@
       "expected_row_growth": "one_scanned_receipt_per_processed_message_plus_source_requests_and_mutation_keys_until_monitor_removal"
     },
     {
+      "id": "calendar_offer_hold_ledger",
+      "owner": "backend-runtime-governance",
+      "data_class": "workflow_state",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "calendar_holds"
+      ],
+      "primary_access_path": "Calendar invitation review and confirmation, the owner's hold list and withdrawal, and the existing 15-minute follow-up scheduler tick. Every read and write is scoped to the owner and the selected Google account.",
+      "retention_policy": "A hold is a temporary private busy event. It expires after 24 hours by default (CALENDAR_HOLD_HOURS, 1 to 72), is cleared when the owner withdraws it or the organizer's matching invitation is accepted, and the row is kept as a settled record with its final state.",
+      "deletion_behavior": "Owner deletion removes the rows through the actor_profiles cascade. Withdrawal and expiry remove the provider event first and record the final state; a hold that cannot be verified stays uncertain and is retried, never silently dropped.",
+      "trust_boundary": "Identifiers, instants and states only. No titles, guest or organizer addresses (the organizer is a digest used to recognise their reply), messages, drafts or credentials. Provider events are written with no guests and no notifications, and only an event carrying this hold's own marker is ever removed.",
+      "plaintext_posture": "owner_account_provider_ids_instants_states_and_organizer_digest_only",
+      "expected_row_growth": "one_row_per_approved_alternative_time_review_with_settled_rows_kept_until_account_deletion"
+    },
+    {
       "id": "gmail_owner_approved_delivery",
       "owner": "backend-runtime-governance",
       "data_class": "workflow_state",

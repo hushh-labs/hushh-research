@@ -115,4 +115,27 @@ async def drain_followups(
 
     await asyncio.gather(*(scan_account(user_id, account_id) for user_id, account_id in accounts))
     reminders = await drain_due_reminders(store=store, limit=limit)
-    return {"scans": scans, "reminders": reminders}
+    return {"scans": scans, "reminders": reminders, "holds": await _settle_holds(limit)}
+
+
+async def _settle_holds(limit: int) -> dict[str, int]:
+    """Remove holds past their expiry on the same scheduler tick. Never blocks the drain."""
+    try:
+        from hushh_mcp.services.calendar_account_board_service import account_schedule
+        from hushh_mcp.services.calendar_holds import drain_due_holds
+        from hushh_mcp.services.calendar_schedule_service import get_calendar_schedule_service
+
+        default = get_calendar_schedule_service()
+
+        def calendar_for(_user_id: str, account_id: str):
+            if account_id == "default":
+                return default.calendar
+            return account_schedule(account_id).calendar
+
+        settled: dict[str, int] = await drain_due_holds(
+            db=default.db, service_for=calendar_for, limit=limit * 5
+        )
+        return settled
+    except Exception as exc:
+        logger.warning("calendar_holds.drain_deferred error_type=%s", type(exc).__name__)
+        return {"owners": 0, "failed": 1}

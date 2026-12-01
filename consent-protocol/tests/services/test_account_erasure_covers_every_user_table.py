@@ -51,6 +51,7 @@ _CASCADE_PARENT = {
     "drive_rest_call_leases": "drive_rest_owner_admission",
     "google_calendar_additional_accounts": "actor_profiles",
     "calendar_attendance_reviews": "actor_profiles",
+    "calendar_holds": "actor_profiles",
     "pwm_research_preferences": "actor_profiles",
     "pwm_completion_events": "pwm_research_preferences",
     "pkm_answer_payment_orders": "pkm_answer_requests",

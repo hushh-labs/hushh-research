@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 472,
-  "expected_schema_head": 472,
+  "expected_migration_version": 473,
+  "expected_schema_head": 473,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -783,6 +783,26 @@
       "processed_at",
       "assessment_version",
       "outcome"
+    ],
+    "calendar_holds": [
+      "account_id",
+      "calendar_id",
+      "confirmed_event_id",
+      "created_at",
+      "end_at",
+      "expires_at",
+      "hold_id",
+      "organizer_hash",
+      "provider_event_id",
+      "review_id",
+      "settled_at",
+      "source_calendar_id",
+      "source_event_id",
+      "start_at",
+      "state",
+      "state_reason",
+      "updated_at",
+      "user_id"
     ],
     "chat_push_device_deliveries": [
       "accepted_at",
