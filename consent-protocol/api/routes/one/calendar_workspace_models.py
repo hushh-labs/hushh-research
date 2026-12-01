@@ -176,3 +176,13 @@ class CalendarWorkspaceConflictReview(CalendarConflictReviewRequest):
 
 class CalendarWorkspaceConflictConfirm(CalendarConflictConfirmRequest):
     model_config = ConfigDict(extra="forbid")
+
+
+class CalendarSync(BaseModel):
+    """Bring the account's index up to date, then name what changed after ``since_seq``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+    since_seq: int = Field(default=0, ge=0)
+    run: StrictBool = True

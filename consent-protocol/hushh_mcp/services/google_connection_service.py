@@ -1902,6 +1902,19 @@ class GoogleConnectionService:
             self, user_id=user_id, account_id=account_id, clean=_clean
         )
 
+    async def _forget_calendar_sync(self, *, user_id: str, account_id: str) -> None:
+        """The sync cursor and time index end with the connection. A failure never blocks it:
+        the next sync rebuilds from the provider, and the scheduler forgets lost grants."""
+        from types import SimpleNamespace  # noqa: PLC0415
+
+        from hushh_mcp.services.calendar_sync import CalendarSyncService  # noqa: PLC0415
+
+        try:
+            holder = SimpleNamespace(connections=SimpleNamespace(account_id=account_id))
+            await CalendarSyncService(calendar=holder, db=self.db).purge(user_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("calendar.sync.forget_failed")
+
     async def disconnect_service(
         self, *, user_id: str, service: GoogleService, account_id: str = "default"
     ) -> dict[str, Any]:
@@ -1913,6 +1926,8 @@ class GoogleConnectionService:
         operation that calls Google's revocation endpoint.
         """
 
+        if service == "calendar":
+            await self._forget_calendar_sync(user_id=user_id, account_id=account_id)
         if account_id != "default":
             if service == "gmail":
                 return await self._disconnect_additional_gmail_read_grant(

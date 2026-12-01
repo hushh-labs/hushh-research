@@ -115,4 +115,24 @@ async def drain_followups(
 
     await asyncio.gather(*(scan_account(user_id, account_id) for user_id, account_id in accounts))
     reminders = await drain_due_reminders(store=store, limit=limit)
-    return {"scans": scans, "reminders": reminders}
+    return {"scans": scans, "reminders": reminders, "sync": await _refresh_sync(limit)}
+
+
+async def _refresh_sync(limit: int) -> dict[str, int]:
+    """Refresh existing Calendar sync cursors on the same scheduler tick. Never blocks the drain."""
+    try:
+        from hushh_mcp.services.calendar_account_board_service import account_schedule
+        from hushh_mcp.services.calendar_schedule_service import get_calendar_schedule_service
+        from hushh_mcp.services.calendar_sync import drain_due_cursors
+
+        default = get_calendar_schedule_service()
+
+        def calendar_for(_user_id: str, account_id: str):
+            if account_id == "default":
+                return default.calendar
+            return account_schedule(account_id).calendar
+
+        return await drain_due_cursors(db=default.db, service_for=calendar_for, limit=limit)
+    except Exception as exc:
+        logger.warning("calendar_sync.drain_deferred error_type=%s", type(exc).__name__)
+        return {"cursors": 0, "failed": 1, "forgotten": 0}
