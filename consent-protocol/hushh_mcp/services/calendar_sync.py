@@ -47,6 +47,39 @@ _COLUMNS = (
     "ical_uid_digest",
 )
 
+# Spelled out, not assembled: the statement is reviewed as written, and a test keeps its
+# columns and placeholders in step with _COLUMNS. A cancelled stub has no times, so the
+# four time columns keep what is already known.
+_UPSERT_EVENT = (
+    "INSERT INTO calendar_event_index (user_id, account_id, calendar_id, generation, "
+    "event_id, change_seq, etag, provider_updated, status, start_at, end_at, all_day, "
+    "time_zone, recurring_event_id, original_start, is_recurring_master, transparency, "
+    "ical_uid_digest) VALUES (:user_id, :account, :calendar_id, :generation, :event_id, "
+    ":seq, :etag, :provider_updated, :status, :start_at, :end_at, :all_day, :time_zone, "
+    ":recurring_event_id, :original_start, :is_recurring_master, :transparency, "
+    ":ical_uid_digest) "
+    "ON CONFLICT (user_id, account_id, calendar_id, generation, event_id) DO UPDATE SET "
+    "change_seq = excluded.change_seq, "
+    "etag = excluded.etag, "
+    "provider_updated = excluded.provider_updated, "
+    "status = excluded.status, "
+    "start_at = COALESCE(excluded.start_at, calendar_event_index.start_at), "
+    "end_at = COALESCE(excluded.end_at, calendar_event_index.end_at), "
+    "all_day = excluded.all_day, "
+    "time_zone = COALESCE(excluded.time_zone, calendar_event_index.time_zone), "
+    "recurring_event_id = excluded.recurring_event_id, "
+    "original_start = COALESCE(excluded.original_start, calendar_event_index.original_start), "
+    "is_recurring_master = excluded.is_recurring_master, "
+    "transparency = excluded.transparency, "
+    "ical_uid_digest = excluded.ical_uid_digest"
+)
+_FORGET_INDEX = (
+    "DELETE FROM calendar_event_index WHERE user_id = :user_id AND account_id = :account"
+)
+_FORGET_CURSORS = (
+    "DELETE FROM calendar_sync_cursors WHERE user_id = :user_id AND account_id = :account"
+)
+
 
 def _error(message: str, status: int, reason: str) -> GoogleConnectionError:
     return GoogleConnectionError(message, status_code=status, reason_code=reason)
@@ -284,21 +317,8 @@ class CalendarSyncService:
     ) -> None:
         row = index_row(item, page_zone)
         values = {name: row[name] for name in _COLUMNS}
-        names = ", ".join(_COLUMNS)
-        marks = ", ".join(f":{name}" for name in _COLUMNS)
-        # A cancelled stub has no times: keep the ones already known.
-        keep = {"start_at", "end_at", "time_zone", "original_start"}
-        updates = ", ".join(
-            f"{name} = COALESCE(excluded.{name}, calendar_event_index.{name})"
-            if name in keep
-            else f"{name} = excluded.{name}"
-            for name in _COLUMNS
-        )
         await self._sql(
-            "INSERT INTO calendar_event_index (user_id, account_id, calendar_id, generation, "
-            f"event_id, change_seq, {names}) VALUES (:user_id, :account, :calendar_id, :generation, "
-            f":event_id, :seq, {marks}) ON CONFLICT (user_id, account_id, calendar_id, generation, "
-            f"event_id) DO UPDATE SET change_seq = excluded.change_seq, {updates}",
+            _UPSERT_EVENT,
             {
                 **self._key(user_id, calendar_id),
                 "generation": generation,
@@ -328,12 +348,12 @@ class CalendarSyncService:
                 "AND calendar_id = :calendar_id AND generation < :generation",
                 {**key, "generation": generation},
             )
-        full_clause = ", last_full_sync_at = :now" if full else ""
-        seq_clause = ", change_seq = :seq" if changed else ""
         await self._sql(
             "UPDATE calendar_sync_cursors SET sync_token = :token, generation = :generation, "
             "grant_digest = :digest, state = 'ready', failure_reason = NULL, lease_until = NULL, "
-            f"last_success_at = :now, updated_at = :now{full_clause}{seq_clause} "
+            "last_success_at = :now, updated_at = :now, "
+            "last_full_sync_at = CASE WHEN :full THEN :now ELSE last_full_sync_at END, "
+            "change_seq = CASE WHEN :changed THEN :seq ELSE change_seq END "
             "WHERE user_id = :user_id AND account_id = :account AND calendar_id = :calendar_id",
             {
                 **key,
@@ -342,6 +362,8 @@ class CalendarSyncService:
                 "digest": digest,
                 "now": now,
                 "seq": seq,
+                "full": bool(full),
+                "changed": bool(changed),
             },
         )
 
@@ -393,10 +415,8 @@ class CalendarSyncService:
     async def purge(self, user_id: str) -> None:
         """Forget everything for this account: the Google connection ended."""
         params = {"user_id": user_id, "account": self._account}
-        for table in ("calendar_event_index", "calendar_sync_cursors"):
-            await self._sql(
-                f"DELETE FROM {table} WHERE user_id = :user_id AND account_id = :account", params
-            )
+        for statement in (_FORGET_INDEX, _FORGET_CURSORS):
+            await self._sql(statement, params)
 
 
 async def drain_due_cursors(

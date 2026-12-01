@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
@@ -12,6 +13,8 @@ from types import SimpleNamespace
 import pytest
 
 from hushh_mcp.services.calendar_sync import (
+    _COLUMNS,
+    _UPSERT_EVENT,
     LEASE,
     MAX_PAGES,
     CalendarSyncService,
@@ -444,3 +447,26 @@ async def test_disconnecting_forgets_the_accounts_sync_data_and_a_failure_never_
     await GoogleConnectionService._forget_calendar_sync(
         SimpleNamespace(db=_Broken()), user_id=OWNER, account_id="default"
     )
+
+
+def test_the_written_upsert_names_every_indexed_column_once_and_keeps_known_times():
+    head, update = _UPSERT_EVENT.split(" DO UPDATE SET ")
+    insert, conflict = head.split(" ON CONFLICT ")
+    assert conflict == "(user_id, account_id, calendar_id, generation, event_id)"
+    columns = insert.split("(", 1)[1].split(") VALUES", 1)[0].replace(" ", "").split(",")
+    marks = insert.rsplit("VALUES (", 1)[1].rstrip(") ").replace(" ", "").split(",")
+    fixed = ["user_id", "account_id", "calendar_id", "generation", "event_id", "change_seq"]
+    assert columns[:6] == fixed and columns[6:] == list(_COLUMNS)
+    assert [m.lstrip(":") for m in marks[:6]] == [
+        "user_id",
+        "account",
+        "calendar_id",
+        "generation",
+        "event_id",
+        "seq",
+    ]
+    assert [m.lstrip(":") for m in marks[6:]] == list(_COLUMNS)
+    assigned = re.findall(r"(\w+) = ", update)
+    assert assigned == ["change_seq", *_COLUMNS]
+    for name in ("start_at", "end_at", "time_zone", "original_start"):
+        assert f"{name} = COALESCE(excluded.{name}, calendar_event_index.{name})" in update
