@@ -40,6 +40,7 @@ from hushh_mcp.one_adk.request_secrets import (
     resolve_request_secret,
     store_request_secret,
 )
+from hushh_mcp.operons.mail.currency import is_valid_receipt_currency
 
 logger = logging.getLogger(__name__)
 
@@ -306,7 +307,7 @@ def validate_result(name: str, request: dict, value: Any) -> dict:
             raise ValueError("Invalid receipt status.")
         if grouped:
             currency_totals = value["currency_totals"]
-            if not isinstance(currency_totals, list) or len(currency_totals) > 4:
+            if not isinstance(currency_totals, list) or len(currency_totals) > 20:
                 raise ValueError("Invalid currency totals.")
             seen_currencies = set()
             total_count = 0
@@ -323,10 +324,12 @@ def validate_result(name: str, request: dict, value: Any) -> dict:
                 )
                 if (
                     not isinstance(total["currency"], str)
-                    or total["currency"] not in {"USD", "INR", "EUR", "GBP"}
+                    or not is_valid_receipt_currency(
+                        total["currency"], allow_ambiguous_dollar=False
+                    )
                     or total["currency"] in seen_currencies
                     or not isinstance(total["paid_amount"], str)
-                    or not re.fullmatch(r"\d{1,18}(?:\.\d{1,2})?", total["paid_amount"])
+                    or not re.fullmatch(r"\d{1,18}(?:\.\d{1,3})?", total["paid_amount"])
                     or type(total["paid_transaction_count"]) is not int
                     or not 1 <= total["paid_transaction_count"] <= 10000
                     or total["refund_amount"] is not None
@@ -364,14 +367,17 @@ def validate_result(name: str, request: dict, value: Any) -> dict:
             )
             if (
                 (row["currency"] is not None and not isinstance(row["currency"], str))
-                or row["currency"] not in {"USD", "INR", "EUR", "GBP", None, "$"}
+                or (
+                    row["currency"] is not None
+                    and not is_valid_receipt_currency(row["currency"], allow_ambiguous_dollar=True)
+                )
                 or (grouped and row["currency"] in {None, "$"})
             ):
                 raise ValueError("Invalid receipt currency.")
             for field in ("paid_amount", "net_amount") if grouped else ("amount",):
                 if row[field] is not None and (
                     not isinstance(row[field], str)
-                    or not re.fullmatch(r"\d{1,18}(?:\.\d{1,2})?", row[field])
+                    or not re.fullmatch(r"\d{1,18}(?:\.\d{1,3})?", row[field])
                 ):
                     raise ValueError("Invalid decimal money.")
             if grouped:

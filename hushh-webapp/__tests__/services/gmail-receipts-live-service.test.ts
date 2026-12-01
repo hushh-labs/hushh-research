@@ -403,3 +403,46 @@ it("requests per_page 18 by default, accepts up to 24 and older narrower pods, a
     code: "GMAIL_RECEIPT_INVALID_RESPONSE",
   });
 });
+
+it("accepts ISO-4217 0/2/3-decimal currencies, line_items, and Tier-0 provenance while rejecting bogus codes and URLs", async () => {
+  const baseRequest = { idToken: "synthetic", vaultOwnerToken: "synthetic", userId: "owner-uid" };
+  apiFetchMock.mockResolvedValueOnce(
+    jsonResponse(
+      scanPayload({
+        items: [
+          {
+            ...liveItem,
+            amount: 12.5,
+            amount_decimal: "12.500",
+            currency: "KWD",
+            extraction_tier: "tier0_structured",
+            amount_provenance: "structured_jsonld",
+            line_items: [{ description: "Espresso Roast", quantity: 2, amount_decimal: "6.250" }],
+          },
+        ],
+      }),
+    ),
+  );
+  const parsed = await GmailReceiptsService.scanReceipts(baseRequest);
+  expect(parsed.items[0]).toMatchObject({
+    currency: "KWD",
+    amount_decimal: "12.500",
+    extraction_tier: "tier0_structured",
+    amount_provenance: "structured_jsonld",
+    line_items: [{ description: "Espresso Roast", quantity: 2, amount_decimal: "6.250" }],
+  });
+
+  // Negative controls: bogus currency, 4-decimal money, URL inside line_items.
+  for (const invalidPatch of [
+    { currency: "XYZ" },
+    { amount_decimal: "12.5000" },
+    { line_items: [{ description: "https://phish.example", quantity: 1, amount_decimal: "1.00" }] },
+  ]) {
+    apiFetchMock.mockResolvedValueOnce(
+      jsonResponse(scanPayload({ items: [{ ...liveItem, ...invalidPatch }] })),
+    );
+    await expect(GmailReceiptsService.scanReceipts(baseRequest)).rejects.toMatchObject({
+      code: "GMAIL_RECEIPT_INVALID_RESPONSE",
+    });
+  }
+});

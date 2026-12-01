@@ -73,7 +73,7 @@ function legacyReceiptResults(request: RequestInit): RequestInit {
 const receiptCapabilities = new WeakMap<
   object,
   {
-    version: 0 | 1;
+    version: 0 | 1 | 2;
     plaidVersion: 0 | 1;
     clientWikiVersion: 0 | 1;
     admittedActions: ReadonlySet<string> | null;

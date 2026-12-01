@@ -5,7 +5,7 @@ import { SecureDurableResourceService as Durable } from "@/lib/services/secure-d
 import { openSecureResourceDb, DURABLE_RESOURCE_STORE } from "@/lib/services/secure-resource-cache-service";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { loadReceiptSnapshot, receiptStoreVersion, runReceiptFunction, writeReceiptSnapshot } from "@/lib/mail/receipt-store";
-import { captureReceiptSnapshot, receiptSnapshotRows, validateReceiptSnapshot, RECEIPT_SNAPSHOT_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX } from "@/lib/mail/receipt-snapshot";
+import { captureReceiptSnapshot, receiptSnapshotRows, validateReceiptSnapshot, RECEIPT_SNAPSHOT_PREFIX, RECEIPT_SNAPSHOT_V2_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX } from "@/lib/mail/receipt-snapshot";
 import { analyzeReceipts } from "@/lib/mail/receipt-analysis";
 import { buildRecentReceiptRows } from "@/lib/profile/gmail-receipt-presentation";
 import { MailReceiptResourceService as Resource } from "@/lib/services/mail-receipt-resource-service";
@@ -407,8 +407,12 @@ describe("receipt continuity failure boundaries", () => {
     await Durable.write({ ...session, resourceKey: legacyKey, value: legacy, expected: { generation: 0, revision: 0 }, isCurrent: () => true });
     const upgraded = await mergeReceiptSnapshot(legacy, [stableReceipt(2)], "account", scanPage([]), [], true);
     const read = Durable.read.bind(Durable);
-    vi.spyOn(Durable, "read").mockImplementationOnce(read).mockImplementationOnce(async (...args) => {
-      await writeReceiptSnapshot(session, upgraded, { generation: 0, revision: 0 });
+    let raced = false;
+    vi.spyOn(Durable, "read").mockImplementation(async (...args) => {
+      if (args[1].startsWith(LEGACY_RECEIPT_SNAPSHOT_PREFIX) && !raced) {
+        raced = true;
+        await writeReceiptSnapshot(session, upgraded, { generation: 0, revision: 0 });
+      }
       return read(...args);
     });
     const stale = await loadReceiptSnapshot(session, "account");
@@ -483,5 +487,72 @@ describe("receipt continuity failure boundaries", () => {
     expect(() => validateReceiptSnapshot({ ...updated, sync: { ...updated.sync, records: [...updated.sync!.records, updated.sync!.records[0]] } })).toThrow();
     expect(() => validateReceiptSnapshot({ ...updated, sync: { ...updated.sync, archive_refs: ["f".repeat(64)] } })).toThrow();
     expect(() => validateReceiptSnapshot({ ...updated, sync: { ...updated.sync, records: [] } })).toThrow();
+  });
+
+  it("computes exact ISO-4217 BigInt sums for JPY/KWD/AED and preserves v2 rollback safety while writing v3", async () => {
+    // Seed an existing v2 snapshot (Phase 1 format) directly under mail_receipts.v2:
+    const v2Seed = await mergeReceiptSnapshot(null, [stableReceipt(1)], "account", scanPage([]), [], true);
+    const legacyV2 = {
+      ...v2Seed,
+      schema: "mail_receipt_snapshot.v2" as const,
+      rows: v2Seed.rows.map(({ line_items: _li, extraction_tier: _et, amount_provenance: _ap, ...rest }) => rest),
+      sync: {
+        ...v2Seed.sync!,
+        records: v2Seed.sync!.records.map((rec) => {
+          const { line_items: _li, extraction_tier: _et, amount_provenance: _ap, ...rest } = rec.row;
+          return { ...rec, row: rest };
+        }),
+      },
+    };
+    const v2Key = RECEIPT_SNAPSHOT_V2_PREFIX + legacyV2.account_binding;
+    await Durable.write({ ...session, resourceKey: v2Key, value: legacyV2, expected: { generation: 0, revision: 0 }, isCurrent: () => true });
+    // Read compatibility: v2 loads seamlessly before any v3 commit exists.
+    expect((await loadReceiptSnapshot(session, "account"))?.value.schema).toBe("mail_receipt_snapshot.v2");
+
+    // Write v3 with 0-decimal JPY, 3-decimal KWD, 2-decimal AED, line_items, and Tier-0 provenance.
+    const multiItems = [
+      receipt(10, { merchant_name: "Tokyo Rail", amount: 12800, amount_decimal: "12800", currency: "JPY", transaction_date: "2026-10-02T10:00:00Z" }),
+      receipt(11, { merchant_name: "Tokyo Rail", amount: 2200, amount_decimal: "2200", currency: "JPY", transaction_date: "2026-10-03T10:00:00Z" }),
+      receipt(12, {
+        merchant_name: "Kuwait Roasters",
+        amount: 12.5,
+        amount_decimal: "12.500",
+        currency: "KWD",
+        transaction_date: "2026-10-04T10:00:00Z",
+        extraction_tier: "tier0_structured",
+        amount_provenance: "structured_jsonld",
+        line_items: [{ description: "Whole Bean Blend", quantity: 1, amount_decimal: "12.500" }],
+      }),
+      receipt(13, { merchant_name: "Kuwait Roasters", amount: 0.75, amount_decimal: "0.750", currency: "KWD", transaction_date: "2026-10-05T10:00:00Z" }),
+      receipt(14, { merchant_name: "Emirates", amount: 1450, amount_decimal: "1450.00", currency: "AED", transaction_date: "2026-10-06T10:00:00Z" }),
+    ];
+    const v3Snapshot = await captureReceiptSnapshot(multiItems, "account", { ...coverage, source_count: 5 });
+    expect(v3Snapshot.schema).toBe("mail_receipt_snapshot.v3");
+    await writeReceiptSnapshot(session, v3Snapshot, { generation: 0, revision: 0 });
+
+    // v3 is authoritative for reads while v2 stays untouched for instant rollback.
+    const loaded = await loadReceiptSnapshot(session, "account");
+    expect(loaded?.value.schema).toBe("mail_receipt_snapshot.v3");
+    expect((await Durable.read("owner", v2Key, key))?.value).toEqual(legacyV2);
+    const restored = receiptSnapshotRows(loaded!.value);
+    const roasters = restored.find((r) => r.merchantName === "Kuwait Roasters" && r.amountDecimal === "12.500");
+    expect(roasters?.extractionTier).toBe("tier0_structured");
+    expect(roasters?.lineItems).toEqual([{ description: "Whole Bean Blend", quantity: 1, amount_decimal: "12.500" }]);
+
+    // Exact BigInt sums across 0-, 2-, and 3-decimal ISO-4217 currencies.
+    const spending = analyzeReceipts("receipt_spending", request, loaded!.value, loaded!.revision);
+    expect(spending.currency_totals).toEqual([
+      { currency: "AED", paid_amount: "1450.00", paid_transaction_count: 1, refund_amount: null, net_amount: "1450.00" },
+      { currency: "JPY", paid_amount: "15000", paid_transaction_count: 2, refund_amount: null, net_amount: "15000" },
+      { currency: "KWD", paid_amount: "13.250", paid_transaction_count: 2, refund_amount: null, net_amount: "13.250" },
+    ]);
+
+    // Negative controls: bogus currency "XYZ" and URL inside line_items fail validation.
+    const badCurrency = structuredClone(v3Snapshot);
+    badCurrency.rows[0]!.currency = "XYZ";
+    expect(() => validateReceiptSnapshot(badCurrency)).toThrow();
+    const badLineItem = structuredClone(v3Snapshot);
+    badLineItem.rows[0]!.line_items = [{ description: "https://evil.test", quantity: 1, amount_decimal: null }];
+    expect(() => validateReceiptSnapshot(badLineItem)).toThrow();
   });
 });

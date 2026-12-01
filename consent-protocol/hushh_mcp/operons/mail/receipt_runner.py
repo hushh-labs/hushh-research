@@ -11,7 +11,6 @@ import asyncio
 import inspect
 import logging
 import os
-import secrets
 import uuid
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -49,6 +48,8 @@ from hushh_mcp.operons.mail.receipt_fencing import (
     split_candidate_batches,
     validate_and_unscope_batch,
 )
+from hushh_mcp.operons.mail.receipt_grounding_plugin import ReceiptGroundingPlugin
+from hushh_mcp.operons.mail.receipt_preparse_agent import ReceiptPreparseAgent
 from hushh_mcp.runtime_providers import build_managed_regional_gemini_adk_model
 from hushh_mcp.runtime_providers.gemini_config import (
     build_generate_content_config,
@@ -253,18 +254,26 @@ def _build_batch_runner(
         model_name=model_name,
         worker_names=worker_names,
     )
-    sub_agents = (
+    extract_stage = (
         workers
         if worker_count == 1
         else [ParallelAgent(name="receipt_batch_fanout", sub_agents=workers)]
     )
-    root_agent = SequentialAgent(name="receipt_batch_pipeline", sub_agents=sub_agents)
+    preparse = ReceiptPreparseAgent(
+        name="receipt_preparse",
+        description="Deterministic Tier-0 JSON-LD preparse and nonce fencing stage.",
+    )
+    root_agent = SequentialAgent(
+        name="receipt_batch_pipeline",
+        sub_agents=[preparse, *extract_stage],
+    )
     plugin = InvocationBudgetPlugin()
+    grounding_plugin = ReceiptGroundingPlugin()
     app_name = f"hushh_receipt_batch_{worker_count}"
     app_kwargs: dict[str, Any] = {
         "name": app_name,
         "root_agent": root_agent,
-        "plugins": [plugin, *product_activity_plugins("agent_email")],
+        "plugins": [plugin, grounding_plugin, *product_activity_plugins("agent_email")],
     }
     if cache_cfg is not None:
         app_kwargs["context_cache_config"] = cache_cfg
@@ -318,6 +327,82 @@ def _decode_branch_results(
     return results
 
 
+def _prepare_batch_session_state(
+    *,
+    session_id: str,
+    chunks: list[list[tuple[str, dict[str, Any], dict[str, Any]]]],
+    worker_names: tuple[str, ...],
+) -> tuple[dict[str, Any], list[tuple[str, list[str], dict[str, dict[str, Any]]]]]:
+    preparse_chunks: list[dict[str, Any]] = []
+    evidences_by_ref: dict[str, dict[str, Any]] = {}
+    branch_meta: list[tuple[str, list[str], dict[str, dict[str, Any]]]] = []
+    for idx, chunk in enumerate(chunks):
+        worker_name = worker_names[idx]
+        preparse_chunks.append(
+            {
+                "worker_name": worker_name,
+                "items": [{"ref": ref, "model_input": mi} for ref, _ev, mi in chunk],
+            }
+        )
+        chunk_evidences = {ref: ev for ref, ev, _ in chunk}
+        evidences_by_ref.update(chunk_evidences)
+        branch_meta.append((worker_name, [ref for ref, _, _ in chunk], chunk_evidences))
+    state = {
+        "_batch_run_key": session_id,
+        "preparse_chunks": preparse_chunks,
+        "evidences_by_ref": evidences_by_ref,
+    }
+    return state, branch_meta
+
+
+async def _collect_worker_outputs(
+    *,
+    bundle: _PooledBatchRunner,
+    user_id: str,
+    session_id: str,
+    worker_count: int,
+    timeout_seconds: float,
+) -> tuple[dict[str, str], BaseException | None]:
+    raw_outputs: dict[str, str] = {}
+    run_error: BaseException | None = None
+
+    def _last_progress() -> float | None:
+        st = bundle.plugin.state_for(session_id)
+        return st.last_progress if st is not None else None
+
+    try:
+        source = bundle.runner.run_async(
+            user_id=user_id,
+            session_id=session_id,
+            new_message=types.Content(
+                role="user", parts=[types.Part.from_text(text="Assess receipt batch.")]
+            ),
+            run_config=RunConfig(
+                max_llm_calls=worker_count,
+                streaming_mode=StreamingMode.NONE,
+                telemetry=private_telemetry(),
+            ),
+        )
+        async for event in bounded_adk_events(
+            source,
+            first_event_timeout_s=timeout_seconds,
+            between_event_timeout_s=timeout_seconds,
+            total_timeout_s=timeout_seconds,
+            progress_timestamp=_last_progress,
+        ):
+            if event.author in bundle.worker_names and event.is_final_response() and event.content:
+                text = "".join(
+                    part.text
+                    for part in (event.content.parts or [])
+                    if isinstance(part.text, str) and not part.thought
+                )
+                if text:
+                    raw_outputs[event.author] = text
+    except BaseException as exc:
+        run_error = exc
+    return raw_outputs, run_error
+
+
 async def run_receipt_batches(
     *,
     gene: AgentSubagentConfig,
@@ -329,7 +414,7 @@ async def run_receipt_batches(
     timeout_seconds: float = 25.0,
     target_batch_size: int | None = None,
 ) -> list[BatchBranchResult]:
-    """Run receipt candidates through ADK ParallelAgent batch workers with isolation."""
+    """Run receipt candidates through ADK SequentialAgent -> ParallelAgent batch workers."""
     if not candidates:
         return []
     if not str(user_id or "").strip() or not str(consent_token or "").strip():
@@ -341,67 +426,25 @@ async def run_receipt_batches(
         gene=gene, output_schema=output_schema, worker_count=worker_count, model=model
     )
     session_id = f"rcpt_batch_{uuid.uuid4().hex}"
-    session_state: dict[str, Any] = {"_batch_run_key": session_id}
-    branch_meta: list[tuple[str, list[str], dict[str, dict[str, Any]]]] = []
-    for idx, chunk in enumerate(chunks):
-        worker_name = bundle.worker_names[idx]
-        scoped_items = [(ref, scope_model_input(ref, mi)) for ref, _ev, mi in chunk]
-        session_state[f"batch_prompt_{worker_name}"] = build_batch_prompt(
-            scoped_items, secrets.token_hex(6)
-        )
-        branch_meta.append(
-            (worker_name, [ref for ref, _, _ in chunk], {ref: ev for ref, ev, _ in chunk})
-        )
-
+    session_state, branch_meta = _prepare_batch_session_state(
+        session_id=session_id, chunks=chunks, worker_names=bundle.worker_names
+    )
     bundle.plugin.register(session_id, limit=worker_count)
     await bundle.session_service.create_session(
         app_name=bundle.app_name, user_id=user_id, session_id=session_id, state=session_state
     )
-    raw_outputs: dict[str, str] = {}
-    run_error: BaseException | None = None
-
-    def _last_progress() -> float | None:
-        st = bundle.plugin.state_for(session_id)
-        return st.last_progress if st is not None else None
-
     with (
         HushhContext(user_id=user_id, consent_token=consent_token),
         bind_validated_output_schema(output_schema),
     ):
         try:
-            source = bundle.runner.run_async(
+            raw_outputs, run_error = await _collect_worker_outputs(
+                bundle=bundle,
                 user_id=user_id,
                 session_id=session_id,
-                new_message=types.Content(
-                    role="user", parts=[types.Part.from_text(text="Assess receipt batch.")]
-                ),
-                run_config=RunConfig(
-                    max_llm_calls=worker_count,
-                    streaming_mode=StreamingMode.NONE,
-                    telemetry=private_telemetry(),
-                ),
+                worker_count=worker_count,
+                timeout_seconds=timeout_seconds,
             )
-            async for event in bounded_adk_events(
-                source,
-                first_event_timeout_s=timeout_seconds,
-                between_event_timeout_s=timeout_seconds,
-                total_timeout_s=timeout_seconds,
-                progress_timestamp=_last_progress,
-            ):
-                if (
-                    event.author in bundle.worker_names
-                    and event.is_final_response()
-                    and event.content
-                ):
-                    text = "".join(
-                        part.text
-                        for part in (event.content.parts or [])
-                        if isinstance(part.text, str) and not part.thought
-                    )
-                    if text:
-                        raw_outputs[event.author] = text
-        except BaseException as exc:
-            run_error = exc
         finally:
             inv_snapshot = bundle.plugin.clear(session_id)
             try:

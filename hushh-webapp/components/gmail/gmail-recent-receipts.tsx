@@ -535,6 +535,21 @@ export function GmailRecentReceipts({
         .join(" · ")
     : "";
 
+  const detailLineItems = receiptDetail?.line_items?.length
+    ? receiptDetail.line_items
+    : selectedRow?.lineItems ?? [];
+  const detailSourceLabel = (() => {
+    const tier = receiptDetail?.extraction_tier ?? selectedRow?.extractionTier ?? null;
+    const provenance = receiptDetail?.amount_provenance ?? selectedRow?.amountProvenance ?? null;
+    if (tier === "tier0_structured" || provenance === "structured_jsonld") {
+      return "Structured receipt";
+    }
+    if (provenance === "pdf_attachment") {
+      return "Attached PDF";
+    }
+    return null;
+  })();
+
   const fallback = (
     <ReceiptScrollContinuity scope={scope}>
       {showOverview ? <ReceiptCollectionOverview rows={rows} /> : null}
@@ -647,6 +662,7 @@ export function GmailRecentReceipts({
             ? formatReceiptAmount(
                 receiptDetail.currency,
                 receiptDetail.amount,
+                receiptDetail.amount_decimal,
               ).replace("—", "Not available")
             : undefined
         }
@@ -679,8 +695,10 @@ export function GmailRecentReceipts({
                 value={formatReceiptAmount(
                   receiptDetail.currency,
                   receiptDetail.amount,
+                  receiptDetail.amount_decimal,
                 ).replace("—", "Not available")}
               />
+              <ReceiptDetailRow label="Source" value={detailSourceLabel} />
               <ReceiptDetailRow
                 label="Status"
                 value={receiptStatusLabel(selectedRow?.status || receiptDetail.status)}
@@ -736,6 +754,45 @@ export function GmailRecentReceipts({
               <ReceiptDetailRow label="Sender" value={sender} />
               <ReceiptDetailRow label="Subject" value={receiptDetail.subject} />
             </dl>
+
+            {detailLineItems.length ? (
+              <div
+                className="space-y-2 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4 py-3"
+                data-testid="receipt-line-items"
+              >
+                <p className={`${mailStyles.sourceGroup} text-muted-foreground`}>
+                  Items
+                </p>
+                <ul className="divide-y divide-border/60">
+                  {detailLineItems.map((lineItem, index) => (
+                    <li
+                      className="flex items-baseline justify-between gap-3 py-2 text-sm first:pt-0 last:pb-0"
+                      key={`${lineItem.description}:${index}`}
+                    >
+                      <span className="min-w-0 break-words text-foreground">
+                        {formatReceiptPassage(lineItem.description)}
+                        {lineItem.quantity && lineItem.quantity !== 1 ? (
+                          <span className="ml-1.5 text-xs text-muted-foreground">
+                            ×{lineItem.quantity}
+                          </span>
+                        ) : null}
+                      </span>
+                      {lineItem.amount_decimal ? (
+                        <span className="shrink-0 tabular-nums text-muted-foreground">
+                          {receiptDetail.currency
+                            ? formatReceiptAmount(
+                                receiptDetail.currency,
+                                Number(lineItem.amount_decimal),
+                                lineItem.amount_decimal,
+                              )
+                            : lineItem.amount_decimal}
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
 
             {selectedRow && selectedRow.eventTimeline.length > 1 ? (
               <div className="space-y-2 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4 py-3">

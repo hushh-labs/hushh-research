@@ -38,6 +38,8 @@ from pydantic import (
     model_validator,
 )
 
+from hushh_mcp.operons.mail.currency import currency_exponent, is_valid_receipt_currency
+
 RECEIPT_INDEX_SCHEMA: Final = "receipt_canonical_index.v1"
 RECEIPT_INDEX_MAX_TRANSACTIONS: Final = 100
 # Serialized ceiling for one device-supplied index; admission refuses above it.
@@ -212,6 +214,15 @@ class ReceiptTransaction(BaseModel):
     transaction_date: str | None = Field(default=None, max_length=40)
     identifiers: list[ReceiptIdentifier] = Field(default_factory=list, max_length=3)
     detail: str | None = Field(default=None, max_length=400)
+
+    @field_validator("currency", mode="after")
+    @classmethod
+    def _currency_is_iso4217(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not is_valid_receipt_currency(value, allow_ambiguous_dollar=True):
+            raise ValueError("currency is not a supported ISO-4217 code")
+        return value
 
     @field_validator("merchant", mode="after")
     @classmethod
@@ -502,8 +513,11 @@ def format_amount(amount: float | None, currency: str | None) -> str | None:
     """A real currency string, or ``None`` when either half is missing."""
     if amount is None or not currency:
         return None
+    exponent = currency_exponent(currency)
+    decimals = 2 if exponent is None else exponent
+    formatted = f"{amount:,.{decimals}f}"
     symbol = _CURRENCY_SYMBOLS.get(currency)
-    return f"{symbol}{amount:,.2f}" if symbol else f"{amount:,.2f} {currency}"
+    return f"{symbol}{formatted}" if symbol else f"{formatted} {currency}"
 
 
 def _title(transaction: ReceiptTransaction) -> str:

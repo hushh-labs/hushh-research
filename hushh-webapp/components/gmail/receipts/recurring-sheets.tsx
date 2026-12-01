@@ -5,7 +5,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Input } from "@/components/ui/input";
 import { type Cadence, isoDate } from "@/lib/mail/receipt-cadence";
-import { currencyExponent, formatMinor } from "@/lib/mail/receipt-money";
+import {
+  currencyExponent,
+  formatMinor,
+  isValidIso4217Currency,
+  parseDecimalToMinorBigInt,
+  TOP_GLOBAL_CURRENCIES,
+} from "@/lib/mail/receipt-money";
 import { priceRiseSentence } from "@/lib/mail/receipt-price-rise";
 import type { DetectedBill } from "@/lib/mail/receipt-recurring-detect";
 import { type TrackedBill, changeNextDate, stopTracking, trackBill } from "@/lib/mail/receipt-tracking";
@@ -49,21 +55,45 @@ function Field({ label, children, hint }: { label: string; children: ReactNode; 
 }
 
 function toMinorInput(value: string, currency: string): number | null {
-  const exponent = currencyExponent(currency) ?? 2;
+  const exponent = currencyExponent(currency);
+  if (exponent === null) return null;
   const cleaned = value.replace(/[,\s]/g, "");
-  if (!/^\d{1,10}(\.\d{1,2})?$/.test(cleaned)) return null;
-  const minor = Math.round(Number(cleaned) * 10 ** exponent);
-  return minor > 0 ? minor : null;
+  const pattern =
+    exponent === 0
+      ? /^\d{1,10}$/
+      : exponent === 3
+        ? /^\d{1,10}(?:\.\d{1,3})?$/
+        : /^\d{1,10}(?:\.\d{1,2})?$/;
+  if (!pattern.test(cleaned)) return null;
+  const parsed = parseDecimalToMinorBigInt(cleaned, currency);
+  if (parsed === null || parsed <= 0n || parsed > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return Number(parsed);
 }
 
-export function AddBillSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function AddBillSheet({
+  open,
+  onClose,
+  currencies = [],
+}: {
+  open: boolean;
+  onClose: () => void;
+  currencies?: readonly string[];
+}) {
   const tracking = useReceiptTracking();
   const today = isoDate(new Date());
+  const currencyOptions = Array.from(
+    new Set([
+      ...currencies
+        .map((code) => code.trim().toUpperCase())
+        .filter((code) => isValidIso4217Currency(code)),
+      ...TOP_GLOBAL_CURRENCIES,
+    ]),
+  );
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"fixed" | "variable">("fixed");
   const [icon, setIcon] = useState("bill");
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState("INR");
+  const [currency, setCurrency] = useState(currencyOptions[0] ?? "INR");
   const [frequency, setFrequency] = useState<Cadence>("monthly");
   const [nextOn, setNextOn] = useState(today);
   const [busy, setBusy] = useState(false);
@@ -115,7 +145,7 @@ export function AddBillSheet({ open, onClose }: { open: boolean; onClose: () => 
         {kind === "fixed" ? (
           <div className="grid grid-cols-[1fr_96px] gap-2">
             <Field label="Amount"><Input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} aria-invalid={amount !== "" && !amountMinor} className="h-11 text-[16px] sm:text-[14px]" /></Field>
-            <Field label="Currency"><select className={fieldClass} value={currency} onChange={(event) => setCurrency(event.target.value)}>{["INR", "USD", "EUR", "GBP"].map((code) => <option key={code}>{code}</option>)}</select></Field>
+            <Field label="Currency"><select className={fieldClass} value={currency} onChange={(event) => setCurrency(event.target.value)}>{currencyOptions.map((code) => <option key={code} value={code}>{code}</option>)}</select></Field>
           </div>
         ) : null}
         <Field label="How often">
