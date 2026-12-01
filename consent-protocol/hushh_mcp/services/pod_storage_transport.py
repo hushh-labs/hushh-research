@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import functools
 import threading
 import weakref
 from collections.abc import Callable
@@ -138,5 +137,8 @@ async def run_pod_storage_io(func: Callable[..., _T], /, *args: Any, **kwargs: A
     """Run blocking object-store HTTP I/O without 1-vCPU default-executor starvation."""
     loop = asyncio.get_running_loop()
     ctx = contextvars.copy_context()
-    call = functools.partial(ctx.run, func, *args, **kwargs)
-    return await loop.run_in_executor(_storage_io_executor(), call)
+
+    def _invoke() -> _T:
+        return ctx.run(func, *args, **kwargs)
+
+    return await loop.run_in_executor(_storage_io_executor(), _invoke)

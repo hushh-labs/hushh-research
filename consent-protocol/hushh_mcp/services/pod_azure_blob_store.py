@@ -165,7 +165,7 @@ class AzureBlobObjectStore:
         if session is None:
             from hushh_mcp.services.pod_storage_transport import PodStorageTransport
 
-            session = PodStorageTransport(shared_pool=True)
+            session = PodStorageTransport()
         self._session = session
         self._sas_token = (sas_token or "").strip().lstrip("?") or None
         # The pod's own identity, minted over the same egress session as the data.

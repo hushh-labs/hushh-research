@@ -273,7 +273,8 @@ async def _list_prefix_items(
             next_cursor = sliced[-1] if (len(collected) > limit or page_token) and sliced else ""
             return sliced, next_cursor
 
-        return await run_pod_storage_io(_gcs_list)
+        listed_items, listed_cursor = await run_pod_storage_io(_gcs_list)
+        return list(listed_items), str(listed_cursor)
 
     list_fn = getattr(store, "list_keys_under_prefix", None)
     if callable(list_fn):

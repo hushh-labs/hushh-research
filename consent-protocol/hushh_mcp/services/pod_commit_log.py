@@ -498,7 +498,7 @@ class GcsObjectStore:
         if session is None:
             from hushh_mcp.services.pod_storage_transport import PodStorageTransport
 
-            session = PodStorageTransport(shared_pool=True)
+            session = PodStorageTransport()
         self._session = session
 
     def _object_api_url(self, quoted_key: str) -> str:
@@ -1410,9 +1410,10 @@ class PodCommitLog:
                 speculative = await task
                 if speculative is not _PREFETCH_SKIPPED:
                     fetched_remote = True
-                    if speculative is not None:
+                    if isinstance(speculative, bytes):
                         _remember_fetched(key, speculative)
-                    return speculative
+                        return speculative
+                    return None
             fetched_remote = True
             blob = await self._store.get(key)
             if blob is not None:
