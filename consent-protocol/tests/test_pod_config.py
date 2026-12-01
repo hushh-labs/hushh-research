@@ -252,3 +252,43 @@ def test_startup_loader_falls_back_to_defaults_when_the_store_is_unreadable(monk
         assert mod.active_pod_config() == PodConfig()
 
     asyncio.run(run())
+
+
+def test_resolve_pod_config_folds_incremental_tail_without_rereading_history(
+    tmp_path: Path,
+) -> None:
+    async def run() -> None:
+        store = LocalObjectStore(str(tmp_path / "store"))
+        log = PodCommitLog(store, KEY, owner_id=OWNER, cache_immutable_records=False)
+        await record_pod_config(log, hushh_id=OWNER, changes={"session_only_lockdown": False})
+        for idx in range(5):
+            await log.append("agent_memory", {"hushh_id": OWNER, "seq_note": idx})
+
+        record_gets: list[str] = []
+        original_get = store.get
+
+        async def tracked_get(key: str) -> bytes | None:
+            if key.startswith("records/"):
+                record_gets.append(key)
+            return await original_get(key)
+
+        store.get = tracked_get  # type: ignore[method-assign]
+        first = await resolve_pod_config(log, hushh_id=OWNER)
+        assert first.session_only_lockdown is False
+        assert len(record_gets) == 6
+
+        record_gets.clear()
+        second = await resolve_pod_config(log, hushh_id=OWNER)
+        assert second.session_only_lockdown is False
+        assert record_gets == []
+
+        await log.append(
+            POD_CONFIG_RECORD_KIND,
+            {"hushh_id": OWNER, "version": 1, "config": {"session_only_lockdown": True}},
+        )
+        record_gets.clear()
+        third = await resolve_pod_config(log, hushh_id=OWNER)
+        assert third.session_only_lockdown is True
+        assert len(record_gets) == 1
+
+    asyncio.run(run())

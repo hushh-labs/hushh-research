@@ -37,7 +37,13 @@ const VAULT_KEY = "0f".repeat(32);
 const API_KEY = ["s", "k-proj-", "fakefake0000fakefake9f2a"].join("");
 const CONTEXT = { userId: "user_1", vaultKey: VAULT_KEY, vaultOwnerToken: "owner_token" };
 
-type Sent = { ciphertext: EncryptedPayload; summary: unknown; manifest: unknown; confirmation: unknown };
+type Sent = {
+  ciphertext: EncryptedPayload;
+  summary: unknown;
+  manifest: unknown;
+  mergeDecision: unknown;
+  confirmation: unknown;
+};
 let stored: EncryptedPayload | null = null;
 let testVaultKey = VAULT_KEY;
 const sent: Sent[] = [];
@@ -50,9 +56,27 @@ beforeEach(() => {
     await params.beforeEffect?.();
     const currentDomainData = stored ? JSON.parse(await decryptData(stored, testVaultKey)) : {};
     const plan = await params.build({ currentDomainData, currentManifest: null, attempt: 0 });
-    // What the coordinator does with a plan: encrypt the domain under the vault key.
-    stored = await encryptData(JSON.stringify(plan.domainData), testVaultKey);
-    sent.push({ ciphertext: stored, summary: plan.summary, manifest: plan.manifest, confirmation: params.confirmation });
+    // Mirror PersonalKnowledgeModelService.applyMergeDecisionToDomain: without
+    // replace_domain, plain object merge would resurrect deleted item keys.
+    const nextDomainData =
+      plan.mergeDecision?.merge_mode === "replace_domain"
+        ? plan.domainData
+        : {
+            ...currentDomainData,
+            ...plan.domainData,
+            items: {
+              ...(currentDomainData.items ?? {}),
+              ...(plan.domainData.items ?? {}),
+            },
+          };
+    stored = await encryptData(JSON.stringify(nextDomainData), testVaultKey);
+    sent.push({
+      ciphertext: stored,
+      summary: plan.summary,
+      manifest: plan.manifest,
+      mergeDecision: plan.mergeDecision,
+      confirmation: params.confirmation,
+    });
     return { success: true, saveState: "saved", fullBlob: {}, dataVersion: sent.length };
   });
   loadDomainData.mockReset().mockImplementation(async () =>
@@ -285,5 +309,84 @@ describe("canonical Secrets website logins", () => {
     } finally {
       wipeSpy.mockRestore();
     }
+  });
+
+  it("parses 1Password, Chrome, Bitwarden, and Apple Passwords CSV exports locally and seals in one commit", async () => {
+    const { parseWebsiteLoginCsv } = await import("@/lib/pkm/website-login-csv-import");
+
+    // 1. Chrome CSV export
+    const chromeCsv = [
+      "name,url,username,password,note",
+      'Heroku Login,https://the-internet.herokuapp.com/login,tomsmith,"Super,Secret""Pass!","Test note"',
+      "Insecure HTTP,http://insecure.example.com/login,bob,pass123,",
+    ].join("\r\n");
+    const chromeParsed = parseWebsiteLoginCsv(chromeCsv);
+    expect(chromeParsed.inputs).toHaveLength(1);
+    expect(chromeParsed.skippedNonHttps).toBe(1);
+    expect(chromeParsed.inputs[0]).toMatchObject({
+      label: "Heroku Login",
+      boundOrigins: ["https://the-internet.herokuapp.com"],
+      username: "tomsmith",
+      password: 'Super,Secret"Pass!',
+      notes: "Test note",
+    });
+
+    // 2. 1Password CSV export with archived skip
+    const onePasswordCsv = [
+      "Title,Url,Username,Password,OTPAuth,Archived",
+      "GitHub,https://github.com/login,octocat,SYNTHETIC_GH_PASS,otpauth://totp/GitHub?secret=JBSWY3DPEHPK3PXP,false",
+      "Old Portal,https://old.example.com,legacy,SYNTHETIC_OLD_PASS,,true",
+    ].join("\n");
+    const onePassParsed = parseWebsiteLoginCsv(onePasswordCsv);
+    expect(onePassParsed.inputs).toHaveLength(1);
+    expect(onePassParsed.skippedArchived).toBe(1);
+    expect(onePassParsed.inputs[0]).not.toHaveProperty("totpSecret");
+
+    // 3. Bitwarden + Apple Passwords headers
+    const bitwardenCsv = [
+      "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp",
+      ",0,login,Portal,Note,,0,https://portal.example.com/app,alice@example.com,SYNTHETIC_BW_PASS,",
+      ",0,note,Secure Note,Body,,,,,,",
+    ].join("\n");
+    const bwParsed = parseWebsiteLoginCsv(bitwardenCsv);
+    expect(bwParsed.inputs).toHaveLength(1);
+    expect(bwParsed.inputs[0]?.boundOrigins).toEqual(["https://portal.example.com"]);
+
+    const appleCsv = [
+      "Title,URL,Username,Password,Notes,OTPAuth",
+      "Apple Cloud,https://icloud.com,kushal@example.com,SYNTHETIC_APPLE_PASS,,",
+    ].join("\n");
+    const appleParsed = parseWebsiteLoginCsv(appleCsv);
+    expect(appleParsed.inputs).toHaveLength(1);
+
+    // Seal batch into Secrets in a single writeItems commit and verify idempotent update.
+    sent.length = 0;
+    const firstImport = await SecretsVaultService.importCsvWebsiteLogins(guarded, [
+      ...chromeParsed.inputs,
+      ...onePassParsed.inputs,
+      ...bwParsed.inputs,
+      ...appleParsed.inputs,
+    ]);
+    expect(firstImport).toEqual({ created: 4, updated: 0 });
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent[0]!.ciphertext)).not.toContain("SYNTHETIC_GH_PASS");
+
+    const secondImport = await SecretsVaultService.importCsvWebsiteLogins(guarded, [
+      { ...onePassParsed.inputs[0]!, password: "SYNTHETIC_GH_ROTATED_PASS" },
+    ]);
+    expect(secondImport).toEqual({ created: 0, updated: 1 });
+    const allLogins = await SecretsVaultService.listWebsiteLogins(guarded);
+    expect(allLogins).toHaveLength(4);
+    const ghSummary = allLogins.find((row) => row.boundOrigins.includes("https://github.com"));
+    expect((await SecretsVaultService.readWebsiteLogin(guarded, ghSummary!.id)).password).toBe(
+      "SYNTHETIC_GH_ROTATED_PASS",
+    );
+
+    // Removing a website login must pass replace_domain so deleted item keys are not resurrected.
+    expect(await SecretsVaultService.removeWebsiteLogin(guarded, ghSummary!)).toBe(true);
+    expect(sent.at(-1)?.mergeDecision).toEqual({ merge_mode: "replace_domain" });
+    const remainingLogins = await SecretsVaultService.listWebsiteLogins(guarded);
+    expect(remainingLogins).toHaveLength(3);
+    expect(remainingLogins.some((row) => row.id === ghSummary!.id)).toBe(false);
   });
 });

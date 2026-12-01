@@ -284,16 +284,22 @@ def test_http_owner_turn_is_refused_before_session_or_provider(
 
 @pytest.mark.parametrize("authorized", [True, False])
 @pytest.mark.parametrize(
-    "method,path,payload",
+    "method,path,payload,chat_key",
     [
-        ("POST", "/api/one/actions/search", {"query": "synthetic request"}),
+        ("POST", "/api/one/actions/search", {"query": "synthetic request"}, True),
+        ("POST", "/api/one/agent-chat/search", {"query": "synthetic request"}, True),
+        ("POST", "/api/one/agent-chat/search", {"query": "synthetic request"}, False),
     ],
 )
 def test_model_search_ingress_cannot_execute_on_shared_hub(
-    monkeypatch, no_secret_storage, authorized, method, path, payload
+    monkeypatch, no_secret_storage, authorized, method, path, payload, chat_key
 ):
     # pod_server imports set the process default; explicitly exercise the hub.
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
+    monkeypatch.setattr(
+        "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode",
+        AsyncMock(return_value="byoc"),
+    )
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -308,6 +314,12 @@ def test_model_search_ingress_cannot_execute_on_shared_hub(
         return {"user_id": "owner-a", "token": "synthetic-hct"}
 
     app.dependency_overrides[agent_chat.require_vault_owner_token] = owner
+    monkeypatch.setattr(
+        "api.middlewares.chat_key.request_has_chat_key",
+        lambda owner_id: chat_key and owner_id == "owner-a",
+    )
+    private_history = Mock(side_effect=AssertionError("shared history invoked"))
+    monkeypatch.setattr(agent_chat, "_shared_sessions", private_history)
     retrieval = Mock(side_effect=AssertionError("shared retrieval invoked"))
     model = Mock(side_effect=AssertionError("shared model invoked"))
     monkeypatch.setattr(
@@ -318,9 +330,12 @@ def test_model_search_ingress_cannot_execute_on_shared_hub(
     monkeypatch.setattr(agent_chat._intro_session_service, "create_session", sessions)
     with TestClient(app) as client:
         response = client.request(method, path, json=payload)
-    assert response.status_code == (409 if authorized else 401)
+    assert response.status_code == ((409 if chat_key else 403) if authorized else 401)
     if authorized:
-        assert response.json()["detail"]["code"] == "AGENT_PRIVATE_RUNTIME_REQUIRED"
+        assert response.json()["detail"]["code"] == (
+            "AGENT_PRIVATE_RUNTIME_REQUIRED" if chat_key else "CHAT_KEY_REQUIRED"
+        )
+    private_history.assert_not_called()
     retrieval.assert_not_called()
     model.assert_not_called()
     no_secret_storage.assert_not_called()
@@ -333,8 +348,9 @@ def test_model_search_ingress_cannot_execute_on_shared_hub(
     assert len(matching) == 1
 
 
+@pytest.mark.parametrize("expanded", [False, True])
 async def test_verified_shared_owner_enters_adk_with_opaque_turn_context(
-    monkeypatch, active_account_lifecycle
+    monkeypatch, active_account_lifecycle, expanded
 ):
     monkeypatch.setattr(agent_chat, "request_has_chat_key", lambda owner: owner == "owner-a")
     monkeypatch.setattr(
@@ -360,6 +376,7 @@ async def test_verified_shared_owner_enters_adk_with_opaque_turn_context(
             "accountContextContract": 1,
             "portfolioContextContract": 1,
             "portfolioSwitchContract": 1,
+            **({"portfolioContextExpanded": True} if expanded else {}),
             "calendarReviewContract": 1,
             "emailMemoryProjection": {
                 "source": "one_memory.markdown",
@@ -378,13 +395,17 @@ async def test_verified_shared_owner_enters_adk_with_opaque_turn_context(
         == ACCOUNT_CONTEXT_PARAMETERS
     )
     assert "accountContextContract" not in data.forwarded_props
-    assert data.state[agent_chat.STATE_PORTFOLIO_SWITCH_ENABLED] is True
     assert data.state["temp:one_calendar_review_contract"] is True
-    assert data.state[STATE_PORTFOLIO_CONTEXT_ENABLED]
+    assert data.state[STATE_PORTFOLIO_CONTEXT_ENABLED] == (2 if expanded else 1)
+    assert data.state[agent_chat.STATE_PORTFOLIO_SWITCH_ENABLED] is True
     tool = next(tool for tool in data.tools if tool.name == PORTFOLIO_CONTEXT_TOOL)
-    assert tool.parameters == PORTFOLIO_CONTEXT_PARAMETERS
+    if expanded:
+        assert tool.parameters["properties"]["detail"] == {"type": "string", "enum": ["expanded"]}
+        assert "detail" in tool.parameters["required"]
+    else:
+        assert tool.parameters == PORTFOLIO_CONTEXT_PARAMETERS
     assert "portfolioContextContract" not in data.forwarded_props
-    assert "portfolioSwitchContract" not in data.forwarded_props
+    assert "portfolioContextExpanded" not in data.forwarded_props
     assert data.state[STATE_CONSENT_TOKEN] != "synthetic-owner-capability"
     assert resolve_request_secret(data.state[STATE_CONSENT_TOKEN]) == "synthetic-owner-capability"
     assert resolve_request_secret(data.state[STATE_PKM_CONTEXT]) == "synthetic-scoped-context"

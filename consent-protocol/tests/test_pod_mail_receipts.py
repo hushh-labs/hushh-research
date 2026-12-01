@@ -217,6 +217,38 @@ async def test_disconnect_cancels_extraction_and_releases_admission_and_scan_loc
     mail.permit.release.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_mail_state_compare_and_set_and_mailbox_partition():
+    from hushh_mcp.services.pod_commit_log import PodLogConflict
+    from hushh_mcp.services.pod_mail_private_state import latest_mail_state, save_mail_state
+
+    class Log:
+        def __init__(self):
+            self.rows = []
+
+        async def replay(self):
+            return list(self.rows)
+
+        async def append(self, kind, payload, *, expected_seq):
+            if expected_seq != len(self.rows):
+                raise PodLogConflict("head advanced")
+            self.rows.append({"seq": expected_seq + 1, "kind": kind, "payload": payload})
+
+    from unittest.mock import AsyncMock
+
+    log = Log()
+    current = AsyncMock()
+    original = ["owner-1", "mailbox-a", "grant-a", "tracking"]
+    rotated = ["owner-1", "mailbox-a", "grant-b", "tracking"]
+    sealed = {"ciphertext": "fixture-ciphertext", "iv": "fixture-iv", "tag": "fixture-tag"}
+    assert await save_mail_state(log, original, 0, sealed, current) == 1
+    with pytest.raises(PodLogConflict):
+        await save_mail_state(log, original, 0, sealed, current)
+    assert (await latest_mail_state(log, original))[0] == {"revision": 1, "sealed": sealed}
+    assert (await latest_mail_state(log, rotated))[0] is None
+    current.assert_awaited_once()
+
+
 async def test_overlapping_scan_fails_fast_409_without_queueing_behind_admission(mail, monkeypatch):
     started = asyncio.Event()
     release = asyncio.Event()

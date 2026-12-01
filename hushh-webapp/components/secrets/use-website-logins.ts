@@ -8,6 +8,7 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 import { nativePrivacyObservation, subscribeNativePrivacyObservation } from "@/lib/capacitor/session-privacy";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
 import { forgetBrowserSignIn } from "@/lib/services/computer-use-client";
+import { parseWebsiteLoginCsv } from "@/lib/pkm/website-login-csv-import";
 import { WebsiteCredentialError, websiteLoginInput, type WebsiteLoginInput, type WebsiteLoginSummary } from "@/lib/pkm/website-credential";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
@@ -94,6 +95,11 @@ export function useWebsiteLogins() {
         WEBSITE_ORIGIN_INVALID: "Enter exact HTTPS website origins without paths or wildcard domains.",
         WEBSITE_LOGIN_INVALID: "Check the login fields and authenticator setup key, then try again.",
         WEBSITE_LABEL_INVALID: "Keep passwords and verification secrets out of the login name.",
+        WEBSITE_CSV_INVALID: "Choose a valid CSV export from 1Password, Chrome, Bitwarden, or Apple Passwords.",
+        WEBSITE_CSV_EMPTY: "No website login rows were found in that CSV file.",
+        WEBSITE_CSV_TOO_LARGE: "Split exports larger than 5,000 rows or 5 MB before importing.",
+        WEBSITE_CSV_HEADERS_UNSUPPORTED: "CSV headers must include URL/Website, Username, and Password columns.",
+        WEBSITE_CSV_NO_HTTPS_ROWS: "No valid HTTPS logins were found to import (non-HTTPS and incomplete rows were skipped).",
       };
       if (current()) setView(previous => ({ ...previous, uncertain: !preflight[code],
         message: preflight[code] ?? "The change was not confirmed. Refresh before trying again." }));
@@ -107,6 +113,65 @@ export function useWebsiteLogins() {
   return {
     ...view, locked: !allowed, owner, current, refresh, shareContext: context,
     importLegacy: () => mutate(() => SecretsVaultService.importLegacyWebsiteLogins(context()), "Earlier logins were verified in Secrets. The old encrypted records were preserved."),
+    importCsv: async (csvText: string): Promise<boolean> => {
+      if (!current() || owner.pending || view.uncertain) return false;
+      let parsed: ReturnType<typeof parseWebsiteLoginCsv>;
+      try {
+        parsed = parseWebsiteLoginCsv(csvText);
+        if (!parsed.inputs.length) {
+          throw new WebsiteCredentialError("WEBSITE_CSV_NO_HTTPS_ROWS");
+        }
+      } catch (error) {
+        const code = error instanceof WebsiteCredentialError ? error.code : "";
+        const preflightMessages: Record<string, string> = {
+          WEBSITE_CSV_INVALID: "Choose a valid CSV export from 1Password, Chrome, Bitwarden, or Apple Passwords.",
+          WEBSITE_CSV_EMPTY: "No website login rows were found in that CSV file.",
+          WEBSITE_CSV_TOO_LARGE: "Split exports larger than 5,000 rows or 5 MB before importing.",
+          WEBSITE_CSV_HEADERS_UNSUPPORTED: "CSV headers must include URL/Website, Username, and Password columns.",
+          WEBSITE_CSV_NO_HTTPS_ROWS: "No valid HTTPS logins were found to import (non-HTTPS and incomplete rows were skipped).",
+        };
+        if (current()) {
+          setView(previous => ({
+            ...previous,
+            message: preflightMessages[code] ?? "Could not read that CSV file.",
+          }));
+        }
+        return false;
+      }
+      let summaryCounts = { created: 0, updated: 0 };
+      const skippedTotal = parsed.skippedNonHttps + parsed.skippedIncomplete + parsed.skippedArchived;
+      owner.pending = true;
+      owner.reads += 1;
+      setView(previous => ({ ...previous, busy: true, message: null }));
+      let committed = false;
+      try {
+        await beforeEffect();
+        summaryCounts = await SecretsVaultService.importCsvWebsiteLogins(context(), parsed.inputs);
+        committed = true;
+        const parts = [`${summaryCounts.created} added`];
+        if (summaryCounts.updated > 0) parts.push(`${summaryCounts.updated} updated`);
+        if (skippedTotal > 0) parts.push(`${skippedTotal} skipped`);
+        if (current()) {
+          setView(previous => ({
+            ...previous,
+            message: `CSV import sealed in Secrets (${parts.join(", ")}).`,
+          }));
+        }
+      } catch {
+        if (current()) {
+          setView(previous => ({
+            ...previous,
+            uncertain: true,
+            message: "CSV import was not confirmed. Refresh before trying again.",
+          }));
+        }
+      } finally {
+        owner.pending = false;
+        if (current()) setView(previous => ({ ...previous, busy: false }));
+      }
+      if (committed && current()) await refresh();
+      return committed && current();
+    },
     save: (input: WebsiteLoginInput, existing?: WebsiteLoginSummary) => mutate(
       () => SecretsVaultService.saveWebsiteLogin(context(), websiteLoginInput(input), existing),
       existing ? "Website login updated." : "Website login saved."),

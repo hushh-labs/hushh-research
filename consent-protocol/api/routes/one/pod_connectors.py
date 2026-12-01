@@ -41,6 +41,8 @@ from hushh_mcp.services.pod_commit_log import PodLogConflict, PodLogFenced
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
+router.include_router(mail_accounts_router)
+router.include_router(mail_receipts_router)
 
 router.include_router(mail_accounts_router)
 router.include_router(mail_receipts_router)

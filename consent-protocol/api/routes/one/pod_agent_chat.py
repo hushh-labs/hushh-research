@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import asyncio
+import hashlib
+from typing import Annotated, Any, Literal
 
 from ag_ui.core import RunAgentInput
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    Tag,
+    ValidationError,
+    model_validator,
+)
 from sse_starlette.sse import EventSourceResponse
 
 from api.routes.external_connectors import (
@@ -18,6 +29,7 @@ from api.routes.one import pod_agent_chat_connectors, pod_browser, pod_command_p
 from api.routes.one.agent_context import sanitize_agent_context
 from api.routes.one.pod_chat_owner import owner_context
 from api.routes.one.pod_consent_chat import admit_continuation
+from api.routes.one.pod_native_chat_request import NativePodChatRequest
 from api.routes.one.pod_turn import PodTurnRequest, _require_enabled
 from hushh_mcp.one_adk import owner_style
 from hushh_mcp.one_adk.account_context_contract import (
@@ -28,6 +40,15 @@ from hushh_mcp.one_adk.account_context_contract import (
 )
 from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
 from hushh_mcp.one_adk.agui_factory import _authenticated_capabilities
+from hushh_mcp.one_adk.conversation_search import (
+    ConversationSearchRequest,
+    InvalidSearchCursor,
+    search_conversations,
+)
+from hushh_mcp.one_adk.finance_a2ui import (
+    STATE_DEV_FINANCE_VISUALS,
+    dev_finance_presentation_enabled,
+)
 from hushh_mcp.one_adk.history_descriptors import (
     _event_text,
     _safe_agent_history_metadata,
@@ -44,12 +65,18 @@ from hushh_mcp.one_adk.location_chat_proposal import (
     STATE_LOCATION_CHAT_TIMED_APPROVAL,
     admit_location_chat_continuation,
     admit_location_chat_review,
+    pod_location_chat_enabled,
 )
 from hushh_mcp.one_adk.mcp_call_approval import STATE_MCP_APPROVAL, admit_resume_receipt
 from hushh_mcp.one_adk.mcp_turn_scope import STATE_MCP_CONFIGURATION, admit_turn_configurations
 from hushh_mcp.one_adk.multimodal_attachments import (
     STATE_CHAT_ATTACHMENTS,
     validate_turn_attachments,
+)
+from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn, NativeMcpDecision
+from hushh_mcp.one_adk.native_portfolio_context import (
+    NativePortfolioContext,
+    resolve_native_portfolio,
 )
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT, admit_nws_report
 from hushh_mcp.one_adk.plaid_connector_tools import (
@@ -63,14 +90,22 @@ from hushh_mcp.one_adk.plaid_turn_admission import (
 )
 from hushh_mcp.one_adk.pod_agui_context import PodChatContext
 from hushh_mcp.one_adk.pod_agui_lifetime import _ACTIVE_THREADS
-from hushh_mcp.one_adk.pod_chat_stream import (
-    pod_chat_events,
-    stop_preparing_turn,
-    turn_is_preparing,
-)
+from hushh_mcp.one_adk.pod_chat_stream import pod_chat_events
 from hushh_mcp.one_adk.pod_chat_tool_admission import (
     PodChatToolAdmissionError,
     admit_pod_chat_tools,
+)
+from hushh_mcp.one_adk.pod_chat_transport import (
+    stop_preparing_turn,
+    turn_is_preparing,
+)
+from hushh_mcp.one_adk.portfolio_context_contract import (
+    PORTFOLIO_CONTEXT_DESCRIPTION,
+    PORTFOLIO_CONTEXT_TOOL,
+    STATE_NATIVE_PORTFOLIO_READ,
+    STATE_PORTFOLIO_CONTEXT_ENABLED,
+    portfolio_context_parameters,
+    portfolio_context_version,
 )
 from hushh_mcp.one_adk.queued_input import QueuedInputError
 from hushh_mcp.one_adk.queued_input import registry as queued_input_registry
@@ -102,6 +137,7 @@ from hushh_mcp.services.message_feedback_service import MessageFeedbackError
 router = APIRouter(
     prefix="/api/one/pod/agent-chat", tags=["personal-agent"], route_class=PrivateConnectorRoute
 )
+_STATE_NATIVE_ADK_CHAT = "hussh:native_adk_chat"
 
 
 async def context(request: Request) -> PodChatContext:
@@ -202,6 +238,27 @@ async def import_migration_sessions(
 async def capabilities(owner: PodChatContext = Depends(context)):
     # Discovery performs no model construction, turn admission or history write.
     from hushh_mcp.services.action_gateway import list_action_gateway_actions
+
+    try:
+        from a2ui.adk import SendA2uiToClientToolset  # noqa: F401
+        from a2ui.inference_formats import DirectJsonFormatFactory  # noqa: F401
+        from a2ui.processor import A2uiRequestProcessor, CatalogConfig  # noqa: F401
+    except ImportError:
+        native = {}
+    else:
+        location_enabled = pod_location_chat_enabled(getattr(owner.authority, "environment", None))
+        native = {
+            "nativeAdkChatVersion": 1,
+            "nativeLocationChatReview": location_enabled,
+            "nativeLocationChatConversation": location_enabled,
+        }
+    if dev_finance_presentation_enabled():
+        native.update(
+            nativeFinanceVisualVersion=2,
+            nativeLocationChatReview=True,
+            nativeLocationChatConversation=True,
+        )
+
     from hushh_mcp.services.pod_files.chat_staging import (
         CHAT_STAGING_RETENTION_DAYS,
         MAX_CHAT_ATTACHMENT_BYTES,
@@ -211,6 +268,7 @@ async def capabilities(owner: PodChatContext = Depends(context)):
 
     return {
         **_authenticated_capabilities,
+        **native,
         "nativeMultimodalAttachments": True,
         "chatAttachmentLimits": {
             "maxFiles": MAX_CHAT_ATTACHMENTS_PER_TURN,
@@ -251,10 +309,36 @@ def trusted_state(input: RunAgentInput, owner: PodChatContext) -> tuple[dict, Po
                 parameters=ACCOUNT_CONTEXT_PARAMETERS,
             )
         )
+    portfolio_version = portfolio_context_version(forwarded)
+    if portfolio_version:
+        input.tools.append(
+            Tool(
+                name=PORTFOLIO_CONTEXT_TOOL,
+                description=PORTFOLIO_CONTEXT_DESCRIPTION,
+                parameters=portfolio_context_parameters(portfolio_version),
+            )
+        )
+    return _trusted_turn_state(
+        input.thread_id,
+        forwarded,
+        owner,
+        account_enabled=account_enabled,
+        portfolio_version=portfolio_version,
+    )
+
+
+def _trusted_turn_state(
+    thread_id: str,
+    forwarded: dict,
+    owner: PodChatContext,
+    *,
+    account_enabled: bool = False,
+    portfolio_version: int = 0,
+) -> tuple[dict, PodTurnRequest]:
     options = PodTurnRequest.model_validate(
         {
-            "message": "AG-UI turn",
-            "conversationId": input.thread_id,
+            "message": "Chat turn",
+            "conversationId": thread_id,
             **{
                 key: forwarded[key]
                 for key in (
@@ -295,6 +379,7 @@ def trusted_state(input: RunAgentInput, owner: PodChatContext) -> tuple[dict, Po
     )
     state = {
         STATE_ACCOUNT_CONTEXT_ENABLED: account_enabled,
+        STATE_PORTFOLIO_CONTEXT_ENABLED: portfolio_version,
         owner_style.STATE_OWNER_STYLE: owner_style.admit_owner_style(
             forwarded, owner_admitted=True
         ),
@@ -310,10 +395,10 @@ def trusted_state(input: RunAgentInput, owner: PodChatContext) -> tuple[dict, Po
             forwarded, owner_admitted=True, pod_environment=pod_environment
         ),
         STATE_MCP_APPROVAL: admit_resume_receipt(
-            forwarded, owner_id=owner.owner, conversation_id=input.thread_id
+            forwarded, owner_id=owner.owner, conversation_id=thread_id
         ),
         STATE_MCP_CONFIGURATION: admit_turn_configurations(
-            forwarded, owner_id=owner.owner, conversation_id=input.thread_id
+            forwarded, owner_id=owner.owner, conversation_id=thread_id
         ),
         "temp:hussh:requested_person_selection": str(forwarded.get("personSelectionHandle") or "")[
             :128
@@ -329,7 +414,7 @@ def trusted_state(input: RunAgentInput, owner: PodChatContext) -> tuple[dict, Po
         "hussh:consent_token": store_request_secret(
             owner.authority.local_token(owner.claims), ttl_seconds=240
         ),
-        "hussh:conversation_id": input.thread_id,
+        "hussh:conversation_id": thread_id,
         "hussh:data_door_grants": {
             key: store_request_secret(value, ttl_seconds=240)
             for key, value in (options.data_door_grants or {}).items()
@@ -351,14 +436,134 @@ def trusted_state(input: RunAgentInput, owner: PodChatContext) -> tuple[dict, Po
     return state, options
 
 
+def _stream_response(frames) -> EventSourceResponse:
+    return EventSourceResponse(
+        frames,
+        headers={
+            "Cache-Control": "no-cache, no-store, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> EventSourceResponse:
+    forwarded = dict(input.forwarded_props)
+    if input.attachments and "chatAttachments" not in forwarded:
+        forwarded["chatAttachments"] = [item.to_descriptor() for item in input.attachments]
+    try:
+        state, options = _trusted_turn_state(input.thread_id, forwarded, owner)
+    except (ValidationError, ValueError, owner_style.OwnerStyleError):
+        raise HTTPException(400, detail={"code": "POD_CHAT_REQUEST_INVALID"}) from None
+    except ActionDirectiveAuthorityError:
+        raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"}) from None
+    except ExternalMcpError as exc:
+        raise HTTPException(400, detail={"code": exc.code}) from None
+
+    decision = (
+        NativeMcpDecision(input.decision.interrupt_id, input.decision.confirmed)
+        if input.decision is not None
+        else None
+    )
+    if bool(state[STATE_MCP_APPROVAL]) != bool(decision and decision.confirmed):
+        raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"})
+    finance_only = input.visual_mode == "finance-dev"
+    if finance_only and not dev_finance_presentation_enabled():
+        raise HTTPException(409, detail={"code": "POD_CHAT_FINANCE_VISUALS_UNAVAILABLE"})
+    state["temp:hussh:split_dynamic_context"] = True
+    state[_STATE_NATIVE_ADK_CHAT] = True
+    state[STATE_DEV_FINANCE_VISUALS] = finance_only
+    await owner.require_access()
+    portfolio = None
+    if input.portfolio_context:
+        state[STATE_PORTFOLIO_CONTEXT_ENABLED] = 2
+        state[STATE_NATIVE_PORTFOLIO_READ] = True
+        portfolio = NativePortfolioContext(
+            owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
+        )
+    turn = AdmittedNativePodTurn(
+        input.thread_id, input.run_id, state, input.message, decision, portfolio
+    )
+    return _stream_response(owner.stream_native(options, turn))
+
+
+def _portfolio_binding(owner: PodChatContext) -> bytes:
+    from hushh_mcp.services.chat_key import current_request_chat_key
+
+    holder = current_request_chat_key()
+    key = holder.key_for(owner.owner) if holder is not None else None
+    subject = owner.claims.get("subject_id")
+    version = owner.claims.get("version")
+    if key is None or not isinstance(subject, str) or not subject or type(version) is not int:
+        raise HTTPException(403, detail={"code": "POD_CHAT_PORTFOLIO_OWNER_REQUIRED"})
+    return hashlib.sha256(key + f"{version}:{subject}".encode()).digest()
+
+
+@router.post("/portfolio-context", status_code=204)
+async def finish_native_portfolio_read(
+    request: Request, owner: PodChatContext = Depends(context)
+) -> Response:
+    from json import loads
+
+    await owner.require_access()
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(5):
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > 65_536:
+                    raise HTTPException(413, detail={"code": "POD_CHAT_PORTFOLIO_RESULT_TOO_LARGE"})
+                raw.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, detail={"code": "POD_CHAT_PORTFOLIO_REQUEST_EXPIRED"}) from None
+    try:
+        body = loads(raw)
+        if not isinstance(body, dict) or set(body) != {"threadId", "runId", "requestId", "result"}:
+            raise ValueError
+        if any(not isinstance(body[key], str) for key in ("threadId", "runId", "requestId")):
+            raise ValueError
+        await owner.require_access()
+        accepted = resolve_native_portfolio(
+            owner=owner.owner,
+            thread=body["threadId"],
+            run=body["runId"],
+            request_id=body["requestId"],
+            binding=_portfolio_binding(owner),
+            result=body["result"],
+        )
+    except (ValueError, RecursionError):
+        raise HTTPException(400, detail={"code": "POD_CHAT_PORTFOLIO_RESULT_INVALID"}) from None
+    if not accepted:
+        raise HTTPException(409, detail={"code": "POD_CHAT_PORTFOLIO_REQUEST_EXPIRED"})
+    return Response(status_code=204)
+
+
+def _turn_transport(value: Any) -> str:
+    if isinstance(value, NativePodChatRequest):
+        return value.transport
+    if isinstance(value, dict) and "transport" in value:
+        return "native-adk-v1"
+    return "ag-ui"
+
+
+PodChatRequest = Annotated[
+    Annotated[NativePodChatRequest, Tag("native-adk-v1")] | Annotated[RunAgentInput, Tag("ag-ui")],
+    Discriminator(_turn_transport),
+]
+
+
 @router.post("")
-async def chat(input: RunAgentInput, owner: PodChatContext = Depends(context)):
+async def chat(input: PodChatRequest, owner: PodChatContext = Depends(context)):
+    if isinstance(input, NativePodChatRequest):
+        return await _native_chat(input, owner)
+    return await _legacy_chat(input, owner)
+
+
+async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSourceResponse:
     try:
         from hushh_mcp.one_adk.pod_mcp_restore import restore_resume
 
         input = await restore_resume(owner, input)
         state, options = trusted_state(input, owner)
-    except (ValidationError, ValueError, owner_style.OwnerStyleError):
+    except (ValidationError, owner_style.OwnerStyleError):
         raise HTTPException(400, detail={"code": "POD_CHAT_REQUEST_INVALID"}) from None
     except ActionDirectiveAuthorityError:
         raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"}) from None
@@ -417,13 +622,35 @@ async def chat(input: RunAgentInput, owner: PodChatContext = Depends(context)):
     agent = await owner.build_agent(options)
     # Never merge client state or forward credentials into SDK/session state.
     admitted = input.model_copy(update={"state": state, "forwarded_props": {}})
-    return EventSourceResponse(
-        pod_chat_events(agent, admitted, owner_id=owner.owner),
-        headers={
-            "Cache-Control": "no-cache, no-store, no-transform",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return _stream_response(pod_chat_events(agent, admitted, owner_id=owner.owner))
+
+
+@router.post("/search")
+async def search_chat_history(
+    input: ConversationSearchRequest,
+    request: Request,
+    owner: PodChatContext = Depends(context),
+):
+    from hushh_mcp.one_adk.consent_chat_admission import consent_history_access
+    from hushh_mcp.services.pod_consent_read import PodConsentReadPort
+
+    async def consent(session):
+        return await consent_history_access(
+            owner.owner, session.state, lookup=PodConsentReadPort(owner).lookup
+        )
+
+    try:
+        result = await search_conversations(
+            input,
+            owner=owner.owner,
+            sessions=owner.sessions,
+            consent=consent,
+            check_access=owner.require_access,
+            disconnected=request.is_disconnected,
+        )
+    except InvalidSearchCursor:
+        raise HTTPException(400, detail="Invalid search continuation") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/conversations/{user_id}")
@@ -463,6 +690,7 @@ async def history(
     limit: int = Query(50, ge=1, le=100),
     before: str | None = Query(default=None, max_length=160),
     owner: PodChatContext = Depends(context),
+    transport: Literal["native-adk-v1"] | None = None,
 ):
     pending_before_read = conversation_id in _ACTIVE_THREADS or turn_is_preparing(
         owner.owner, conversation_id
@@ -518,9 +746,24 @@ async def history(
     result["consentAccessEnded"] = consent_ended
     from hushh_mcp.one_adk.pod_mcp_restore import pending_reviews
 
+    legacy_reviews = [] if transport else await pending_reviews(owner, session)
+    legacy_handles = {value["reference"]["pendingHandle"] for value in legacy_reviews}
+    native_reviews = (
+        await pending_reviews(owner, session, use_native_ids=True)
+        if transport or session.state.get(_STATE_NATIVE_ADK_CHAT) is True
+        else []
+    )
     result["mcpReviews"] = [
         {"interruptId": value["interruptId"], "reference": value["reference"]}
-        for value in await pending_reviews(owner, session)
+        for value in legacy_reviews
+    ] + [
+        {
+            "interruptId": value["interruptId"],
+            "reference": value["reference"],
+            "transport": "native-adk-v1",
+        }
+        for value in native_reviews
+        if value["reference"]["pendingHandle"] not in legacy_handles
     ]
     return result
 

@@ -116,7 +116,7 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
     return row(`category:${index}`, domain.title, `${countLabel}${sharingSummary}`,
       hand(domain.key === "location" ? "navigation" : "detail", () => domain.key === "location" ? model.navigate(ROUTES.PKM_LOCATION) : model.setSelectedDomainKey(domain.key)), { chevron: true });
   };
-  if ((model.bootstrapLoading || (!model.metadata && !model.bootstrapError) || model.memoryCardsLoading) && model.memoryCards.length === 0) {
+  if ((model.bootstrapLoading || (!model.metadata && !model.bootstrapError) || model.memoryCardsLoading) && model.memoryCards.length === 0 && model.categories.length === 0) {
     group("loading", [row("loading", "Opening Memory…")]);
   } else if (model.memoryCardsLoadError && model.memoryCards.length === 0) {
     group("memory-error", [row("memory-error", "Some saved details couldn’t be opened."),

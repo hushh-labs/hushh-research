@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { useOwnerPresentationState } from "@/hooks/use-owner-presentation-state";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -21,6 +22,7 @@ export function WebsiteLoginsWorkspace() {
   const [removing, setRemoving] = useOwnerPresentationState<WebsiteLoginSummary | null>(model.owner, null);
   const [sharing, setSharing] = useOwnerPresentationState<WebsiteLoginSummary | null>(model.owner, null);
   const [shareBusy, setShareBusy] = useOwnerPresentationState(model.owner, false);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
   const close = () => {
     if (!editor && !removing && !sharing) return false;
     if (!model.busy && !shareBusy) { setEditor(null); setRemoving(null); setSharing(null); }
@@ -46,6 +48,22 @@ export function WebsiteLoginsWorkspace() {
       </div> : <>
         <div className="flex flex-wrap gap-2"><Button disabled={model.busy || model.uncertain} onClick={() => setEditor({ item: null, input: null })}
           data-voice-control-id="website-login-add">Add website login</Button>
+          <Button variant="secondary" disabled={model.busy || model.uncertain} onClick={() => csvInputRef.current?.click()}
+            data-testid="website-login-import-csv">Import CSV</Button>
+          <input
+            ref={csvInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            className="sr-only"
+            tabIndex={-1}
+            aria-label="Import website logins from CSV"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              void file.text().then((text) => model.importCsv(text));
+            }}
+          />
           <Button variant="secondary" disabled={model.busy || model.loading} onClick={() => { void model.refresh(); }} data-voice-control-id="website-login-refresh">Refresh</Button>
           <Button variant="secondary" disabled={model.busy || model.uncertain} onClick={() => { void model.importLegacy(); }}>Import earlier saved logins</Button></div>
         {model.loading ? <p role="status" className="text-sm">Loading saved logins…</p> : null}

@@ -2,7 +2,7 @@
 
 import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 
-import { isValidElement, memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { isValidElement, memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
@@ -56,6 +56,11 @@ import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
 import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
+import {
+  downloadChatAttachment,
+  parseDeliverableA2uiIntent,
+  promoteChatAttachmentToFiles,
+} from "@/lib/agent/chat-attachments";
 import { AgentThoughtProcessSheet } from "@/components/agent/agent-thought-process-sheet";
 import { SecretPlaceholderText } from "@/components/secrets/secret-placeholder-text";
 import type { GmailInformationRequestSourcePreview } from "@/lib/services/gmail-information-requests-service";
@@ -258,6 +263,8 @@ type AgentBubbleProps = {
   pendingPhase?: OneTurnPendingPhase;
   pendingLabel?: string | null;
   conversationId?: string | null;
+  nativeSurfaces?: import("@/lib/a2ui/surface-store").A2uiSurfaces;
+  allowNativeFinanceActions?: boolean;
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
   onMailQuickAction?: (prompt: string) => void;
@@ -293,7 +300,6 @@ export function areAgentBubblePropsEqual(
   return (
     Object.is(prev.message, next.message) &&
     Boolean(prev.animateEntrance ?? true) === Boolean(next.animateEntrance ?? true) &&
-    (prev.activeConnectorActionId ?? null) === (next.activeConnectorActionId ?? null) &&
     Boolean(prev.retryDisabled) === Boolean(next.retryDisabled) &&
     (prev.busyConsentItemId ?? null) === (next.busyConsentItemId ?? null) &&
     areSlotNodesEqual(prev.turnPanelOpportunities, next.turnPanelOpportunities) &&
@@ -311,6 +317,9 @@ export function areAgentBubblePropsEqual(
     (prev.pendingPhase ?? "thinking") === (next.pendingPhase ?? "thinking") &&
     (prev.pendingLabel ?? null) === (next.pendingLabel ?? null) &&
     (prev.conversationId ?? null) === (next.conversationId ?? null) &&
+    (prev.activeConnectorActionId ?? null) === (next.activeConnectorActionId ?? null) &&
+    Object.is(prev.nativeSurfaces, next.nativeSurfaces) &&
+    Boolean(prev.allowNativeFinanceActions) === Boolean(next.allowNativeFinanceActions) &&
     Boolean(prev.allowFinancePreviewStart) === Boolean(next.allowFinancePreviewStart) &&
     Boolean(prev.onOpenConnections) === Boolean(next.onOpenConnections) &&
     Boolean(prev.onInformationRequestSubmitted) === Boolean(next.onInformationRequestSubmitted) &&
@@ -373,6 +382,8 @@ export const AgentBubble = memo(function AgentBubble({
   pendingPhase = "thinking",
   pendingLabel = null,
   conversationId,
+  nativeSurfaces,
+  allowNativeFinanceActions,
   allowFinancePreviewStart = false,
   onConfirmFinanceAnalysis,
   onMailQuickAction,
@@ -411,7 +422,7 @@ export const AgentBubble = memo(function AgentBubble({
     isStreaming ||
     streamEvents.length > 0 ||
     Boolean(message.sources?.length) ||
-    structuredExperiences.length > 0;
+    structuredExperiences.length > 0 || Boolean(nativeSurfaces?.size);
   const shouldRenderStreamPanel =
     !isUser && !isError && hasStreamContent && !message.renderAsPlainAssistantMessage;
   const animated = useAnimatedAssistantText(
@@ -611,6 +622,39 @@ export const AgentBubble = memo(function AgentBubble({
     );
   };
 
+  const handleA2uiSurfaceAction = useCallback(
+    async (surfaceId: string, intent: string) => {
+      const parsed = parseDeliverableA2uiIntent(intent);
+      if (!parsed) return;
+      const surface = nativeSurfaces?.get(surfaceId);
+      const rawName = surface?.dataModel?.fileName;
+      const fileName = typeof rawName === "string" && rawName ? rawName : "deliverable";
+      if (parsed.action === "save_to_files") {
+        try {
+          await promoteChatAttachmentToFiles({
+            fileId: parsed.fileId,
+            threadId: conversationId ?? "",
+            messageId: message.id,
+          });
+          toast.success(`Saved "${fileName}" to One Files.`);
+        } catch {
+          toast.error("Could not save deliverable to One Files.");
+        }
+        return;
+      }
+      try {
+        await downloadChatAttachment({
+          fileId: parsed.fileId,
+          fileName,
+          download: parsed.action === "download",
+        });
+      } catch {
+        toast.error("Could not open this encrypted deliverable.");
+      }
+    },
+    [conversationId, message.id, nativeSurfaces],
+  );
+
   return (
     <div
       data-message-role={message.role}
@@ -670,8 +714,12 @@ export const AgentBubble = memo(function AgentBubble({
           ) : shouldRenderStreamPanel ? (
             <AgentTurnStreamPanel
               conversationId={conversationId}
+              nativeSurfaces={nativeSurfaces}
+              allowNativePortfolioRead={Boolean(nativeSurfaces?.size)}
+              nativeFinanceActionMessageId={allowNativeFinanceActions ? message.id : undefined}
               allowFinancePreviewStart={allowFinancePreviewStart}
               onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
+              onA2uiSurfaceAction={handleA2uiSurfaceAction}
               onMailQuickAction={onMailQuickAction}
               streamEvents={streamEvents}
               sources={message.sources}

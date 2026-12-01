@@ -9,7 +9,7 @@ import type { NativeControlAppearance } from "./native-control-appearance";
 
 /** Private, memory-only input adapter. Never put these payloads in chrome
  * metadata, diagnostics, storage or retained Capacitor listener events. */
-export type DockAction = "send" | "send-now" | "mic" | "cancel" | "voice-tap" | "capture-start" | "capture-finish" | "capture-cancel" | "mute" | "attachment-edit" | "attachment-remove" | "collapse";
+export type DockAction = "attach" | "send" | "send-now" | "mic" | "cancel" | "voice-tap" | "capture-start" | "capture-finish" | "capture-cancel" | "mute" | "attachment-edit" | "attachment-remove" | "collapse";
 export type DockAttachment = { id: string; label: string; editable?: boolean };
 export type DockProjection = {
   context: string;
@@ -20,6 +20,7 @@ export type DockProjection = {
   editorLabel?: "Message One" | "Message Puppy";
   expanded: boolean;
   editable: boolean;
+  attachEnabled?: boolean;
   sendEnabled: boolean;
   sendNowEnabled?: boolean;
   micEnabled: boolean;
@@ -129,7 +130,7 @@ export function sameDock(identity: DockIdentity, other: DockIdentity): boolean {
   return identity.documentId === other.documentId && identity.ownerEpoch === other.ownerEpoch && identity.revision === other.revision;
 }
 
-const actions: readonly DockAction[] = ["send", "send-now", "mic", "cancel", "voice-tap", "capture-start", "capture-finish", "capture-cancel", "mute", "attachment-edit", "attachment-remove", "collapse"];
+const actions: readonly DockAction[] = ["attach", "send", "send-now", "mic", "cancel", "voice-tap", "capture-start", "capture-finish", "capture-cancel", "mute", "attachment-edit", "attachment-remove", "collapse"];
 /** Reject malformed bridge input before it reaches a feature owner. */
 export function validDockEvent(event: DockEvent): boolean {
   if (!event || typeof event.text !== "string" || event.text.length > 1_000_000 ||

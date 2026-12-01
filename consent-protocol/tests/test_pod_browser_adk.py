@@ -547,6 +547,12 @@ async def test_native_credential_hands_keep_only_handles_origins_and_explicit_ta
         result = await native.run(control=runtime, processing=processing, goal=processing.task_goal)
         assert result.outcome == "needs_owner" and len(requests) == 2
         assert not fixture.leases and fixture.driver.fills == 0
+        # Gemini Computer Use emits 0..999 virtual coordinates; verify scaling onto 1280x720 viewport.
+        assert fixture.port.selection.targets.model_dump(exclude_none=True) == {
+            "username": {"x": 12, "y": 7},
+            "password": {"x": 12, "y": 28},
+            "submit": {"x": 12, "y": 50},
+        }
         context = native._tasks[runtime.binding.task_id]
         assert context.confirmation and fixture.port.sdk_confirmation
         with pytest.raises(BrowserRefused, match="MODEL_OBSERVATION_PAUSED"):

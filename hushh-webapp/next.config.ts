@@ -123,6 +123,14 @@ const config: NextConfig = {
     parallelServerCompiles: false,
     parallelServerBuildTraces: false,
     optimizePackageImports: ["@phosphor-icons/react", "lucide-react"],
+    // Retain prefetched and visited App Router client segments in memory within
+    // the active browser tab so /one/* agent drill-ins and back-returns resolve
+    // instantaneously without redundant ?_rsc= server round-trips. Server HTTP
+    // responses remain uncached (`await connection()` -> Cache-Control: no-store).
+    staleTimes: {
+      dynamic: 180,
+      static: 300,
+    },
     // UAT serves from an immutable Cloud Run image. Preload server entries so
     // unreadable image-layer chunks fail during startup instead of on a user's
     // first request, and keep cold-route latency out of the request path.

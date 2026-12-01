@@ -14,6 +14,8 @@ import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { CacheService } from "@/lib/services/cache-service";
 import { DirectMessagesServiceRequestError } from "@/lib/services/direct-messages-service";
+import { MessagesDraftService } from "@/lib/services/messages-draft-service";
+import { VaultContext } from "@/lib/vault/vault-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { registerDirectMessageVideoCases, registerDirectMessagePhotoPreviewCase, registerDirectMessageReplyCases, registerDirectMessageVoiceCases } from "./direct-message-media-cases";
 
@@ -1935,6 +1937,78 @@ describe("DirectMessagesPage", () => {
     } finally {
       vi.useRealTimers();
       focus.mockRestore();
+    }
+  });
+
+  it("preserves the durable draft when sending fails with a transient error", async () => {
+    const preserveWrite = vi.spyOn(MessagesDraftService, "write").mockResolvedValue(true);
+    mocks.sendMessage.mockRejectedValueOnce(new Error("Network error"));
+    render(
+      <VaultContext.Provider value={{ vaultKey: "ab".repeat(32) } as never}>
+        <ConnectionThread />
+      </VaultContext.Provider>,
+    );
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+    fireEvent.change(composer, { target: { value: "Unsent transient draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce());
+    await waitFor(() => expect(preserveWrite).toHaveBeenCalled());
+    expect(preserveWrite.mock.calls.at(-1)?.[3]).toBe("Unsent transient draft");
+  });
+
+  it("keeps transcript ResizeObserver stable when a new message is sent", async () => {
+    mocks.search = "conversation=conversation-1";
+    const initial = {
+      id: "message-1",
+      conversationId: "conversation-1",
+      senderIsViewer: true,
+      content: "Initial message",
+      createdAt: "2026-10-06T10:01:00.000Z",
+      readAt: null,
+    };
+    mocks.getConversationMessages.mockResolvedValueOnce({
+      conversation: mocks.conversation,
+      items: [initial],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    mocks.sendMessage.mockResolvedValueOnce({
+      conversation: mocks.conversation,
+      message: {
+        ...initial,
+        id: "message-2",
+        content: "Observer stability check",
+        createdAt: "2026-10-06T10:02:00.000Z",
+      },
+    });
+    const observed = vi.fn();
+    const disconnected = vi.fn();
+    const BaseResizeObserver = globalThis.ResizeObserver;
+    let instances = 0;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor() {
+        instances += 1;
+      }
+      observe(target: Element) { observed(target); }
+      unobserve() {}
+      disconnect() { disconnected(); }
+    });
+    try {
+      renderConnectionThread();
+      await screen.findByText("Initial message");
+      const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+      await waitFor(() => expect(composer).toBeEnabled());
+      const initialInstances = instances;
+      const initialDisconnects = disconnected.mock.calls.length;
+      fireEvent.change(composer, { target: { value: "Observer stability check" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      await screen.findByText("Observer stability check");
+      expect(instances).toBe(initialInstances);
+      expect(disconnected).toHaveBeenCalledTimes(initialDisconnects);
+    } finally {
+      vi.stubGlobal("ResizeObserver", BaseResizeObserver);
     }
   });
 });

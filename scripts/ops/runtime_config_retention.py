@@ -289,7 +289,8 @@ def retained_settings(
         **_retained_dev_inference_bridge(
             existing, project=project, environment=environment
         ),
-        **_retained_document_delivery(
+        **_retained_document_delivery(existing, project=project, environment=environment),
+        **_retained_feature_observation_binding(
             existing, project=project, environment=environment
         ),
         **_retained_feature_observation_binding(

@@ -101,6 +101,7 @@ const OWNER_POD_ROUTES = new Set([
   "memory/provider-consent",
   "status",
   "config",
+  "agent-chat/search",
   "agent-chat/browser-activity",
   "circle-rules",
   "circle-rules/preview",
@@ -117,13 +118,17 @@ const OWNER_POD_ROUTES = new Set([
   "browser/sessions/forget",
   "tasks",
   "tasks/control",
+  "tasks/review",
+  "tasks/continue",
   "calendar/events",
   "calendar/schedule/today",
   "calendar/schedule/availability",
   "gmail/todos",
   "gmail/followups/account",
-  "gmail/followups/brief",
   "gmail/followups/recent",
+  "gmail/followups/overview-search",
+  "gmail/followups/thread",
+  "gmail/followups/brief",
   "gmail/followups/search",
   "gmail/followups/open",
   "gmail/followups/track",
@@ -144,13 +149,16 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
  * app-surface list (consent-protocol/api/middlewares/pod_ingress.py).
  */
 const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
+  /^actions\/(gcal|gmod)_[A-Za-z0-9_-]{16,64}\/status$/,
   /^actions\/(gcal|gmod|gdrv)_[A-Za-z0-9_-]{16,64}\/confirm$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}(\/(frame|events|control|input|review|session))?$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/downloads\/[a-f0-9]{32}$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/credentials\/(use|transient)$/,
+  /^browser\/tasks\/browser_[a-f0-9]{32}\/captured-login\/(claim|dismiss)$/,
   /^connectors\/(gmail|calendar|drive|contacts)$/,
   /^connectors\/gmail\/accounts(\/[a-f0-9]{32})?$/,
   /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/(scan|detail|notice|notice-source)$/,
+  /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/state\/(tracking|topics)\/(read|write)$/,
   /^circle-rules\/rule_[a-z0-9][a-z0-9_-]{7,63}(\/toggle)?$/,
   /^agent-chat\/(history|conversations)\/[A-Za-z0-9_-]{1,256}$/,
   /^agent-chat\/history\/[A-Za-z0-9_-]{1,256}\/information-requests$/,
@@ -166,6 +174,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
 const OWNER_POD_AGENT_ROUTES = new Set([
   "agent-chat",
   "agent-chat/capabilities",
+  "agent-chat/portfolio-context",
   "agent-chat/feedback",
   "agent-chat/proposals",
   "agent-chat/proposals/typed",
@@ -322,6 +331,14 @@ export async function ownerPodRequest(
       throw new Error("POD_PLAID_VAULT_REQUEST_REFUSED");
     }
   }
+  if (/^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\//.test(route) &&
+      (session.role !== "app" || !session.scopes.includes("pkm.read") || method !== "POST")) {
+    throw new Error("POD_MAIL_RECEIPT_READ_REFUSED");
+  }
+  if (/^connectors\/gmail\/accounts\/[a-f0-9]{32}\/state\//.test(route) &&
+      (session.role !== "app" || !session.scopes.includes(route.endsWith("/write") ? "pod.act" : "pkm.read") || method !== "POST")) {
+    throw new Error("POD_MAIL_STATE_REQUEST_REFUSED");
+  }
   if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
     const post = route.startsWith("gmail/followups/") || route.startsWith("calendar/") || route === "todos/suggestions";
     if (session.role !== "app" || !session.scopes.includes("pkm.read") ||
@@ -341,8 +358,15 @@ export async function ownerPodRequest(
     if (
       session.role !== "app" ||
       !session.scopes.includes(scope) ||
+      (route === "tasks" && method === "GET" && path.includes("?") && !session.scopes.includes("pkm.read")) ||
       (method !== "GET" && !session.scopes.includes("files.manage"))
     ) {
+      throw new Error("SCHEDULE_GRANT_REFUSED");
+    }
+  }
+  if (route === "tasks/review" || route === "tasks/continue") {
+    if (method !== "POST" || session.role !== "app" ||
+      !session.scopes.includes("pod.act") || !session.scopes.includes("pkm.read")) {
       throw new Error("SCHEDULE_GRANT_REFUSED");
     }
   }
@@ -380,7 +404,7 @@ export async function ownerPodRequest(
     route.startsWith("actions/") &&
     (session.role !== "app" ||
       !session.scopes.includes("pod.act") ||
-      method !== "POST")
+      (route.endsWith("/status") ? method !== "GET" || body != null : method !== "POST"))
   ) {
     throw new Error("POD_ACTION_REQUEST_REFUSED");
   }
@@ -536,8 +560,11 @@ export async function ownerPodRequest(
           throw new Error("POD_OWNER_CHANGED");
       })
     : await ports.fetch(`${endpoint.url}/api/one/pod/${path}`, request);
+  const staleForgetEpoch =
+    route === "browser/sessions/forget" && response.status === 403;
   if (
     response.status === 401 ||
+    staleForgetEpoch ||
     (!chatTurn && method === "GET" && response.status === 404)
   ) {
     const refreshed =
@@ -550,22 +577,25 @@ export async function ownerPodRequest(
     const versionAdvanced = Boolean(
       refreshed &&
         refreshed.hushhId === endpoint.hushhId &&
-        refreshed.endpointVersion > endpoint.endpointVersion,
+        refreshed.endpointVersion > (endpoint.endpointVersion ?? 0),
     );
     const sameOrNewerEndpoint =
       !refreshed ||
       (refreshed.hushhId === endpoint.hushhId &&
-        refreshed.endpointVersion >= endpoint.endpointVersion);
+        refreshed.endpointVersion >= (endpoint.endpointVersion ?? 0));
     if (
       podOwnerIsCurrent(admittedOwner) &&
       isVaultSessionEpochCurrent(vaultEpoch) &&
       (versionAdvanced ||
-        (response.status === 401 &&
+        ((response.status === 401 || staleForgetEpoch) &&
           sameOrNewerEndpoint &&
           typeof ownerPod.openPodSession === "function"))
     ) {
       prewarmedChatGrants = null;
-      if (response.status === 401 && typeof ownerPod.openPodSession === "function") {
+      if (
+        (response.status === 401 || staleForgetEpoch) &&
+        typeof ownerPod.openPodSession === "function"
+      ) {
         await untilCancelled(
           ownerPod.openPodSession(uid, transport, true),
           init.signal,

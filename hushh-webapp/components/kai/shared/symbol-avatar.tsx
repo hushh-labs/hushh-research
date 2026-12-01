@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -93,11 +93,8 @@ export function SymbolAvatar({
   logo?: boolean;
 }) {
   const logoUrl = logo ? getCompanyLogoUrl({ symbol, name, isCash }) : null;
-  const [logoFailed, setLogoFailed] = useState(false);
-
-  useEffect(() => {
-    setLogoFailed(false);
-  }, [logoUrl]);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
+  const logoFailed = Boolean(logoUrl && failedLogoUrl === logoUrl);
 
   const markerGlyph = getMarkerGlyph(symbol, isCash);
   const iconStyle = getIconStyle(symbol || name || "holding", isCash);
@@ -130,7 +127,7 @@ export function SymbolAvatar({
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setLogoFailed(true)}
+          onError={() => setFailedLogoUrl(logoUrl)}
         />
       ) : (
         markerGlyph

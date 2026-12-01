@@ -152,7 +152,11 @@ def refusal(exc: BrowserRefused) -> HTTPException:
         status = 404
     elif exc.code in {"BROWSER_OWNER_REFUSED", "BROWSER_BINDING_REFUSED"}:
         status = 403
-    elif exc.code in {"BROWSER_FRAME_NOT_READY", "BROWSER_OWNER_APPROVAL_REQUIRED"}:
+    elif exc.code in {
+        "BROWSER_FRAME_NOT_READY",
+        "BROWSER_OWNER_APPROVAL_REQUIRED",
+        "BROWSER_LOGIN_CAPTURE_UNAVAILABLE",
+    }:
         status = 409
     elif any(
         word in exc.code
@@ -176,6 +180,7 @@ class CreateTask(StrictContract):
     goal: str = Field(min_length=1, max_length=4096, repr=False)
     allowed_origins: list[str] = Field(default_factory=list, max_length=20, repr=False)
     fields: list[InformationField] = Field(default_factory=list, max_length=16)
+    start_paused: bool = False
 
     def task_request(self) -> BrowserTaskRequest:
         try:
@@ -184,6 +189,7 @@ class CreateTask(StrictContract):
                 goal=self.goal,
                 allowed_origins=tuple(self.allowed_origins),
                 fields=tuple(self.fields),
+                start_paused=self.start_paused,
             )
         except ValueError:
             raise HTTPException(422, detail={"code": "BROWSER_TASK_REQUEST_INVALID"}) from None
@@ -248,6 +254,12 @@ class CredentialPrepareRequest(CredentialUseRequest):
 
 class TransientCredentialUseRequest(CredentialUseRequest):
     envelope: dict = Field(repr=False)
+
+
+class ClaimedCapturedLoginResponse(StrictContract):
+    origin: str = Field(min_length=8, max_length=2048, repr=False)
+    username: str = Field(min_length=1, max_length=512, repr=False)
+    password: str = Field(min_length=1, max_length=4096, repr=False)
 
 
 class SaveDownload(StrictContract):
@@ -463,6 +475,28 @@ async def use_transient_credential(
             control_epoch=body.control_epoch,
             transient=(body.envelope, {}),
         )
+    except BrowserRefused as exc:
+        raise refusal(exc) from None
+
+
+@router.post(
+    "/tasks/{task_id}/captured-login/claim",
+    response_model=ClaimedCapturedLoginResponse,
+)
+async def claim_captured_login(request: Request, task_id: str, owner: ControlOwner):
+    try:
+        return await runtime(request).claim_captured_login(owner, task_id)
+    except BrowserRefused as exc:
+        raise refusal(exc) from None
+
+
+@router.post(
+    "/tasks/{task_id}/captured-login/dismiss",
+    response_model=BrowserTaskSnapshot,
+)
+async def dismiss_captured_login(request: Request, task_id: str, owner: ControlOwner):
+    try:
+        return await runtime(request).dismiss_captured_login(owner, task_id)
     except BrowserRefused as exc:
         raise refusal(exc) from None
 

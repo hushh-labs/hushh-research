@@ -421,12 +421,13 @@ export function clearDriveCompilationFromMessages(messages: AgentMessage[]): Age
  * context, history, or telemetry.
  */
 export type AgentWalletWidget =
-  | { id: string; kind: "add" }
+  | { id: string; anchorMessageId?: string; kind: "add" }
   /** Secrets the device guard kept from an outgoing turn: ids and labels only. */
-  | { id: string; kind: "secrets"; items: KeptSecretRef[] }
-  | { id: string; kind: "list"; summaries: WalletCardSummary[] }
+  | { id: string; anchorMessageId?: string; kind: "secrets"; items: KeptSecretRef[] }
+  | { id: string; anchorMessageId?: string; kind: "list"; summaries: WalletCardSummary[] }
   | {
       id: string;
+      anchorMessageId?: string;
       kind: "reveal";
       summary: WalletCardSummary;
       secrets: WalletCardSecrets;

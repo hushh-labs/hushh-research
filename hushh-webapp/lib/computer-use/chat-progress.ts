@@ -45,6 +45,7 @@ export function browserTaskProgress(content: unknown, ownerId: string) {
     /^browser_[a-f0-9]{32}$/.test(binding.task_id);
   return {
     accepted,
+    taskId: accepted ? (binding.task_id as string) : undefined,
     event: {
       execution: accepted ? "server" : "blocked",
       message: accepted
