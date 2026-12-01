@@ -234,7 +234,9 @@ class CalendarHoldService:
             "expires_at, created_at, updated_at) VALUES (:hold_id, :user_id, :account, :calendar_id, "
             ":hold_id, :source_calendar_id, :source_event_id, :organizer, :start_at, :end_at, "
             ":review_id, 'creating', :expires, :now, :now) "
-            "ON CONFLICT (user_id, review_id) DO NOTHING RETURNING hold_id",
+            # No conflict target: the hold id and the (owner, review) pair are both unique, and two
+            # concurrent offers for one review collide on whichever index they reach first.
+            "ON CONFLICT DO NOTHING RETURNING hold_id",
             {
                 "hold_id": hold_id,
                 "user_id": user_id,
