@@ -107,7 +107,9 @@ export function MailFollowupsBoard({
                       <p className={styles.reason}>
                         {item.received
                           ? item.received.filename
-                            ? "The requested document arrived."
+                            ? item.received.review
+                              ? "A file arrived. Check it is the right one."
+                              : "The requested document arrived."
                             : "The expected reply arrived."
                           : item.reason || item.fulfilment}
                       </p>

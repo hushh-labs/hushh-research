@@ -112,7 +112,7 @@ export async function checkMailFollowup(
   }
 
   const result = await tasks.updateMail(session, task, {
-    received: { source: found.source, filename: found.filename },
+    received: { source: found.source, filename: found.filename, ...(found.review ? { review: true } : {}) },
   }, current, ensureGrant);
   ensureCurrent();
   if (!result.success) throw new Error("The task changed. Reopen Follow-ups.");

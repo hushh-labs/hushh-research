@@ -43,6 +43,10 @@ export type RecentReceiptRow = {
   brandKey?: VerifiedReceiptMerchantKey | null;
   amount: number | null;
   currency: string | null;
+  /** The source the amount was read from, when that amount and its currency are both verified. */
+  amountSourceKey: string | null;
+  /** A source in this group states that it was paid. Nothing else counts toward what the owner paid. */
+  paymentConfirmed: boolean;
   searchText: string;
   secondaryText: string;
   secondaryDetail: string | null;
@@ -360,6 +364,42 @@ function representativeScore(candidate: ReceiptCandidate): number {
   return documentRank * 10 + (primaryReceipt ? 2 : 0) + (hasAmount ? 1 : 0);
 }
 
+/**
+ * The amount a grouped row shows. One transaction can reach Mail as an invoice that states no
+ * amount and a payment receipt that does, and the representative (the invoice) must not hide it.
+ * An amount is only ever used together with the currency of the same source, and the source is kept
+ * so the figure can be traced. What was paid wins over what was asked for; then the representative's
+ * own amount; then the newest verified amount of any source.
+ */
+function groupAmount(
+  candidates: readonly ReceiptCandidate[],
+  representative: ReceiptCandidate,
+): { amount: number | null; currency: string | null; sourceKey: string | null } {
+  const verified = candidates
+    .filter(({ receipt }) => hasDisplayAmount(receipt))
+    .sort((left, right) =>
+      receiptEventTimestamp(right.receipt) - receiptEventTimestamp(left.receipt) ||
+      left.sourceIndex - right.sourceIndex,
+    );
+  const chosen =
+    verified.find(({ receipt }) => receipt.status === "paid") ??
+    (hasDisplayAmount(representative.receipt) ? representative : undefined) ??
+    verified[0];
+  if (chosen) {
+    return {
+      amount: chosen.receipt.amount as number,
+      currency: String(chosen.receipt.currency).trim(),
+      sourceKey: receiptSelectionKey(chosen.receipt),
+    };
+  }
+  const own = representative.receipt;
+  return {
+    amount: typeof own.amount === "number" && Number.isFinite(own.amount) ? own.amount : null,
+    currency: own.currency || null,
+    sourceKey: null,
+  };
+}
+
 function lifecycleStatus(candidates: readonly ReceiptCandidate[]): ReceiptLifecycleStatus | null {
   const priority: Partial<Record<ReceiptLifecycleStatus, number>> = {
     suspended: 100,
@@ -553,6 +593,7 @@ function toRecentReceiptRow(
   }
 
   const secondary = receiptSecondaryParts(representative.receipt, representative.merchant);
+  const money = groupAmount(candidates, representative);
   const status = lifecycleStatus(candidates);
   const attention = canonicalAttention(candidates);
   const receiptDate = representative.receipt.transaction_date ||
@@ -586,12 +627,10 @@ function toRecentReceiptRow(
     displayKind: representative.merchant.displayKind,
     logoDomain: representative.merchant.logoDomain,
     brandKey: representative.merchant.brandKey,
-    amount:
-      typeof representative.receipt.amount === "number" &&
-      Number.isFinite(representative.receipt.amount)
-        ? representative.receipt.amount
-        : null,
-    currency: representative.receipt.currency || null,
+    amount: money.amount,
+    currency: money.currency,
+    amountSourceKey: money.sourceKey,
+    paymentConfirmed: candidates.some(({ receipt }) => receipt.status === "paid"),
     searchText: buildSearchText(candidates),
     secondaryText,
     secondaryDetail: secondary.detail,

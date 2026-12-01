@@ -122,6 +122,124 @@ async def test_exact_request_and_received_attachment(
         gene.assert_not_awaited()
 
 
+async def _check_with_attachment(monkeypatch, *, mime, parser, content=b"%PDF fixture"):
+    """A reply that carries the promised file, checked with the given reader behaviour."""
+    rows = [
+        row("mail:1", REQUEST["quote"], "2026-11-19T11:00:00Z"),
+        row(
+            "mail:2", "Signed agreement attached.", "2026-11-20T11:00:00Z", files=("agreement.pdf",)
+        ),
+    ]
+    held = SimpleNamespace(
+        credential_id="slot-c", account_subject="subject-c", account_id="mail-c", status="connected"
+    )
+    monkeypatch.setattr(
+        mail.credentials, "active_mail_account", lambda slot: held if slot == "mail-c" else None
+    )
+    monkeypatch.setattr(mail, "resolve_pod_log_key", lambda: KEY)
+
+    def reader(**kwargs):
+        return SimpleNamespace(
+            get_attachment_bytes=AsyncMock(
+                return_value={
+                    "status": "ok",
+                    "filename": "agreement.pdf",
+                    "mime_type": mime,
+                    "content": content,
+                    "attachments": [{"filename": "agreement.pdf"}],
+                }
+            ),
+            read_threads=AsyncMock(
+                return_value={"untrusted_external_content": rows, "truncated": False}
+            ),
+            offered_message_ids=lambda: ("abcd", "ef01"),
+            offered_thread_ids=lambda: ("cafe", "cafe"),
+            require_current=AsyncMock(),
+        )
+
+    monkeypatch.setattr(mail, "GmailMetadataReader", reader)
+    monkeypatch.setattr("hushh_mcp.services.mail_attachment_parser.parse_mail_attachment", parser)
+    gene = AsyncMock(
+        side_effect=[
+            {
+                "match": {
+                    "ref": "mail:2",
+                    "quote": "Signed agreement attached.",
+                    "filename": "agreement.pdf",
+                }
+            },
+            {"evidence": "executed by Lab Contact"},
+        ]
+    )
+    monkeypatch.setattr(mail, "run_email_gene", gene)
+    token = "fixture"
+    return await mail.run_mail(
+        "check",
+        mail.Tracked(**REQUEST),
+        owner="owner",
+        check=AsyncMock(),
+        consent_token=token,
+        model_factory=lambda: object(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_cannot_be_read_here_completes_for_the_owner_to_review(monkeypatch):
+    async def unavailable(content, mime_type):
+        raise RuntimeError("no reader is reachable from this pod")
+
+    result = await _check_with_attachment(monkeypatch, mime="application/pdf", parser=unavailable)
+    assert result["source"] and result["filename"] == "agreement.pdf"
+    assert result["review"] is True
+
+
+@pytest.mark.asyncio
+async def test_the_real_reader_is_not_configured_in_a_uat_pod_so_the_owner_reviews(monkeypatch):
+    """A claimed UAT pod gets HUSHH_DEPLOY_ENV and ENVIRONMENT from activation and nothing sets the
+    attachment worker origin, so the real parser refuses before any network call. Before this was
+    handled, that refusal reached the route as an unknown error and the check answered 503."""
+    from hushh_mcp.services.mail_attachment_parser import parse_mail_attachment
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.delenv("HUSHH_EMAIL_ATTACHMENT_WORKER_ORIGIN", raising=False)
+    result = await _check_with_attachment(
+        monkeypatch, mime="application/pdf", parser=parse_mail_attachment
+    )
+    assert result["source"] and result["filename"] == "agreement.pdf"
+    assert result["review"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_file_type_that_is_not_read_completes_for_the_owner_to_review(monkeypatch):
+    parser = AsyncMock()
+    result = await _check_with_attachment(
+        monkeypatch,
+        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        parser=parser,
+    )
+    assert result["source"] and result["review"] is True
+    parser.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_is_read_and_confirmed_carries_no_review_flag(monkeypatch):
+    async def readable(content, mime_type):
+        return SimpleNamespace(pages=("Agreement executed by Lab Contact",), truncated=False)
+
+    result = await _check_with_attachment(monkeypatch, mime="application/pdf", parser=readable)
+    assert result["source"] and "review" not in result
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_is_read_and_is_not_the_document_does_not_complete(monkeypatch):
+    async def readable(content, mime_type):
+        return SimpleNamespace(pages=("Blank agreement form",), truncated=False)
+
+    result = await _check_with_attachment(monkeypatch, mime="application/pdf", parser=readable)
+    assert result == {"source": None, "filename": None}
+
+
 def test_request_identity_and_approval_bind_time_account_and_once():
     key = mail.obligation_key("slot-c", SOURCE, REQUEST["quote"])
     assert key != mail.obligation_key("slot-c", SOURCE, "I will send pricing.")

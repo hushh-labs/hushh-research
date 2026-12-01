@@ -26,7 +26,12 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
   promised_wording: z.string().max(80).nullable(),
   document: z.string().max(160).nullable(),
   received: z
-    .object({ source, filename: z.string().max(255).nullable() })
+    .object({
+      source,
+      filename: z.string().max(255).nullable(),
+      /** The file arrived but could not be read here, so the owner checks it is the right one. */
+      review: z.boolean().optional(),
+    })
     .optional(),
   scheduleId: z
     .string()
