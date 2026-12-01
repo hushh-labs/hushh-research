@@ -1956,4 +1956,30 @@ describe("DirectMessagesPage", () => {
     await waitFor(() => expect(preserveWrite).toHaveBeenCalled());
     expect(preserveWrite.mock.calls.at(-1)?.[3]).toBe("Unsent transient draft");
   });
+
+  it("toggles message hover actions without re-rendering DirectMessagesPage", async () => {
+    mocks.search = "conversation=conversation-1";
+    const message = {
+      id: "message-1",
+      conversationId: "conversation-1",
+      senderIsViewer: true,
+      content: "Hover without rerender",
+      createdAt: "2026-10-06T10:01:00.000Z",
+      readAt: null,
+    };
+    mocks.getConversationMessages.mockResolvedValueOnce({
+      conversation: mocks.conversation,
+      items: [message],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    renderConnectionThread();
+    const bubble = await screen.findByText(message.content);
+    const article = bubble.closest("article")!;
+    fireEvent.focus(article);
+    expect(article).toHaveAttribute("data-actions-visible", "true");
+    fireEvent.blur(article);
+    expect(article).not.toHaveAttribute("data-actions-visible");
+  });
 });
