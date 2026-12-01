@@ -14,6 +14,8 @@ import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { CacheService } from "@/lib/services/cache-service";
 import { DirectMessagesServiceRequestError } from "@/lib/services/direct-messages-service";
+import { MessagesDraftService } from "@/lib/services/messages-draft-service";
+import { VaultContext } from "@/lib/vault/vault-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { registerDirectMessageVideoCases, registerDirectMessagePhotoPreviewCase, registerDirectMessageReplyCases, registerDirectMessageVoiceCases } from "./direct-message-media-cases";
 
@@ -1936,5 +1938,22 @@ describe("DirectMessagesPage", () => {
       vi.useRealTimers();
       focus.mockRestore();
     }
+  });
+
+  it("preserves the durable draft when sending fails with a transient error", async () => {
+    const preserveWrite = vi.spyOn(MessagesDraftService, "write").mockResolvedValue(true);
+    mocks.sendMessage.mockRejectedValueOnce(new Error("Network error"));
+    render(
+      <VaultContext.Provider value={{ vaultKey: "ab".repeat(32) } as never}>
+        <ConnectionThread />
+      </VaultContext.Provider>,
+    );
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+    fireEvent.change(composer, { target: { value: "Unsent transient draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce());
+    await waitFor(() => expect(preserveWrite).toHaveBeenCalled());
+    expect(preserveWrite.mock.calls.at(-1)?.[3]).toBe("Unsent transient draft");
   });
 });
