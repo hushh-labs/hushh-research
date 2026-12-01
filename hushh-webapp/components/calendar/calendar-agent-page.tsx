@@ -339,6 +339,8 @@ export function CalendarAgentPage({
         return;
       }
       const outcome = await connectGoogleConnector('calendar', {
+        // The shared flow asks for subscribed-calendar access with the first grant; so does the private one.
+        ...(includeCalendarList ? { includeCalendarList: true } : {}),
         vaultOwnerCapability: vaultOwnerToken,
         confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
         isCurrent: () => activeOwnerIdRef.current === operationOwnerId,

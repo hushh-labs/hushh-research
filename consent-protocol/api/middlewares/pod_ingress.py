@@ -131,6 +131,8 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/gmail/push",
         "/api/one/pod/actions/gmail/proposals",
         "/api/one/pod/calendar/events",
+        "/api/one/pod/calendar/schedule/today",
+        "/api/one/pod/calendar/schedule/availability",
         "/api/one/pod/gmail/todos",
         "/api/one/pod/gmail/followups/account",
         "/api/one/pod/gmail/followups/brief",

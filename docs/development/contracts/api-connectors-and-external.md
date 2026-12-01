@@ -27,6 +27,8 @@ consent tokens, device sessions and status-only sessions do not authorize conten
 | Endpoint | Contract |
 | --- | --- |
 | `POST /api/one/pod/calendar/events` | Offset-aware `start_at`/`end_at`, at most seven days; up to five bounded primary-calendar pages, with explicit `truncated`. Returns task IDs bound to owner/account, title, times, status and a validated Meet URL. |
+| `POST /api/one/pod/calendar/schedule/today` | Exact `date` and IANA `time_zone`, no account or user selector. The hub's `CalendarScheduleService` runs on the agent's own Google login. Returns the day's events as an allowlist (title, times, status, calendar name and colors, a validated Meet URL, an owner/account-bound event key) plus the calendar list; no descriptions, attendees, organizers, locations, links or provider event ids. Needs the calendar-list grant (`calendar_list_permission_required` otherwise). |
+| `POST /api/one/pod/calendar/schedule/availability` | Same window rules plus `duration_minutes` of 15, 30 or 60 and optional per-calendar overrides. Returns at most three free windows, the full count and the calendars that were checked; no event content. An unreadable calendar fails the call instead of counting as free. |
 | `GET /api/one/pod/gmail/todos` | Up to 25 recent-thread reply tasks using the existing metadata-only reader. Returns opaque owner/account-bound keys, action titles, `complete` and `scope=recent_threads`; no provider IDs, snippets or message bodies. |
 
 Responses are `private, no-store`. The ports use the owner's existing pod-sealed
