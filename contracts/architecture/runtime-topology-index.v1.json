@@ -3008,6 +3008,29 @@
       },
       "implementation_override": null,
       "lifecycle": "canonical",
+      "native_surface_id": null,
+      "page_file": "app/email/unsubscribe/[token]/page.tsx",
+      "pathname": "/email/unsubscribe/[token]",
+      "route_mode": "hidden",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.email.unsubscribe.token"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "unknown"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
       "native_surface_id": "native-route-login",
       "page_file": "app/getting-started/page.tsx",
       "pathname": "/getting-started",
@@ -7557,13 +7580,13 @@
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "25426f9d40f1ea7de1f56e7f47725a2b3a0ddc705a4caf9c3f56f68ee26d89bd",
     "agent_registry": "d1063acc02aac196f7afb560592182c3391c714ec2cafddbc0635380bb69b3a4",
-    "cache_manifest": "78c7f51c78be76a9a6d380c2c8b31e082e9d0faa1b2c9fda50f03e9065a1e55d",
+    "cache_manifest": "516007b6fb7780078f954de203d5788928cfcabd730ff2e4eb286dbde8cbc982",
     "data_plane": "8bdba261899df6aa0edac336527ff086fb1046687840be0496ab87c121f2147a",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "31e9eb285d74dd8397d8e69cef5ab1c41b92d20d42ebd0a88184ad659ca48cd0",
-    "route_index": "533da294c74746c6152cc6cb73e685efe989f413da377334d24693cf7216049e",
-    "route_layout": "8f9d9759c5bba05d8d71d1259fe5573da8bdaf6bf1bb90ad2eb6485dce4690d8",
-    "surface_map": "2797644f3ee7f97125e32e26615590f927ba16a8752515ee1fd6e93133778b75",
+    "route_index": "969adbcca4a26a6fa252998a710b9f6887a22ccfb9fbbad863a7e83ddb199881",
+    "route_layout": "17c6ceae96418c381fb72719e78cc0fec1c90a17285e69951b1acbf0cc8749b4",
+    "surface_map": "8d25ae0b052c8b848487e006a2a51c52f3cc51e119c5150aca35ddc66d21cd6f",
     "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
@@ -7575,7 +7598,7 @@
     "decision_required": 2,
     "in_process_specialists": 7,
     "one_specialist_tools": 6,
-    "physical_routes": 167,
+    "physical_routes": 168,
     "semantic_routes": 17,
     "table_families": 149
   }

@@ -120,17 +120,18 @@ from hushh_mcp.services.phone_test_transport import (
 from hushh_mcp.services.phone_test_transport import (
     _phone_test_expected_code as _phone_test_expected_code,
 )
-from hushh_mcp.services.support_email_service import (
-    SupportEmailDeliveryUncertainError,
-    SupportEmailNotConfiguredError,
-    SupportEmailSendError,
-    get_support_email_service,
+from hushh_mcp.services.signup_welcome_email_service import (
+    deliver_first_account_welcome,
+    unsubscribe_welcome_followups,
 )
+from hushh_mcp.services.support_email_service import get_support_email_service
 from hushh_mcp.services.trusted_device_service import (
     TrustedDeviceError,
     TrustedDeviceService,
     trusted_devices_enabled,
 )
+
+_DEFAULT_GET_SUPPORT_EMAIL_SERVICE = get_support_email_service
 
 logger = logging.getLogger(__name__)
 
@@ -215,70 +216,48 @@ async def continue_account_deletion_cleanup(
 async def send_first_account_welcome(
     firebase_uid: str = Depends(require_firebase_auth),
 ):
-    """Best-effort first-account welcome; routine sign-ins never qualify."""
+    """Best-effort first-account welcome from one@hushh.ai; routine sign-ins skip."""
     app = get_firebase_auth_app()
     if app is None:
         raise HTTPException(status_code=503, detail={"code": "ACCOUNT_LOOKUP_UNAVAILABLE"})
-    from firebase_admin import auth as firebase_auth
-
+    legacy_sender = (
+        get_support_email_service()
+        if get_support_email_service is not _DEFAULT_GET_SUPPORT_EMAIL_SERVICE
+        else None
+    )
     try:
-        identity_uid = firebase_uid
-        if re.fullmatch(r"acct_[0-9a-f]{32}", firebase_uid):
-            identity_uid = await run_in_threadpool(
-                AccountGenerationService.firebase_identity_for_owner, firebase_uid
-            )
-        user = await run_in_threadpool(firebase_auth.get_user, identity_uid, app=app)
+        return await deliver_first_account_welcome(
+            firebase_uid,
+            app=app,
+            legacy_notice_sender=legacy_sender,
+        )
     except Exception as exc:
         logger.warning("account_welcome.identity_unavailable")
         raise HTTPException(status_code=503, detail={"code": "ACCOUNT_LOOKUP_UNAVAILABLE"}) from exc
-    metadata = getattr(user, "user_metadata", None)
-    created = getattr(metadata, "creation_timestamp", None)
-    signed_in = getattr(metadata, "last_sign_in_timestamp", None)
-    claims = getattr(user, "custom_claims", None) or {}
-    if (
-        claims.get("hushhWelcomeMailAt")
-        or not created
-        or (signed_in and signed_in - created > 60_000)
-    ):
-        return {"status": "skipped", "reason": "not_first_sign_in"}
-    if not getattr(user, "email_verified", False) or not getattr(user, "email", None):
-        return {"status": "skipped", "reason": "verified_email_required"}
-    try:
-        await run_in_threadpool(
-            get_support_email_service().send_account_notice,
-            kind="welcome",
-            to_email=str(user.email),
-        )
-    except SupportEmailDeliveryUncertainError:
-        logger.warning("account_welcome.delivery_uncertain")
-        return {"status": "uncertain"}
-    except (SupportEmailNotConfiguredError, SupportEmailSendError):
-        logger.error("account_welcome.delivery_failed")
-        return {"status": "failed"}
-    try:
 
-        def mark_welcome(identity_uid: str) -> None:
-            # Merge from the current claims inside the serialized remote write,
-            # not the snapshot read before email delivery.
-            current = firebase_auth.get_user(identity_uid, app=app)
-            account_firebase_mutations.set_welcome_claims(
-                app,
-                identity_uid,
-                {
-                    **(getattr(current, "custom_claims", None) or {}),
-                    "hushhWelcomeMailAt": int(time.time()),
-                },
-            )
 
-        await account_firebase_mutations.run(
-            firebase_uid,
-            purpose="welcome_marker",
-            authority_project=str(getattr(app, "project_id", "")),
-            operation=mark_welcome,
-        )
+@router.post("/welcome/unsubscribe", include_in_schema=False)
+async def unsubscribe_welcome_email(request: Request, token: str = ""):
+    """RFC 8058 & One-domain 1-click opt-out for welcome follow-up preferences."""
+    no_store = {"Cache-Control": "private, no-store", "Pragma": "no-cache"}
+    if len(token) > 220:
+        raise HTTPException(status_code=400, detail="Invalid unsubscribe link", headers=no_store)
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > 256:
+            raise HTTPException(status_code=413, detail="Request too large", headers=no_store)
+    try:
+        result = await asyncio.wait_for(unsubscribe_welcome_followups(token), timeout=10)
+    except ValueError:
+        raise HTTPException(
+            status_code=400, detail="Invalid unsubscribe link", headers=no_store
+        ) from None
     except Exception:
-        logger.warning("account_welcome.marker_failed")
-    return {"status": "sent", "kind": "welcome"}
+        raise HTTPException(
+            status_code=503, detail="Unsubscribe not confirmed", headers=no_store
+        ) from None
+    return JSONResponse(result, headers={**no_store, "Referrer-Policy": "no-referrer"})
 
 
 _FIREBASE_PHONE_LOOKUP_TIMEOUT_SECONDS = 3.0
