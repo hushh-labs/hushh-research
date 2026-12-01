@@ -106,6 +106,10 @@ export type CalendarInvitationAvailability = {
   suggested_openings: { start_at: string; end_at: string }[];
 };
 export type CalendarHold = { hold_id: string; state: "creating" | "active" | "releasing" | "uncertain" | "released" | "expired" | "confirmed" | "failed"; reason: string | null; calendar_id: string; start_at: string; end_at: string; expires_at: string };
+/** One change after a position: identifiers, status and times only. Event content is never in the feed. */
+export type CalendarSyncChange = { event_id: string; status: string; start_at: string | null; end_at: string | null; all_day: boolean; recurring_event_id: string | null; is_recurring_master: boolean; change_seq: number };
+export type CalendarSyncResult = { sync: { state: "ready" | "busy" | "failed" | "gone"; changed: number; full: boolean; reason?: string } | null; change_seq: number; changes: CalendarSyncChange[]; complete: boolean };
+const SYNC_STATES = ["ready", "busy", "failed", "gone"];
 const HOLD_STATES = ["creating", "active", "releasing", "uncertain", "released", "expired", "confirmed", "failed"];
 export type CalendarAttendanceReview = { exact_time?: boolean; /** Present only when a private hold of the offered time was requested. */ hold?: { hours: number }; response_status?: "accepted" | "declined" | "tentative"; calendar_id?: string; conflicts?: (CalendarEventSummary & { account_id?: string; account_email?: string })[]; unchecked_calendars?: string[]; availability?: CalendarInvitationAvailability | null; openings?: CalendarOpening[]; review_id: string; review_token: string; title: string; start?: CalendarEventTime; end?: CalendarEventTime; recipient: string | null; subject: string | null; message: string | null; rescheduling_link: string | null; sender_label: string | null; expires_at: string };
 export type CalendarAttendanceResult = { hold?: CalendarHold; calendar: "accepted" | "declined" | "tentative" | "failed" | "unknown"; email: "not_sent" | "sent" | "failed" | "unknown"; calendar_error: string | null; email_error: string | null };
@@ -495,6 +499,15 @@ export class GoogleCalendarService {
   static async holds(params: { firebaseIdToken: string; accountId?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<{ holds: CalendarHold[]; hold_hours: number }> {
     const result = await scheduleRequest<{ holds: CalendarHold[]; hold_hours: number }>("holds", null, { ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
     if (!result || !Array.isArray(result.holds) || result.holds.some(hold => !HOLD_STATES.includes(hold?.state))) throw new GoogleCalendarError("Holds could not be checked.", "calendar_invalid_response", 502);
+    return result;
+  }
+
+  /** Bring one account's change feed up to date and name what changed after `sinceSeq`. `run: false` only reads. */
+  static async sync(params: { firebaseIdToken: string; accountId?: string; sinceSeq: number; run?: boolean; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarSyncResult> {
+    const result = await scheduleRequest<CalendarSyncResult>("sync", null, { since_seq: params.sinceSeq, run: params.run !== false, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
+    const valid = result && Number.isSafeInteger(result.change_seq) && result.change_seq >= 0 && Array.isArray(result.changes) && typeof result.complete === "boolean"
+      && (result.sync === null || SYNC_STATES.includes(result.sync?.state));
+    if (!valid) throw new GoogleCalendarError("Calendar changes could not be checked.", "calendar_invalid_response", 502);
     return result;
   }
 

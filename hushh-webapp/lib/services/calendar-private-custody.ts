@@ -18,6 +18,11 @@ export function hasPrivateCustody(userId: string): boolean {
   return privateCustodyOwners.has(userId);
 }
 
+/** The routing decided at the last status read: true is the private agent, undefined is not known yet. No request. */
+export function knownCalendarRouting(userId: string): boolean | undefined {
+  return routing.get(userId);
+}
+
 /** One answer for status, disconnect and confirmation: private hosting or private Google custody. */
 export async function calendarOwnerIsPrivate(userId: string): Promise<boolean> {
   const decided = privateCustodyOwners.has(userId) || await ownerRequiresByocIsolation();
