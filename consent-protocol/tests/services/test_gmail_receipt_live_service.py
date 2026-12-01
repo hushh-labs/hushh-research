@@ -2457,3 +2457,212 @@ async def test_batch_extractor_kill_switch_falls_back_to_single_email(monkeypatc
     assert result["returned_count"] == 3
     assert single_calls == 3
     batch_mock.assert_not_awaited()
+
+
+def test_tier0_jsonld_extracts_order_invoice_flight_and_enforces_cwe400_bounds():
+    from hushh_mcp.operons.mail.receipt_jsonld import extract_jsonld_from_html
+
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Order",
+            "merchant": {"@type": "Organization", "name": "Acme Market"},
+            "orderNumber": "ORD-991",
+            "orderDate": "2026-11-15",
+            "price": "12.500",
+            "priceCurrency": "KWD",
+            "billingAddress": {"streetAddress": "SECRET_STREET_123"},
+            "underName": {"name": "SECRET_PERSON", "email": "secret@example.com"},
+            "trackingNumber": "TRACK-SECRET-999",
+            "acceptedOffer": [
+              {"itemOffered": {"name": "Specialty Coffee"}, "eligibleQuantity": {"value": 2}, "price": "6.250", "priceCurrency": "KWD"}
+            ]
+          },
+          {
+            "@type": "Invoice",
+            "provider": {"name": "Cloud Host"},
+            "confirmationNumber": "INV-88",
+            "totalPaymentDue": {"price": 12800, "priceCurrency": "JPY"}
+          },
+          {
+            "@type": "FlightReservation",
+            "reservationId": "PNR777",
+            "reservationFor": {"airline": {"name": "Emirates"}},
+            "totalPrice": "1450.00",
+            "priceCurrency": "AED"
+          }
+        ]
+      }
+      </script>
+    </head><body><p>Order summary</p></body></html>
+    """
+    records = extract_jsonld_from_html(html)
+    assert len(records) == 3
+    assert records[0]["schema_type"] == "Order"
+    assert records[0]["merchant_name"] == "Acme Market"
+    assert records[0]["total_price"] == "12.500"
+    assert records[0]["price_currency"] == "KWD"
+    assert records[0]["line_items"] == [
+        {"description": "Specialty Coffee", "quantity": 2, "amount_decimal": "6.250"}
+    ]
+    serialized = json.dumps(records)
+    for forbidden in (
+        "SECRET_STREET_123",
+        "SECRET_PERSON",
+        "secret@example.com",
+        "TRACK-SECRET-999",
+    ):
+        assert forbidden not in serialized
+    assert records[1]["total_price"] == "12800" and records[1]["price_currency"] == "JPY"
+    assert records[2]["merchant_name"] == "Emirates" and records[2]["price_currency"] == "AED"
+
+    # Negative controls (CWE-400): >32 KB block and >10 nesting depth ignored cleanly.
+    oversized = f'<script type="application/ld+json">{{"@type":"Order","merchant":{{"name":"{"A" * 34000}"}}}}</script>'
+    assert extract_jsonld_from_html(oversized) == []
+    deep: dict = {"@type": "Order", "price": "10.00", "priceCurrency": "USD"}
+    cursor = deep
+    for _ in range(12):
+        cursor["nested"] = {}
+        cursor = cursor["nested"]
+    assert (
+        extract_jsonld_from_html(f'<script type="application/ld+json">{json.dumps(deep)}</script>')
+        == []
+    )
+
+
+async def test_grounded_money_prose_jsonld_and_grounding_negative_controls(monkeypatch):
+    from api.routes.kai.gmail import GmailLiveReceiptScanResponse
+
+    # 1. Prose-only AED receipt with NO regex "Total:" label + 2. JSON-LD KWD Order + 3. Hallucinated amount + 4. Subtotal/tax mismatch.
+    prose_msg = _message(
+        "msg-prose-aed",
+        subject="Your Emirates booking receipt",
+        sender="Emirates <billing@emirates.example>",
+        body="Thank you for flying with us. We charged your card AED 1,450.00 today for Business Upgrade.",
+    )
+    jsonld_html = (
+        '<script type="application/ld+json">'
+        '{"@context":"https://schema.org","@type":"Order","merchant":{"name":"Kuwait Roasters"},'
+        '"orderNumber":"KW-42","price":"12.500","priceCurrency":"KWD",'
+        '"acceptedOffer":[{"itemOffered":{"name":"Whole Bean Blend"},"eligibleQuantity":{"value":1},"price":"12.500","priceCurrency":"KWD"}]}'
+        "</script><p>Thank you for ordering from Kuwait Roasters.</p>"
+    )
+    jsonld_msg = _message(
+        "msg-jsonld-kwd",
+        subject="Kuwait Roasters order",
+        sender="orders@kuwaitroasters.example",
+        body="See HTML.",
+    )
+    jsonld_msg["payload"] = {
+        "mimeType": "multipart/alternative",
+        "headers": jsonld_msg["payload"]["headers"],
+        "parts": [{"mimeType": "text/html", "body": {"data": _b64(jsonld_html)}}],
+    }
+    hallucinated_msg = _message(
+        "msg-hallucinated",
+        subject="Receipt for your purchase",
+        sender="Shop <orders@shop.example>",
+        body="Your purchase was confirmed for $49.99.",
+    )
+    mismatch_msg = _message(
+        "msg-mismatch",
+        subject="Invoice #M-10",
+        sender="Cloud <billing@cloud.example>",
+        body="Subtotal: INR 1,000.00\nGST Tax: INR 180.00\nCharged today: INR 800.00",
+    )
+
+    service = _service([prose_msg, jsonld_msg, hallucinated_msg, mismatch_msg])
+
+    async def extract(payload: dict, _user: str, _token: str) -> dict:
+        base = _model_for(payload)
+        subj = payload["subject"]
+        if "Emirates" in subj:
+            assert payload["total_candidates"] == []  # No regex "Total:" candidate!
+            return {
+                **base,
+                "amount_evidence_id": None,
+                "amount_value": "1450.00",
+                "currency_code": "AED",
+                "amount_quote": "We charged your card AED 1,450.00 today",
+                "line_items": [
+                    {"description": "Business Upgrade", "quantity": 1, "amount_decimal": "1450.00"},
+                    {
+                        "description": "https://phish.example/click",
+                        "quantity": 1,
+                        "amount_decimal": "1.00",
+                    },
+                ],
+            }
+        if "Kuwait" in subj:
+            assert payload.get("structured_jsonld")
+            return {
+                **base,
+                "amount_evidence_id": None,
+                "amount_value": "12.500",
+                "currency_code": "KWD",
+                "amount_quote": "Total: KWD 12.500",
+                "line_items": [
+                    {"description": "Whole Bean Blend", "quantity": 1, "amount_decimal": "12.500"}
+                ],
+            }
+        if "purchase" in subj:
+            # Negative control: tries to guess USD from bare "$" and hallucinate 999.00.
+            return {
+                **base,
+                "amount_evidence_id": None,
+                "amount_value": "999.00",
+                "currency_code": "USD",
+                "amount_quote": "confirmed for $49.99",
+            }
+        return {
+            **base,
+            "amount_evidence_id": None,
+            "amount_value": "800.00",
+            "currency_code": "INR",
+            "amount_quote": "Charged today: INR 800.00",
+            "subtotal_quote": "Subtotal: INR 1,000.00",
+            "tax_quote": "GST Tax: INR 180.00",
+        }
+
+    service._extractor = extract
+    raw_scan = await _scan(service, per_page=6)
+    validated = GmailLiveReceiptScanResponse.model_validate(raw_scan).model_dump()
+    by_id = {item["gmail_message_id"]: item for item in validated["items"]}
+
+    # Prose AED verified even without total_candidates; URL line item stripped cleanly.
+    assert by_id["msg-prose-aed"]["amount_decimal"] == "1450.00"
+    assert by_id["msg-prose-aed"]["currency"] == "AED"
+    assert by_id["msg-prose-aed"]["extraction_tier"] == "tier1_adk_fast"
+    assert by_id["msg-prose-aed"]["amount_provenance"] == "email_body"
+    assert by_id["msg-prose-aed"]["line_items"] == [
+        {"description": "Business Upgrade", "quantity": 1, "amount_decimal": "1450.00"}
+    ]
+
+    # Tier-0 JSON-LD KWD 3-decimal receipt verified with structured provenance.
+    assert by_id["msg-jsonld-kwd"]["amount_decimal"] == "12.500"
+    assert by_id["msg-jsonld-kwd"]["currency"] == "KWD"
+    assert by_id["msg-jsonld-kwd"]["extraction_tier"] == "tier0_structured"
+    assert by_id["msg-jsonld-kwd"]["amount_provenance"] == "structured_jsonld"
+    assert by_id["msg-jsonld-kwd"]["line_items"] == [
+        {"description": "Whole Bean Blend", "quantity": 1, "amount_decimal": "12.500"}
+    ]
+
+    # Negative control: hallucinated amount rejected fail-closed without aborting receipt page.
+    assert by_id["msg-hallucinated"]["amount"] is None
+    assert by_id["msg-hallucinated"]["amount_decimal"] is None
+    assert by_id["msg-hallucinated"]["currency"] is None
+
+    # Negative control: subtotal+tax contradiction flags needs_review WITHOUT substituting 1180.00.
+    assert by_id["msg-mismatch"]["amount_decimal"] == "800.00"
+    assert by_id["msg-mismatch"]["attention_state"] == "needs_review"
+    assert by_id["msg-mismatch"]["attention_reason"] == "low_confidence"
+
+    # Kill switch negative control: KAI_RECEIPT_GROUNDED_MONEY_ENABLED=false ignores grounded money.
+    monkeypatch.setenv("KAI_RECEIPT_GROUNDED_MONEY_ENABLED", "false")
+    kill_scan = await _scan(service, per_page=6)
+    kill_by_id = {item["gmail_message_id"]: item for item in kill_scan["items"]}
+    assert kill_by_id["msg-prose-aed"]["amount"] is None

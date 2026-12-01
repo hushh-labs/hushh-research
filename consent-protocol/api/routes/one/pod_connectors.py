@@ -348,9 +348,20 @@ async def run_connector_get(
         if client_id is None and connector_id == "gmail" and os.getenv("HUSHH_DEPLOY_ENV") == "uat":
             client_id = await google.ready_mail_web_client()
         browser["browserClientId"] = client_id
+    # The owner's own Google address, so Calendar can name the connected account.
+    # Calendar only: the owner session already reads this account's events.
+    account = (
+        {"accountEmail": held.account_email}
+        if connector_id == "calendar"
+        and held is not None
+        and held.status == store.STATUS_CONNECTED
+        and held.account_email
+        else {}
+    )
     return {
         "connectorId": connector_id,
         "status": held.status if held else store.STATUS_ABSENT,
+        **account,
         **browser,
         **store.connector_permissions(held, connector_id=connector_id),
     }

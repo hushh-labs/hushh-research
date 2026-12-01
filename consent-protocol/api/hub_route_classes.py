@@ -88,6 +88,9 @@ POST /api/one/calendar/attendance/rsvp/review
 POST /api/one/calendar/attendance/rsvp/confirm
 POST /api/one/calendar/attendance/workspace/review
 POST /api/one/calendar/attendance/workspace/confirm
+POST /api/one/calendar/holds
+POST /api/one/calendar/holds/release
+POST /api/one/calendar/sync
 POST /api/one/files/analyze
 DELETE,GET,POST /api/one/world-model/jobs
 POST /api/one/world-model/complete

@@ -749,4 +749,46 @@ describe("receipt merchant logo", () => {
     expect(detail.getByText("Your package was delivered")).toBeVisible();
     expect(detail.getAllByText("Your order is confirmed")).toHaveLength(2);
   });
+
+  it("renders exact 3-decimal KWD, Structured receipt provenance, and compact Items breakdown in detail", async () => {
+    const receipts: ReceiptListItem[] = [
+      {
+        id: 70,
+        source_id: "gmail_live_source_70",
+        source_kind: "gmail_live",
+        gmail_message_id: "message-70",
+        merchant_name: "Kuwait Roasters",
+        category: "Food",
+        category_confidence: 0.96,
+        status: "paid",
+        event_type: "purchase",
+        amount: 12.5,
+        amount_decimal: "12.500",
+        currency: "KWD",
+        extraction_tier: "tier0_structured",
+        amount_provenance: "structured_jsonld",
+        line_items: [
+          { description: "Whole Bean Blend", quantity: 2, amount_decimal: "10.000" },
+          { description: "Filter Papers", quantity: 1, amount_decimal: "2.500" },
+        ],
+        receipt_date: "2026-10-15T10:00:00Z",
+      },
+    ];
+    render(
+      <GmailRecentReceipts
+        accountKey="google-account-1"
+        loadReceiptDetail={detailLoader(receipts)}
+        receipts={receipts}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Kuwait Roasters/ }));
+    const detail = within(await screen.findByTestId("receipt-detail"));
+    expect(detail.getByText("Structured receipt")).toBeVisible();
+    expect(detail.getByText(/12\.500/)).toBeVisible();
+    const itemsCard = within(detail.getByTestId("receipt-line-items"));
+    expect(itemsCard.getByText("Items")).toBeVisible();
+    expect(itemsCard.getByText(/Whole Bean Blend/)).toBeVisible();
+    expect(itemsCard.getByText("×2")).toBeVisible();
+    expect(itemsCard.getByText(/Filter Papers/)).toBeVisible();
+  });
 });

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable
 from typing import Any, Literal
 
@@ -20,6 +21,7 @@ from sqlalchemy.exc import OperationalError as SqlalchemyOperationalError
 from api.middleware import require_firebase_auth, verify_user_id_match
 from hushh_mcp.consent.token import validate_token_with_db
 from hushh_mcp.constants import ConsentScope
+from hushh_mcp.operons.mail.currency import is_valid_receipt_currency
 from hushh_mcp.services.gmail_live_receipts_service import get_gmail_live_receipts_service
 from hushh_mcp.services.gmail_receipt_cutover import GmailReceiptStorageCutoverError
 from hushh_mcp.services.gmail_receipt_notice_service import get_gmail_receipt_notice_service
@@ -148,6 +150,24 @@ class GmailLiveReceiptSourceEvidence(BaseModel):
     text: str = Field(min_length=3, max_length=240)
 
 
+class GmailLiveReceiptLineItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description: str = Field(min_length=1, max_length=120)
+    quantity: int | float | None = Field(default=None, gt=0, le=10_000)
+    amount_decimal: str | None = Field(
+        default=None, max_length=16, pattern=r"^\d{1,12}(?:\.\d{1,3})?$"
+    )
+
+    @field_validator("description")
+    @classmethod
+    def _plain_description(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned or re.search(r"https?://|www\.|mailto:|@|[\x00-\x1f]", cleaned, re.I):
+            raise ValueError("Line item description must be plain text.")
+        return cleaned
+
+
 class GmailLiveReceiptItem(BaseModel):
     """Normalized, evidence-backed receipt returned only to its authorized owner."""
 
@@ -187,9 +207,22 @@ class GmailLiveReceiptItem(BaseModel):
     order_id: str | None = Field(default=None, max_length=80)
     amount: float | None = Field(default=None, ge=0)
     amount_decimal: str | None = Field(
-        default=None, max_length=15, pattern=r"^\d{1,12}(?:\.\d{1,2})?$"
+        default=None, max_length=16, pattern=r"^\d{1,12}(?:\.\d{1,3})?$"
     )
-    currency: Literal["INR", "USD", "EUR", "GBP", "$"] | None = None
+    currency: str | None = Field(default=None, max_length=3)
+    line_items: list[GmailLiveReceiptLineItem] = Field(default_factory=list, max_length=25)
+    extraction_tier: Literal["tier0_structured", "tier1_adk_fast", "tier2_adk_deep"] | None = None
+    amount_provenance: (
+        Literal[
+            "structured_jsonld",
+            "pdf_attachment",
+            "email_body",
+            "subject",
+            "thread",
+            "attachment_ocr",
+        ]
+        | None
+    ) = None
     receipt_date: str | None = Field(default=None, max_length=64)
     gmail_internal_date: str | None = Field(default=None, max_length=64)
     subject: str | None = Field(default=None, max_length=1_000)
@@ -239,6 +272,15 @@ class GmailLiveReceiptItem(BaseModel):
     source_evidence: list[GmailLiveReceiptSourceEvidence] = Field(
         default_factory=list, max_length=8
     )
+
+    @field_validator("currency")
+    @classmethod
+    def _validate_currency(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not is_valid_receipt_currency(value, allow_ambiguous_dollar=True):
+            raise ValueError("Unsupported ISO-4217 currency code.")
+        return value
 
 
 class GmailLiveReceiptRejectionCounts(BaseModel):
@@ -545,6 +587,34 @@ def _temporary_unavailable_message(operation: str) -> str:
 
 
 def _to_http_exception(exc: Exception, *, operation: str) -> HTTPException:
+    from hushh_mcp.services.google_connection_service import (  # noqa: PLC0415
+        GoogleConnectionError,
+    )
+    from hushh_mcp.services.google_connector_transition_store import (  # noqa: PLC0415
+        TransitionRefused,
+    )
+
+    if isinstance(exc, GoogleConnectionError):
+        code = exc.reason_code or "GMAIL_CONNECTOR_ERROR"
+        status_code = exc.status_code if exc.status_code >= 400 else status.HTTP_409_CONFLICT
+        return HTTPException(
+            status_code=status_code,
+            detail={
+                "code": code,
+                **({"reason_code": exc.reason_code} if exc.reason_code else {}),
+                "message": str(exc),
+                "retryable": False,
+            },
+        )
+    if isinstance(exc, TransitionRefused):
+        return HTTPException(
+            status_code=exc.status,
+            detail={
+                "code": exc.code,
+                "message": "Use your private agent to connect Google.",
+                "retryable": False,
+            },
+        )
     if isinstance(exc, GmailReceiptStorageCutoverError):
         return HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -624,7 +694,10 @@ async def gmail_native_connect_start(
     firebase_uid: str = Depends(require_firebase_auth),
 ):
     try:
-        return await _service().start_native_connect(purpose=payload.purpose if payload else "read")
+        return await _service().start_native_connect(
+            purpose=payload.purpose if payload else "read",
+            user_id=firebase_uid,
+        )
     except Exception as exc:
         logger.exception("kai.gmail.native_connect_start_failed user_id=%s", firebase_uid)
         raise _to_http_exception(exc, operation="connect_start") from exc

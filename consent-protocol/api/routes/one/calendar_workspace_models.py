@@ -93,6 +93,8 @@ class CalendarAttendanceReview(CalendarDay):
     message: str = Field(default="", max_length=8000)
     decline_reason: str = Field(default="", max_length=8000)
     compose_message: StrictBool = False
+    # Reserve the exactly proposed time with a private busy hold until the organizer answers.
+    hold: StrictBool = False
 
 
 class CalendarInvitationsWindow(BaseModel):
@@ -176,3 +178,23 @@ class CalendarWorkspaceConflictReview(CalendarConflictReviewRequest):
 
 class CalendarWorkspaceConflictConfirm(CalendarConflictConfirmRequest):
     model_config = ConfigDict(extra="forbid")
+
+
+class CalendarHolds(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+
+
+class CalendarHoldRelease(CalendarHolds):
+    hold_id: str = Field(min_length=20, max_length=64, pattern="^[a-v0-9]+$")
+
+
+class CalendarSync(BaseModel):
+    """Bring the account's index up to date, then name what changed after ``since_seq``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+    since_seq: int = Field(default=0, ge=0)
+    run: StrictBool = True

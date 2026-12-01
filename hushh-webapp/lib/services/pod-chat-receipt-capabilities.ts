@@ -40,7 +40,7 @@ export function hasPodReceiptTools(request: RequestInit): boolean {
   );
 }
 
-export function receiptToolVersion(value: unknown): 0 | 1 {
+export function receiptToolVersion(value: unknown): 0 | 1 | 2 {
   const capabilities = record(value);
   if (
     record(capabilities.identity).type !== "google-adk" ||
@@ -50,10 +50,10 @@ export function receiptToolVersion(value: unknown): 0 | 1 {
     throw new Error("POD_CHAT_CAPABILITIES_INVALID");
   }
   if (!Object.hasOwn(capabilities, "receiptToolVersion")) return 0;
-  if (capabilities.receiptToolVersion !== 1) {
+  if (capabilities.receiptToolVersion !== 1 && capabilities.receiptToolVersion !== 2) {
     throw new Error("POD_CHAT_CAPABILITIES_INVALID");
   }
-  return 1;
+  return capabilities.receiptToolVersion;
 }
 
 export function admittedPodActionIds(value: unknown): ReadonlySet<string> | null {
@@ -161,9 +161,9 @@ export function projectPodActionTools(
 
 export function projectPodReceiptTools(
   request: RequestInit,
-  version: 0 | 1,
+  version: 0 | 1 | 2,
 ): RequestInit {
-  if (version === 1) return request;
+  if (version >= 1) return request;
   const turn = record(JSON.parse(String(request.body)));
   if (receiptContinuation(turn)) throw new Error("POD_RECEIPT_UPDATE_REQUIRED");
   if (!Array.isArray(turn.tools)) throw new Error("POD_CHAT_REQUEST_INVALID");

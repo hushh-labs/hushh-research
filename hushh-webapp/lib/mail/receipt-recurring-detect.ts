@@ -41,7 +41,9 @@ export function detectRecurringBills(rows: readonly RecentReceiptRow[], today: D
   const bills: DetectedBill[] = [];
   for (const series of merchantSeries(rows)) {
     const cadence = detectCadence(series.points);
-    if (!cadence || series.points.length < 3) continue;
+    const confirmedTwoPoint =
+      series.points.length === 2 && series.points.every((point) => point.recurring);
+    if (!cadence || (series.points.length < 3 && !confirmedTwoPoint)) continue;
     const amounts = series.points.map((point) => point.minor);
     const priceRise = evaluatePriceRise(series.points.map((point) => ({ at: point.at, minor: point.minor, receiptKey: point.receiptKey, label: series.merchant })), series.currency, today);
     // A bill that never changed until its newest receipt still reads as a fixed amount.
