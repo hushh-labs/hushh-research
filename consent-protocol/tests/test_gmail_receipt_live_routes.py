@@ -257,7 +257,7 @@ def test_live_receipt_request_bounds_reject_before_service(monkeypatch):
     monkeypatch.setattr(gmail, "_live_receipts_service", lambda: service)
 
     too_many = TestClient(_app()).post(
-        "/gmail/receipts/scan", json={"user_id": "owner", "per_page": 13}
+        "/gmail/receipts/scan", json={"user_id": "owner", "per_page": 25}
     )
     oversized = TestClient(_app()).post(
         "/gmail/receipts/detail",
@@ -268,6 +268,39 @@ def test_live_receipt_request_bounds_reject_before_service(monkeypatch):
     assert oversized.status_code == 422
     service.scan.assert_not_awaited()
     service.detail.assert_not_awaited()
+
+
+def test_scan_accepts_batched_per_page_18_and_24(monkeypatch):
+    service = MagicMock()
+    service.scan = AsyncMock(
+        return_value={
+            "items": [_item()],
+            "page": 1,
+            "per_page": 24,
+            "returned_count": 1,
+            "has_more": False,
+            "coverage": _coverage(
+                listed_count=24,
+                candidate_count=24,
+                matched_count=1,
+                max_messages=24,
+                max_scan_messages=1200,
+                rejection_counts={"missing_receipt_signal": 23, "extractor_not_receipt": 0},
+            ),
+        }
+    )
+    monkeypatch.setattr(gmail, "_live_receipts_service", lambda: service)
+    monkeypatch.setattr(gmail, "_revalidate_live_receipt_access", AsyncMock())
+
+    response = TestClient(_app()).post(
+        "/gmail/receipts/scan",
+        json={"user_id": "owner", "page": 1, "per_page": 24},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["per_page"] == 24
+    assert response.json()["coverage"]["max_scan_messages"] == 1200
+    assert service.scan.await_args.kwargs["per_page"] == 24
 
 
 def _coverage(**overrides: object) -> dict:

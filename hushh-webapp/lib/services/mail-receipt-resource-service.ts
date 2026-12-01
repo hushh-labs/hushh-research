@@ -129,49 +129,91 @@ export class MailReceiptResourceService {
         let committed: RefreshResult | null = null;
         let recovered = false;
         let checked = 0;
+        let committedPages = 0;
+        let commitChain: Promise<void> = Promise.resolve();
+        let commitError: unknown = null;
+        const enqueueCommit = (
+          pageResponse: GmailLiveReceiptScanResponse,
+          pageUnavailable: readonly string[],
+          complete: boolean,
+          pendingState: NonNullable<ReceiptSnapshot["sync"]>["pending"],
+          checkedSoFar: number,
+          foundSoFar: number,
+        ) => {
+          const run = commitChain.then(async () => {
+            if (!current()) throw new DOMException("Mail session changed.", "AbortError");
+            const snapshot = await mergeReceiptSnapshot(previous, pageResponse.items, account, pageResponse, pageUnavailable, complete, pendingState);
+            const version = await writeReceiptSnapshot(guarded, snapshot, expected);
+            if (!current()) throw new DOMException("Mail session changed.", "AbortError");
+            // Every verified batch is recoverable, including after a deadline or
+            // process exit. Only the final batch advances the completed checkpoint.
+            publish(key, { snapshot, hydrated: true, progress: { phase: complete ? "saving" : "reading", checked: checkedSoFar, found: foundSoFar } });
+            previous = snapshot; expected = version;
+            committed = { snapshot, ...version, response: pageResponse, complete };
+          });
+          commitChain = run.catch(error => {
+            if (commitError === null) commitError = error;
+          });
+          return run;
+        };
         publish(key, { progress: { phase: "reading", checked: 0, found: 0 } });
-        for (;;) {
-          let retries = 0;
+        try {
           for (;;) {
-            try { response = await GmailReceiptsService.scanReceipts({ idToken, vaultOwnerToken: session.vaultOwnerToken,
-              userId: session.userId, accountId: options.accountId, privateMailbox: options.privateMailbox, accountKey: account, page, cursor, checkpoint, incremental: true, signal }); break; }
-            catch (error) {
-              const code = (error as { code?: string }).code;
-              if (["GMAIL_RECEIPT_CHECKPOINT_EXPIRED", "GMAIL_RECEIPT_CURSOR_EXPIRED"].includes(code ?? "") && !recovered) {
-                recovered = true; checkpoint = null; cursor = null; items = []; unavailable.clear(); page = 1; continue;
+            if (commitError !== null) throw commitError;
+            let retries = 0;
+            for (;;) {
+              try { response = await GmailReceiptsService.scanReceipts({ idToken, vaultOwnerToken: session.vaultOwnerToken,
+                userId: session.userId, accountId: options.accountId, privateMailbox: options.privateMailbox, accountKey: account, page, cursor, checkpoint, incremental: true, signal }); break; }
+              catch (error) {
+                const code = (error as { code?: string }).code;
+                if (["GMAIL_RECEIPT_CHECKPOINT_EXPIRED", "GMAIL_RECEIPT_CURSOR_EXPIRED"].includes(code ?? "") && !recovered) {
+                  await commitChain;
+                  if (commitError !== null) throw commitError;
+                  recovered = true; checkpoint = null; cursor = null; items = []; unavailable.clear(); page = 1; committedPages = 0; continue;
+                }
+                const retryable = (error as { retryable?: boolean }).retryable === true || code === "GMAIL_RECEIPT_SCAN_IN_PROGRESS";
+                if (!retryable || ++retries > 2 || !current()) throw error;
+                const retryDelayMs = code === "GMAIL_RECEIPT_SCAN_IN_PROGRESS" ? 2_000 * retries : 750;
+                await new Promise<void>((resolve, reject) => {
+                  const aborted = () => { clearTimeout(timer); reject(new DOMException("Mail update paused.", "AbortError")); };
+                  const timer = setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(); }, retryDelayMs);
+                  signal.addEventListener("abort", aborted, { once: true });
+                });
               }
-              const retryable = (error as { retryable?: boolean }).retryable === true || code === "GMAIL_RECEIPT_SCAN_IN_PROGRESS";
-              if (!retryable || ++retries > 2 || !current()) throw error;
-              const retryDelayMs = code === "GMAIL_RECEIPT_SCAN_IN_PROGRESS" ? 2_000 * retries : 750;
-              await new Promise<void>((resolve, reject) => {
-                const aborted = () => { clearTimeout(timer); reject(new DOMException("Mail update paused.", "AbortError")); };
-                const timer = setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(); }, retryDelayMs);
-                signal.addEventListener("abort", aborted, { once: true });
-              });
             }
+            if (!current()) throw new DOMException("Mail session changed.", "AbortError");
+            const bySource = new Map(items.map(item => [item.event_id ?? item.source_id, item]));
+            response.items.forEach(item => bySource.set(item.event_id ?? item.source_id, item));
+            items = [...bySource.values()]; response.unavailable_events?.forEach(ref => unavailable.add(ref));
+            checked += response.coverage.listed_count;
+            const complete = !response.coverage.reached_limit && !response.has_more;
+            const progress = response.has_more && response.next_cursor && page <= response.coverage.max_pages
+              ? { cursor: response.next_cursor, page, started_at: startedAt, prior_partial: priorPartial } : null;
+            options.onPage?.(items, page);
+            const hasNextPage = Boolean(progress && !response.coverage.reached_limit);
+            const pageCommit = enqueueCommit(response, [...unavailable], complete, progress, checked, items.length);
+            committedPages += 1;
+            if (committedPages === 1 || !hasNextPage) {
+              // Commit Page 1 immediately so the first screen and resumable
+              // cursor are durable right away; pipeline Pages 2..N writes
+              // concurrently with the next page's network fetch.
+              publish(key, { progress: { phase: "saving", checked, found: items.length } });
+              await pageCommit;
+            } else {
+              publish(key, { progress: { phase: "reading", checked, found: items.length } });
+            }
+            if (!hasNextPage) break;
+            cursor = response.next_cursor ?? null; page += 1;
           }
-          if (!current()) throw new DOMException("Mail session changed.", "AbortError");
-          const bySource = new Map(items.map(item => [item.event_id ?? item.source_id, item]));
-          response.items.forEach(item => bySource.set(item.event_id ?? item.source_id, item));
-          items = [...bySource.values()]; response.unavailable_events?.forEach(ref => unavailable.add(ref));
-          checked += response.coverage.listed_count;
-          publish(key, { progress: { phase: "saving", checked, found: items.length } });
-          const complete = !response.coverage.reached_limit && !response.has_more;
-          const progress = response.has_more && response.next_cursor && page <= response.coverage.max_pages
-            ? { cursor: response.next_cursor, page, started_at: startedAt, prior_partial: priorPartial } : null;
-          options.onPage?.(items, page);
-          const snapshot = await mergeReceiptSnapshot(previous, response.items, account, response, [...unavailable], complete, progress);
-          const version = await writeReceiptSnapshot(guarded, snapshot, expected);
-          if (!current()) throw new DOMException("Mail session changed.", "AbortError");
-          // Every verified batch is recoverable, including after a deadline or
-          // process exit. Only the final batch advances the completed checkpoint.
-          publish(key, { snapshot, hydrated: true, progress: { phase: "reading", checked, found: items.length } });
-          previous = snapshot; expected = version;
-          committed = { snapshot, ...version, response, complete };
-          if (!progress || response.coverage.reached_limit) break;
-          cursor = response.next_cursor ?? null; page += 1;
+          await commitChain;
+          if (commitError !== null) throw commitError;
+          return committed!;
+        } catch (error) {
+          // Wait for any already-enqueued prior page commit before propagating
+          // a provider error so earlier verified pages remain durable on disk.
+          if (current()) await commitChain;
+          throw error;
         }
-        return committed!;
       };
       let result = await execute();
       if (flight.queued && current()) { flight.trailing = true; flight.queued = false; result = await execute(); }

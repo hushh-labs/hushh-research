@@ -187,7 +187,7 @@ async def read_history(
     state: dict[str, Any],
     start: str,
 ) -> dict[str, Any]:
-    params: dict[str, Any] = {"startHistoryId": start, "maxResults": 10}
+    params: dict[str, Any] = {"startHistoryId": start, "maxResults": 25}
     if state.get("token"):
         params["pageToken"] = state["token"]
     try:
@@ -220,7 +220,7 @@ def delta_coverage(
         "pages_scanned": 1,
         "max_messages": per_page,
         "max_pages": MAX_PAGE,
-        "max_scan_messages": 300,
+        "max_scan_messages": per_page * MAX_PAGE,
         "window_start": None,
         "window_end": datetime.fromtimestamp(now, timezone.utc).isoformat(),
         "reached_limit": more and page == MAX_PAGE,
@@ -315,7 +315,9 @@ async def scan_history_page(
 ) -> dict[str, Any]:
     state, start, now = read_history_state(secret, binding, checkpoint, cursor, page, per_page)
     budget = [response_budget]
-    async with httpx.AsyncClient(transport=transport, timeout=10, follow_redirects=False) as client:
+    async with httpx.AsyncClient(
+        transport=transport, http2=transport is None, timeout=10, follow_redirects=False
+    ) as client:
         target = await history_target(ports, client, budget, state, start, cursor is not None)
         history = await read_history(ports, client, budget, state, start)
         selection = select_history(history, state, target, per_page, ports.pagination_token)

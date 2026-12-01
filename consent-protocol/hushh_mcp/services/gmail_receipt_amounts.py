@@ -18,7 +18,7 @@ _MONEY = r"([₹€£$]|Rs\.?)?\s*(" + NUMBER + ")"
 TOTAL = re.compile(
     r"\b(grand\s+total|order\s+total|invoice\s+total|total\s+amount|"
     r"total\s+(?:paid|charged)|amount\s+(?:paid|charged|due)|payment\s+(?:total|received)|"
-    r"total)\b\s*(?:is\s*)?[:=-]?\s*(?:(INR|USD|EUR|GBP)\s*)?"
+    r"total)\b\s*(?:is\s*)?[:=|-]?\s*(?:(INR|USD|EUR|GBP)\s*)?"
     + _MONEY
     + r"(?![0-9])(?:\s*(INR|USD|EUR|GBP))?",
     re.I,
