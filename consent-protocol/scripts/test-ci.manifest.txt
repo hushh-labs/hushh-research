@@ -1401,6 +1401,7 @@ tests/test_pod_local_consent.py
 tests/test_pod_owner_feed.py
 tests/test_pod_todo_sources.py
 tests/test_pod_calendar_schedule.py
+tests/test_pod_calendar_sync.py
 
 tests/test_personal_agent_notification_checkpoint.py
 tests/test_personal_agent_notification_account_limit.py
