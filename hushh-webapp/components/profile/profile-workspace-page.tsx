@@ -3745,8 +3745,12 @@ function ProfilePageContent({
           chevron onClick={() => openVaultBackedPanel("payouts")} />
       </SettingsGroup>
       <SettingsGroup title="Email preferences">
-        <MarketingPreferencePanel model={emailPreference} />
-        <AttemptEmailPanel owner={activePanel === "account" ? applicationOwnerId ?? null : null} />
+        <div id="email-updates">
+          <MarketingPreferencePanel model={emailPreference} />
+        </div>
+        <div id="activity-emails">
+          <AttemptEmailPanel owner={activePanel === "account" ? applicationOwnerId ?? null : null} />
+        </div>
       </SettingsGroup>
       <SettingsGroup title="Account actions">
         <SettingsRow
