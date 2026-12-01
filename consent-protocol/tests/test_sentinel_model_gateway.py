@@ -562,3 +562,66 @@ def test_single_turn_gene_routes_through_sentinel_gateway_in_pod_mode(monkeypatc
     agent = build_single_turn_agent(gene, output_schema=DocumentPeriodAssessmentOutput)
     assert isinstance(agent.model, Gemini)
     assert agent.model.client is not None
+
+
+def test_multi_replica_sentinel_extends_stateless_surrogate_across_replicas() -> None:
+    """Policy sync propagates lease surrogate TTL across independent Sentinel replicas past initial token expiry."""
+    now = {"ts": 1_700_000_000}
+    hmac_key = b"H" * 32
+    ctrl_token = "ctrl-sentinel-multi-replica-012345"
+    sentinel_a = SentinelProxyRuntime(
+        hmac_key=hmac_key,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        clock_s=lambda: now["ts"],
+    )
+    sentinel_b = SentinelProxyRuntime(
+        hmac_key=hmac_key,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        clock_s=lambda: now["ts"],
+    )
+    sentinel_a.start_background()
+    sentinel_b.start_background()
+    try:
+        ctrl_a = SentinelControlClient(
+            base_url=f"http://127.0.0.1:{sentinel_a.control_port}",
+            control_token=ctrl_token,
+        )
+        ctrl_b = SentinelControlClient(
+            base_url=f"http://127.0.0.1:{sentinel_b.control_port}",
+            control_token=ctrl_token,
+        )
+        surrogate = ctrl_a.mint_model_surrogate(
+            lease_id="lease_multi",
+            owner_id="ha1_multi",
+            ttl_seconds=3600,
+            pod_ip="10.42.0.9",
+        )
+        # Advance 65 minutes past the initial 3600s token payload timestamp.
+        now["ts"] += 3900
+        with pytest.raises(SentinelEgressError):
+            sentinel_b.authorize_model_surrogate(surrogate, client_ip="10.42.0.9")
+
+        # Syncing active lease policy with surrogate_ttl_seconds to replica B extends lease validity.
+        assert ctrl_b.set_lease_policy_with_ip(
+            lease_id="lease_multi",
+            owner_id="ha1_multi",
+            pod_ip="10.42.0.9",
+            surrogate_ttl_seconds=14400,
+        )
+        grant = sentinel_b.authorize_model_surrogate(surrogate, client_ip="10.42.0.9")
+        assert grant.lease_id == "lease_multi"
+        assert grant.owner_id == "ha1_multi"
+
+        # Deleting the lease revokes the extended surrogate immediately.
+        assert ctrl_b.delete_lease("lease_multi")
+        with pytest.raises(SentinelEgressError):
+            sentinel_b.authorize_model_surrogate(surrogate, client_ip="10.42.0.9")
+    finally:
+        sentinel_a.stop()
+        sentinel_b.stop()

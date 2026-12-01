@@ -461,3 +461,28 @@ async def test_playwright_hardening_and_sentinel_connect_open_public_web(monkeyp
     assert snap.approved_origins == ("https://docs.playwright.dev",)
     assert BrowserTaskRequest(request_id="req_empty_origins", goal="Browse").allowed_origins == ()
     await fixture.runtime.drain()
+
+    # 4. Paused blank UI Browser launch (allowed_origins=(), start_paused=True) observes without url=None validation failure.
+    paused_fixture = task_runtime_fixture(monkeypatch)
+    paused_fixture.runtime._open_public_web = True
+    try:
+        paused_started = await paused_fixture.runtime.start(
+            paused_fixture.owner,
+            BrowserTaskRequest(
+                request_id="req_open_web_paused_blank",
+                goal="Interactive owner browser session",
+                allowed_origins=(),
+                start_paused=True,
+            ),
+        )
+        paused_task = paused_fixture.runtime._tasks[paused_started.binding.task_id]
+        await paused_task.worker
+        paused_snap = await paused_fixture.runtime.read(
+            paused_fixture.owner, paused_started.binding.task_id
+        )
+        assert paused_snap.phase == "needs_owner"
+        assert paused_snap.code == "BROWSER_AGENT_HALTED"
+        assert paused_snap.control_owner == "owner"
+        assert paused_snap.next_sequence == 2
+    finally:
+        await paused_fixture.runtime.drain()
