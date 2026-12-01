@@ -2479,17 +2479,26 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 
 [data-agent-history-drawer] [data-agent-history-row] > div > button,
 [data-agent-history-drawer] [data-drive-sharing-row],
-[data-agent-history-drawer] [data-agent-history-footer] button,
-[data-agent-history-drawer] [data-chat-new-button] {
+[data-agent-history-drawer] [data-agent-history-footer] button {
   min-height: 44px;
   padding: var(--app-side-pane-row-inset);
   gap: var(--app-side-pane-row-gap);
 }
 
-[data-agent-history-drawer] [data-chat-new-button] > svg,
+[data-agent-history-drawer] [data-chat-new-button] {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+}
+
 [data-agent-history-drawer] [data-drive-sharing-row] > :first-child {
   height: 22px;
   width: 22px;
+}
+
+[data-agent-history-drawer] [data-chat-new-button] > svg {
+  height: 20px;
+  width: 20px;
 }
 
 [data-agent-history-drawer] [data-agent-history-section-label] {
@@ -6969,6 +6978,9 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 .agent-chat-composer-compact {
   padding: 0.25rem 0.5rem 0.25rem 1rem;
 }
+.agent-chat-composer-compact:has([data-testid="agent-chat-attach-trigger"]) {
+  padding: 0.25rem 0.5rem;
+}
 .agent-chat-composer-field {
   box-sizing: border-box;
   font-size: 1rem;
@@ -8065,7 +8077,7 @@ html[data-accent="gold"].dark {
 
 /* Chat keeps the same shared navbar as every other route, but its accent is
    always iOS blue. The bottom shell is outside the Chat page's token scope. */
-html:has([data-direct-message-page]) {
+html.direct-messages-palette {
   --chat-ios-accent: #0071e3;
   --chat-glass: rgba(255, 255, 255, 0.68);
   --chat-glass-edge: rgba(255, 255, 255, 0.65);
@@ -8093,7 +8105,7 @@ html:has([data-direct-message-page]) {
   --accent: #0071e3;
 }
 
-html.dark:has([data-direct-message-page]) {
+html.dark.direct-messages-palette {
   --chat-ios-accent: #0a84ff;
   --chat-glass: rgba(30, 30, 36, 0.62);
   --chat-glass-edge: rgba(255, 255, 255, 0.14);
@@ -8121,7 +8133,7 @@ html.dark:has([data-direct-message-page]) {
   --accent: #0a84ff;
 }
 
-html:has([data-direct-message-page]) [data-app-bottom-shell] {
+html.direct-messages-palette [data-app-bottom-shell] {
   --app-accent: var(--chat-ios-accent);
   --app-accent-deep: var(--chat-ios-accent);
   --app-accent-bright: var(--chat-ios-accent);
@@ -8132,7 +8144,7 @@ html:has([data-direct-message-page]) [data-app-bottom-shell] {
   --accent: var(--chat-ios-accent);
 }
 
-html.dark:has([data-direct-message-page]) [data-app-bottom-shell] {
+html.dark.direct-messages-palette [data-app-bottom-shell] {
   --app-accent: var(--chat-ios-accent);
   --app-accent-deep: var(--chat-ios-accent);
   --app-accent-bright: var(--chat-ios-accent);
@@ -8724,90 +8736,87 @@ html.native-android [data-app-pane-material="profile"] {
  * every route switch into a spatial direction on <html> (`data-route-direction`:
  * `tab-forward` | `tab-back` | `push` | `pop` | `crossfade`):
  *
- *   1. Native View Transitions API (supported browsers): pins the persistent
- *      Top App Bar (`app-top-shell`) and Bottom Shell (`app-bottom-shell`)
- *      rock-steady while the outgoing and incoming route snapshots cross-glide
- *      simultaneously on the compositor (transform + opacity only, zero blank
- *      flash).
+ *   1. Native View Transitions API (supported browsers): captures only route
+ *      content while persistent chrome stays live and interactive. Outgoing
+ *      and incoming snapshots cross-glide on the compositor.
  *   2. Directional CSS fallback (unsupported browsers / compatibility history
  *      writes): animates `[data-app-shell-content="true"]` with the same
  *      Apple HIG spring curve and spatial direction.
  * ========================================================================== */
-:root[data-view-transition-active="true"] [data-ui-role="top-navigation"] {
-  view-transition-name: app-top-shell;
+:root[data-view-transition-active="true"] {
+  view-transition-name: none;
 }
 
-:root[data-view-transition-active="true"] [data-app-bottom-shell] {
-  view-transition-name: app-bottom-shell;
+:root[data-view-transition-active="true"] [data-app-shell-content="true"] {
+  view-transition-name: app-route-content;
 }
 
-::view-transition-group(app-top-shell),
-::view-transition-group(app-bottom-shell) {
-  z-index: 200;
-  animation-duration: 0s;
+::view-transition-group(app-route-content) {
+  overflow: clip;
 }
 
-::view-transition-old(app-top-shell),
-::view-transition-new(app-top-shell),
-::view-transition-old(app-bottom-shell),
-::view-transition-new(app-bottom-shell) {
-  animation: none;
-  mix-blend-mode: normal;
+/* Snapshots present motion; live shell controls continue to own input. */
+::view-transition,
+::view-transition-group(*),
+::view-transition-image-pair(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  pointer-events: none;
 }
 
-::view-transition-old(root),
-::view-transition-new(root) {
+::view-transition-old(app-route-content),
+::view-transition-new(app-route-content) {
   animation-duration: var(--motion-route-tab-duration);
   animation-timing-function: var(--motion-route-spring-ease);
   animation-fill-mode: both;
   mix-blend-mode: normal;
 }
 
-:root[data-route-direction="crossfade"]::view-transition-old(root) {
+:root[data-route-direction="crossfade"]::view-transition-old(app-route-content) {
   animation-name: app-vt-fade-out;
 }
 
-:root[data-route-direction="crossfade"]::view-transition-new(root) {
+:root[data-route-direction="crossfade"]::view-transition-new(app-route-content) {
   animation-name: app-vt-fade-in;
 }
 
-:root[data-route-direction="tab-forward"]::view-transition-old(root) {
+:root[data-route-direction="tab-forward"]::view-transition-old(app-route-content) {
   animation-name: app-vt-tab-forward-out;
   animation-duration: var(--motion-route-tab-duration);
 }
 
-:root[data-route-direction="tab-forward"]::view-transition-new(root) {
+:root[data-route-direction="tab-forward"]::view-transition-new(app-route-content) {
   animation-name: app-vt-tab-forward-in;
   animation-duration: var(--motion-route-tab-duration);
 }
 
-:root[data-route-direction="tab-back"]::view-transition-old(root) {
+:root[data-route-direction="tab-back"]::view-transition-old(app-route-content) {
   animation-name: app-vt-tab-back-out;
   animation-duration: var(--motion-route-tab-duration);
 }
 
-:root[data-route-direction="tab-back"]::view-transition-new(root) {
+:root[data-route-direction="tab-back"]::view-transition-new(app-route-content) {
   animation-name: app-vt-tab-back-in;
   animation-duration: var(--motion-route-tab-duration);
 }
 
-:root[data-route-direction="push"]::view-transition-old(root) {
+:root[data-route-direction="push"]::view-transition-old(app-route-content) {
   animation-name: app-vt-push-out;
   animation-duration: var(--motion-route-push-duration);
 }
 
-:root[data-route-direction="push"]::view-transition-new(root) {
+:root[data-route-direction="push"]::view-transition-new(app-route-content) {
   animation-name: app-vt-push-in;
   animation-duration: var(--motion-route-push-duration);
 }
 
-:root[data-route-direction="pop"]::view-transition-old(root) {
+:root[data-route-direction="pop"]::view-transition-old(app-route-content) {
   animation-name: app-vt-pop-out;
   animation-duration: var(--motion-route-pop-duration);
   z-index: 2;
 }
 
-:root[data-route-direction="pop"]::view-transition-new(root) {
+:root[data-route-direction="pop"]::view-transition-new(app-route-content) {
   animation-name: app-vt-pop-in;
   animation-duration: var(--motion-route-pop-duration);
   z-index: 1;
@@ -8970,12 +8979,10 @@ html.native-android [data-app-pane-material="profile"] {
   }
 }
 
-/* Standard Morphy expressive content enter. Layouts and components that swap
- * within a settled route (wizard steps, tab panels, controlled pager panels)
- * use the same opening vector, duration, and emphasized easing as the shared
- * GSAP route reveal: 0 -> 1 opacity, 8px -> 0 vertical settle, 450ms. This is
- * deliberately an enter-only utility; route exit remains owned exclusively by
- * useRouteTransition. Do NOT use ad-hoc tailwind animate-in/duration-* here. */
+/* Entrance for new content and explicit wizard steps. Retained tab panels and
+ * restored transcripts stay visible immediately; do not stack this utility
+ * under another entrance or pager. Route motion belongs to useRouteTransition.
+ * Do NOT use ad-hoc tailwind animate-in/duration-* here. */
 .motion-step-enter {
   animation: app-step-enter var(--motion-page-enter-duration)
     var(--motion-ease-emphasized) both;

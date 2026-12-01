@@ -1,0 +1,248 @@
+// @vitest-environment jsdom
+
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  RetainedPrimaryTabDeck,
+  resolveRetainedPrimaryTabSlot,
+} from "@/components/app-ui/retained-primary-tab-deck";
+import { runCompositorTransformSpring } from "@/lib/motion/closed-form-spring";
+import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
+
+const mountCounts = vi.hoisted(() => ({
+  chatMounts: 0,
+  chatUnmounts: 0,
+  oneMounts: 0,
+  connectMounts: 0,
+  feedMounts: 0,
+}));
+
+vi.mock("@/lib/referral/use-redeem-referral-attribution", () => ({
+  useRedeemReferralAttribution: () => undefined,
+}));
+vi.mock("@/components/onboarding/onboarding-journey-guard", () => ({
+  OnboardingJourneyGuard: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/vault/vault-lock-guard", () => ({
+  VaultLockGuard: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/auth/phone-mandate-guard", () => ({
+  PhoneMandateGuard: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/app-ui/native-test-beacon", () => ({
+  NativeTestBeacon: () => null,
+}));
+vi.mock("@/components/connections/hussh-pods-cloud-card", () => ({
+  SandboxCutoverStatusPill: () => null,
+}));
+vi.mock("@/components/feed/feed-push-prompt", () => ({
+  OneAppNotificationBanner: () => null,
+}));
+vi.mock("@/components/observability/location-funnel-observer", () => ({
+  LocationFunnelObserver: () => null,
+  LocationVaultUnlockedObserver: () => null,
+}));
+
+vi.mock("@/components/agent/agent-chat-workspace", async () => {
+  const React = await import("react");
+  return {
+    AgentChatWorkspace: ({ retainedCanonicalRoot }: { retainedCanonicalRoot?: boolean }) => {
+      const [draft, setDraft] = useState("initial-draft");
+      React.useEffect(() => {
+        mountCounts.chatMounts += 1;
+        return () => {
+          mountCounts.chatUnmounts += 1;
+        };
+      }, []);
+      return (
+        <div
+          data-testid="retained-chat-surface"
+          data-retained-root={String(Boolean(retainedCanonicalRoot))}
+        >
+          <button type="button" onClick={() => setDraft("edited-draft")}>
+            Mutate draft
+          </button>
+          <span>{draft}</span>
+        </div>
+      );
+    },
+  };
+});
+
+vi.mock("@/app/one/page", () => ({
+  default: () => {
+    mountCounts.oneMounts += 1;
+    return <div data-testid="retained-one-surface">One Dashboard</div>;
+  },
+}));
+
+vi.mock("@/app/connect/page-client", () => ({
+  default: () => {
+    mountCounts.connectMounts += 1;
+    return <div data-testid="retained-connect-surface">Connect Workspace</div>;
+  },
+}));
+
+vi.mock("@/components/feed/feed-funding-detail", () => ({
+  FeedWithRecordDetail: () => {
+    mountCounts.feedMounts += 1;
+    return <div data-testid="retained-feed-surface">Feed Workspace</div>;
+  },
+}));
+
+describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
+  it("preserves workspace state across primary tab switches and tears down immediately on vault lock (negative security control)", async () => {
+    mountCounts.chatMounts = 0;
+    mountCounts.chatUnmounts = 0;
+
+    const view = render(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="chat"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+
+    const chatNode = await screen.findByTestId("retained-chat-surface");
+    expect(chatNode).toHaveAttribute("data-retained-root", "true");
+    act(() => {
+      screen.getByRole("button", { name: "Mutate draft" }).click();
+    });
+    expect(screen.getByText("edited-draft")).toBeInTheDocument();
+
+    // Switch to One (/one): Chat must stay in the DOM inside <Activity mode="hidden">
+    // with its draft state intact, and exactly one active scroll root may exist.
+    view.rerender(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="dashboard"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("retained-one-surface")).toBeVisible(),
+    );
+    expect(
+      view.container.querySelectorAll('[data-app-scroll-root="true"]'),
+    ).toHaveLength(1);
+    expect(
+      view.container.querySelectorAll('[data-app-shell-content="true"]'),
+    ).toHaveLength(1);
+
+    // Return to Chat: exact same DOM node and in-memory state survive without remount.
+    view.rerender(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="chat"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+    expect(screen.getByTestId("retained-chat-surface")).toBe(chatNode);
+    expect(screen.getByText("edited-draft")).toBeInTheDocument();
+
+    // Negative security control: vault lock (`enabled = false`) must immediately
+    // destroy all retained private workspace DOM.
+    view.rerender(
+      <RetainedPrimaryTabDeck
+        enabled={false}
+        activeSlot={null}
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+    expect(screen.queryByTestId("retained-chat-surface")).toBeNull();
+    expect(screen.queryByTestId("retained-one-surface")).toBeNull();
+  });
+
+  it("excludes public knowledge, invitation, and explicit redirect root entries from the retained Chat slot", () => {
+    expect(
+      resolveRetainedPrimaryTabSlot("/", {
+        enabled: true,
+        isPublicKnowledgeWorkspace: false,
+        hasExplicitRootRedirect: false,
+        isOneInvitation: false,
+      }),
+    ).toBe("chat");
+    expect(
+      resolveRetainedPrimaryTabSlot("/", {
+        enabled: true,
+        isPublicKnowledgeWorkspace: false,
+        hasExplicitRootRedirect: true,
+        isOneInvitation: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveRetainedPrimaryTabSlot("/", {
+        enabled: true,
+        isPublicKnowledgeWorkspace: false,
+        hasExplicitRootRedirect: false,
+        isOneInvitation: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveRetainedPrimaryTabSlot("/one/kai", {
+        enabled: true,
+        isPublicKnowledgeWorkspace: false,
+        hasExplicitRootRedirect: false,
+        isOneInvitation: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("strips transient Profile overlay params without disturbing route-owned query params", () => {
+    expect(
+      stripTransientOverlaySearchString(
+        "tab=portfolio&profile_pane=1&profile_panel=security&profile_detail=vault",
+      ),
+    ).toBe("tab=portfolio");
+    expect(stripTransientOverlaySearchString("profile_pane=1")).toBe("");
+    expect(stripTransientOverlaySearchString("view=people&action=share")).toBe(
+      "view=people&action=share",
+    );
+  });
+
+  it("drives WAAPI compositor transform springs and preserves mid-flight state on cancel", () => {
+    const el = document.createElement("div");
+    let capturedKeyframes: Keyframe[] = [];
+    const cancelSpy = vi.fn();
+    el.animate = vi.fn((keyframes) => {
+      capturedKeyframes = keyframes as Keyframe[];
+      return {
+        currentTime: 80,
+        onfinish: null,
+        cancel: cancelSpy,
+      } as unknown as Animation;
+    });
+
+    let latestVel = 0;
+    const handle = runCompositorTransformSpring({
+      element: el,
+      from: 0,
+      to: 2,
+      options: { visualDuration: 0.24, bounce: 0.06 },
+      formatTransform: (pos) => `translate3d(${pos * 100}%, 0, 0)`,
+      onUpdate: (_pos, vel) => {
+        latestVel = vel;
+      },
+    });
+
+    expect(el.animate).toHaveBeenCalledOnce();
+    expect(capturedKeyframes.length).toBeGreaterThan(20);
+    expect(capturedKeyframes.at(-1)?.transform).toBe("translate3d(200%, 0, 0)");
+
+    const mid = handle.getState();
+    expect(mid.running).toBe(true);
+    expect(mid.value).toBeGreaterThan(0);
+    expect(mid.value).toBeLessThan(2);
+
+    handle.cancel();
+    expect(cancelSpy).toHaveBeenCalledOnce();
+    expect(Math.abs(latestVel)).toBeGreaterThan(0);
+  });
+});

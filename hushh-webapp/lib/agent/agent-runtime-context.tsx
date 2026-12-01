@@ -38,6 +38,7 @@ import {
   resolveOnboardingCapabilityForRoute,
   ROUTES,
 } from "@/lib/navigation/routes";
+import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
 import { deriveVoiceRouteScreen } from "@/lib/kai/actions/route-screen-derivation";
 import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
@@ -61,6 +62,7 @@ import {
   type MorphyAxPresentationState,
   type MorphyAxSnapshotV1,
 } from "@/lib/morphy-ax";
+import { useActiveA2uiMorphySummary } from "@/lib/a2ui/active-bridge-registry";
 import { getVoiceV2Flags } from "@/lib/voice/voice-feature-flags";
 import { useLocalOnboardingHandlerRevision } from "@/lib/agent/local-onboarding-actions";
 import {
@@ -161,11 +163,14 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
   // no DOM inference or second action registry is involved.
   const surfaceMetadata = useVoiceSurfaceMetadata();
   const localHandlerRevision = useLocalOnboardingHandlerRevision();
+  const a2uiSurfaces = useActiveA2uiMorphySummary();
   // App Router is the query-state authority. This provider already lives under
   // the root Suspense boundary, so subscribing here does not affect static
   // export. Never wrap History: Next owns its insertion-effect settlement and
   // native post-auth routing must not acquire a second route publisher.
-  const routeQuery = searchParams.toString();
+  // Strip transient overlay params (e.g., ?profile_pane=1) so opening or
+  // closing shell drawers never invalidates the underlying workspace runtime.
+  const routeQuery = stripTransientOverlaySearchString(searchParams);
   const { userId: uid } = useAuth();
   const {
     isVaultUnlocked,
@@ -236,26 +241,38 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
           if (active) setPreVaultState(null);
         });
     };
-    const isGmailRoute =
-      path.startsWith("/one/gmail") ||
-      path.startsWith("/one/setup/gmail") ||
-      path.startsWith("/one/email");
+    const cachedInitial = cache.get<PreVaultUserState>(cacheKey);
+    const isOnboardingMutationRoute =
+      path === ROUTES.GETTING_STARTED ||
+      path === ROUTES.LOGIN ||
+      path === ROUTES.PHONE_MANDATE ||
+      path === ROUTES.ONE_SETUP ||
+      path.startsWith(`${ROUTES.ONE_SETUP}/`);
     let cancelIdle: (() => void) | null = null;
-    if (isGmailRoute && typeof window !== "undefined") {
-      if ("requestIdleCallback" in window) {
-        const requestIdle = window.requestIdleCallback as (
-          callback: IdleRequestCallback,
-          options?: IdleRequestOptions,
-        ) => number;
-        const cancel = window.cancelIdleCallback as (handle: number) => void;
-        const handle = requestIdle(loadPreVaultState, { timeout: 4_000 });
-        cancelIdle = () => cancel(handle);
+    if (cachedInitial) {
+      setPreVaultState((prev) => (prev === cachedInitial ? prev : cachedInitial));
+    }
+    if (!cachedInitial || isOnboardingMutationRoute) {
+      const isGmailRoute =
+        path.startsWith("/one/gmail") ||
+        path.startsWith("/one/setup/gmail") ||
+        path.startsWith("/one/email");
+      if (isGmailRoute && typeof window !== "undefined") {
+        if ("requestIdleCallback" in window) {
+          const requestIdle = window.requestIdleCallback as (
+            callback: IdleRequestCallback,
+            options?: IdleRequestOptions,
+          ) => number;
+          const cancel = window.cancelIdleCallback as (handle: number) => void;
+          const handle = requestIdle(loadPreVaultState, { timeout: 4_000 });
+          cancelIdle = () => cancel(handle);
+        } else {
+          const timeout = globalThis.setTimeout(loadPreVaultState, 1_000);
+          cancelIdle = () => globalThis.clearTimeout(timeout);
+        }
       } else {
-        const timeout = globalThis.setTimeout(loadPreVaultState, 1_000);
-        cancelIdle = () => globalThis.clearTimeout(timeout);
+        loadPreVaultState();
       }
-    } else {
-      loadPreVaultState();
     }
     const unsubscribe = cache.subscribe((event) => {
       if (event.type === "set" && event.key === cacheKey) {
@@ -453,6 +470,7 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
       });
       const morphyAxSnapshot = buildMorphyAxSnapshot(compatibilitySnapshot, {
         signedIn,
+        ...(a2uiSurfaces ? { a2uiSurfaces } : {}),
       });
       const morphyAxEnabled = getVoiceV2Flags().morphyAxEnabled;
       const oneVoiceContextSnapshot = morphyAxEnabled
@@ -492,6 +510,7 @@ export function AgentRuntimeStateProvider({ children }: { children: ReactNode })
       signedIn,
       surfaceMetadata,
       localHandlerRevision,
+      a2uiSurfaces,
       voicePreferences,
     ]
   );

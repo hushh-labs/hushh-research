@@ -224,6 +224,78 @@ describe("Private Pod chat history and chunk-skew crash resilience", () => {
     consoleSpy.mockRestore();
   });
 
+  it("never enters a Maximum update depth exceeded loop when A2uiSurfaceView renders under useActiveA2uiMorphySummary with inline callbacks", async () => {
+    const { A2uiSurfaceView } = await import("@/components/a2ui/a2ui-surface-view");
+    const { useActiveA2uiMorphySummary } = await import("@/lib/a2ui/active-bridge-registry");
+    const { ONE_A2UI_CATALOG, applyA2uiMessage } = await import("@/lib/a2ui/surface-store");
+
+    const map = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "incoming_test_req",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Request from Advisor",
+            capabilityAccent: "consent",
+            children: ["actions"],
+          },
+          {
+            id: "actions",
+            component: "ActionRow",
+            align: "end",
+            actions: [
+              {
+                label: "Check with One",
+                intent: "check_fulfillment_with_one",
+                variant: "primary",
+                semanticRole: "action",
+                density: "default",
+              },
+            ],
+          },
+        ],
+        dataModel: { requestId: "req-1" },
+      },
+    });
+    const entry = map.entries().next().value!;
+    const onRenderEffect = vi.fn();
+    const actionIntents: string[] = [];
+
+    function RuntimeSubscribedParent() {
+      const summary = useActiveA2uiMorphySummary();
+      const [counter, setCounter] = useState(0);
+      React.useEffect(() => {
+        onRenderEffect();
+      });
+      return (
+        <div>
+          <span data-testid="active-surface-count">
+            {summary?.surface_ids.length ?? 0}:{counter}
+          </span>
+          <A2uiSurfaceView
+            surfaceId={entry[0]}
+            surface={entry[1]}
+            onSurfaceAction={(_sid, intent) => {
+              actionIntents.push(`${intent}:${counter}`);
+              setCounter((value) => value + 1);
+            }}
+          />
+        </div>
+      );
+    }
+
+    render(<RuntimeSubscribedParent />);
+    expect(screen.getByTestId("active-surface-count").textContent).toBe("1:0");
+    expect(onRenderEffect.mock.calls.length).toBeLessThan(6);
+
+    fireEvent.click(screen.getByRole("button", { name: "Check with One" }));
+    expect(actionIntents).toEqual(["check_fulfillment_with_one:0"]);
+    expect(screen.getByTestId("active-surface-count").textContent).toBe("1:1");
+  });
+
   it("isolates auxiliary chat panels and guards malformed outgoing consent cards, CSS chunk errors, and React error codes", async () => {
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const { ChatAuxiliarySectionErrorBoundary } = await import(

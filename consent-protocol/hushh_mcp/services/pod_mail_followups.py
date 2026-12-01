@@ -394,6 +394,16 @@ async def assess_mail(
         page = await reader.read(
             "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}
         )
+    elif operation == "overview-search":
+        from hushh_mcp.agents.email.chat_tools import _loaded_embedding_client
+
+        page = await reader.search_hybrid(
+            intent=selection.query,
+            queries=[selection.query],
+            limit=12,
+            read_top_bodies=0,
+            embedding_client=_loaded_embedding_client(),
+        )
     else:
         source = open_source_id(selection.source, owner_user_id=owner, key=key)
         if source.account != credential_id:
@@ -411,18 +421,62 @@ async def assess_mail(
             await reader.require_current()
             return {"content": base64.b64encode(result["content"]).decode("ascii")}
         page = await reader.read_threads(
-            message_ids=[source.message_id], whole_thread=operation == "check", include_headers=True
+            message_ids=[source.message_id],
+            whole_thread=operation in {"check", "thread"},
+            include_headers=True,
         )
     rows = page["untrusted_external_content"]
     ids = reader.offered_message_ids()
     if len(rows) != len(ids):
         raise _refuse(502, "MAIL_SOURCE_UNAVAILABLE")
-    if operation == "search":
+    if operation in {"search", "overview-search"}:
+        if operation == "overview-search":
+            await reader.require_current()
         return {
             "items": [
-                {"source": source_ref(identity), "subject": row["subject"], "sender": row["sender"]}
+                {
+                    "source": source_ref(identity),
+                    "subject": row["subject"],
+                    "sender": row["sender"],
+                    **(
+                        {"received_at": row.get("received_at")}
+                        if operation == "overview-search"
+                        else {}
+                    ),
+                }
                 for row, identity in zip(rows, ids, strict=True)
             ]
+        }
+    if operation == "thread":
+        truncated = bool(page.get("truncated"))
+        if source.message_id not in ids:
+            if not truncated:
+                raise _refuse(409, "MAIL_SOURCE_CHANGED")
+            reader = new_reader()
+            page = await reader.read_threads(message_ids=[source.message_id], whole_thread=False)
+            rows = page["untrusted_external_content"]
+            ids = reader.offered_message_ids()
+            if ids != (source.message_id,) or len(rows) != 1:
+                raise _refuse(409, "MAIL_SOURCE_CHANGED")
+        await reader.require_current()
+        return {
+            "truncated": truncated,
+            "items": [
+                {
+                    "source": source_ref(identity),
+                    **{
+                        field: row.get(field)
+                        for field in (
+                            "subject",
+                            "sender",
+                            "received_at",
+                            "body",
+                            "body_truncated",
+                        )
+                    },
+                }
+                for row, identity in zip(rows, ids, strict=True)
+            ],
         }
     if operation == "check":
         if page.get("truncated"):

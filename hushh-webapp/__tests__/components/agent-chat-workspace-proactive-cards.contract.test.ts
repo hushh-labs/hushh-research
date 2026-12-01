@@ -101,7 +101,7 @@ describe("Agent One chat workspace wiring contract", () => {
     expect(source).toMatch(
       // A centered time separator may open the group; the turn itself is still
       // the workspace's own AgentBubble.
-      /renderBubble=\{\(message: ChatOnboardingBubbleMessage\) => \((?:(?!renderBubble)[\s\S]){0,400}?<AgentBubble message=\{message\} \/>/,
+      /renderBubble=\{\(message: ChatOnboardingBubbleMessage\) => \((?:(?!renderBubble)[\s\S]){0,400}?<AgentBubble message=\{message\}\s[^>]*\/>/,
     );
     // Only an explicitly armed name answer is kept from the model; everything
     // else typed in the composer is an ordinary turn.

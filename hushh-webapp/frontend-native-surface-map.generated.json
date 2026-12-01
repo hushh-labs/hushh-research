@@ -1324,8 +1324,8 @@
         "route": "/getting-started",
         "classification": "native-required-functional",
         "initialRoute": "/getting-started",
-        "expectedMarker": "native-route-getting-started",
-        "expectedRoute": "/getting-started",
+        "expectedMarker": "native-route-login",
+        "expectedRoute": "/login",
         "autoReviewerLogin": false,
         "expectedAuth": "anonymous",
         "allowedDataStates": [
@@ -2864,7 +2864,7 @@
       "native": {
         "route": "/one/connect",
         "classification": "native-required-functional",
-        "initialRoute": "/login?redirect=%2Fconnect",
+        "initialRoute": "/login?redirect=%2Fone%2Fconnect",
         "expectedMarker": "native-route-connect",
         "expectedRoute": "/one/connect",
         "autoReviewerLogin": true,
@@ -3408,8 +3408,8 @@
       },
       "native": {
         "route": "/one/files",
-        "classification": "excluded-web-only",
-        "reason": "GAP: encrypted BYOC Files uses browser streaming and file-picker controls. Native transfer, key continuity, and direct-pod admission require device acceptance before enabling this route."
+        "classification": "excluded-conditional-handoff",
+        "reason": "Eligible nonproduction accounts can open the existing Files workspace from One on iPhone. Verify its controls and authored return in the iOS journey. Cross-platform native encrypted transfer, owner key continuity, and direct-pod admission require separate device evidence."
       },
       "shell": {
         "app_page_shell": false,
@@ -9651,7 +9651,7 @@
             "callback_error": "Return to the verified callback recovery path without claiming success.",
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
-          "completion_boundary": "Ordinary task saves require owner confirmation. Scheduled results reflect the current Pod's last-run receipt, including uncertain outcomes. Back closes the scheduled-runs view before leaving Tasks.",
+          "completion_boundary": "Ordinary task saves require owner confirmation. Scheduled runs appear on the Tasks page and results reflect the current Pod's last-run receipt, including uncertain outcomes. When a native workspace opens scheduled runs as a dialog, Back closes that dialog before leaving Tasks.",
           "next_route": null,
           "return_policy": "stay",
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
@@ -11657,5 +11657,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "5c2e5918986196aba7018bb02020731e5f4e9f8cdc013eea6397b93afceb9988"
+  "content_sha256": "b015b9fbbb42fdc82101a248b7e8681793d33c6f6b9c65b8a024ae43309fd0cc"
 }

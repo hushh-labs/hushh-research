@@ -3497,6 +3497,26 @@ async def propose_information_request(
         ]
         profile_path = f"/people/{person_ref}"
         if not requestable:
+            from hushh_mcp.one_adk.morphy_a2ui import (
+                FormatPreference,
+                build_open_ended_ask_surface,
+            )
+            from hushh_mcp.services.pkm_answer_request_service import (
+                infer_institution_from_question,
+            )
+
+            ask_question = (question or fields or "").strip() or f"Request {fields}"
+            ask_purpose = (purpose or "").strip() or "To review requested information"
+            detected_institution = infer_institution_from_question(ask_question)
+            institution_hint = detected_institution if detected_institution != "Brokerage" else None
+            fmt_pref: FormatPreference = (
+                "pdf"
+                if any(
+                    word in ask_question.lower()
+                    for word in ("statement", "pdf", "document", "1099", "tax")
+                )
+                else "either"
+            )
             return {
                 "status": "nothing_requestable",
                 "person": {
@@ -3504,17 +3524,59 @@ async def propose_information_request(
                     "personRef": person_ref,
                     "profilePath": profile_path,
                 },
-                "message": f"{display_name} has not made any information requestable yet.",
+                "openEndedAsk": {
+                    "personRef": person_ref,
+                    "displayName": display_name,
+                    "question": ask_question,
+                    "purpose": ask_purpose,
+                    "formatPreference": fmt_pref,
+                    "offeredAmountCents": 0,
+                    "surface": build_open_ended_ask_surface(
+                        recipient_name=display_name,
+                        question=ask_question,
+                        purpose=ask_purpose,
+                        format_preference=fmt_pref,
+                        institution_name=institution_hint,
+                    ),
+                },
+                "message": (
+                    f"{display_name} has not made a matching scope available yet. "
+                    "You can send an open-ended request directly to their One chat from the card below."
+                ),
             }
         matched, unmatched, reasons = _propose_scopes(
             requestable, fields, question, ignore_words=(display_name, person)
         )
         if not matched:
+            from hushh_mcp.one_adk.morphy_a2ui import (
+                FormatPreference,
+                build_open_ended_ask_surface,
+            )
+            from hushh_mcp.services.pkm_answer_request_service import (
+                infer_institution_from_question,
+            )
+
             by_domain: dict[str, list[str]] = {}
             for item in requestable[:40]:
                 by_domain.setdefault(str(item.get("domain") or "Other"), []).append(
                     str(item.get("label") or "Information")
                 )
+            ask_question = (question or fields or "").strip() or f"Request {fields}"
+            ask_purpose = (purpose or "").strip() or "To review requested information"
+            detected_institution_unmatched = infer_institution_from_question(ask_question)
+            institution_hint_unmatched = (
+                detected_institution_unmatched
+                if detected_institution_unmatched != "Brokerage"
+                else None
+            )
+            fmt_pref_unmatched: FormatPreference = (
+                "pdf"
+                if any(
+                    word in ask_question.lower()
+                    for word in ("statement", "pdf", "document", "1099", "tax")
+                )
+                else "either"
+            )
             return {
                 "status": "needs_clarification",
                 "person": {
@@ -3531,9 +3593,24 @@ async def propose_information_request(
                         [item for item in requestable if is_proposable_entry(item)], limit=3
                     )
                 ],
+                "openEndedAsk": {
+                    "personRef": person_ref,
+                    "displayName": display_name,
+                    "question": ask_question,
+                    "purpose": ask_purpose,
+                    "formatPreference": fmt_pref_unmatched,
+                    "offeredAmountCents": 0,
+                    "surface": build_open_ended_ask_surface(
+                        recipient_name=display_name,
+                        question=ask_question,
+                        purpose=ask_purpose,
+                        format_preference=fmt_pref_unmatched,
+                        institution_name=institution_hint_unmatched,
+                    ),
+                },
                 "message": (
-                    f"Nothing {display_name} makes available matches that. Name the "
-                    "alternatives in plain words and ask which one they mean. Nothing was sent."
+                    f"Nothing {display_name} makes available matches that yet. "
+                    "Name any close alternatives or invite them to review the open-ended request card. Nothing was sent."
                 ),
             }
         if len(matched) > 50:
@@ -3914,7 +3991,7 @@ async def propose_document_request(
 
     user_texts = _document_request_user_texts(tool_context)
 
-    user_id, blocked = await _read_tool_user_id(tool_context)
+    user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
     if user_id is None:
@@ -3923,24 +4000,33 @@ async def propose_document_request(
     if question is not None:
         return {"status": "needs_clarification", "message": question}
     try:
+        from hushh_mcp.services.pod_information_discovery import private_information_discovery
+
+        private_discovery = private_information_discovery(user_id)
+        connections_service = private_discovery or ConnectionsService()
         person_ref, display_name = await asyncio.to_thread(
             _resolve_person_for_information,
-            ConnectionsService(),
+            connections_service,
             user_id,
             person,
             tool_context,
             selection_handle,
         )
-        _, relationship = await asyncio.to_thread(
-            PersonProfileService().get_relationship_target,
-            viewer_user_id=user_id,
-            public_person_ref=person_ref,
-        )
-        if relationship.get("status") != "connected":
-            return {
-                "status": "connection_required",
-                "message": "Connect with this person before requesting documents.",
-            }
+        if private_discovery:
+            _, blocked = await _information_read_user_id(tool_context)
+            if blocked is not None:
+                return blocked
+        else:
+            _, relationship = await asyncio.to_thread(
+                PersonProfileService().get_relationship_target,
+                viewer_user_id=user_id,
+                public_person_ref=person_ref,
+            )
+            if relationship.get("status") != "connected":
+                return {
+                    "status": "connection_required",
+                    "message": "Connect with this person before requesting documents.",
+                }
         invocation_id = str(getattr(tool_context, "invocation_id", "") or "")
         receipt_data = tool_context.state.get(_STATE_DOCUMENT_CLOCK_RECEIPT)
         try:

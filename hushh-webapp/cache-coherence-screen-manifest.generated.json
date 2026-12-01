@@ -1660,7 +1660,7 @@
         "stream patch latency through route_refresh_completed"
       ],
       "realtime_policy": "cached shell/data renders first; stream patches active view state and cache through service-layer adapters only",
-      "reviewer_fixture": "/login?redirect=%2Fconnect",
+      "reviewer_fixture": "/login?redirect=%2Fone%2Fconnect",
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
@@ -7516,5 +7516,5 @@
       ]
     }
   ],
-  "content_sha256": "80d83fd22d66f5971d8b45b77c6d997ae81782c706121fc637822eb4286ec510"
+  "content_sha256": "ba310a1771c15455819f0572baf22cf932488997a6f0936b042d8b8a4282f875"
 }

@@ -869,3 +869,21 @@ qualified Matrix worker remain required. Keep the attempt key available for
 generation-bound unsubscribe even when new delivery is disabled.
 
 Dev person requests use `POST /api/one/information-requests/price-preview` before Send. Supply its `price_binding` on the existing create route for atomic bundle and coin reservation. See the [commerce contract](../../../consent-protocol/docs/reference/consumer-scope-commerce.md).
+
+
+## Chat history search
+
+`POST /api/one/agent-chat/search` and the corresponding owner-pod `/search`
+accept `{query, cursor?}`. Queries contain 1–128 characters in the request body,
+never the URL. Existing app-role, owner, vault chat-key and placement checks apply.
+Results contain at most 20 conversation/message locators and 220-character visible
+excerpts; `nextCursor` continues the same query. Empty pages can have continuation.
+`incomplete` reports unreadable records. Responses are `no-store`.
+
+Traversal uses stable session IDs across all encrypted history, including sessions
+outside the recent list. Each request projects at most five complete sessions, away from the async
+request loop; continuation resumes before the last examined message. Existing consent redaction and selection
+labels apply before matching; raw tools, hidden selection seeds and ended shares
+never become search results. No plaintext index or model invocation is added.
+A changed query or removed message cursor requires restarting the search. Concurrent
+new messages are seen on a fresh query; paging does not promise snapshot isolation.

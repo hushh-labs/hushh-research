@@ -158,6 +158,30 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
   if (leaseKey && (typeof leaseKey.id !== "string" || !/^lease_[a-f0-9]{32}$/.test(leaseKey.id) ||
     typeof leaseKey.public_key !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(leaseKey.public_key) ||
     !Number.isSafeInteger(leaseKey.expires_at) || (leaseKey.expires_at as number) <= 0)) throw new Error("BROWSER_RESPONSE_REFUSED");
+  const loginCapture = wire.login_capture == null ? undefined : record(wire.login_capture);
+  if (loginCapture) {
+    if (
+      loginCapture.can_save_login !== true ||
+      typeof loginCapture.origin !== "string" ||
+      loginCapture.origin.length > 2048 ||
+      typeof loginCapture.username_hint !== "string" ||
+      !loginCapture.username_hint ||
+      loginCapture.username_hint.length > 128 ||
+      !Number.isSafeInteger(loginCapture.expires_at) ||
+      (loginCapture.expires_at as number) <= 0
+    ) {
+      throw new Error("BROWSER_RESPONSE_REFUSED");
+    }
+    let parsedOrigin: URL;
+    try {
+      parsedOrigin = new URL(loginCapture.origin);
+    } catch {
+      throw new Error("BROWSER_RESPONSE_REFUSED");
+    }
+    if (parsedOrigin.protocol !== "https:" || parsedOrigin.origin !== loginCapture.origin) {
+      throw new Error("BROWSER_RESPONSE_REFUSED");
+    }
+  }
   const available = record(wire.capability).available;
   if (typeof available !== "boolean") throw new Error("BROWSER_RESPONSE_REFUSED");
   if (wire.summary != null && (typeof wire.summary !== "string" || Array.from(wire.summary).length > 2000)) {
@@ -199,6 +223,14 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
     ...(credentialAvailable !== undefined ? { savedLoginsAvailable: credentialAvailable as boolean } : {}),
     ...(credentialRequest && leaseKey ? { credentialRequest: { operationId: credentialRequest.operation_id as string, handle: "owner_selection" as const, origin: credentialRequest.origin as string,
       leaseKey: { id: leaseKey.id as string, publicKey: leaseKey.public_key as string, expiresAt: leaseKey.expires_at as number } } } : {}),
+    ...(loginCapture ? {
+      loginCapture: {
+        canSaveLogin: true as const,
+        origin: loginCapture.origin as string,
+        usernameHint: loginCapture.username_hint as string,
+        expiresAt: loginCapture.expires_at as number,
+      },
+    } : {}),
     ...(wire.phase === "completed" && typeof wire.summary === "string" ? { summary: wire.summary } : {}),
     capability: available ? "ready" : "unavailable",
     controlOwner: wire.control_owner as ComputerUseSnapshot["controlOwner"],
@@ -275,6 +307,40 @@ export function createDirectComputerUseTransport(
       method: "POST", signal, headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ handle, operation_id, control_epoch, record_revision: selection.recordRevision,
         source_content_revision: selection.sourceContentRevision, source_manifest_revision: selection.sourceManifestRevision, remember_session: selection.rememberSession }),
+    }),
+    claimCapturedLogin: async (binding, signal) => {
+      const response = await request(`${path(binding)}/captured-login/claim`, {
+        method: "POST",
+        signal,
+        cache: "no-store",
+        headers: { "X-Browser-Pod-Incarnation": binding.incarnation },
+      });
+      const body = record(await readComputerUseJson(response));
+      if (
+        typeof body.origin !== "string" ||
+        body.origin.length > 2048 ||
+        typeof body.username !== "string" ||
+        !body.username ||
+        body.username.length > 512 ||
+        typeof body.password !== "string" ||
+        !body.password ||
+        body.password.length > 4096
+      ) {
+        throw new Error("BROWSER_LOGIN_CAPTURE_REFUSED");
+      }
+      const parsed = new URL(body.origin);
+      if (parsed.protocol !== "https:" || parsed.origin !== body.origin) {
+        throw new Error("BROWSER_LOGIN_CAPTURE_REFUSED");
+      }
+      return {
+        origin: body.origin,
+        username: body.username,
+        password: body.password,
+      };
+    },
+    dismissCapturedLogin: (binding, signal) => snapshot(binding, "/captured-login/dismiss", {
+      method: "POST",
+      signal,
     }),
     saveDownload: async (binding, id, name, parent, signal) => {
       const response = await request(`${path(binding)}/downloads/${encodeURIComponent(id)}`, {
