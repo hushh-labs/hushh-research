@@ -166,7 +166,15 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
         "ask_connected_systems_agent",
     ),
     "calendar": tuple(
-        sorted(CALENDAR_LEAF_TOOLS | {"calendar_shared_free_slots", "calendar_opening_detail"})
+        sorted(
+            CALENDAR_LEAF_TOOLS
+            | {
+                "calendar_shared_free_slots",
+                "calendar_opening_detail",
+                "calendar_meeting_notes",
+                "calendar_evidence_check",
+            }
+        )
     ),
     "gmail": (
         "gmail_search_mail",
