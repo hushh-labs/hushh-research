@@ -405,7 +405,8 @@
     "470_information_exchange_and_secret_shares.sql",
     "471_one_location_history_privacy.sql",
     "472_one_location_next44.sql",
-    "473_calendar_holds.sql"
+    "473_calendar_holds.sql",
+    "474_calendar_sync.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -865,6 +866,7 @@
     "470_information_exchange_and_secret_shares.sql": "rollback/470_information_exchange_and_secret_shares.rollback.sql",
     "471_one_location_history_privacy.sql": "rollback/471_one_location_history_privacy.rollback.sql",
     "472_one_location_next44.sql": "rollback/472_one_location_next44.rollback.sql",
-    "473_calendar_holds.sql": "rollback/473_calendar_holds.rollback.sql"
+    "473_calendar_holds.sql": "rollback/473_calendar_holds.rollback.sql",
+    "474_calendar_sync.sql": "rollback/474_calendar_sync.rollback.sql"
   }
 }

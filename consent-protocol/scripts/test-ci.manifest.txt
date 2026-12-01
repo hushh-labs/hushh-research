@@ -1593,6 +1593,7 @@ tests/services/test_calendar_schedule_boundaries.py
 tests/services/test_calendar_attendance_service.py
 tests/services/test_calendar_holds.py
 tests/services/test_calendar_offer_hold_flow.py
+tests/services/test_calendar_sync.py
 tests/services/test_calendar_invitations.py
 tests/services/test_calendar_meeting_artifacts.py
 tests/services/test_calendar_meeting_grant_access.py
@@ -1607,6 +1608,7 @@ tests/services/test_google_calendar_verified_alias.py
 tests/services/test_calendar_meeting_attendee_discovery.py
 tests/test_calendar_schedule_routes.py
 tests/test_calendar_holds_routes.py
+tests/test_calendar_sync_routes.py
 
 # Live Memory replay: owner route contract and committed source journal on PostgreSQL.
 tests/test_source_journal_routes.py

@@ -35,6 +35,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarPublicOptions,
     CalendarRsvpConfirm,
     CalendarRsvpReview,
+    CalendarSync,
     CalendarWorkspaceAttendanceConfirm,
     CalendarWorkspaceAttendanceReview,
     CalendarWorkspaceConflictConfirm,
@@ -667,5 +668,41 @@ async def calendar_hold_release(
                 binding=binding,
             )
         }
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/sync")
+async def calendar_sync(
+    payload: CalendarSync,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase),
+):
+    """Sync this account's primary calendar from Google, then list identifiers and times that
+    changed after ``since_seq``. Titles and attendees are never stored: read the live event."""
+    from hushh_mcp.services.calendar_sync import CalendarSyncService
+
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        schedule = _selected_schedule(payload.account_id)
+        binding = await schedule.calendar.connections.read_grant_binding(
+            user_id=firebase_uid, service="calendar"
+        )
+        if binding is None:
+            raise GoogleConnectionError(
+                "Connect Google Calendar first.",
+                status_code=403,
+                reason_code="calendar_not_connected",
+            )
+        service = CalendarSyncService(calendar=schedule.calendar, db=schedule.db)
+        outcome = (
+            await service.sync(user_id=firebase_uid, calendar_id="primary", binding=binding)
+            if payload.run
+            else None
+        )
+        changes = await service.changes_since(
+            user_id=firebase_uid, calendar_id="primary", since=payload.since_seq
+        )
+        return {"sync": outcome, **changes}
     except Exception as exc:
         raise _http(exc) from exc

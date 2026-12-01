@@ -910,6 +910,17 @@
       "primary_access_path": "Selected-account Calendar Follow-ups APIs and bounded scan/reminder workers require a current per-account Gmail read grant, explicit monitor opt-in, and owner-scoped service access. Feed and push hold source-linked metadata projections, not email bodies."
     },
     {
+      "data_class": "personal_metadata",
+      "exact_tables": [
+        "calendar_event_index",
+        "calendar_sync_cursors"
+      ],
+      "id": "calendar_incremental_sync_state",
+      "lifecycle_status": "current",
+      "owner": "backend-runtime-governance",
+      "primary_access_path": "Calendar sync service behind POST /api/one/calendar/sync and the existing 15-minute follow-up scheduler tick. Every read and write is scoped to the owner, the selected Google account and the calendar."
+    },
+    {
       "data_class": "workflow_state",
       "exact_tables": [
         "calendar_holds"
@@ -7547,7 +7558,7 @@
     "action_gateway": "25426f9d40f1ea7de1f56e7f47725a2b3a0ddc705a4caf9c3f56f68ee26d89bd",
     "agent_registry": "21f2dbfa5a85acb3280a4ef398b28325396d2479487c7f8f2fc35c08fbc03d77",
     "cache_manifest": "78c7f51c78be76a9a6d380c2c8b31e082e9d0faa1b2c9fda50f03e9065a1e55d",
-    "data_plane": "36125ff25b2fce0c0a6b5787f78f7b8ecafe1ab23b8e57ea8845a2e9c4b8dcbe",
+    "data_plane": "8bdba261899df6aa0edac336527ff086fb1046687840be0496ab87c121f2147a",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "31e9eb285d74dd8397d8e69cef5ab1c41b92d20d42ebd0a88184ad659ca48cd0",
     "route_index": "533da294c74746c6152cc6cb73e685efe989f413da377334d24693cf7216049e",
@@ -7566,6 +7577,6 @@
     "one_specialist_tools": 6,
     "physical_routes": 167,
     "semantic_routes": 17,
-    "table_families": 148
+    "table_families": 149
   }
 }
