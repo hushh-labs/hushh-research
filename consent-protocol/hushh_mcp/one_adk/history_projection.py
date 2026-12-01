@@ -281,6 +281,8 @@ _ACTIVITY_TOOLS = frozenset(
         "calendar_free_slots",
         "calendar_shared_free_slots",
         "calendar_opening_detail",
+        "calendar_meeting_notes",
+        "calendar_evidence_check",
         "propose_calendar_event",
         "propose_calendar_reschedule",
         "propose_calendar_cancellation",
