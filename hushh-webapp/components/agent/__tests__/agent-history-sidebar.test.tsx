@@ -548,6 +548,32 @@ describe("shared content search presentation", () => {
     expect(nativeDrawerChoiceAllowed({ ...event, updateSequence: 1 }, state)).toBe(false);
     expect(nativeDrawerChoiceAllowed(event, { ...state, enabled: false })).toBe(false);
   });
+
+  it("keeps native New chat enabled independently when createDisabled is false", () => {
+    const create = vi.fn();
+    const projection = nativeHistoryProjection({
+      owner: "owner",
+      vaultEpoch: 1,
+      ready: true,
+      disabled: true,
+      createDisabled: false,
+      open: true,
+      surface: "one",
+      conversations,
+      selected: conversations[0].id,
+      pending: null,
+      loading: false,
+      create,
+      select: vi.fn(),
+      rename: vi.fn(),
+      remove: vi.fn(),
+      setOpen: vi.fn(),
+    });
+    const newRow = projection.sections.find((section) => section.id === "create")?.rows[0];
+    expect(newRow).toMatchObject({ id: "new", symbol: "square.and.pencil", enabled: true });
+    projection.actions.rows.get("new")?.({} as never);
+    expect(create).toHaveBeenCalledOnce();
+  });
 });
 
 

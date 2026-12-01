@@ -18,9 +18,17 @@ const unlockedVault = {
   getVaultOwnerToken: () => vaultOwnerToken,
 };
 
+const lockedVault = {
+  isVaultUnlocked: false,
+  vaultKey: null,
+  vaultOwnerToken: null,
+  tokenExpiresAt: null,
+  getVaultOwnerToken: () => null,
+};
+
 export function useVault() {
   if (location.search.includes("vault=1")) return unlockedVault;
-  return { isVaultUnlocked: false, vaultKey: null, vaultOwnerToken: null, tokenExpiresAt: null, getVaultOwnerToken: () => null };
+  return lockedVault;
 }
 export const VaultContext = createContext(null);
 export function usePersonaState() {

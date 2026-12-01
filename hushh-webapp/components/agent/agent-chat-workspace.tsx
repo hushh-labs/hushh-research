@@ -1393,6 +1393,7 @@ export function AgentChatWorkspace({
   const [slotHistoryFailed, setSlotHistoryFailed] = useState(false);
   const [slotHistoryRetry, setSlotHistoryRetry] = useState(0);
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
+  const [nativeAttachOpenSignal, setNativeAttachOpenSignal] = useState(0);
   const [isOneProfileOpen, setIsOneProfileOpen] = useState(false);
   const oneProfileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [drawerMode, setDrawerMode] = useState<ConnectionsDrawerMode>("chats");
@@ -2208,6 +2209,11 @@ export function AgentChatWorkspace({
     (input.length > 0 || longPromptAttachment !== null || readyMediaAttachments.length > 0);
   const canToggleVoice =
     agentVoiceEnabled && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
+  const createNewChatDisabled =
+    isChatLoading ||
+    isStreaming ||
+    isVoiceConnecting ||
+    voiceActive;
   const historyInteractionDisabled =
     recoveryInspectionPending ||
     isChatLoading ||
@@ -2575,9 +2581,9 @@ export function AgentChatWorkspace({
 
   useEffect(() => {
     const token = getVaultOwnerToken();
-    setReportedMessageIds(new Set());
+    setReportedMessageIds((current) => (current.size === 0 ? current : new Set()));
     if (!conversationId || !token) {
-      setMessageRatings({});
+      setMessageRatings((current) => (Object.keys(current).length === 0 ? current : {}));
       return;
     }
     let cancelled = false;
@@ -3017,12 +3023,18 @@ export function AgentChatWorkspace({
     applicationOwnerId,
   ]);
 
-  const handleCreateNewChat = useCallback((options?: { triggerMemory?: boolean } | unknown) => {
+  const handleCreateNewChat = useCallback((options?: { triggerMemory?: boolean; oneStreamDraft?: boolean } | unknown) => {
     const shouldTriggerMemory = !(
       options &&
       typeof options === "object" &&
       "triggerMemory" in options &&
       (options as { triggerMemory?: boolean }).triggerMemory === false
+    );
+    const keepOneStreamDraft = Boolean(
+      options &&
+      typeof options === "object" &&
+      "oneStreamDraft" in options &&
+      (options as { oneStreamDraft?: boolean }).oneStreamDraft === true,
     );
     if (shouldTriggerMemory) {
       void chatMemory.trigger("new_chat").catch(() => undefined);
@@ -3041,6 +3053,9 @@ export function AgentChatWorkspace({
     oneScrollTopRef.current = 0;
     historyRestoreEpochRef.current += 1;
     latestVisibleTurnIdRef.current = null;
+    inlineConsentRequestIdsRef.current.clear();
+    isOneStreamDraftRef.current = keepOneStreamDraft;
+    setIsOneStreamDraft(keepOneStreamDraft);
     updateConversationId(null);
     setMessages([createGreetingMessage()]);
     setIsChatLoading(false);
@@ -3048,6 +3063,7 @@ export function AgentChatWorkspace({
     setStoppableTurn(false);
     setInput("");
     setLongPromptAttachment(null);
+    clearMediaAttachments();
     setComposerExpanded(false);
     setIsLoadingHistory(false);
     setWalletWidgets([]);
@@ -3073,6 +3089,7 @@ export function AgentChatWorkspace({
   }, [
     applicationOwnerId,
     chatMemory,
+    clearMediaAttachments,
     abortAgentTurnWork,
     clearTranscriptProgrammaticScroll,
     updateConversationId,
@@ -5454,6 +5471,7 @@ export function AgentChatWorkspace({
   const handleSidebarSelectOneStream = useCallback(() => {
     handleHistoryDrawerOpenChange(false);
     setAgentSurface("one");
+    isOneStreamDraftRef.current = true;
     setIsOneStreamDraft(true);
     if (pinnedOneConversationId) {
       if (conversationId !== pinnedOneConversationId) {
@@ -5464,7 +5482,7 @@ export function AgentChatWorkspace({
       return;
     }
     if (conversationId !== null) {
-      handleCreateNewChat();
+      handleCreateNewChat({ oneStreamDraft: true });
     }
     reconcileOneStreamRef.current?.();
   }, [
@@ -5482,8 +5500,9 @@ export function AgentChatWorkspace({
       return;
     }
     setAgentSurface("one");
+    isOneStreamDraftRef.current = false;
     setIsOneStreamDraft(false);
-    handleCreateNewChat();
+    handleCreateNewChat({ oneStreamDraft: false });
   }, [handleCreateNewChat, handleCreateNewPuppyChat, handleHistoryDrawerOpenChange, isPuppySurface]);
 
   const handleSidebarSelectConversation = useCallback(
@@ -10711,7 +10730,7 @@ export function AgentChatWorkspace({
       activeConversationId={isPuppySurface ? puppyConversationId : conversationId}
       loading={isPuppySurface ? false : (isLoadingHistory && conversations.length === 0)}
       disabled={isPuppySurface ? false : (!hasChatAccess || historyInteractionDisabled)}
-      createNewDisabled={isPuppySurface ? false : historyInteractionDisabled}
+      createNewDisabled={isPuppySurface ? false : createNewChatDisabled}
       actionPendingId={historyActionPendingId}
       className={sidebarClassName}
       collapsed={collapsed}
@@ -10745,6 +10764,7 @@ export function AgentChatWorkspace({
     owner: renderedWorkspaceOwnerId, vaultEpoch: vaultSessionEpoch,
     ready: isCanonicalChatActive && hasChatAccess && !authLoading && !sessionVerificationRequired && isVaultUnlocked,
     disabled: !isPuppySurface && historyInteractionDisabled,
+    createDisabled: !isPuppySurface && createNewChatDisabled,
     open: isHistoryDrawerOpen, surface: agentSurface,
     conversations: isPuppySurface ? puppyConversations : historyListOwner.current &&
       isValidatedAuthSessionOwnerCurrent(historyListOwner.current.auth) && isVaultSessionEpochCurrent(historyListOwner.current.epoch)
@@ -10886,6 +10906,7 @@ export function AgentChatWorkspace({
       editorLabel: "Message One",
       expanded: composerExpanded,
       editable: !recoveryInspectionPending && !isVoiceConnecting && !isHistoryDrawerOpen,
+      attachEnabled: !composerExpanded && !(recoveryInspectionPending || isVoiceConnecting || voiceActive),
       sendEnabled: canSend,
       sendNowEnabled: canInterruptAndSend && canSend && !sendingImmediately,
       micEnabled: canToggleVoice && !voiceActive,
@@ -10905,6 +10926,10 @@ export function AgentChatWorkspace({
     },
     onAction: event => {
       if (["attachment-edit", "attachment-remove", "collapse"].includes(event.action ?? "")) nativeEditor.current.revision++;
+      if (event.action === "attach" && !(recoveryInspectionPending || isVoiceConnecting || voiceActive)) {
+        setNativeAttachOpenSignal((value) => value + 1);
+        return undefined;
+      }
       if (event.action === "send" && !recoveryInspectionPending && !isVoiceConnecting && !voiceActive) return submitComposerText(event.text, { trustedComposer: true });
       else if (event.action === "send-now") return sendImmediately(event.text);
       else if (event.action === "mic" && canToggleVoice) void startConversationalVoice();
@@ -11848,6 +11873,7 @@ export function AgentChatWorkspace({
               ) : null}
 
               {!hasStartedConversation &&
+              isOneStreamActive &&
               !isPuppySurface &&
               !voiceActive &&
               !chatOnboarding.turns.length &&
@@ -13486,6 +13512,23 @@ export function AgentChatWorkspace({
                       onCollapse={collapseComposer}
                     />
                   ) : null}
+                  {nativeDockPorts?.owned && !composerExpanded ? (
+                    <AgentAttachmentLeadingControls
+                      hideTrigger
+                      openSignal={nativeAttachOpenSignal}
+                      disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
+                      vaultUnlocked={isVaultUnlocked}
+                      attachmentCount={pendingMediaAttachments.length}
+                      onSelectLocalFiles={handleSelectLocalFiles}
+                      onSelectOneFile={handleSelectOneFile}
+                      onLaunchBrowser={
+                        hasChatAccess && !isPuppySurface && applicationOwnerId
+                          ? () => setBrowserLaunchSignal((value) => value + 1)
+                          : undefined
+                      }
+                      onRequireVault={() => setVaultDialogOpen(true)}
+                    />
+                  ) : null}
                   {/* One composer, two sizes. The compact pill and the expanded
                    * editor used to be separate text boxes in separate trees, so
                    * React swapped one for the other when a long draft auto-
@@ -13541,14 +13584,14 @@ export function AgentChatWorkspace({
                           : "bg-foreground/[0.045] shadow-[0_18px_55px_-42px_rgba(0,0,0,0.55)]",
                     )}
                   >
-                    {!composerExpanded ? (
+                    {!composerExpanded && !nativeDockPorts?.owned ? (
                       <AgentAttachmentLeadingControls
+                        openSignal={nativeAttachOpenSignal}
                         disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
                         vaultUnlocked={isVaultUnlocked}
                         attachmentCount={pendingMediaAttachments.length}
                         onSelectLocalFiles={handleSelectLocalFiles}
                         onSelectOneFile={handleSelectOneFile}
-                        onOpenGoogleDrive={() => openConnectorSurface("drive")}
                         onLaunchBrowser={
                           hasChatAccess && !isPuppySurface && applicationOwnerId
                             ? () => setBrowserLaunchSignal((value) => value + 1)

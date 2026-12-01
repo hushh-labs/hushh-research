@@ -904,6 +904,7 @@ export function AgentHistorySidebar({
               type="button"
               variant="ghost"
               size="icon"
+              data-chat-new-button
               className="h-11 w-11 rounded-xl text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60"
               onClick={onCreateNew}
               disabled={createNewDisabled}
@@ -1133,12 +1134,15 @@ export function AgentHistorySidebar({
           </div>
         ) : null}
         {!railMode ? (
-          <div data-agent-history-search-controls className="flex shrink-0 items-center gap-2 border-t border-[color:var(--one-chat-divider)] px-4 py-3">
+          <div
+            data-agent-history-search-controls
+            className="flex shrink-0 items-center gap-2 border-t border-[color:var(--one-chat-divider)] px-4 pt-3 pb-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))]"
+          >
             {searchField}
             <Button type="button" variant="ghost" size="icon" data-chat-new-button
               className="size-11 shrink-0 rounded-full text-muted-foreground hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground"
               onClick={onCreateNew} disabled={createNewDisabled} aria-label="Create new chat" title="New chat">
-              <Pencil className="size-[18px]" aria-hidden="true" />
+              <Pencil className="size-[19px]" aria-hidden="true" />
             </Button>
           </div>
         ) : null}

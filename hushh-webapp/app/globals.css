@@ -2479,17 +2479,26 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 
 [data-agent-history-drawer] [data-agent-history-row] > div > button,
 [data-agent-history-drawer] [data-drive-sharing-row],
-[data-agent-history-drawer] [data-agent-history-footer] button,
-[data-agent-history-drawer] [data-chat-new-button] {
+[data-agent-history-drawer] [data-agent-history-footer] button {
   min-height: 44px;
   padding: var(--app-side-pane-row-inset);
   gap: var(--app-side-pane-row-gap);
 }
 
-[data-agent-history-drawer] [data-chat-new-button] > svg,
+[data-agent-history-drawer] [data-chat-new-button] {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+}
+
 [data-agent-history-drawer] [data-drive-sharing-row] > :first-child {
   height: 22px;
   width: 22px;
+}
+
+[data-agent-history-drawer] [data-chat-new-button] > svg {
+  height: 20px;
+  width: 20px;
 }
 
 [data-agent-history-drawer] [data-agent-history-section-label] {
@@ -6968,6 +6977,9 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 
 .agent-chat-composer-compact {
   padding: 0.25rem 0.5rem 0.25rem 1rem;
+}
+.agent-chat-composer-compact:has([data-testid="agent-chat-attach-trigger"]) {
+  padding: 0.25rem 0.5rem;
 }
 .agent-chat-composer-field {
   box-sizing: border-box;
