@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import asdict
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,6 +16,8 @@ from hushh_mcp.services.pod_gmail_mailbox import PodGmailMailboxActions
 from hushh_mcp.services.pod_mail_followups import Tracked, obligation_key, run_mail
 from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
 from hushh_mcp.services.pod_scheduled_model import resolve_scheduled_model
+
+_logger = logging.getLogger(__name__)
 
 CAPABILITY = "agent_email.send_followup.v1"
 
@@ -84,6 +87,40 @@ class ScheduledMailFollowup:
             or row["next_run_at"] != request.due
         ):
             return "needs_review"
+        try:
+            ready = await self._before_send(lease, request, terms)
+        except Exception as error:
+            # Every step before the send is a read or a check, so nothing has left the mailbox:
+            # the owner can send again. Only the send itself can leave an outcome uncertain.
+            # The class name is logged, never the message or any mailbox text.
+            _logger.warning("mail_followup_send_not_sent reason=%s", type(error).__name__)
+            return "needs_review"
+        if isinstance(ready, str):
+            return ready
+        actions, token, envelope, held, key = ready
+        result = await actions.deliver_thread_reply(
+            token, request.draft.model_dump(), asdict(envelope.reply_context)
+        )
+        if result["status"] != "sent":
+            return "needs_review"
+        sent = seal_source_id(
+            key=key,
+            owner_user_id=self.grants.owner_id,
+            account=held.credential_id,
+            message_id=result["message_id"],
+        )
+
+        def receipt(rows):
+            active = lease._current(rows)
+            active["last_run"]["sent_source"] = sent
+            active["revision"] += 1
+            return active
+
+        await lease.journal.change(receipt, authorize=lease.journal.check_horizon)
+        return "completed"
+
+    async def _before_send(self, lease, request, terms):
+        """Everything that must hold before the email is sent: an outcome, or the ready send."""
         model = await resolve_scheduled_model(
             self.log, pod_id=self.grants.authority.hushh_id, check=lease.check
         )
@@ -122,26 +159,7 @@ class ScheduledMailFollowup:
             or current.credential_id != held.credential_id
         ):
             return "needs_review"
-        result = await actions.deliver_thread_reply(
-            token, request.draft.model_dump(), asdict(envelope.reply_context)
-        )
-        if result["status"] != "sent":
-            return "needs_review"
-        sent = seal_source_id(
-            key=key,
-            owner_user_id=self.grants.owner_id,
-            account=held.credential_id,
-            message_id=result["message_id"],
-        )
-
-        def receipt(rows):
-            active = lease._current(rows)
-            active["last_run"]["sent_source"] = sent
-            active["revision"] += 1
-            return active
-
-        await lease.journal.change(receipt, authorize=lease.journal.check_horizon)
-        return "completed"
+        return actions, token, envelope, held, key
 
     @staticmethod
     def validate_request(request):

@@ -2563,7 +2563,7 @@ function MailPageContent({
               verifiedAddress={privateMailbox.email ?? undefined} savedTasks={mailSession?.savedTasks}
               session={{ userId, vaultKey, vaultOwnerToken }} draftRequest={draftRequest}
               onDraftSavingChange={setDraftSaving}
-              onDraftSaved={() => { setDraftRequest(undefined); toast.success("Draft saved for review."); }} />
+              onDraftSaved={(message) => { setDraftRequest(undefined); toast.success(message); }} />
           </AdaptiveDetailSurface>
         )}
       <MailWhySheet

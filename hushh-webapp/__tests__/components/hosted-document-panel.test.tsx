@@ -255,7 +255,11 @@ describe("hosted document payout and link boundaries", () => {
     fireEvent.change(screen.getByLabelText("Price (USD)"), { target: { value: "2.50" } });
     const deadline = screen.getByLabelText("Access until (your time)");
     expect(deadline).toHaveAttribute("type", "datetime-local");
-    const localDeadline = "2026-12-01T14:30:12";
+    // Three days ahead of whenever this runs, so the deadline cannot expire; the seconds are kept on purpose.
+    const ahead = new Date(Date.now() + 3 * 24 * 3600 * 1000);
+    ahead.setSeconds(12, 0);
+    const two = (value: number) => String(value).padStart(2, "0");
+    const localDeadline = `${ahead.getFullYear()}-${two(ahead.getMonth() + 1)}-${two(ahead.getDate())}T${two(ahead.getHours())}:${two(ahead.getMinutes())}:12`;
     fireEvent.change(deadline, { target: { value: localDeadline } });
     fireEvent.click(screen.getByRole("checkbox", { name: /I authorize Agent One/ }));
     const prepare = screen.getByRole("button", { name: "Prepare encrypted copies" });
