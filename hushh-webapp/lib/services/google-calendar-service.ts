@@ -501,8 +501,8 @@ export class GoogleCalendarService {
   }
 
   /** The owner's open holds for one account, brought up to date first (expired holds are removed). */
-  static async holds(params: { firebaseIdToken: string; accountId?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<{ holds: CalendarHold[]; hold_hours: number }> {
-    const result = await scheduleRequest<{ holds: CalendarHold[]; hold_hours: number }>("holds", null, { ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
+  static async holds(params: { firebaseIdToken: string; accountId?: string; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<{ holds: CalendarHold[]; hold_hours: number; /** False while an operator has switched new holds off; existing holds are still settled. */ enabled?: boolean }> {
+    const result = await scheduleRequest<{ holds: CalendarHold[]; hold_hours: number; enabled?: boolean }>("holds", null, { ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
     if (!result || !Array.isArray(result.holds) || result.holds.some(hold => !HOLD_STATES.includes(hold?.state))) throw new GoogleCalendarError("Holds could not be checked.", "calendar_invalid_response", 502);
     return result;
   }

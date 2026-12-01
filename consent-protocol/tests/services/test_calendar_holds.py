@@ -493,3 +493,33 @@ def test_the_test_schema_matches_the_migration_column_for_column():
     fake = {m.group(1) for m in re.finditer(r"(?:^|[,(])\s*([a-z_]+) TEXT", SCHEMA)}
     assert migration == fake
     assert "UNIQUE (user_id, review_id)" in sql and "ON DELETE CASCADE" in sql
+
+
+async def test_a_confirmation_that_arrives_after_expiry_changes_nothing(world):
+    hold = await _hold(world)
+    world.clock.now += timedelta(hours=25)
+    await world.service.reconcile(user_id=OWNER)
+    assert world.db.row(hold["hold_id"])["state"] == "expired"
+    removed = len(world.calendar.writes("DELETE"))
+
+    world.calendar.invitations = [_invitation()]  # the organizer answers a day late
+    for _ in range(2):
+        await world.service.reconcile(user_id=OWNER)
+
+    row = world.db.row(hold["hold_id"])
+    assert row["state"] == "expired" and row["confirmed_event_id"] is None
+    assert len(world.calendar.writes("DELETE")) == removed, "nothing is removed or created twice"
+    assert len(world.calendar.writes("POST")) == 1
+
+
+def test_new_holds_can_be_switched_off_by_name_and_only_by_a_clear_off_value(monkeypatch):
+    from hushh_mcp.services.calendar_holds import holds_enabled
+
+    monkeypatch.delenv("CALENDAR_HOLDS_ENABLED", raising=False)
+    assert holds_enabled() is True
+    for off in ("0", "false", "FALSE", "off", " no "):
+        monkeypatch.setenv("CALENDAR_HOLDS_ENABLED", off)
+        assert holds_enabled() is False, off
+    for other in ("1", "true", "yes", "maybe", ""):
+        monkeypatch.setenv("CALENDAR_HOLDS_ENABLED", other)
+        assert holds_enabled() is True, other
