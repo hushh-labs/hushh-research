@@ -285,13 +285,14 @@ async def test_dispatch_journal_seeds_from_recovery_projection_without_cold_reco
         await warm_journal.begin(bound, "action", commit)
 
 
-async def test_prior_schema_v3_checkpoint_upgrades_and_seeds_browser_session_projection(
+async def test_schema_v3_checkpoint_preserves_zero_cold_startup_and_seals_session_projection(
     tmp_path, monkeypatch
 ):
     from dataclasses import asdict
 
     from hushh_mcp.services import pod_session_authority
     from hushh_mcp.services.pod_browser.session_projection import (
+        SESSION_PROJECTION_KEY,
         SessionProjection,
         refresh_projection,
     )
@@ -319,7 +320,7 @@ async def test_prior_schema_v3_checkpoint_upgrades_and_seeds_browser_session_pro
         },
     )
     head = json.loads(await log._store.get(log.HEAD))
-    # Simulate an existing schema=3 checkpoint written before browser_session_v1 joined record_kinds.
+    # Existing schema=3 checkpoint MUST boot immediately with ZERO cold record reads.
     v3_payload = {
         "kind": KEY,
         "owner": OWNER,
@@ -329,24 +330,6 @@ async def test_prior_schema_v3_checkpoint_upgrades_and_seeds_browser_session_pro
         "records": [first],
     }
     await log._store.put(KEY, log._seal(v3_payload))
-
-    projection = OwnerRecoveryProjection(owner=OWNER)
-    upgraded = await projection.replay(log)
-    assert [row["kind"] for row in upgraded] == [
-        "pod_config_v1",
-        "browser_session_v1",
-        "browser_session_v1",
-    ]
-
-    class _ActiveAuthority:
-        recovery_projection = projection
-
-        async def require_held(self) -> None:
-            return None
-
-    monkeypatch.setattr(
-        pod_session_authority, "active_session_authority", lambda: _ActiveAuthority()
-    )
 
     record_reads: list[str] = []
     original_get = log._store.get
@@ -358,8 +341,71 @@ async def test_prior_schema_v3_checkpoint_upgrades_and_seeds_browser_session_pro
 
     monkeypatch.setattr(log._store, "get", spy_get)
 
-    seeded, cursor = await refresh_projection(log, None, SessionProjection())
-    assert record_reads == []
+    projection = OwnerRecoveryProjection(owner=OWNER)
+    startup_rows = await projection.replay(log)
+    assert [row["kind"] for row in startup_rows] == ["pod_config_v1"]
+    assert projection.schema_version == 3
+    assert record_reads == []  # Startup stayed inside the fast checkpoint path!
+
+    class _ActiveAuthority:
+        recovery_projection = projection
+
+        async def require_held(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        pod_session_authority, "active_session_authority", lambda: _ActiveAuthority()
+    )
+
+    # First session refresh on a schema-3 owner builds projections/browser-session-v1.bin once.
+    initial, cursor = await refresh_projection(log, None, SessionProjection())
+    assert len(record_reads) == 3
     assert cursor is not None and cursor.seq == head["seq"]
-    assert seeded.sites[site].object_key == obj_key
-    assert seeded.sites[site].digest == digest
+    assert initial.sites[site].object_key == obj_key
+    session_blob = await log._store.get(SESSION_PROJECTION_KEY)
+    assert session_blob is not None
+
+    # Subsequent session refreshes across restarts read 0 historical records.
+    record_reads.clear()
+    warm, warm_cursor = await refresh_projection(log, None, SessionProjection())
+    assert record_reads == []
+    assert warm_cursor == cursor
+    assert warm.sites[site].object_key == obj_key
+    assert warm.sites[site].digest == digest
+
+    # Negative control: copying browser-session-v1.bin to another location raises PodLogTampered.
+    foreign_log = log_at(tmp_path / "foreign")
+    await foreign_log._store.put(SESSION_PROJECTION_KEY, session_blob)
+    monkeypatch.setattr(pod_session_authority, "active_session_authority", lambda: None)
+    with pytest.raises(PodLogTampered):
+        await refresh_projection(foreign_log, None, SessionProjection())
+
+    # Fresh schema=4 owner seeds SessionProjection directly in memory without reading records/.
+    fresh_log = log_at(tmp_path / "fresh_v4")
+    await fresh_log.append(
+        "browser_session_v1",
+        {"site": site, "generation": 0, "operation": "intent", "object": obj_key},
+    )
+    v4_projection = OwnerRecoveryProjection(owner=OWNER)
+    await v4_projection.replay(fresh_log)
+    assert v4_projection.schema_version == 4
+
+    class _V4Authority:
+        recovery_projection = v4_projection
+
+        async def require_held(self) -> None:
+            return None
+
+    monkeypatch.setattr(pod_session_authority, "active_session_authority", lambda: _V4Authority())
+    v4_reads: list[str] = []
+    orig_fresh_get = fresh_log._store.get
+
+    async def spy_fresh(key: str):
+        if key.startswith("records/"):
+            v4_reads.append(key)
+        return await orig_fresh_get(key)
+
+    monkeypatch.setattr(fresh_log._store, "get", spy_fresh)
+    v4_seeded, _ = await refresh_projection(fresh_log, None, SessionProjection())
+    assert v4_reads == []
+    assert v4_seeded.objects[site] == {obj_key}
