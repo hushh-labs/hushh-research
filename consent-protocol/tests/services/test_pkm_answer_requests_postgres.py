@@ -60,6 +60,11 @@ MIGRATIONS.append(
     / "db/migrations/parked/989_pkm_answer_processing_runtime.sql"
 )
 
+MIGRATIONS.append(
+    Path(__file__).resolve().parents[2]
+    / "db/migrations/469_open_ended_fulfillment_and_vault_blob.sql"
+)
+
 # The owner's registry. attr.financial.holdings is deliberately present so a
 # resolver over-reach can be distinguished from a legitimate narrow answer.
 OWNER_SCOPES = [
@@ -1103,3 +1108,201 @@ async def test_resolution_lease_recovers_abandoned_work_and_excludes_competing_d
     assert (await service.pending_for_owner(owner_user_id=OWNER))[0]["proposedScopes"][0][
         "scope"
     ] == "attr.travel.trips"
+
+
+class TestVaultBlobOpenEndedEscrow:
+    async def test_free_and_paid_vault_blob_escrow_enforces_active_recipient_key_and_settles_on_webhook(
+        self, answer_engine, monkeypatch
+    ):
+        monkeypatch.setenv("PKM_ANSWER_PAYMENTS_ENABLED", "true")
+        monkeypatch.setenv("PKM_ANSWER_COMPOSER_ENABLED", "false")
+        monkeypatch.setenv("PKM_ANSWER_STRIPE_MODE", "test")
+        monkeypatch.setenv("PKM_ANSWER_STRIPE_TEST_SECRET_KEY", "sk_test_local_only_synthetic")
+        monkeypatch.setenv(
+            "PKM_ANSWER_STRIPE_TEST_WEBHOOK_SECRET", "whsec_payment_test_secret_value"
+        )
+        monkeypatch.setenv("APP_FRONTEND_ORIGIN", "https://dev.one.hussh.ai")
+
+        service = PkmAnswerRequestService(_db(answer_engine))
+        sha = "c" * 64
+        blob_ref = {
+            "fileId": "vault_schwab_nov",
+            "fileName": "schwab-nov-2026.pdf",
+            "sha256": sha,
+            "bytes": 65536,
+            "institution": "Charles Schwab",
+            "scopeLabel": "Brokerage Statements - Charles Schwab",
+        }
+
+        # 1. Zero-token arrival: inbox exposes recipientKey + inferred institutionName.
+        created_free = await service.create(
+            requester_user_id=REQUESTER,
+            owner_user_id=OWNER,
+            question="Can you share your latest Charles Schwab brokerage statements?",
+            engagement_mode="owner_deferred",
+            format_preference="pdf",
+            offered_amount_cents=0,
+        )
+        inbox = await service.pending_for_owner(owner_user_id=OWNER)
+        assert len(inbox) == 1
+        assert inbox[0]["status"] == "awaiting_owner_engagement"
+        assert inbox[0]["institutionName"] == "Charles Schwab"
+        assert inbox[0]["recipientKey"]["keyId"] == "key-1"
+
+        # 2. Explicit owner tap on Check with One (/engage).
+        engaged = await service.engage_by_owner(
+            request_id=created_free["requestId"],
+            owner_user_id=OWNER,
+            requester_name="Chris Mercer",
+        )
+        assert engaged["institutionName"] == "Charles Schwab"
+        assert engaged["recipientKey"]["keyId"] == "key-1"
+
+        # 3. Negative security control: forged/unregistered recipientKeyId fails closed.
+        with pytest.raises(AnswerRequestError, match="invalid_envelope"):
+            await service.stage_vault_blob_release(
+                owner_user_id=OWNER,
+                request_id=created_free["requestId"],
+                vault_blob_ref=blob_ref,
+                release_price_cents=0,
+                envelope={**ENVELOPE, "recipientKeyId": "forged-key-999"},
+            )
+
+        # 4. Free ($0) release with verified active recipient key delivers immediately.
+        free_res = await service.stage_vault_blob_release(
+            owner_user_id=OWNER,
+            request_id=created_free["requestId"],
+            vault_blob_ref=blob_ref,
+            release_price_cents=0,
+            remind_monthly=True,
+            envelope=ENVELOPE,
+        )
+        assert free_res["status"] == "answered"
+        fetched_free = await service.fetch_answer(
+            requester_user_id=REQUESTER, request_id=created_free["requestId"]
+        )
+        assert fetched_free["sourceKind"] == "vault_blob"
+        assert fetched_free["ciphertext"] == ENVELOPE["ciphertext"]
+        assert fetched_free["vaultBlobRef"]["fileName"] == "schwab-nov-2026.pdf"
+        assert "_vault_blob_terms" not in fetched_free["sourceRevisions"]
+
+        # 5. Priced ($25) counter-offer stages in Single-Allow Escrow and auto-releases on Stripe webhook
+        # even when PKM_ANSWER_COMPOSER_ENABLED=false (no LLM composition receipt required for binary PDF).
+        created_paid = await service.create(
+            requester_user_id=REQUESTER,
+            owner_user_id=OWNER,
+            question="Can you share your Fidelity Q4 statement?",
+            engagement_mode="owner_deferred",
+            format_preference="pdf",
+            offered_amount_cents=1500,
+        )
+        engaged_paid = await service.engage_by_owner(
+            request_id=created_paid["requestId"],
+            owner_user_id=OWNER,
+            requester_name="Chris Mercer",
+        )
+        assert engaged_paid["institutionName"] == "Fidelity"
+
+        paid_res = await service.stage_vault_blob_release(
+            owner_user_id=OWNER,
+            request_id=created_paid["requestId"],
+            vault_blob_ref={
+                **blob_ref,
+                "institution": "Fidelity",
+                "scopeLabel": "Brokerage Statements - Fidelity",
+            },
+            release_price_cents=2500,
+            envelope=ENVELOPE,
+        )
+        assert paid_res["status"] == "approved"
+        assert paid_res["amountCents"] == 2500
+
+        # Participant state exposes valid attr.* coverage for requester checkout UI,
+        # and claim_answerable never hands a binary vault_blob delivery to the text composer worker.
+        requester_state = await service.participant_state(
+            user_id=REQUESTER, request_id=created_paid["requestId"]
+        )
+        assert requester_state["requestStatus"] == "approved"
+        assert requester_state["answerSourceKind"] == "vault_blob"
+        assert requester_state["coverage"]["included"] == [
+            {
+                "scope": "attr.financial.statements",
+                "label": "Brokerage Statements - Fidelity (schwab-nov-2026.pdf)",
+            }
+        ]
+        assert await service.claim_answerable(owner_user_id=OWNER) == []
+
+        # Withheld before payment!
+        with pytest.raises(AnswerRequestError, match="answer_unavailable"):
+            await service.fetch_answer(
+                requester_user_id=REQUESTER, request_id=created_paid["requestId"]
+            )
+
+        captured_create_kwargs: dict = {}
+
+        class _FakeCheckoutSession:
+            @staticmethod
+            def create(**kwargs):
+                captured_create_kwargs.update(kwargs)
+                return {
+                    "id": "cs_test_vault_blob_1",
+                    "object": "checkout.session",
+                    "url": "https://checkout.stripe.com/pay/cs_test_vault_blob_1",
+                    "expires_at": 4_102_444_800,
+                    "status": "open",
+                }
+
+        class _FakeWebhook:
+            @staticmethod
+            def construct_event(payload, sig, secret):
+                del sig, secret
+                return json.loads(payload.decode("utf-8"))
+
+        fake_stripe = SimpleNamespace(
+            checkout=SimpleNamespace(Session=_FakeCheckoutSession),
+            Webhook=_FakeWebhook,
+        )
+        payments = PkmAnswerPaymentService(_db(answer_engine), stripe_api=fake_stripe)
+
+        payment_state = await payments.get_payment(
+            requester_user_id=REQUESTER, request_id=created_paid["requestId"]
+        )
+        assert payment_state["preparationStatus"] == "ready"
+
+        checkout = await payments.checkout(
+            requester_user_id=REQUESTER, request_id=created_paid["requestId"]
+        )
+        assert checkout["checkoutUrl"] == "https://checkout.stripe.com/pay/cs_test_vault_blob_1"
+        assert checkout["amountCents"] == 2500
+
+        webhook_event = {
+            "id": "evt_test_vault_blob_paid_1",
+            "type": "checkout.session.completed",
+            "livemode": False,
+            "data": {
+                "object": {
+                    "id": "cs_test_vault_blob_1",
+                    "object": "checkout.session",
+                    "client_reference_id": created_paid["requestId"],
+                    "mode": "payment",
+                    "payment_status": "paid",
+                    "amount_total": 2500,
+                    "currency": "usd",
+                    "livemode": False,
+                    "payment_intent": "pi_test_vault_blob_1",
+                    "metadata": captured_create_kwargs["metadata"],
+                }
+            },
+        }
+        await payments.process_webhook(
+            payload=json.dumps(webhook_event).encode("utf-8"),
+            signature="t=1,v1=sig",
+        )
+
+        # Released atomically on verified Stripe settlement with zero second owner click!
+        fetched_paid = await service.fetch_answer(
+            requester_user_id=REQUESTER, request_id=created_paid["requestId"]
+        )
+        assert fetched_paid["sourceKind"] == "vault_blob"
+        assert fetched_paid["ciphertext"] == ENVELOPE["ciphertext"]
+        assert fetched_paid["vaultBlobRef"]["institution"] == "Fidelity"

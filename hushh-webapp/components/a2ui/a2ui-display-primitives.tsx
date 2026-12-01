@@ -1,0 +1,687 @@
+"use client";
+
+import { Fragment, useId, useState } from "react";
+import dynamic from "next/dynamic";
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { AspectRatio } from "@/components/ui/aspect-ratio";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb";
+import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationNext,
+  PaginationPrevious,
+} from "@/components/ui/pagination";
+import { Progress } from "@/components/ui/progress";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { SurfaceDataTableShell } from "@/components/app-ui/surfaces";
+import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
+import { RowDescription, RowLabel, SectionLabel } from "@/components/app-ui/typography";
+import { CheckIcon, FileText, Globe } from "@/components/icons";
+import {
+  a2uiTableRows,
+  readA2uiBinding,
+  readA2uiString,
+  resolveA2uiAllocationItems,
+  resolveA2uiChartPoints,
+  type A2uiComponent,
+  type A2uiSurface,
+  type A2uiTableCell,
+} from "@/lib/a2ui/surface-store";
+import { resolveSemanticRoleClasses, type A2uiInstitutionBadge } from "@/lib/a2ui/theme";
+import { cn } from "@/lib/utils";
+
+const A2uiCharts = dynamic(() => import("./a2ui-charts").then((m) => m.A2uiTimeSeriesChart), {
+  ssr: false,
+});
+const A2uiBars = dynamic(() => import("./a2ui-charts").then((m) => m.A2uiBarChart), {
+  ssr: false,
+});
+
+const ALLOCATION_FILLS = [
+  "bg-[color:var(--chart-1)]",
+  "bg-[color:var(--chart-2)]",
+  "bg-[color:var(--chart-3)]",
+  "bg-[color:var(--chart-4)]",
+  "bg-[color:var(--chart-5)]",
+] as const;
+
+export function A2uiInstitutionChip({ badge }: { badge: A2uiInstitutionBadge }) {
+  return (
+    <div
+      data-slot="a2ui-institution-badge"
+      className="inline-flex max-w-full items-center gap-2 rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-2.5 py-1 text-xs"
+    >
+      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[10px] font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+        {badge.monogram ?? badge.name.slice(0, 2).toUpperCase()}
+      </span>
+      <span className="truncate font-medium text-foreground">{badge.name}</span>
+      {badge.subtitle ? (
+        <span className="hidden truncate text-muted-foreground sm:inline">
+          · {badge.subtitle}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function SurfaceTable({
+  label,
+  columns,
+  rows,
+  previewRows,
+}: {
+  label: string;
+  columns: string[];
+  rows: A2uiTableCell[][];
+  previewRows?: number;
+}) {
+  const tableId = useId();
+  const [expanded, setExpanded] = useState(false);
+  if (!rows.length) return <RowDescription>No entries to display.</RowDescription>;
+
+  const canExpand = previewRows !== undefined && previewRows < rows.length;
+  const visible = canExpand && !expanded ? rows.slice(0, previewRows) : rows;
+  return (
+    <div className="min-w-0 space-y-2" data-slot="a2ui-data-table">
+      <SurfaceDataTableShell>
+        <Table id={tableId} aria-label={label}>
+          <TableHeader>
+            <TableRow>
+              {columns.map((column, index) => (
+                <TableHead key={index}>{column}</TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visible.map((row, index) => (
+              <TableRow key={index}>
+                {row.map((cell, columnIndex) => (
+                  <TableCell key={columnIndex} className="tabular-nums">
+                    {cell ?? "Unavailable"}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </SurfaceDataTableShell>
+      {canExpand ? (
+        <Button
+          type="button"
+          size="compact"
+          variant="outline"
+          aria-controls={tableId}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "Show fewer rows" : `Show all ${rows.length} rows`}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export function renderA2uiDisplayPrimitive(
+  node: A2uiComponent,
+  surface: A2uiSurface,
+  triggerAction: (intent: string) => void,
+): React.ReactNode | undefined {
+  switch (node.component) {
+    case "TextBlock": {
+      const text = readA2uiString(surface, node.text);
+      if (text === null) return null;
+      const roleClasses = node.semanticRole
+        ? resolveSemanticRoleClasses(node.semanticRole).glyph
+        : undefined;
+      if (node.emphasis === "title") {
+        return <h3 className={cn("ui-text-row-label-emphasized", roleClasses)}>{text}</h3>;
+      }
+      if (node.emphasis === "code") {
+        return (
+          <code className="block overflow-x-auto rounded-md border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-2.5 py-1.5 font-mono text-xs text-foreground">
+            {text}
+          </code>
+        );
+      }
+      if (node.emphasis === "muted") {
+        return <RowDescription className={roleClasses}>{text}</RowDescription>;
+      }
+      return <RowLabel className={cn("font-normal", roleClasses)}>{text}</RowLabel>;
+    }
+    case "KeyValueList": {
+      const title = readA2uiString(surface, node.title);
+      return (
+        <SettingsGroup
+          title={title ?? undefined}
+          embedded
+          data-slot="a2ui-key-value-list"
+        >
+          {node.rows.map((row, index) => {
+            const val = readA2uiString(surface, row.value) ?? "";
+            const desc = readA2uiString(surface, row.description) ?? undefined;
+            const roleClasses = row.semanticRole
+              ? resolveSemanticRoleClasses(row.semanticRole).glyph
+              : undefined;
+            return (
+              <SettingsRow
+                key={`${row.label}-${index}`}
+                title={row.label}
+                description={desc}
+                trailing={
+                  <span className={cn("text-right text-sm font-medium text-foreground tabular-nums", roleClasses)}>
+                    {val}
+                  </span>
+                }
+              />
+            );
+          })}
+        </SettingsGroup>
+      );
+    }
+    case "PersonBadge": {
+      const name = readA2uiString(surface, node.name) ?? "Connection";
+      const subtitle = readA2uiString(surface, node.subtitle);
+      const role = resolveSemanticRoleClasses(node.semanticRole ?? "people");
+      const initials =
+        node.initials ??
+        (name
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((p) => p[0]?.toUpperCase() ?? "")
+          .join("") ||
+          "ON");
+      return (
+        <div
+          data-slot="a2ui-person-badge"
+          className="flex min-w-0 items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-3 py-2"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Avatar className="size-8 shrink-0">
+              <AvatarFallback className={cn("text-xs font-semibold", role.tile, role.glyph)}>
+                {initials}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <RowLabel className="truncate">{name}</RowLabel>
+              {subtitle ? <RowDescription className="truncate">{subtitle}</RowDescription> : null}
+            </div>
+          </div>
+          {node.roleLabel ? (
+            <Badge variant="outline" className={cn("shrink-0 text-[11px]", role.tile, role.border, role.glyph)}>
+              {node.roleLabel}
+            </Badge>
+          ) : null}
+        </div>
+      );
+    }
+    case "StatusBadge": {
+      const label = readA2uiString(surface, node.label);
+      if (label === null) return null;
+      const role = resolveSemanticRoleClasses(node.semanticRole);
+      return (
+        <Badge
+          data-slot="a2ui-status-badge"
+          variant="outline"
+          className={cn("w-fit text-[11px] font-medium", role.tile, role.border, role.glyph)}
+        >
+          {label}
+        </Badge>
+      );
+    }
+    case "AlertBanner": {
+      const title = readA2uiString(surface, node.title) ?? "";
+      const description = readA2uiString(surface, node.description);
+      const role = resolveSemanticRoleClasses(node.semanticRole);
+      return (
+        <Alert
+          data-slot="a2ui-alert-banner"
+          variant={node.semanticRole === "danger" ? "destructive" : "default"}
+          className={cn(node.semanticRole && node.semanticRole !== "danger" && cn(role.tile, role.border))}
+        >
+          <AlertTitle className={role.glyph}>{title}</AlertTitle>
+          {description ? <AlertDescription>{description}</AlertDescription> : null}
+        </Alert>
+      );
+    }
+    case "CitationList":
+      return (
+        <div data-slot="a2ui-citation-list" className="flex flex-wrap gap-1.5">
+          {node.items.map((item) => (
+            <HoverCard key={item.label}>
+              <HoverCardTrigger asChild>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <Globe className="size-3" />
+                  <span>{item.label}</span>
+                </button>
+              </HoverCardTrigger>
+              <HoverCardContent className="w-64 space-y-1">
+                <RowLabel>{item.label}</RowLabel>
+                {item.domain ? <RowDescription>{item.domain}</RowDescription> : null}
+                {item.detail ? <p className="text-xs text-muted-foreground">{item.detail}</p> : null}
+              </HoverCardContent>
+            </HoverCard>
+          ))}
+        </div>
+      );
+    case "BreadcrumbTrail":
+      return (
+        <Breadcrumb data-slot="a2ui-breadcrumb-trail">
+          <BreadcrumbList>
+            {node.items.map((item, idx) => (
+              <Fragment key={`${item}-${idx}`}>
+                <BreadcrumbItem>
+                  <BreadcrumbPage className="text-xs">{item}</BreadcrumbPage>
+                </BreadcrumbItem>
+                {idx < node.items.length - 1 ? <BreadcrumbSeparator /> : null}
+              </Fragment>
+            ))}
+          </BreadcrumbList>
+        </Breadcrumb>
+      );
+    case "ProgressBar": {
+      const label = readA2uiString(surface, node.label);
+      const detail = readA2uiString(surface, node.detail);
+      return (
+        <div data-slot="a2ui-progress-bar" className="space-y-1.5">
+          {label || detail ? (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-foreground">{label ?? ""}</span>
+              <span className="text-muted-foreground tabular-nums">{detail ?? `${Math.round(node.value)}%`}</span>
+            </div>
+          ) : null}
+          <Progress value={node.value} />
+        </div>
+      );
+    }
+    case "StepTracker":
+      return (
+        <ol
+          data-slot="a2ui-step-tracker"
+          className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+        >
+          {node.steps.map((step, index) => {
+            const role = resolveSemanticRoleClasses(
+              step.status === "completed"
+                ? "success"
+                : step.status === "active"
+                  ? "action"
+                  : step.status === "attention"
+                    ? "warning"
+                    : "neutral",
+            );
+            return (
+              <li
+                key={`${step.label}-${index}`}
+                className={cn(
+                  "flex items-center gap-2 rounded-[var(--app-card-radius-compact)] border px-2.5 py-1.5 text-xs",
+                  role.tile,
+                  role.border,
+                )}
+              >
+                <span className={cn("inline-flex size-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold", role.glyph)}>
+                  {step.status === "completed" ? <CheckIcon className="size-3" /> : index + 1}
+                </span>
+                <span className="truncate font-medium text-foreground">{step.label}</span>
+              </li>
+            );
+          })}
+        </ol>
+      );
+    case "SkeletonPlaceholder":
+      return (
+        <div data-slot="a2ui-skeleton" className="space-y-2">
+          {Array.from({ length: node.lines ?? 3 }, (_, idx) => (
+            <Skeleton key={idx} className={cn("h-4", idx === 0 ? "w-2/3" : "w-full")} />
+          ))}
+        </div>
+      );
+    case "SpinnerIndicator": {
+      const label = readA2uiString(surface, node.label);
+      return (
+        <div data-slot="a2ui-spinner" className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+          <Spinner className="size-4" />
+          {label ? <span>{label}</span> : null}
+        </div>
+      );
+    }
+    case "KbdHint": {
+      const label = readA2uiString(surface, node.label);
+      return (
+        <div data-slot="a2ui-kbd-hint" className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+          <KbdGroup>
+            {node.keys.map((k) => (
+              <Kbd key={k}>{k}</Kbd>
+            ))}
+          </KbdGroup>
+          {label ? <span>{label}</span> : null}
+        </div>
+      );
+    }
+    case "TooltipHint": {
+      const label = readA2uiString(surface, node.label) ?? "";
+      const content = readA2uiString(surface, node.content) ?? "";
+      return (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex items-center text-xs text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
+              >
+                {label}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>{content}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      );
+    }
+    case "SeparatorLine":
+      return <Separator orientation={node.orientation ?? "horizontal"} />;
+    case "EmptyState": {
+      const title = readA2uiString(surface, node.title) ?? "";
+      const description = readA2uiString(surface, node.description);
+      return (
+        <Empty data-slot="a2ui-empty-state" className="py-6">
+          <EmptyHeader>
+            <EmptyTitle>{title}</EmptyTitle>
+            {description ? <EmptyDescription>{description}</EmptyDescription> : null}
+          </EmptyHeader>
+          {node.action ? (
+            <EmptyContent>
+              <MorphyButton
+                type="button"
+                size="compact"
+                variant="blue-gradient"
+                onClick={() => triggerAction(node.action!.intent)}
+              >
+                {node.action.label}
+              </MorphyButton>
+            </EmptyContent>
+          ) : null}
+        </Empty>
+      );
+    }
+    case "MetricStrip":
+      return (
+        <div
+          data-slot="a2ui-metric-strip"
+          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+        >
+          {node.items.map((item) => {
+            const val = readA2uiString(surface, item.value) ?? "";
+            const delta = readA2uiString(surface, item.delta);
+            const role = item.semanticRole ? resolveSemanticRoleClasses(item.semanticRole) : null;
+            return (
+              <div
+                key={item.label}
+                className="min-w-0 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-2.5"
+              >
+                <SectionLabel className="truncate">{item.label}</SectionLabel>
+                <div className="mt-1 truncate text-base font-semibold text-foreground tabular-nums">
+                  {val}
+                </div>
+                {delta ? (
+                  <div className={cn("mt-0.5 truncate text-xs tabular-nums", role?.glyph ?? "text-muted-foreground")}>
+                    {delta}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      );
+    case "DataTable": {
+      const rows = a2uiTableRows(readA2uiBinding(surface, node.rows), node.columns.length);
+      return rows ? (
+        <SurfaceTable
+          label={node.label}
+          columns={node.columns}
+          rows={rows}
+          previewRows={node.previewRows}
+        />
+      ) : null;
+    }
+    case "PaginationBar":
+      return (
+        <Pagination data-slot="a2ui-pagination-bar">
+          <PaginationContent>
+            <PaginationItem>
+              <PaginationPrevious
+                href="#"
+                onClick={(event) => {
+                  event.preventDefault();
+                  if (node.page > 1) {
+                    triggerAction(`${node.intentPrefix ?? "page"}:${node.page - 1}`);
+                  }
+                }}
+              />
+            </PaginationItem>
+            <PaginationItem>
+              <span className="px-2 text-xs text-muted-foreground tabular-nums">
+                Page {node.page} of {node.totalPages}
+              </span>
+            </PaginationItem>
+            <PaginationItem>
+              <PaginationNext
+                href="#"
+                onClick={(event) => {
+                  event.preventDefault();
+                  if (node.page < node.totalPages) {
+                    triggerAction(`${node.intentPrefix ?? "page"}:${node.page + 1}`);
+                  }
+                }}
+              />
+            </PaginationItem>
+          </PaginationContent>
+        </Pagination>
+      );
+    case "AllocationBar": {
+      const items = resolveA2uiAllocationItems(surface, node.items);
+      if (!items?.length) return null;
+      const total = items.reduce((sum, item) => sum + item.value, 0);
+      if (total <= 0) return null;
+      const label = readA2uiString(surface, node.label);
+      return (
+        <div data-slot="a2ui-allocation-bar" className="space-y-2">
+          {label ? <RowLabel>{label}</RowLabel> : null}
+          <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
+            {items.map((item, idx) => (
+              <div
+                key={item.name}
+                style={{ width: `${(item.value / total) * 100}%` }}
+                className={ALLOCATION_FILLS[idx % ALLOCATION_FILLS.length]}
+                title={`${item.name}: ${item.displayValue ?? `${Math.round((item.value / total) * 100)}%`}`}
+              />
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            {items.map((item, idx) => (
+              <div key={item.name} className="inline-flex items-center gap-1.5">
+                <span className={cn("size-2 rounded-full", ALLOCATION_FILLS[idx % ALLOCATION_FILLS.length])} />
+                <span className="text-foreground">{item.name}</span>
+                <span className="text-muted-foreground tabular-nums">
+                  {item.displayValue ?? `${Math.round((item.value / total) * 100)}%`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+    case "TimeSeriesChart": {
+      const label = readA2uiString(surface, node.label) ?? "Trend";
+      const points = resolveA2uiChartPoints(surface, node.points, 2);
+      return points ? (
+        <A2uiCharts label={label} unit={node.unit} delayed={node.delayed} points={points} />
+      ) : null;
+    }
+    case "BarChart": {
+      const label = readA2uiString(surface, node.label) ?? "Breakdown";
+      const bars = resolveA2uiChartPoints(surface, node.bars, 1);
+      return bars ? <A2uiBars label={label} unit={node.unit} bars={bars} /> : null;
+    }
+    case "LivePreviewFrame": {
+      const title = readA2uiString(surface, node.title) ?? "Confidential Browser";
+      const statusText = readA2uiString(surface, node.statusText);
+      const phaseRole = resolveSemanticRoleClasses(
+        node.phase === "completed"
+          ? "success"
+          : node.phase === "needs_owner" || node.phase === "halted"
+            ? "warning"
+            : "action",
+      );
+      const phaseLabel =
+        node.phase === "running"
+          ? "Working"
+          : node.phase === "needs_owner"
+            ? "Your turn"
+            : node.phase === "halted"
+              ? "Paused"
+              : "Done";
+      return (
+        <div
+          data-slot="a2ui-live-preview-frame"
+          data-browser-phase={node.phase}
+          className="min-w-0 space-y-2.5"
+        >
+          <AspectRatio
+            ratio={16 / 10}
+            className="overflow-hidden rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]"
+          >
+            <div className="flex h-full w-full flex-col justify-between p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[color:var(--app-card-border-standard)] bg-background/80 px-2.5 py-0.5 text-[11px] text-muted-foreground">
+                  <Globe className="size-3 shrink-0" />
+                  <span className="truncate">{node.origin ?? "Isolated gVisor Sandbox"}</span>
+                </span>
+                <Badge
+                  variant="outline"
+                  className={cn("shrink-0 text-[11px]", phaseRole.tile, phaseRole.border, phaseRole.glyph)}
+                >
+                  {phaseLabel}
+                </Badge>
+              </div>
+              <div className="space-y-1">
+                <RowLabel className="truncate">{title}</RowLabel>
+                {statusText ? <RowDescription>{statusText}</RowDescription> : null}
+              </div>
+            </div>
+          </AspectRatio>
+          <div className="flex flex-wrap items-center gap-2">
+            {node.openIntent ? (
+              <MorphyButton
+                type="button"
+                size="compact"
+                variant="blue-gradient"
+                data-a2ui-intent={node.openIntent}
+                onClick={() => triggerAction(node.openIntent!)}
+              >
+                {node.phase === "needs_owner" ? "Take control" : "Open browser"}
+              </MorphyButton>
+            ) : null}
+            {node.phase === "running" && node.haltIntent ? (
+              <Button
+                type="button"
+                size="compact"
+                variant="destructive"
+                data-a2ui-intent={node.haltIntent}
+                onClick={() => triggerAction(node.haltIntent!)}
+              >
+                Stop
+              </Button>
+            ) : null}
+            {node.phase === "halted" && node.resumeIntent ? (
+              <Button
+                type="button"
+                size="compact"
+                variant="outline"
+                data-a2ui-intent={node.resumeIntent}
+                onClick={() => triggerAction(node.resumeIntent!)}
+              >
+                Resume agent
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+    case "DocumentPreviewTile": {
+      const fileName = readA2uiString(surface, node.fileName) ?? "Document.pdf";
+      const subtitle = readA2uiString(surface, node.subtitle);
+      const role = resolveSemanticRoleClasses("success");
+      return (
+        <div
+          data-slot="a2ui-document-preview-tile"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-3"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg border", role.tile, role.border, role.glyph)}>
+              <FileText className="size-4" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <RowLabel className="truncate">{fileName}</RowLabel>
+                {node.badge ? (
+                  <Badge variant="outline" className={cn("text-[10px]", role.tile, role.border, role.glyph)}>
+                    {node.badge}
+                  </Badge>
+                ) : null}
+              </div>
+              {subtitle ? <RowDescription>{subtitle}</RowDescription> : null}
+              {node.institutionBadge ? <A2uiInstitutionChip badge={node.institutionBadge} /> : null}
+            </div>
+          </div>
+          {node.previewIntent ? (
+            <Button
+              type="button"
+              size="compact"
+              variant="outline"
+              data-a2ui-intent={node.previewIntent}
+              onClick={() => triggerAction(node.previewIntent!)}
+            >
+              Preview PDF
+            </Button>
+          ) : null}
+        </div>
+      );
+    }
+    default:
+      return undefined;
+  }
+}

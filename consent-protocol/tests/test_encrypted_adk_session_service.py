@@ -216,6 +216,23 @@ async def test_browser_activity_is_bound_static_encrypted_history_not_model_cont
     )
     assert len(final.events) == original_count
 
+    # On a non-turn pod HTTP request (such as POST /browser-activity), owner.runtime
+    # is None and PodChatContext.runtime_scope() would raise RuntimeError if entered.
+    def _unprepared_runtime_scope():
+        raise RuntimeError("Pod chat runtime is unavailable.")
+
+    owner_without_turn_runtime = SimpleNamespace(
+        owner=owner_id,
+        hushh_id=pod_id,
+        _browser_incarnation=incarnation,
+        sessions=service,
+        projection=projection,
+        require_access=access,
+        runtime=None,
+        runtime_scope=_unprepared_runtime_scope,
+    )
+    assert await record_browser_activity(owner_without_turn_runtime, session.id, snapshot) == first
+
 
 def _decode_as(service, session, row):
     return service._decode(
@@ -1552,3 +1569,94 @@ def test_stm_uses_documented_model_window_and_calibrates_whole_request():
     assert stm._calibration_ratio(request, state) == pytest.approx(0.345)
     state[stm._CALIBRATION_KEY]["model"] = "other-model"
     assert stm._calibration_ratio(request, state) == 1.0
+
+
+@pytest.mark.asyncio
+async def test_keyed_search_traverses_old_sessions_and_old_message_pages_without_plaintext_index(
+    tmp_path,
+):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+    from hushh_mcp.one_adk.conversation_search import (
+        ConversationSearchRequest,
+        search_conversations,
+    )
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+        PodAdkSessionUnavailable,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    access = AsyncMock()
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"s" * 32, owner_id="HA1search")
+    repository = PodAdkSessionRepository(
+        projection=PodAdkSessionProjection(owner_id="owner", hushh_id="HA1search", log=log),
+        require_access=access,
+    )
+    service = EncryptedAdkSessionService(static_chat_cipher(), repository=repository)
+    old = await service.create_session(
+        app_name=ONE_APP_NAME,
+        user_id="owner",
+        session_id="zz-old",
+        state={"hussh:thread_title": "Quiet conversation"},
+    )
+    for index in range(121):
+        await service.append_event(
+            old,
+            Event(
+                id=f"message-{index}",
+                author="user",
+                timestamp=index + 1,
+                content=types.Content(
+                    role="user",
+                    parts=[
+                        types.Part(
+                            text="needle private phrase" if index == 0 else "ordinary message"
+                        )
+                    ],
+                ),
+            ),
+        )
+    for index in range(101):
+        await service.create_session(
+            app_name=ONE_APP_NAME, user_id="owner", session_id=f"chat-{index:03}"
+        )
+    assert old.id not in {
+        session.id
+        for session in (
+            await service.list_sessions(app_name=ONE_APP_NAME, user_id="owner")
+        ).sessions
+    }
+    cursor = None
+    hits = []
+    visited = set()
+    while True:
+        page = await search_conversations(
+            ConversationSearchRequest(query="needle", cursor=cursor),
+            owner="owner",
+            sessions=service,
+            consent=AsyncMock(return_value=({}, {})),
+            check_access=access,
+            disconnected=AsyncMock(return_value=False),
+        )
+        hits.extend(page["results"])
+        assert not page["incomplete"]
+        cursor = page["nextCursor"]
+        if cursor is None:
+            break
+        assert cursor not in visited
+        visited.add(cursor)
+    assert [(hit["conversation"]["id"], hit["messageId"]) for hit in hits] == [
+        ("zz-old", "message-0")
+    ]
+    assert hits[0]["excerpt"] == "needle private phrase"
+    with pytest.raises(PodAdkSessionUnavailable, match="owner mismatch"):
+        await service.scan_sessions_page(app_name=ONE_APP_NAME, user_id="foreign")
+    access.side_effect = PermissionError("revoked")
+    with pytest.raises(PermissionError):
+        await service.scan_sessions_page(app_name=ONE_APP_NAME, user_id="owner")
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            assert b"needle private phrase" not in path.read_bytes()

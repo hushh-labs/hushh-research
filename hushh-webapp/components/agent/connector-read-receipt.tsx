@@ -571,7 +571,7 @@ function CustomConnectorsCard({
   );
 }
 
-function PlaidConnectorChatCard({
+export function PlaidConnectorChatCard({
   onOpenConnections,
   allowAction,
 }: {

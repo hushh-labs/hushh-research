@@ -84,6 +84,7 @@ COPY hushh_mcp/services/pod_browser/launch_protocol.py \
      hushh_mcp/services/pod_browser/playwright_credentials.py \
      hushh_mcp/services/pod_browser/playwright_interception.py \
      hushh_mcp/services/pod_browser/playwright_secret_cleanup.py \
+     hushh_mcp/services/pod_browser/login_capture.py \
      hushh_mcp/services/pod_browser/session_state.py \
      hushh_mcp/services/pod_browser/scratch.py \
      hushh_mcp/services/pod_browser/public_profile.py \
@@ -94,7 +95,7 @@ COPY hushh_mcp/services/pod_sealed_envelope.py \
      hushh_mcp/services/mcp_public_http.py /opt/browser/source/hushh_mcp/services/
 COPY browser_runtime/credential_probe.py /opt/browser/source/browser_runtime/
 COPY browser_runtime/pod_entrypoint.py browser_runtime/gunicorn_lifecycle.py browser_runtime/owner_entrypoint.py /opt/browser/
-RUN /opt/browser/venv/bin/python -I -c "import sys; sys.path.insert(0, '/opt/browser/source'); from hushh_mcp.services.pod_browser.scratch import MemoryScratch; from hushh_mcp.services.pod_browser.playwright_executor import PlaywrightExecutor; from hushh_mcp.services.pod_browser.playwright_credentials import PrivateEntryTargets; from hushh_mcp.services.pod_browser.playwright_secret_cleanup import SerializedFormCleanup; from hushh_mcp.services.pod_browser.connected_executor import ConnectedBrowserWorker; from hushh_mcp.services.pod_browser.network import BrowserNetworkBroker; from hushh_mcp.services.pod_browser.container_worker import main" \
+RUN /opt/browser/venv/bin/python -I -c "import sys; sys.path.insert(0, '/opt/browser/source'); from hushh_mcp.services.pod_browser.scratch import MemoryScratch; from hushh_mcp.services.pod_browser.playwright_executor import PlaywrightExecutor; from hushh_mcp.services.pod_browser.playwright_credentials import PrivateEntryTargets; from hushh_mcp.services.pod_browser.playwright_secret_cleanup import SerializedFormCleanup; from hushh_mcp.services.pod_browser.login_capture import SAFE_PAUSED_PNG, TransientCapturedLogin, inspect_owner_login_dom; from hushh_mcp.services.pod_browser.connected_executor import ConnectedBrowserWorker; from hushh_mcp.services.pod_browser.network import BrowserNetworkBroker; from hushh_mcp.services.pod_browser.container_worker import main" \
     && /opt/venv/bin/python -I -c "import sys; sys.path[0:0] = ['/opt/browser/source', '/app']; from browser_runtime import credential_probe"
 # The fixed bootstrap drops privileges before One or Browser imports.
 RUN groupadd --gid 10001 agent && useradd --system --uid 10001 --gid 10001 --home-dir /app appuser

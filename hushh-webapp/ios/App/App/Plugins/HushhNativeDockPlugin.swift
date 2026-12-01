@@ -119,6 +119,7 @@ final class NativeDockModel: ObservableObject {
     @Published var editorLabel = "Message One"
     @Published var expanded = false
     @Published var editable = false
+    @Published var attachEnabled = false
     @Published var awaitingConsumption = false
     @Published var awaitingTransition = false
     @Published var sendEnabled = false
@@ -348,6 +349,9 @@ struct NativeAgentDockView: View {
                     }.scrollIndicators(.hidden).padding(.horizontal, 12)
                 }
                 HStack(alignment: .bottom, spacing: 0) {
+                    if model.mode == "text" && !model.expanded && model.attachEnabled {
+                        dockButton("plus", "Attach files or media", foreground: .primary) { model.action("attach") }
+                    }
                     // The editor always keeps its SwiftUI identity and UIView.
                     NativeDockEditor(model: model)
                         .opacity(model.mode == "text" ? 1 : 0)
@@ -411,7 +415,9 @@ struct NativeAgentDockView: View {
                     if model.mode == "text" && model.expanded {
                         dockButton("arrow.down.right.and.arrow.up.left", "Finish editing") { model.action("collapse") }
                     }
-                }.padding(.vertical, 4).padding(.trailing, model.expanded ? 6 : 8)
+                }.padding(.vertical, 4)
+                    .padding(.leading, model.mode == "text" && !model.expanded && model.attachEnabled ? 8 : 0)
+                    .padding(.trailing, model.expanded ? 6 : 8)
             }
             // SwiftUI can lay out a new attachment row after apply measures
             // the old composer. Resize the UIKit hit area from the laid-out
@@ -636,6 +642,7 @@ final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
             self.model.editorLabel = call.getString("editorLabel") ?? "Message One"
             self.model.expanded = call.getBool("expanded") ?? false
             self.model.editable = call.getBool("editable") ?? false
+            self.model.attachEnabled = call.getBool("attachEnabled") ?? false
             self.model.sendEnabled = call.getBool("sendEnabled") ?? false
             self.model.sendNowEnabled = call.getBool("sendNowEnabled") ?? false
             self.model.micEnabled = call.getBool("micEnabled") ?? false

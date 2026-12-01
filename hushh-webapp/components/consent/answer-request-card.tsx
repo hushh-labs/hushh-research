@@ -49,8 +49,16 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
+import { OpenEndedOwnerFulfillmentCard } from "@/components/agent/open-ended-fulfillment-card";
+import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
+import { RowDescription, RowLabel } from "@/components/app-ui/typography";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
+import {
+  verifyDecryptedVaultBlobPayload,
+  type DecryptedVaultBlobDocument,
+} from "@/lib/vault/vault-blob-fulfillment";
 
 export interface AnswerRequestCardProps {
   requestId: string;
@@ -78,12 +86,23 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
   // Offering Pay there is a dead control: checkout 503s. Tri-state keeps
   // "paused" distinct from "we could not ask", which need different words.
   const [payments, setPayments] = useState<"unknown" | "on" | "off">("unknown");
-  const [answer, setAnswer] = useState<{
-    userId: string;
-    epoch: number;
-    value: string;
-    photo: { url: string; name: string } | null;
-  } | null>(null);
+  const [answer, setAnswer] = useState<
+    | {
+        kind: "agent";
+        userId: string;
+        epoch: number;
+        value: string;
+        photo: { url: string; name: string } | null;
+      }
+    | {
+        kind: "vault_blob";
+        userId: string;
+        epoch: number;
+        document: DecryptedVaultBlobDocument;
+        blobUrl: string;
+      }
+    | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -240,6 +259,16 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
     setAnswer(null);
   }, [userId, isVaultUnlocked, vaultOwnerToken, requestId]);
 
+  const activeBlobUrl = answer?.kind === "vault_blob" ? answer.blobUrl : null;
+  useEffect(() => {
+    if (!activeBlobUrl) return;
+    return () => {
+      if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(activeBlobUrl);
+      }
+    };
+  }, [activeBlobUrl]);
+
   const openAnswer = useCallback(() =>
     run(async (token, epoch, current) => {
       const owner = userId;
@@ -256,6 +285,24 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
       if (!current())
         return;
       const value = decrypted as Record<string, unknown>;
+      if (value?.version === 1 && value.answerMode === "vault_blob") {
+        const verifiedDoc = await verifyDecryptedVaultBlobPayload(value);
+        if (!current()) return;
+        const blobUrl =
+          typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+            ? URL.createObjectURL(
+                new Blob([verifiedDoc.pdfBytes], { type: "application/pdf" }),
+              )
+            : "";
+        setAnswer({
+          kind: "vault_blob",
+          userId: owner,
+          epoch,
+          document: verifiedDoc,
+          blobUrl,
+        });
+        return;
+      }
       if (value?.version !== 1 || value.answerMode !== "agent" ||
           typeof value.answer !== "string" || !value.answer.trim())
         throw new Error("This answer could not be read. Refresh the question and try again.");
@@ -265,7 +312,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
       let photo: { url: string; name: string } | null = null;
       const photoUrl = photoApproved ? answerProfilePhotoUrl(identity?.photoUrl) : null;
       if (photoUrl) photo = { url: photoUrl, name: scopes.some(scope => typeof scope === "string" && isOwnProfileNameScope(scope)) && typeof identity?.displayName === "string" ? identity.displayName : "Profile" };
-      setAnswer({ userId: owner, epoch, value: value.answer, photo });
+      setAnswer({ kind: "agent", userId: owner, epoch, value: value.answer, photo });
     }), [isVaultUnlocked, requestId, run, userId]);
 
   useEffect(() => {
@@ -291,6 +338,18 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
 
   // ---- owner -------------------------------------------------------------
   if (pending) {
+    if (pending.status === "awaiting_owner_engagement") {
+      return (
+        <OpenEndedOwnerFulfillmentCard
+          key={pending.requestId}
+          request={pending}
+          onCompleted={() => {
+            dispatchConsentStateChanged({ userId, requestId: `answer_request:${requestId}` });
+            void load();
+          }}
+        />
+      );
+    }
     return (
       <AnswerRequestReview
         key={pending.requestId}
@@ -306,11 +365,14 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
   }
 
   if (state?.role === "owner") {
+    const isVaultBlobOwnerStage = state.answerSourceKind === "vault_blob";
     return (
       <div className="consent-presentation-surface space-y-4">
         <BodyText>{state.question}</BodyText>
         <HelperText as="p" role="status">
-          {state.requestStatus === "answering"
+          {isVaultBlobOwnerStage && state.requestStatus === "approved"
+            ? "Document sealed and staged. Waiting for the requester to complete payment to unlock it."
+            : state.requestStatus === "answering"
             ? "Payment verified. Unlock and choose Write answer. Failed attempts can be retried until the 72-hour deadline; then a full refund is due."
             : state.requestStatus === "approved" && state.requesterKeyReady === false
               ? "Waiting for the requester to open this question and enable secure receiving. Your approval and price are saved."
@@ -324,7 +386,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                     : "Your device prepares the approved answer while your memory is unlocked."
               : `Request ${state.requestStatus}.`}
         </HelperText>
-        {["approved", "answering"].includes(state.requestStatus) ? (
+        {!isVaultBlobOwnerStage && ["approved", "answering"].includes(state.requestStatus) ? (
           <Button data-consent-role="compact-action" data-voice-control-id="answer-request-prepare"
             disabled={busy || !isVaultUnlocked || state.requesterKeyReady === false}
             onClick={() => void prepare()}
@@ -433,16 +495,62 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
           isVaultUnlocked &&
           answer.userId === userId &&
           isVaultSessionEpochCurrent(answer.epoch) ? (
-            <div className="space-y-3">
-              {answer.photo ? <figure aria-label="Approved profile photo" className="flex items-center gap-3">
-                <Avatar className="size-24">
-                  <AvatarImage src={answer.photo.url} alt={`${answer.photo.name}'s profile photo`} referrerPolicy="no-referrer" />
-                  <AvatarFallback>{Array.from(answer.photo.name)[0] ?? "P"}</AvatarFallback>
-                </Avatar>
-                <figcaption className="text-sm">{answer.photo.name}</figcaption>
-              </figure> : null}
-              <AgentMarkdown text={answer.value} />
-            </div>
+            answer.kind === "vault_blob" ? (
+              <SurfaceCard tone="default" data-testid="decrypted-vault-blob-reader">
+                <SurfaceCardContent className="space-y-3 py-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <RowLabel>{answer.document.fileName}</RowLabel>
+                      <RowDescription>
+                        {answer.document.scopeLabel} · {Math.max(1, Math.round(answer.document.bytes / 1024))} KB · SHA-256 {answer.document.sha256.slice(0, 12)}
+                      </RowDescription>
+                    </div>
+                    <Badge variant="secondary">SHA-256 verified</Badge>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {answer.blobUrl ? (
+                      <>
+                        <Button
+                          data-consent-role="compact-action"
+                          type="button"
+                          size="standard"
+                          variant="none"
+                          onClick={() => {
+                            window.open(answer.blobUrl, "_blank", "noopener,noreferrer");
+                          }}
+                        >
+                          Preview PDF
+                        </Button>
+                        <Button
+                          asChild
+                          data-consent-role="primary-action"
+                          size="prominent"
+                        >
+                          <a
+                            href={answer.blobUrl}
+                            download={answer.document.fileName}
+                            data-testid="download-decrypted-vault-pdf"
+                          >
+                            Download PDF
+                          </a>
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                </SurfaceCardContent>
+              </SurfaceCard>
+            ) : (
+              <div className="space-y-3">
+                {answer.photo ? <figure aria-label="Approved profile photo" className="flex items-center gap-3">
+                  <Avatar className="size-24">
+                    <AvatarImage src={answer.photo.url} alt={`${answer.photo.name}'s profile photo`} referrerPolicy="no-referrer" />
+                    <AvatarFallback>{Array.from(answer.photo.name)[0] ?? "P"}</AvatarFallback>
+                  </Avatar>
+                  <figcaption className="text-sm">{answer.photo.name}</figcaption>
+                </figure> : null}
+                <AgentMarkdown text={answer.value} />
+              </div>
+            )
           ) : (
             <Button data-consent-role="primary-action"
               type="button"

@@ -274,6 +274,17 @@ class PodAdkSessionRepository:
         ]
         return SessionRows(sorted(rows, key=lambda row: row["_sequence"], reverse=True)[:100])
 
+    async def scan_page(
+        self, *, app: str, user: str, chat_marker: str, after_session_id: str, limit: int
+    ) -> SessionRows:
+        _, entries = await self._snapshot(user)
+        rows = [
+            dict(value)
+            for (owner_app, session), value in entries.items()
+            if owner_app == app and session > after_session_id and not value.get("deleted")
+        ]
+        return SessionRows(sorted(rows, key=lambda row: row["session_id"])[:limit])
+
     async def delete(self, *, app: str, user: str, session: str, chat_marker: str) -> SessionRows:
         self._validate_identity(app, session)
         for _ in range(3):

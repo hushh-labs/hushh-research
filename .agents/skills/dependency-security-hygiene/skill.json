@@ -1,0 +1,68 @@
+{
+  "id": "dependency-security-hygiene",
+  "role": "spoke",
+  "owner_family": "repo-operations",
+  "primary_scope": "dependency-security-hygiene-scope",
+  "description": "Use when checking GitHub Dependabot security advisories during pre-PR readiness, opening deduplicated non-breaking companion security-patch PRs across Dev, UAT, or Main, routing breaking dependency upgrades to Project 79, or maintaining Dependabot manifest alert coverage.",
+  "owned_paths": [
+    ".github/dependabot.yml",
+    ".agents/skills/dependency-security-hygiene"
+  ],
+  "non_owned_paths": [
+    "repo-operations",
+    "security-audit",
+    "oss-license-governance",
+    "planning-board"
+  ],
+  "task_types": [
+    "pre-pr-readiness",
+    "security-posture-maintenance"
+  ],
+  "required_reads": [
+    ".github/dependabot.yml",
+    "docs/operations/releases/branch-governance.md",
+    ".agents/skills/repo-operations/references/admin-release-sop.md",
+    ".agents/skills/dependency-security-hygiene/references/remediation-sop.md",
+    ".agents/skills/dependency-security-hygiene/references/anti-rationalization.md"
+  ],
+  "required_commands": [
+    "python3 .agents/skills/dependency-security-hygiene/scripts/test_check_dependency_advisories.py",
+    "python3 .agents/skills/dependency-security-hygiene/scripts/check_dependency_advisories.py --base-ref dev",
+    "python3 .agents/skills/skill-authoring/scripts/skill_lint.py",
+    "./bin/hushh docs verify"
+  ],
+  "verification_bundles": [
+    {
+      "id": "dependency-security-hygiene",
+      "commands": [
+        "python3 .agents/skills/dependency-security-hygiene/scripts/test_check_dependency_advisories.py",
+        "python3 .agents/skills/dependency-security-hygiene/scripts/check_dependency_advisories.py --base-ref dev",
+        "python3 .agents/skills/skill-authoring/scripts/skill_lint.py",
+        "./bin/hushh docs verify"
+      ],
+      "tests": [
+        "python3 .agents/skills/dependency-security-hygiene/scripts/test_check_dependency_advisories.py",
+        "python3 .agents/skills/skill-authoring/scripts/skill_lint.py"
+      ]
+    }
+  ],
+  "handoff_targets": [
+    "repo-operations",
+    "planning-board",
+    "security-audit",
+    "oss-license-governance"
+  ],
+  "adjacent_skills": [
+    "repo-operations",
+    "security-audit",
+    "planning-board",
+    "oss-license-governance",
+    "uat-scoped-deploy"
+  ],
+  "risk_tags": [
+    "dependency-vulnerability-drift",
+    "lockfile-collision-risk",
+    "dependabot-pr-bloat",
+    "uat-signing-input-drift"
+  ]
+}

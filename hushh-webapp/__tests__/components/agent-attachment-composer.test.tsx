@@ -54,15 +54,13 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
     expect(overCount.rejected[0]?.reason).toMatch(/10 files/i);
   });
 
-  it("renders a single leading + trigger with no outside quick-camera icon and all 5 attach sources in the menu", async () => {
-    const onDrive = vi.fn();
+  it("renders a single leading + trigger with no outside quick-camera or dedicated Google Drive item", async () => {
     render(
       <AgentAttachmentLeadingControls
         vaultUnlocked={true}
         attachmentCount={0}
         onSelectLocalFiles={vi.fn()}
         onSelectOneFile={vi.fn()}
-        onOpenGoogleDrive={onDrive}
       />,
     );
 
@@ -75,7 +73,7 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
     expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-device")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
-    expect(screen.getByTestId("attach-source-google-drive")).toBeInTheDocument();
+    expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();
 
     fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
     await waitFor(() =>

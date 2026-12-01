@@ -74,7 +74,6 @@ describe("governed observability dispatch", () => {
     expect(other).not.toHaveBeenCalled();
   });
 
-
   it.each(["web", "ios", "android"] as const)("derives reviewed dimensions for %s and discards supplied aliases", (platform) => {
     adapters.platform = platform;
     expect(trackEvent("one_memory_action", {

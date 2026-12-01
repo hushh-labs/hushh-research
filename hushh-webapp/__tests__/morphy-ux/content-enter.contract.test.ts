@@ -31,7 +31,6 @@ describe("Morphy expressive content-enter contract", () => {
   it("keeps the CSS utility aligned with the GSAP route-enter tokens", () => {
     const css = read("app/globals.css");
 
-    expect(css).toContain("Standard Morphy expressive content enter");
     expect(css).toContain(
       "animation: app-step-enter var(--motion-page-enter-duration)",
     );

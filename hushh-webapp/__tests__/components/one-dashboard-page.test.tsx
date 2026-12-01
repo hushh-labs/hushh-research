@@ -1,5 +1,5 @@
 vi.mock("@/components/wallet/wallet-entry-warmup", () => ({ WalletEntryWarmup: () => null }));
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nativeLauncherAgent } from "@/components/dashboard/native-one-dashboard";
@@ -7,7 +7,7 @@ import { validNativeWorkspace, type NativeWorkspaceProjection } from "@/lib/capa
 import type { OneAgentMode } from "@/components/dashboard/one-agent-roster";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
 import { ScheduledTasksPanel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
-import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 
 const schedule = vi.hoisted(() => ({
   owner: "owner",
@@ -43,12 +43,14 @@ vi.mock("next/link", async (importOriginal) => {
 vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: () => undefined }));
 
 describe("Scheduled tasks placement", () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    publishValidatedAuthSessionPrincipal(null);
+    vi.unstubAllEnvs();
+  });
   beforeEach(() => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
     schedule.owner = "owner";
-    publishValidatedAuthSessionOwner(null);
-    publishValidatedAuthSessionOwner(schedule.owner);
+    publishValidatedAuthSessionPrincipal({ firebaseUid: schedule.owner, ownerId: schedule.owner, accountGeneration: 0 });
     schedule.hosting.mockReset();
     schedule.status.mockReset();
     schedule.status.mockResolvedValue({ available: true, tasks: [] });
@@ -90,7 +92,7 @@ describe("Scheduled tasks placement", () => {
     const view = render(<ScheduledTasksPanel ownerId="owner" />);
     fireEvent.click(screen.getByRole("button", { name: "Scheduled tasks" }));
     schedule.owner = "next-owner";
-    publishValidatedAuthSessionOwner(schedule.owner);
+    publishValidatedAuthSessionPrincipal({ firebaseUid: schedule.owner, ownerId: schedule.owner, accountGeneration: 0 });
     view.rerender(<ScheduledTasksPanel ownerId="next-owner" />);
     await act(async () => { settle({ hostingMode: "byoc", hushhId: "old-pod" }); });
     expect(schedule.status).not.toHaveBeenCalled();
@@ -282,13 +284,13 @@ describe("OneDashboardPage", () => {
       "gmail",
       "calendar",
       "finance",
-      "goals",
       "ria",
       "wallet",
       "consent",
       "pkm",
       "files",
       "messages",
+      "goals",
     ] as const;
     const grid = screen.getByTestId("one-agents-grid");
     expect(
@@ -483,8 +485,8 @@ describe("OneDashboardPage", () => {
     expect(screen.getByLabelText("Show agent list view")).toBe(listControl);
     expect(gridContent.isConnected).toBe(false);
     expect(screen.queryByTestId("one-agents-grid")).toBeNull();
-    expect(screen.getByTestId("one-agents-list")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open Goals" })).toHaveAttribute("href", ROUTES.ONE_GOALS);
+    const list = within(screen.getByTestId("one-agents-list"));
+    expect(list.getAllByRole("link").at(-1)).toBe(list.getByRole("link", { name: "Open Goals" }));
 
     fireEvent.click(gridControl);
     expect(screen.getByRole("heading", { name: "Agents (11)" })).toBe(heading);

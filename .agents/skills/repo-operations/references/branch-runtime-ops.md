@@ -175,6 +175,21 @@ web origin `http://localhost:3000`, and `lsof -ti :6543` (proxy) / `:8000`
 6. For UAT runtime failures, start with the repo RCA command and classify
    secret drift, runtime mounts, DB drift, and semantic breakage before editing.
 
+## Adaptive Smart-Timer Monitoring Contract
+
+Canonical org-wide reference: [Adaptive Smart-Timer Monitoring Skill](https://wiki.hussh.si/wiki/skills/smart-timer-monitoring).
+
+Apply this cadence whenever monitoring CI runs, merge queues, Cloud Builds, Cloud Run deploys, database migrations, TestFlight/App Store builds, or multi-hour runs:
+
+1. **Mandatory Fast-Fail Opening Window (All Runs):** For the first 5 to 6 minutes of any run (including 60+ minute jobs), poll at **60 to 120 seconds** so early lint, typecheck, auth, quota, admission, migration, or build failures are diagnosed and patched immediately. Never start any run with a long blind timer.
+2. **Standard Jobs (< 60 min expected duration):** Enforce a **hard 2-minute (`120s`) ceiling**, tightening to **30 to 90 seconds** whenever the active step is a short gate/finalization step or within ~2 minutes of expected completion.
+3. **Verified Long Jobs (60+ min expected duration, only after passing the opening window):** Scale proportionally to **~10% of estimated remaining runtime**:
+   - **3+ hours remaining:** **15-minute hard cap** (never sit blind for 30 to 60 minutes).
+   - **60 to 180 minutes remaining:** **5 to 10 minutes** (e.g., ~5m at 60m remaining, ~10m at 120m remaining).
+   - **15 to 60 minutes remaining:** **2 to 5 minutes**.
+   - **Automatic landing taper:** Tighten back to **<= 2 minutes (`120s`)** under 15 minutes remaining, and **30 to 60 seconds** in the final 3 minutes.
+4. **Failure, Stall, and Noise Discipline:** On any failure, cancel pending timers and diagnose/patch immediately. If a step shows zero progression past its expected ceiling, inspect job logs before rescheduling. Keep unchanged interim check-ins to one concise status line and avoid blocking shell `sleep` loops.
+
 ## DB Release Gate
 
 For changes touching DB migrations, DB contracts, or the release manifest:

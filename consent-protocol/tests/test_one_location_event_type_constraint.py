@@ -47,6 +47,7 @@ CONSTRAINT_MIGRATIONS = (
     "187_one_location_sms_contact_events.sql",
     "190_one_location_place_ratings.sql",
     "467_one_location_chat_e2e.sql",
+    "472_one_location_next44.sql",
 )
 
 # Only these two ADD the constraint without NOT VALID, so only these two

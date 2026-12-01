@@ -145,8 +145,19 @@ Parent and child agents must apply [Bacterial Software Architecture](../docs/arc
 
 ## Project-Wide Runtime Telemetry Default & Chat Session Naming
 
-When runtime execution is needed, keep each component in an agent-owned background
-terminal so logs and errors remain observable. Use the existing commands and restart
+Measure and verify locally before promoting changes to `dev`: always run Tier-1.5
+[Floci loopback wire verification](../docs/development/quality/floci-multicloud-wire-verification.md)
+(`./bin/hushh protocol floci`) for storage, prefix-token, capability-broker, and
+pod wire changes, and run the localhost runtime stack (`proxy`,
+`backend --mode local --reload`, and `web --mode local` on `127.0.0.1:8000` and
+`http://localhost:3000`, plus LAN/physical-device verification when connected on
+the same network) when targeting runtime, API, pod, or UI fixes. Measure frame
+pacing (`?perf=1` / `window.__hushhPerf.export()`), main-thread stalls, and
+network round-trips locally first rather than iterating through slow cloud
+deploys. When runtime execution is needed, keep each component in an agent-owned
+background terminal (or attach to existing active local listeners without
+disrupting operator-owned terminals) so server logs, request timings, and errors
+are observed passively throughout debugging. Use the existing commands and restart
 checks in `.agents/skills/repo-operations/references/branch-runtime-ops.md`; do not start
 servers merely to review source or prose. Stop only processes owned by this task.
 Use a visible terminal only when requested or when detached operation is appropriate.

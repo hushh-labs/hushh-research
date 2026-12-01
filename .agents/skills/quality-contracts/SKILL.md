@@ -1,6 +1,6 @@
 ---
 name: quality-contracts
-description: Use when changing cross-surface verification policy, contract-test placement, test selection, or quality gates across frontend and backend.
+description: Use when changing cross-surface verification policy, contract-test placement, test selection, quality gates across frontend and backend, or Tier-1.5 Floci multi-cloud S3, GCS, and Azure Blob CAS wire conformance verification for local multi-cloud development before deploying.
 ---
 
 # Hussh Quality Contracts Skill

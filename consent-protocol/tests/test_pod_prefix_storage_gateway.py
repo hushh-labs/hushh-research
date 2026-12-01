@@ -434,3 +434,60 @@ def test_storage_gateway_reuses_gcs_store_and_maps_backing_errors_to_503(
         assert put_resp.status_code == 503
     finally:
         set_storage_gateway_overrides_for_tests()
+
+
+def test_prefix_store_wires_hub_refresh_alongside_bootstrap_env_token_and_retries_broker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hushh_mcp.services.pod_hub_client as hub_mod
+
+    mint_attempts = 0
+
+    class _FakeHubClient:
+        def mint_storage_prefix_bearer(self) -> tuple[str, int]:
+            nonlocal mint_attempts
+            mint_attempts += 1
+            if mint_attempts == 1:
+                raise RuntimeError("transient hub cold-start blip")
+            return ("refreshed-hub-bearer", 900)
+
+    monkeypatch.setenv("POD_STORAGE_PREFIX_BEARER_TOKEN", "bootstrap-15m-token")
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example")
+    monkeypatch.setattr(hub_mod, "PodHubClient", _FakeHubClient)
+
+    seen_auth: list[str] = []
+
+    class _MockResp:
+        def __init__(self, status_code: int, content: bytes, headers: dict[str, str]) -> None:
+            self.status_code = status_code
+            self.content = content
+            self.headers = headers
+
+        def close(self) -> None:
+            pass
+
+    class _OkSession:
+        def get(self, url: str, **kwargs: Any) -> Any:
+            seen_auth.append((kwargs.get("headers") or {}).get("Authorization", ""))
+            return _MockResp(200, b"ok", {"ETag": '"gen-1"'})
+
+    store = PrefixTokenObjectStore(
+        "https://hub.example/api/one/pod/storage-gateway/pods/ha1_refresh_01",
+        session=_OkSession(),
+    )
+    assert store._token_provider is not None
+    # Initial call uses bootstrap token within the 840s proactive window.
+    data, _ = store.get_with_generation_blocking("head.json")
+    assert data == b"ok"
+    assert seen_auth == ["Bearer bootstrap-15m-token"]
+
+    # Expire the 840s window: _current_token retries the transient blip once and mints fresh.
+    store._token_expires_at = 0.0
+    if store._process_cache_key is not None:
+        from hushh_mcp.services.pod_s3_object_store import _PROCESS_PREFIX_TOKEN_CACHE
+
+        _PROCESS_PREFIX_TOKEN_CACHE.pop(store._process_cache_key, None)
+    data2, _ = store.get_with_generation_blocking("head.json")
+    assert data2 == b"ok"
+    assert mint_attempts == 2
+    assert seen_auth[-1] == "Bearer refreshed-hub-bearer"

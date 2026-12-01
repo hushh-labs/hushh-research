@@ -1,11 +1,9 @@
+import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import type { PersonalAgentStatus } from "@/lib/services/personal-agent-status";
 
 type OwnerFetch = (path: string, options: RequestInit) => Promise<Response>;
 
-const statusInFlightByFetch = new WeakMap<
-  OwnerFetch,
-  Map<string, Promise<PersonalAgentStatus>>
->();
+const statusInFlightGlobal = new Map<string, Promise<PersonalAgentStatus>>();
 
 async function readOwnerHosting(
   token: string | undefined,
@@ -29,37 +27,36 @@ export async function readPersonalAgentStatus(
   fetchOwner: OwnerFetch,
   options?: { signal?: AbortSignal },
 ): Promise<PersonalAgentStatus> {
-  if (options?.signal) {
-    return (await readOwnerHosting(
-      token,
-      fetchOwner,
-      "/api/one/personal-agent/status",
-      options.signal,
-    )) as PersonalAgentStatus;
+  if (options?.signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
   }
-  let perToken = statusInFlightByFetch.get(fetchOwner);
-  if (!perToken) {
-    perToken = new Map<string, Promise<PersonalAgentStatus>>();
-    statusInFlightByFetch.set(fetchOwner, perToken);
+  const key = `${getAuthSessionGeneration() ?? "ssr"}:${token ?? "__anonymous__"}`;
+  let pending = statusInFlightGlobal.get(key);
+  if (!pending) {
+    pending = (
+      readOwnerHosting(
+        token,
+        fetchOwner,
+        "/api/one/personal-agent/status",
+      ) as Promise<PersonalAgentStatus>
+    ).finally(() => {
+      if (statusInFlightGlobal.get(key) === pending) {
+        statusInFlightGlobal.delete(key);
+      }
+    });
+    statusInFlightGlobal.set(key, pending);
   }
-  const key = token ?? "__anonymous__";
-  const existing = perToken.get(key);
-  if (existing) {
-    return existing;
+  if (!options?.signal) {
+    return pending;
   }
-  const pending = (
-    readOwnerHosting(
-      token,
-      fetchOwner,
-      "/api/one/personal-agent/status",
-    ) as Promise<PersonalAgentStatus>
-  ).finally(() => {
-    if (perToken?.get(key) === pending) {
-      perToken.delete(key);
-    }
+  const signal = options.signal;
+  return new Promise<PersonalAgentStatus>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    pending!
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
   });
-  perToken.set(key, pending);
-  return pending;
 }
 
 export async function readCloudRemovalAvailability(

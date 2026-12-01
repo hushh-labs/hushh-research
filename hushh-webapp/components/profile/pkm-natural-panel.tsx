@@ -437,7 +437,7 @@ export function PkmNaturalPanelBody({
         {(bootstrapLoading ||
           (!metadata && !bootstrapError) ||
           memoryCardsLoading) &&
-        memoryCards.length === 0 ? (
+        memoryCards.length === 0 && categories.length === 0 ? (
           <SurfaceInset className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
             Opening Memory…

@@ -195,6 +195,12 @@ struct NativeDrawerSection: Codable, Identifiable {
     var layout: String? = nil
 }
 
+struct NativeHistorySearch: Codable {
+    let id: String
+    let query: String
+    let pending: Bool
+}
+
 struct NativeMemorySearch: Codable {
     let id: String
     let query: String
@@ -239,6 +245,7 @@ struct NativeDrawerProjection: Codable {
     let backEnabled: Bool
     var navigationLocked: Bool? = nil
     var historyCategories: [String]? = nil
+    var historySearch: NativeHistorySearch? = nil
     var searchable: Bool? = nil
     var loading: Bool? = nil
     /// Profile menu visibility is distinct from its enclosing drawer lifetime.
@@ -253,10 +260,13 @@ struct NativeDrawerProjection: Codable {
     }
     static func hasClosedShape(_ options: [String: Any]) -> Bool {
         let keys: Set<String> = ["documentId", "ownerEpoch", "ownerGeneration", "revision", "family", "updateSequence", "privacyGeneration",
-            "appearance", "accentHex", "foregroundHex", "title", "sections", "open", "enabled", "backEnabled", "navigationLocked", "searchable", "loading", "historyCategories", "surfaceOpen", "profileStack", "profileDestinationId", "profileSupportDestinationId"]
+            "appearance", "accentHex", "foregroundHex", "title", "sections", "open", "enabled", "backEnabled", "navigationLocked", "searchable", "loading", "historyCategories", "historySearch", "surfaceOpen", "profileStack", "profileDestinationId", "profileSupportDestinationId"]
         guard Set(options.keys).isSubset(of: keys.union(["profilePreparation"])), let sections = options["sections"] as? [[String: Any]] else { return false }
         if let preparation = options["profilePreparation"] {
             guard let preparation = preparation as? [String: Any], Set(preparation.keys) == ["visitId", "formScene"] else { return false }
+        }
+        if let value = options["historySearch"] {
+            guard let search = value as? [String: Any], Set(search.keys) == ["id", "query", "pending"] else { return false }
         }
         var allSections = sections
         if let stack = options["profileStack"] {
@@ -342,6 +352,10 @@ struct NativeDrawerProjection: Codable {
                   categories.allSatisfy({ Self.text($0, 32) }) else { return false }
         }
         var ids = Set<String>()
+        if let search = historySearch {
+            guard family == "history", NativeDrawerIdentity.identifier(search.id), search.query.utf16.count <= 128,
+                  ids.insert(search.id).inserted else { return false }
+        }
         var count = 0
         for section in sections + (profileStack?.flatMap(\.sections) ?? []) {
             guard NativeDrawerIdentity.identifier(section.id), ids.insert(section.id).inserted,
@@ -463,6 +477,7 @@ struct NativeDrawerProjection: Codable {
                   (Self.validAgentSettingsPath(path) || Self.validPayoutPath(path) || Self.validMemoryPath(path) || Self.validFinancePath(path) || Self.validWorldModelPath(path) || Self.validConnectorPath(path)) && path.dropLast(2).contains(where: { $0 == row }))
         }
         guard action == "row", let row else { return false }
+        if historySearch?.id == row { return text.map { $0.utf16.count <= 128 } == true }
         if profileStack?.last?.memorySearch?.id == row { return text.map { $0.utf16.count <= 256 } == true }
         if text == nil, profileStack?.last?.legalDocument?.actionIds.contains(row) == true { return true }
         return activeSections.contains { $0.rows.contains {

@@ -20,6 +20,7 @@ from .contracts import (
 from .control import BrowserControl
 from .downloads import BrowserDownloadOffer
 from .information import BrowserModelProcessing, InformationField
+from .login_capture import BrowserLoginCaptureOffer
 from .origin import public_origin
 from .review_contracts import BrowserHubReview
 
@@ -33,6 +34,7 @@ class BrowserTaskRequest(StrictContract):
     goal: str = Field(min_length=1, max_length=4096, repr=False)
     allowed_origins: tuple[str, ...] = Field(default=(), max_length=20, repr=False)
     fields: tuple[InformationField, ...] = Field(default=(), max_length=16)
+    start_paused: bool = False
 
     @model_validator(mode="after")
     def exact_selection(self):
@@ -85,6 +87,7 @@ class BrowserTaskSnapshot(StrictContract):
     activity_receipt: dict | None = None
     credential_entry_active: bool = False
     credential_request: dict | None = Field(default=None, repr=False)
+    login_capture: BrowserLoginCaptureOffer | None = Field(default=None, repr=False)
 
     @field_validator("activity_receipt")
     @classmethod

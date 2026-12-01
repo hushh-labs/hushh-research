@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   CHAT_TIME_GROUP_GAP_MS,
@@ -59,6 +59,39 @@ describe("computeChatTimeSeparators", () => {
     expect(
       computeChatTimeSeparators([{ id: "a", atMs: null, label: "7:18 PM" }], NOW).get("a")?.text,
     ).toBe("7:18 PM");
+  });
+
+  it("bounds formatter construction on populated tab returns without retaining locale between batches", () => {
+    const items = Array.from({ length: 32 }, (_, index) => ({
+      id: `message-${index}`,
+      atMs: at(2026 - Math.floor(index / 24), 9, 29 - Math.floor((index % 24) / 8), index % 8, 0),
+    }));
+    const expected = items.map((item) => [item.id, formatChatTimeSeparator(item.atMs, NOW, "en-US")]);
+    const expectedOther = formatChatTimeSeparator(items[0].atMs, NOW, "en-GB");
+    const DateFormat = Intl.DateTimeFormat;
+    const RelativeFormat = Intl.RelativeTimeFormat;
+    const dates = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (locale, options) {
+      return new DateFormat(locale, options);
+    });
+    const relative = vi.spyOn(Intl, "RelativeTimeFormat").mockImplementation(function (locale, options) {
+      return new RelativeFormat(locale, options);
+    });
+    try {
+      expect(computeChatTimeSeparators([], NOW, "en-US").size).toBe(0);
+      expect(computeChatTimeSeparators([{ id: "untimed" }], NOW, "en-US").size).toBe(0);
+      expect(dates).not.toHaveBeenCalled();
+      expect(relative).not.toHaveBeenCalled();
+      expect([...computeChatTimeSeparators(items, NOW, "en-US")]).toEqual(expected);
+      expect(dates).toHaveBeenCalledTimes(4);
+      expect(relative).toHaveBeenCalledTimes(1);
+      const other = computeChatTimeSeparators([items[0]], NOW, "en-GB");
+      expect(other.get(items[0].id)).toEqual(expectedOther);
+      expect(dates).toHaveBeenCalledTimes(6);
+      expect(relative).toHaveBeenCalledTimes(2);
+    } finally {
+      dates.mockRestore();
+      relative.mockRestore();
+    }
   });
 });
 

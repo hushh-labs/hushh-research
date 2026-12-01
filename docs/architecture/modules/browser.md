@@ -29,6 +29,12 @@ sequenceDiagram
 2. **Take over safely:** Click to take direct control for logins, sensitive forms, or payments; model observation pauses while you enter credentials manually.
 3. **Approve or stop:** Confirm sensitive site actions explicitly or halt the task at any instant without replaying uncertain side effects.
 
+One's admitted Browser hand prepares an invocation for the current owner. An
+accepted receipt refreshes the existing Browser task card, where approval and
+controls remain available. AG-UI and opt-in native ADK Chat use the same discovery
+callback; native notices are deduplicated by invocation, call and task. Reconnect
+rediscovers the existing task.
+
 ## Saved website logins
 
 **Status: source candidate under the owner-reviewed Secrets refactor.** Website
@@ -51,7 +57,7 @@ Sandbox Browser worker. The Hub, chat history and AI model never receive its
 plaintext. A metadata check of current source revisions conveys no password
 custody or execution authority.
 
-Canonical migration465 admits `browser.credential_fill` through the existing
+Canonical migration467 admits `browser.credential_fill` through the existing
 single-use private action ledger. It preserves the owner-confirmation, trusted
 activation and resource-binding checks and qualifies historical replay against
 exact validated successor constraints. Application rollback preserves review
