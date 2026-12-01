@@ -71,6 +71,7 @@ export function MonthHeader({ label, summary, headingId }: { label: string; summ
         <p className="text-[12px] leading-[18px] text-muted-foreground">
           {summary.paymentCount} payment{summary.paymentCount === 1 ? "" : "s"}
           {summary.refundCount ? ` · ${summary.refundCount} refund${summary.refundCount === 1 ? "" : "s"}` : ""}
+          {summary.unconfirmedCount ? ` · ${summary.unconfirmedCount} not confirmed paid` : ""}
         </p>
       </div>
       <div className="shrink-0 text-right">
