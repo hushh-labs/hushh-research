@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import time
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -1766,6 +1767,27 @@ async def test_reply_all_and_sent_followup_seal_typed_chat_surface_and_cc(monkey
     assert fu["to"] == "ravi@example.com"
 
 
+async def test_a_send_time_that_has_passed_is_answered_with_the_scheduler_sentence(monkeypatch):
+    gmail = _FakeGmailService()
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: gmail)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.email_draft_readiness.gmail_send_readiness",
+        AsyncMock(return_value="ready"),
+    )
+    ctx = _make_ctx(_owner_state("conv-past-time"))
+    past_day = (datetime.now(timezone.utc) - timedelta(days=3)).date().isoformat()
+    result = await agent_tree.open_gmail_email_draft(
+        request="Send this earlier",
+        tool_context=ctx,
+        to="dev@example.com",
+        subject="Late",
+        body="Hello",
+        scheduled_send_at=f"{past_day}T09:00:00",
+    )
+    assert result["status"] == "invalid_schedule_time"
+    assert isinstance(result["message"], str) and result["message"]
+
+
 async def test_open_gmail_email_draft_to_self_schedule_and_credential_warning(monkeypatch):
     gmail = _FakeGmailService()
     monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: gmail)
@@ -1789,17 +1811,19 @@ async def test_open_gmail_email_draft_to_self_schedule_and_credential_warning(mo
     assert res_self["primary_action"] == "save_draft"
     assert "credential_warning" not in res_self
 
-    # Outbound credential detection warning + schedule send mode
+    # Outbound credential detection warning + schedule send mode. The day is always a few days
+    # ahead: a fixed date turns into a past time, which the scheduler rightly refuses.
+    send_day = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
     res_warn = await agent_tree.open_gmail_email_draft(
         request="Send credentials tomorrow",
         tool_context=ctx,
         to="dev@example.com",
         subject="Access",
         body="Here is password: SuperSecret99!",
-        scheduled_send_at="2026-12-01T09:00:00",
+        scheduled_send_at=f"{send_day}T09:00:00",
     )
     assert res_warn["status"] == "draft_opened"
     assert res_warn["primary_action"] == "schedule"
-    assert res_warn["scheduled_send_at"].startswith("2026-12-01T03:30:00")
+    assert res_warn["scheduled_send_at"].startswith(f"{send_day}T03:30:00")
     assert res_warn["credential_warning"] is True
     assert "password" in res_warn["credential_categories"]
