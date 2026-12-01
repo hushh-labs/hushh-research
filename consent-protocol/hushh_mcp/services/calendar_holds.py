@@ -128,11 +128,12 @@ class CalendarHoldService:
         return f"/calendars/{quote(calendar_id, safe='')}/events/{quote(provider_id, safe='')}"
 
     async def _row(self, user_id: str, *, hold_id: str | None = None, review_id: str | None = None):
-        column, value = ("hold_id", hold_id) if hold_id else ("review_id", review_id)
-        result = await self._sql(
-            f"SELECT * FROM calendar_holds WHERE user_id = :user_id AND {column} = :value",
-            {"user_id": user_id, "value": value},
-        )
+        value: str | None = hold_id or review_id
+        if hold_id:
+            sql = "SELECT * FROM calendar_holds WHERE user_id = :user_id AND hold_id = :value"
+        else:
+            sql = "SELECT * FROM calendar_holds WHERE user_id = :user_id AND review_id = :value"
+        result = await self._sql(sql, {"user_id": user_id, "value": value})
         return dict(result.data[0]) if result.data else None
 
     async def _move(
@@ -147,14 +148,14 @@ class CalendarHoldService:
     ) -> bool:
         """One compare-and-set transition. False means another worker already moved it."""
         now = self.clock()
-        marks = ", ".join(f":s{index}" for index in range(len(allowed)))
         result = await self._sql(
             "UPDATE calendar_holds SET state = CAST(:to AS TEXT), "
             "state_reason = CAST(:reason AS TEXT), updated_at = :now, "
             "confirmed_event_id = COALESCE(CAST(:confirmed AS TEXT), confirmed_event_id), "
             "settled_at = CASE WHEN CAST(:to AS TEXT) IN ('released','expired','confirmed','failed') "
             "THEN :now ELSE settled_at END "
-            f"WHERE hold_id = :hold_id AND user_id = :user_id AND state IN ({marks}) "
+            "WHERE hold_id = :hold_id AND user_id = :user_id "
+            "AND state = ANY(CAST(:allowed AS TEXT[])) "
             "RETURNING hold_id",
             {
                 "to": to,
@@ -163,7 +164,7 @@ class CalendarHoldService:
                 "confirmed": confirmed_event_id,
                 "hold_id": hold_id,
                 "user_id": user_id,
-                **{f"s{index}": state for index, state in enumerate(allowed)},
+                "allowed": list(allowed),
             },
         )
         return bool(result.data)
@@ -423,15 +424,10 @@ class CalendarHoldService:
     # -- reading, confirmation and expiry -------------------------------------------
 
     async def active(self, user_id: str) -> list[dict[str, Any]]:
-        marks = ", ".join(f":s{index}" for index in range(len(_OPEN)))
         result = await self._sql(
             "SELECT * FROM calendar_holds WHERE user_id = :user_id AND account_id = :account "
-            f"AND state IN ({marks}) ORDER BY start_at",
-            {
-                "user_id": user_id,
-                "account": self._account,
-                **{f"s{i}": s for i, s in enumerate(_OPEN)},
-            },
+            "AND state = ANY(CAST(:open AS TEXT[])) ORDER BY start_at",
+            {"user_id": user_id, "account": self._account, "open": list(_OPEN)},
         )
         return [dict(row) for row in result.data]
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 import sqlite3
 import threading
@@ -41,6 +42,20 @@ CREATE TABLE calendar_holds (
 """
 
 
+_ANY_ARRAY = re.compile(r"=\s*ANY\(CAST\(:(\w+) AS TEXT\[\]\)\)")
+
+
+def _as_sqlite(sql: str) -> str:
+    """Postgres `= ANY(CAST(:x AS TEXT[]))` as SQLite's membership test over a JSON array."""
+    return _ANY_ARRAY.sub(r"IN (SELECT value FROM json_each(:\1))", sql)
+
+
+def _bind(value: object) -> object:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return json.dumps(value) if isinstance(value, (list, tuple)) else value
+
+
 class _Db:
     def __init__(self) -> None:
         self.conn = sqlite3.connect(":memory:", check_same_thread=False)
@@ -49,9 +64,9 @@ class _Db:
         self.lock = threading.Lock()
 
     def execute_raw(self, sql: str, params: dict[str, object]) -> SimpleNamespace:
-        bound = {k: v.isoformat() if isinstance(v, datetime) else v for k, v in params.items()}
+        bound = {k: _bind(v) for k, v in params.items()}
         with self.lock:
-            cursor = self.conn.execute(sql, bound)
+            cursor = self.conn.execute(_as_sqlite(sql), bound)
             rows = [dict(row) for row in cursor.fetchall()] if cursor.description else []
             self.conn.commit()
         return SimpleNamespace(data=rows)
