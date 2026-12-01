@@ -149,6 +149,17 @@ async function untilAborted<T>(
   }
 }
 
+/** The owner's pod refused a schedule request. `scheduleId` is the owner's own schedule, when the refusal is about one. */
+export class PodScheduleError extends Error {
+  constructor(
+    readonly code: string,
+    readonly scheduleId?: string,
+  ) {
+    super(code);
+    this.name = "PodScheduleError";
+  }
+}
+
 /** Direct admitted pod only. No hub task contents, local timer, or Shared fallback. */
 export class PodScheduledTasksClient {
   private reviewedPodId: string | null = null;
@@ -194,20 +205,27 @@ export class PodScheduledTasksClient {
         ),
         request.signal,
       );
-      const body = (await untilAborted(
-        readComputerUseJson(response),
-        request.signal,
-      )) as {
-        detail?: { code?: unknown };
-      };
+      // A refusal carries the pod's own code in its body. It is read as a refusal, never as a
+      // transport failure, so the caller sees why the pod said no.
+      let body: { detail?: { code?: unknown; schedule_id?: unknown } } | undefined;
+      try {
+        body = (await untilAborted(
+          readComputerUseJson(response, true),
+          request.signal,
+        )) as typeof body;
+      } catch (cause) {
+        if (response.ok || request.signal.aborted) throw cause;
+      }
       if (!current() || request.signal.aborted)
         throw new Error("SCHEDULE_RESPONSE_REFUSED");
-      if (!response.ok)
-        throw new Error(
-          typeof body?.detail?.code === "string"
-            ? body.detail.code
-            : "SCHEDULE_REQUEST_FAILED",
+      if (!response.ok) {
+        const code = body?.detail?.code;
+        const named = body?.detail?.schedule_id;
+        throw new PodScheduleError(
+          typeof code === "string" && /^[A-Z][A-Z_]{0,127}$/.test(code) ? code : "SCHEDULE_REQUEST_FAILED",
+          typeof named === "string" && /^schedule_[a-f0-9]{32}$/.test(named) ? named : undefined,
         );
+      }
       return body;
     } finally {
       clearTimeout(timer);
