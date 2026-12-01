@@ -14,6 +14,7 @@ export type HistoryPort = {
   vaultEpoch: number;
   ready: boolean;
   disabled?: boolean;
+  createDisabled?: boolean;
   open: boolean;
   surface: "one" | "puppy";
   conversations: readonly AgentChatConversation[];
@@ -49,7 +50,8 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
   const callbacks = new Map(actions.rows);
   callbacks.set("new", () => port.create());
   const enabled = port.ready && !port.disabled;
-  const sections: NativeDrawerSection[] = [{ id: "create", rows: [{ id: "new", label: "New chat", symbol: "plus", enabled }] }];
+  const createEnabled = port.ready && !(port.createDisabled ?? port.disabled);
+  const sections: NativeDrawerSection[] = [{ id: "create", rows: [{ id: "new", label: "New chat", symbol: "square.and.pencil", enabled: createEnabled }] }];
   if (pinned) {
     callbacks.set("one-stream", pinned.select);
     sections.unshift({ id: "pinned", rows: [{ id: "one-stream", label: "One", detail: "Main chat",
@@ -68,7 +70,7 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
         detail: result.excerpt ? [displayConversationLabel(result.conversation), result.createdAt ? formatRelativeTime(parseChatTimestamp(result.createdAt)?.getTime() ?? 0) : ""].filter(Boolean).join(" · ") : undefined, enabled };
     });
     const pinnedSections = sections.filter(section => section.id === "pinned");
-    sections.splice(0, sections.length, ...pinnedSections, { id: "create", rows: [{ id: "new", label: "New chat", symbol: "square.and.pencil", enabled }] },
+    sections.splice(0, sections.length, ...pinnedSections, { id: "create", rows: [{ id: "new", label: "New chat", symbol: "square.and.pencil", enabled: createEnabled }] },
       { id: "search-results", rows: searchRows });
     if (port.search.titleOnly) sections.push({ id: "search-availability", rows: [{ id: "title-search-only", label: "Showing chat titles. Message search is not available yet.", enabled: false }] });
     if (port.search.error) {

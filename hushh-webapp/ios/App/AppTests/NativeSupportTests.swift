@@ -4368,6 +4368,21 @@ final class NativeSupportTests: XCTestCase {
         host.view.layoutIfNeeded()
         XCTAssertEqual(host.sizeThatFits(in: CGSize(width: 358, height: 340)).height, 52, accuracy: 1,
             "The compact editor and trailing action share a 52-point Agent Bar")
+        model.attachEnabled = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(host.sizeThatFits(in: CGSize(width: 358, height: 340)).height, 52, accuracy: 1,
+            "Enabling the leading native + attach action must preserve the 52-point compact dock height")
+        var emittedAttach = false
+        model.emit = { kind, action, _, _, _ in
+            if kind == "action" && action == "attach" { emittedAttach = true }
+        }
+        model.action("attach")
+        XCTAssertTrue(emittedAttach, "Native dock must emit attach actions when active")
+        model.emit = nil
+        model.attachEnabled = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        host.view.layoutIfNeeded()
         let editor = try XCTUnwrap(model.editor)
         XCTAssertFalse(editor.placeholderLabel.isHidden)
         XCTAssertEqual(editor.placeholderLabel.font, editor.font)

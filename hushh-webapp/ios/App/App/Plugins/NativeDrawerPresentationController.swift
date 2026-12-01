@@ -1097,14 +1097,21 @@ struct NativeDrawerContent: View {
             }.padding(.horizontal, 16).padding(.vertical, 8)
                 .accessibilityElement(children: .contain).accessibilityIdentifier("native-history-footer")
         }
-        if projection.searchable == true {
+        let createRow = projection.sections.first(where: { $0.id == "create" })?.rows.first
+        if projection.searchable == true || createRow != nil {
             HStack(spacing: 8) {
-                searchField
-                if let row = projection.sections.first(where: { $0.id == "create" })?.rows.first {
+                if projection.searchable == true {
+                    searchField
+                } else {
+                    Spacer(minLength: 0)
+                }
+                if let row = createRow {
                     Button { model.choice("row", row: row.id) } label: {
-                        Image(systemName: "square.and.pencil").font(.system(size: 18))
+                        Image(systemName: row.symbol ?? "square.and.pencil").font(.system(size: 18))
                             .frame(width: 44, height: 44).contentShape(Circle())
-                    }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(!row.enabled)
+                    }.buttonStyle(.plain)
+                        .foregroundStyle(row.enabled ? Color.secondary : Color.secondary.opacity(0.45))
+                        .disabled(!row.enabled)
                         .accessibilityLabel("Create new chat").accessibilityIdentifier("native-history-row-new")
                 }
             }.padding(.horizontal, 16).padding(.vertical, 8)

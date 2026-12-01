@@ -115,18 +115,20 @@ export function AgentAttachmentLeadingControls({
   disabled,
   vaultUnlocked,
   attachmentCount,
+  openSignal,
+  hideTrigger = false,
   onSelectLocalFiles,
   onSelectOneFile,
-  onOpenGoogleDrive,
   onLaunchBrowser,
   onRequireVault,
 }: {
   disabled?: boolean;
   vaultUnlocked: boolean;
   attachmentCount: number;
+  openSignal?: number;
+  hideTrigger?: boolean;
   onSelectLocalFiles: (files: File[], source: ChatAttachmentSource) => void;
   onSelectOneFile: (attachment: AgentMediaAttachment) => void;
-  onOpenGoogleDrive?: () => void;
   onLaunchBrowser?: () => void;
   onRequireVault?: () => void;
 }) {
@@ -136,6 +138,16 @@ export function AgentAttachmentLeadingControls({
   const [oneFilesLoading, setOneFilesLoading] = useState(false);
   const [oneFilesEntries, setOneFilesEntries] = useState<FileEntry[]>([]);
   const [oneFilesError, setOneFilesError] = useState<string | null>(null);
+  const handledOpenSignalRef = useRef(openSignal ?? 0);
+
+  useEffect(() => {
+    const nextSignal = openSignal ?? 0;
+    if (nextSignal === handledOpenSignalRef.current) return;
+    handledOpenSignalRef.current = nextSignal;
+    if (nextSignal > 0 && !disabled) {
+      setMenuOpen(true);
+    }
+  }, [disabled, openSignal]);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const photosInputRef = useRef<HTMLInputElement | null>(null);
@@ -232,14 +244,14 @@ export function AgentAttachmentLeadingControls({
       aria-expanded={menuOpen}
       disabled={disabled}
       className={cn(
-        "size-9 shrink-0 rounded-full text-muted-foreground hover:text-foreground",
+        "size-11 shrink-0 rounded-full border-transparent bg-transparent text-muted-foreground shadow-none hover:bg-foreground/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]",
         menuOpen && "bg-foreground/[0.08] text-foreground dark:bg-white/[0.12]",
         "disabled:cursor-not-allowed disabled:opacity-45",
       )}
     >
       <Plus
         className={cn(
-          "size-[19px] transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          "size-5 transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           menuOpen && "rotate-45",
         )}
         aria-hidden="true"
@@ -366,19 +378,6 @@ export function AgentAttachmentLeadingControls({
         hasSubmenu
         onClick={() => void openOneFilesBrowser()}
       />
-      {onOpenGoogleDrive ? (
-        <AttachSourceRow
-          testId="attach-source-google-drive"
-          icon={<ConnectorBrandMark brand="drive" size="sm" className="size-[18px]" />}
-          title="Google Drive"
-          subtitle="Pick from your connected Google Drive"
-          disabled={atLimit}
-          onClick={() => {
-            setMenuOpen(false);
-            onOpenGoogleDrive();
-          }}
-        />
-      ) : null}
       {onLaunchBrowser ? (
         <AttachSourceRow
           testId="attach-source-browser"
@@ -395,10 +394,10 @@ export function AgentAttachmentLeadingControls({
   );
 
   return (
-    <div className="flex shrink-0 items-center pl-0.5">
+    <div className={hideTrigger ? "contents" : "flex shrink-0 items-center"}>
       {isMobile ? (
         <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-          <SheetTrigger asChild>{triggerButton}</SheetTrigger>
+          {hideTrigger ? null : <SheetTrigger asChild>{triggerButton}</SheetTrigger>}
           <SheetContent
             side="bottom"
             data-testid="agent-chat-attach-sheet"
@@ -419,7 +418,7 @@ export function AgentAttachmentLeadingControls({
         </Sheet>
       ) : (
         <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-          <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
+          {hideTrigger ? null : <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>}
           <PopoverContent
             data-testid="agent-chat-attach-popover"
             side="top"
