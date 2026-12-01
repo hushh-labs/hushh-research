@@ -1476,8 +1476,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setSending(true);
     const sendLease = {};
     sendingSelections.current.set(draftScope, sendLease);
+    let retiredDraft: Awaited<ReturnType<typeof persistedDraft.retire>> = null;
     try {
-      const retiredDraft = await persistedDraft.retire();
+      retiredDraft = await persistedDraft.retire();
       const idToken = await user.getIdToken();
       if (!isCurrent()) { persistedDraft.preserve(content, retiredDraft ?? undefined); return; }
       attempt.unconfirmed = true;
@@ -1537,9 +1538,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           && ownerRef.current === userId && selectionRef.current === routeSelection) {
         setComposerError(error.message); return;
       }
-      if (!isCurrent()) return;
+      if (!isCurrent()) {
+        if (!definiteRefusal) persistedDraft.preserve(content, retiredDraft ?? undefined);
+        return;
+      }
       if (definiteRefusal && sendAttempts.current.get(draftScope) === attempt) sendAttempts.current.delete(draftScope);
       if (definiteRefusal) persistedDraft.update(content);
+      else persistedDraft.preserve(content, retiredDraft ?? undefined);
       setUnconfirmedDraft(definiteRefusal ? null : content);
       setDraft(content);
       setComposerError(
