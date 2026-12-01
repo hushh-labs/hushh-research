@@ -62705,24 +62705,16 @@
   ],
   "semantic_diff": {
     "added": [
-      "actions:credentials.add",
-      "actions:credentials.cancel",
-      "actions:credentials.edit",
-      "actions:credentials.forget_browser",
-      "actions:credentials.refresh",
-      "actions:credentials.remove",
-      "actions:credentials.save",
-      "actions:credentials.share",
-      "actions:credentials.share_cancel",
-      "actions:credentials.share_confirm",
-      "actions:route.one_pkm_logins",
-      "screens:screen:/one/pkm/logins"
+      "actions:route.kyc_requests",
+      "screens:screen:/one/kyc"
     ],
     "breaking": [],
-    "changed": [],
+    "changed": [
+      "screens:screen:/one/gmail"
+    ],
     "compatible": [],
     "deprecated": [],
-    "from_revision": "d08f8e86eff7643e",
+    "from_revision": "450b9e4b6e122eac",
     "migrated": [],
     "removed": []
   },
