@@ -474,16 +474,20 @@ class SentinelControlClient:
         owner_id: str,
         pod_ip: str,
         domain_rules: dict[str, str] | None = None,
+        surrogate_ttl_seconds: int | None = None,
     ) -> bool:
         encoded_lease = urllib.parse.quote(str(lease_id).strip(), safe="")
+        payload: dict[str, Any] = {
+            "owner_id": owner_id,
+            "pod_ip": pod_ip,
+            "domain_rules": dict(domain_rules or {}),
+        }
+        if surrogate_ttl_seconds is not None and int(surrogate_ttl_seconds) > 0:
+            payload["surrogate_ttl_seconds"] = int(surrogate_ttl_seconds)
         res = self._call(
             "PUT",
             f"/v1/leases/{encoded_lease}/policy",
-            {
-                "owner_id": owner_id,
-                "pod_ip": pod_ip,
-                "domain_rules": dict(domain_rules or {}),
-            },
+            payload,
         )
         return bool(res.get("updated"))
 
@@ -493,12 +497,16 @@ class SentinelControlClient:
         lease_id: str,
         owner_id: str,
         ttl_seconds: int = 3600,
+        pod_ip: str | None = None,
     ) -> str:
         encoded_lease = urllib.parse.quote(str(lease_id).strip(), safe="")
+        payload: dict[str, Any] = {"owner_id": owner_id, "ttl_seconds": int(ttl_seconds)}
+        if pod_ip:
+            payload["pod_ip"] = str(pod_ip)
         res = self._call(
             "POST",
             f"/v1/leases/{encoded_lease}/model-surrogate",
-            {"owner_id": owner_id, "ttl_seconds": int(ttl_seconds)},
+            payload,
         )
         return str(res["surrogate_token"])
 

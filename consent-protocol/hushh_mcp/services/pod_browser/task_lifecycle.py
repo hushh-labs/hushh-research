@@ -83,9 +83,9 @@ class BrowserTaskLifecycle:
                 seed_url = task.request.allowed_origins[0] if task.request.allowed_origins else None
                 seed_action = BrowserAction(
                     operation="navigate" if seed_url else "observe",
-                    url=seed_url,
                     sequence=task.control.next_sequence,
                     control_epoch=task.control.control_epoch,
+                    **({"url": seed_url} if seed_url is not None else {}),
                 )
                 await task.control.execute(seed_action, actor="agent")
                 await task.control.take_control()

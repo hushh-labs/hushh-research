@@ -46,6 +46,7 @@ type BrowserTimelineSlotsValue = Readonly<{
 }>;
 
 const BrowserTimelineSlotsContext = createContext<BrowserTimelineSlotsValue | null>(null);
+const EMPTY_ANCHOR_MAP: Readonly<Record<string, string>> = {};
 
 export function BrowserTasksTimelineProvider(
   props: Omit<ActiveTasksProps, "timeline" | "children"> & {
@@ -258,9 +259,36 @@ function OwnerBrowserTasks({
       )
     : undefined;
   const visible = active.length ? active : terminal ? [terminal] : [];
-  const reviewCount = active.filter(
-    (task) => task.phase === "needs_owner" || task.phase === "outcome_uncertain" || !task.current,
-  ).length;
+  const timelineLiveTasks = useMemo(
+    () => active.filter((task) => task.current && ["running", "needs_owner"].includes(task.phase)),
+    [active],
+  );
+  const timelineKey = timeline?.conversationKey ?? "";
+  const timelineLatestMessageId = timeline?.visibleMessageIds.at(-1);
+  const timelineExplicitAnchors = timeline?.taskMessageAnchors;
+  const currentLatchedMap =
+    timeline && latchedAnchorsState.key === timeline.conversationKey
+      ? latchedAnchorsState.map
+      : EMPTY_ANCHOR_MAP;
+  const timelineAnchoredTerminals = useMemo(() => {
+    if (!timeline || !ownerMatches) return [];
+    const visibleIdSet = new Set(timeline.visibleMessageIds);
+    return tasks.rows.filter((task) => {
+      if (!task.current) return false;
+      if (!["completed", "unavailable", "outcome_uncertain"].includes(task.phase)) return false;
+      if (dismissedTerminalIds.has(task.binding.taskId)) return false;
+      const explicitAnchor = timeline.taskMessageAnchors[task.binding.taskId];
+      if (explicitAnchor && visibleIdSet.has(explicitAnchor)) return true;
+      const latchedAnchor = currentLatchedMap[task.binding.taskId];
+      return Boolean(latchedAnchor && visibleIdSet.has(latchedAnchor));
+    });
+  }, [currentLatchedMap, dismissedTerminalIds, ownerMatches, tasks.rows, timeline]);
+  const reviewCount = timeline
+    ? timelineLiveTasks.filter((task) => task.phase === "needs_owner").length
+      + timelineAnchoredTerminals.filter((task) => task.phase === "outcome_uncertain").length
+    : active.filter(
+        (task) => task.phase === "needs_owner" || task.phase === "outcome_uncertain" || !task.current,
+      ).length;
   useEffect(() => {
     onReviewCountChange?.(reviewCount);
   }, [onReviewCountChange, reviewCount]);
@@ -311,15 +339,12 @@ function OwnerBrowserTasks({
     [autoOpenTaskId, launchBrowser, openReviewSignal, route, transport, updateTaskSnapshot],
   );
 
-  const timelineKey = timeline?.conversationKey ?? "";
-  const timelineLatestMessageId = timeline?.visibleMessageIds.at(-1);
-  const timelineExplicitAnchors = timeline?.taskMessageAnchors;
   useEffect(() => {
     if (!timelineKey || !timelineLatestMessageId) return;
     setLatchedAnchorsState((prev) => {
       const baseMap = prev.key === timelineKey ? prev.map : {};
       let nextMap: Record<string, string> | null = prev.key === timelineKey ? null : {};
-      for (const task of active) {
+      for (const task of timelineLiveTasks) {
         const taskId = task.binding.taskId;
         if (timelineExplicitAnchors?.[taskId] || baseMap[taskId]) continue;
         nextMap ??= { ...baseMap };
@@ -327,30 +352,16 @@ function OwnerBrowserTasks({
       }
       return nextMap ? { key: timelineKey, map: nextMap } : prev;
     });
-  }, [active, timelineExplicitAnchors, timelineKey, timelineLatestMessageId]);
+  }, [timelineExplicitAnchors, timelineKey, timelineLatestMessageId, timelineLiveTasks]);
 
   if (timeline) {
-    const currentLatchedMap =
-      latchedAnchorsState.key === timeline.conversationKey ? latchedAnchorsState.map : {};
     const visibleIdSet = new Set(timeline.visibleMessageIds);
     const latestVisibleId = timeline.visibleMessageIds.at(-1);
-    const anchoredTerminals = ownerMatches
-      ? tasks.rows.filter(
-          (task) =>
-            task.current
-            && ["completed", "unavailable"].includes(task.phase)
-            && !dismissedTerminalIds.has(task.binding.taskId)
-            && Boolean(
-              timeline.taskMessageAnchors[task.binding.taskId]
-                && visibleIdSet.has(timeline.taskMessageAnchors[task.binding.taskId]!),
-            ),
-        )
-      : [];
     const timelineTasks: DiscoveredBrowserTask[] = [
-      ...anchoredTerminals.filter(
-        (term) => !active.some((act) => act.binding.taskId === term.binding.taskId),
+      ...timelineAnchoredTerminals.filter(
+        (term) => !timelineLiveTasks.some((act) => act.binding.taskId === term.binding.taskId),
       ),
-      ...active,
+      ...timelineLiveTasks,
     ];
     const byMessageLists = new Map<string, ReactNode[]>();
     const unanchoredNodes: ReactNode[] = [];
@@ -366,18 +377,19 @@ function OwnerBrowserTasks({
           </div>,
         );
       }
-      const primaryTaskId = active[0]?.binding.taskId;
+      const primaryTaskId =
+        timelineLiveTasks[0]?.binding.taskId ?? timelineAnchoredTerminals[0]?.binding.taskId;
       for (const task of timelineTasks) {
         const explicitAnchor = timeline.taskMessageAnchors[task.binding.taskId];
+        const existingLatch = currentLatchedMap[task.binding.taskId];
         let targetMessageId: string | undefined =
-          explicitAnchor && visibleIdSet.has(explicitAnchor) ? explicitAnchor : undefined;
-        if (!targetMessageId && ["running", "needs_owner", "outcome_uncertain"].includes(task.phase)) {
-          const existingLatch = currentLatchedMap[task.binding.taskId];
-          if (existingLatch && visibleIdSet.has(existingLatch)) {
-            targetMessageId = existingLatch;
-          } else if (latestVisibleId) {
-            targetMessageId = latestVisibleId;
-          }
+          explicitAnchor && visibleIdSet.has(explicitAnchor)
+            ? explicitAnchor
+            : existingLatch && visibleIdSet.has(existingLatch)
+              ? existingLatch
+              : undefined;
+        if (!targetMessageId && ["running", "needs_owner"].includes(task.phase) && latestVisibleId) {
+          targetMessageId = latestVisibleId;
         }
         const node = renderTaskRow(task, task.binding.taskId === primaryTaskId);
         if (targetMessageId) {
