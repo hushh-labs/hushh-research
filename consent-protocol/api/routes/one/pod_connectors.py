@@ -44,6 +44,9 @@ router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
 router.include_router(mail_accounts_router)
 router.include_router(mail_receipts_router)
 
+router.include_router(mail_accounts_router)
+router.include_router(mail_receipts_router)
+
 #: A sealed login is a few kilobytes at most; anything far larger is not one.
 _MAX_BODY_BYTES = 32 * 1024
 
@@ -236,6 +239,16 @@ async def run_connector_put(
             )
     except TransitionRefused as exc:
         return JSONResponse(status_code=exc.status, content={"code": exc.code})
+    except store.MailAccountAlreadyConnected as exc:
+        # The slot was matched against Google's verified subject in the owner's sealed log.
+        duplicate: dict[str, Any] = {"code": exc.code, "accountId": exc.account_id}
+        if getattr(exc, "provider_revoked", None) is False:
+            duplicate["providerRevoked"] = False
+        return JSONResponse(
+            status_code=422,
+            content=duplicate,
+            headers={"Cache-Control": "no-store"},
+        )
     except (ConnectorCredentialRefused, connect.ConnectRefused) as exc:
         logger.info("pod_connectors.refused code=%s", exc.code)
         return _refused(exc.code, provider_revoked=getattr(exc, "provider_revoked", None))

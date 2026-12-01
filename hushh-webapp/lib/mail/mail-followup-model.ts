@@ -32,6 +32,7 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
     .string()
     .regex(/^schedule_[a-f0-9]{32}$/)
     .optional(),
+  draftPlan: z.object({ dueAt: z.string().datetime(), instruction: z.string().trim().min(1).max(240) }).optional(),
   watching: z.boolean().optional(),
   reviewed: z.boolean().optional(),
   draft: z
@@ -50,7 +51,6 @@ export const sourceListSchema = z.object({
         source,
         subject: z.string(),
         sender: z.string(),
-        received_at: z.string().nullish(),
       }),
     )
     .max(12),
@@ -63,9 +63,44 @@ export const evidenceSchema = z.object({
   files: z.array(z.string()),
 });
 
+/** What became of the follow-up the owner approved, read from its scheduled send. */
+export type FollowupSend = {
+  /** `sending` is waiting for its time or running, `sent` went out, `failed` needs the owner, `stopped` was cancelled. */
+  kind: "sending" | "sent" | "failed" | "stopped";
+  /** Epoch seconds: when it goes out, went out, or last ran. */
+  at: number;
+};
+
+type ScheduledSend = {
+  state: string;
+  next_run_at: number;
+  last_run: { finished_at?: number; started_at?: number; sent_source?: string } | null;
+};
+
+/** Pure, so the board and its tests agree. A send with no sent email is never reported as sent. */
+export function followupSend(schedule: ScheduledSend | undefined): FollowupSend | undefined {
+  if (!schedule) return undefined;
+  const ran = schedule.last_run?.finished_at ?? schedule.last_run?.started_at ?? schedule.next_run_at;
+  switch (schedule.state) {
+    case "pending_delivery":
+    case "scheduled":
+    case "running":
+      return { kind: "sending", at: schedule.next_run_at };
+    case "completed":
+      return schedule.last_run?.sent_source ? { kind: "sent", at: ran } : { kind: "failed", at: ran };
+    case "cancelled":
+    case "cancelling":
+      return { kind: "stopped", at: ran };
+    default:
+      return { kind: "failed", at: ran };
+  }
+}
+
 export function mailboxTasks(
   tasks: readonly TodoItem[],
-  mailboxes: readonly Pick<FollowupMailbox, "account" | "connection">[],
+  mailboxes: readonly FollowupMailbox[],
+  /** Sends by schedule id; a follow-up whose email is on its way or gone already is waiting, not waiting on the owner. */
+  sends?: ReadonlyMap<string, FollowupSend>,
 ) {
   return tasks.flatMap((task) => {
     const item = task.mailFollowup;
@@ -79,12 +114,15 @@ export function mailboxTasks(
       )
     )
       return [];
+    const send = item.scheduleId ? sends?.get(item.scheduleId) : undefined;
     const column =
       task.status === "done"
         ? "Done"
-        : item.waiting_on === "owner"
-          ? "To Do"
-          : "In Progress";
-    return [{ task, item, column } as const];
+        : send?.kind === "sending" || send?.kind === "sent"
+          ? "In Progress"
+          : item.draft || item.waiting_on === "owner"
+            ? "To Do"
+            : "In Progress";
+    return [{ task, item, column, send } as const];
   });
 }

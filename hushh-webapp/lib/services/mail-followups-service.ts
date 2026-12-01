@@ -1,4 +1,7 @@
+import { parseMailBrief } from "@/lib/mail/mail-brief-client";
+import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { z } from "zod";
+import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
 import { ApiService } from "./api-service";
 import {
   evidenceSchema,
@@ -9,101 +12,117 @@ import {
   type MailFollowup,
 } from "@/lib/mail/mail-followup-model";
 
-const sealedMailSource = z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/);
-const briefEvidence = z.object({
-  source_id: sealedMailSource,
-  from: z.string(),
-  on: z.string(),
-  quote: z.string(),
-});
-const briefItem = z.object({
-  id: z.string(),
-  title: z.string(),
-  evidence: z.array(briefEvidence).min(1).max(3),
-});
-export const privateTopicsSchema = z.array(z.object({
-  id: z.string(),
-  name: z.string().min(1).max(44),
-  reason: z.string().min(1).max(140),
-  evidence: z.array(briefEvidence).min(2).max(3),
-})).max(5);
-export type PrivateMailTopic = z.infer<typeof privateTopicsSchema>[number];
-const overviewBrief = z.object({
-  attention: z.array(briefItem.extend({ reason: z.string(), view: z.enum(["general", "receipt", "info_request"]).default("general") })).max(8),
-  updates: z.array(briefItem.extend({ line: z.string() })).max(5),
-  topics: privateTopicsSchema,
-});
-const thread = z.object({
-  truncated: z.boolean(),
-  items: z.array(z.object({
-    source: sealedMailSource,
-    subject: z.string(),
-    sender: z.string(),
-    received_at: z.string().nullish(),
-    body: z.string(),
-    body_truncated: z.boolean(),
-  })).min(1).max(20),
-});
-export type PrivateOverviewBrief = z.infer<typeof overviewBrief>;
-export type PrivateOverviewThread = z.infer<typeof thread>;
-export type PrivateOverviewRows = z.infer<typeof sourceListSchema>["items"];
-type MailSelection = { account: string; connection: string };
-
 function mailFollowupsClient() {
-  async function read<T>(
+  async function responseFor(
     path: string,
     body: object,
-    schema: z.ZodType<T>,
     signal: AbortSignal,
+    stream = false,
   ) {
     signal.throwIfAborted();
     const init = {
       method: "POST",
       cache: "no-store" as const,
       signal,
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(stream && { Accept: "text/event-stream" }) },
       body: JSON.stringify(body),
     };
-    const response = await ApiService.ownerPodRequest(
+    const request = () => ApiService.ownerPodRequest(
       "gmail/followups/" + path,
       init,
-      false,
+      stream,
       undefined,
       undefined,
       () => !signal.aborted,
     );
+    const response = ["brief", "recent", "search", "open", "check", "draft"].includes(path)
+      ? await readOwnerConnectorWithWake(request, signal, true)
+      : await request();
     if (!response.ok) {
-      if (response.status === 422)
-        throw new Error(
-          "The selected email does not establish that promise. Choose another message or describe the request more precisely.",
-        );
-      throw new Error(
-        "Mail could not verify this mailbox. Reopen Follow-ups and try again.",
-      );
+      const error = await response.json().catch(() => null);
+      const code = error?.detail?.code;
+      if (response.status === 409 && ["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(code)) {
+        if (!signal.aborted) notifyMailGrantsChanged("recheck");
+        throw new Error("Mailbox access changed. Check your connection.");
+      }
+      if (path === "track" && response.status === 422)
+        throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
+      if (code === "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE")
+        throw new Error("The AI service couldn’t authorize this draft. Try again.");
+      if (path === "draft")
+        throw new Error("Couldn’t prepare this draft. Try again.");
+      if (path === "check" || path === "track")
+        throw new Error("Mail could not finish checking this email. Try again.");
+      throw new Error("Couldn’t load this email. Try again.");
     }
+    return response;
+  }
+  async function read<T>(path: string, body: object, schema: z.ZodType<T>, signal: AbortSignal) {
+    const response = await responseFor(path, body, signal);
     const result = schema.parse(await response.json());
     signal.throwIfAborted();
     return result;
   }
-  const selection = ({ account, connection }: MailSelection) => ({
+  const selection = ({ account, connection }: FollowupMailbox) => ({
     account,
     connection,
   });
   return {
+    brief: async (box: FollowupMailbox, signal: AbortSignal, onVerified?: (wire: unknown, partial?: boolean) => void) => {
+      const response = await responseFor("brief", selection(box), signal, true);
+      const accept = (wire: unknown, partial: boolean) => {
+        signal.throwIfAborted();
+        const brief = parseMailBrief(wire);
+        if (brief.account !== box.account) throw new Error("Mailbox changed.");
+        onVerified?.(wire, partial);
+        return brief;
+      };
+      if (!response.headers?.get("content-type")?.startsWith("text/event-stream"))
+        return accept(await response.json(), false);
+      if (!response.body) throw new Error("Mail scan could not start.");
+      const reader = response.body.getReader();
+      // Web fetch releases its header timeout after admission. Close the body promptly
+      // if the owner switches mailboxes while the model is still assessing a batch.
+      const cancelRead = () => { void reader.cancel().catch(() => undefined); };
+      signal.addEventListener("abort", cancelRead, {once: true});
+      const decoder = new TextDecoder();
+      let tail = "";
+      try {
+        signal.throwIfAborted();
+        for (;;) {
+          const part = await reader.read();
+          signal.throwIfAborted();
+          if (part.done) throw new Error("Mail scan stopped before it finished.");
+          const parsed = parseSSEBlocks(decoder.decode(part.value, {stream: true}), tail);
+          tail = parsed.remainder;
+          for (const frame of parsed.events) {
+            const wire = JSON.parse(frame.data);
+            if (frame.event === "error") {
+              if (["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(wire.code))
+                notifyMailGrantsChanged("recheck");
+              throw new Error("Mail could not finish this scan.");
+            }
+            if (frame.event !== "brief" || typeof wire.scan?.complete !== "boolean") throw new Error("Invalid mail scan.");
+            const brief = accept(wire, !wire.scan.complete);
+            if (wire.scan.complete) return brief;
+          }
+        }
+      } finally {
+        signal.removeEventListener("abort", cancelRead);
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    },
+    recent: (box: FollowupMailbox, signal: AbortSignal) =>
+      read("recent", selection(box), sourceListSchema, signal),
     account: (account: string, connection: string, signal: AbortSignal) =>
       read("account", { account, connection }, mailboxSchema, signal),
-    brief: (box: MailSelection, signal: AbortSignal) =>
-      read("brief", selection(box), overviewBrief, signal),
-    recent: (box: MailSelection, signal: AbortSignal) =>
-      read("recent", selection(box), sourceListSchema, signal),
-    searchOverview: (box: MailSelection, query: string, signal: AbortSignal) =>
-      read("overview-search", { ...selection(box), query }, sourceListSchema, signal),
-    thread: (box: MailSelection, source: string, signal: AbortSignal) =>
-      read("thread", { ...selection(box), source }, thread, signal),
     search: (box: FollowupMailbox, query: string, signal: AbortSignal) =>
       read("search", { ...selection(box), query }, sourceListSchema, signal),
     open: (box: FollowupMailbox, source: string, signal: AbortSignal) =>
       read("open", { ...selection(box), source }, evidenceSchema, signal),
+    summary: (box: FollowupMailbox, source: string, signal: AbortSignal) =>
+      read("open", { ...selection(box), source, summarize: true }, evidenceSchema.extend({ summary: z.string().min(1).max(4000) }), signal),
     check: (box: FollowupMailbox, item: MailFollowup, signal: AbortSignal) =>
       read(
         "check",
@@ -137,7 +156,7 @@ function mailFollowupsClient() {
         signal,
       ),
     draft: (
-      box: MailSelection,
+      box: FollowupMailbox,
       source: string,
       expectation: string,
       signal: AbortSignal,
@@ -173,67 +192,3 @@ function mailFollowupsClient() {
   };
 }
 export const MailFollowupsService = mailFollowupsClient();
-
-const replyProposalId = z.string().regex(/^gmod_[A-Za-z0-9_-]{16,64}$/);
-const replyPreview = z.object({
-  to: z.tuple([z.string().email()]),
-  cc: z.array(z.string()).length(0),
-  bcc: z.array(z.string()).length(0),
-  subject: z.string(),
-  body: z.string(),
-});
-const preparedReply = z.object({
-  status: z.literal("confirmation_required"),
-  proposal_id: replyProposalId,
-  expires_at: z.string(),
-  preview: replyPreview,
-});
-export type PreparedMailReply = z.infer<typeof preparedReply>;
-
-async function replyRequest<T>(path: string, schema: z.ZodType<T>, signal: AbortSignal, body?: object) {
-  signal.throwIfAborted();
-  const response = await ApiService.ownerPodRequest(path, {
-    method: body ? "POST" : "GET",
-    cache: "no-store",
-    signal,
-    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
-  }, false, undefined, undefined, () => !signal.aborted);
-  if (!response.ok) throw new Error("Mail could not verify this reply.");
-  const value = schema.parse(await response.json());
-  signal.throwIfAborted();
-  return value;
-}
-
-export const PrivateMailReplyService = {
-  prepare: (box: MailSelection, source: string, body: string, signal: AbortSignal) =>
-    replyRequest("actions/gmail/proposals", preparedReply, signal, {
-      action: "send_email",
-      reply: { account: box.account, connection: box.connection, source: sealedMailSource.parse(source) },
-      draft: { body },
-    }),
-  send: async (id: string, signal: AbortSignal) => {
-    const result = await replyRequest(
-      `actions/${replyProposalId.parse(id)}/confirm`,
-      z.object({
-        proposalId: replyProposalId,
-        kind: z.literal("gmail_mailbox"),
-        result: z.object({ status: z.literal("sent") }),
-      }),
-      signal, {},
-    );
-    if (result.proposalId !== id) throw new Error("Mail returned a different reply.");
-  },
-  status: async (id: string, signal: AbortSignal) => {
-    const result = await replyRequest(
-      `actions/${replyProposalId.parse(id)}/status`,
-      z.object({
-        proposalId: replyProposalId,
-        kind: z.literal("gmail_mailbox"),
-        state: z.enum(["prepared", "sent", "expired", "outcome_unknown"]),
-      }),
-      signal,
-    );
-    if (result.proposalId !== id) throw new Error("Mail returned a different reply.");
-    return result.state;
-  },
-};

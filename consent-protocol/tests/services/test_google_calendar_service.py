@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from hushh_mcp.services.google_calendar_booking import booking_event_id
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
     CALENDAR_LIST_READ_SCOPE,
@@ -878,6 +879,7 @@ def test_calendar_create_requests_google_meet_and_emails_the_invite(
             "expected_binding": _Connections().binding,
             "params": {"sendUpdates": "all", "conferenceDataVersion": 1},
             "payload": {
+                "id": booking_event_id("user-1", plan),
                 "summary": "Client call",
                 "description": None,
                 "location": None,

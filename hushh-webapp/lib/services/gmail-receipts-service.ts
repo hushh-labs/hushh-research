@@ -1,5 +1,5 @@
 import { ownerRequiresByocIsolation } from '@/lib/one/byoc-isolation';
-import { privateGoogleStatus, disconnectPrivateGoogle, requireSharedGoogleExchange, PrivateGoogleUnsupportedError } from './private-google-connections';
+import { notifyMailGrantsChanged, privateGoogleStatus, disconnectPrivateGoogle, PrivateGoogleUnsupportedError } from './private-google-connections';
 import { trackEvent } from "@/lib/observability/client";
 import { ApiService } from "@/lib/services/api-service";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -800,7 +800,11 @@ async function privateReceiptRead(mailbox: PrivateReceiptMailbox, owner: string,
     method: "POST", cache: "no-store", signal, headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...body, credential_id: mailbox.credentialId }),
   }, false, undefined, undefined, current);
-  if (!response.ok) throw await extractLiveReceiptError(response, "Your private agent could not read the selected mailbox.");
+  if (!response.ok) {
+    const error = await extractLiveReceiptError(response, "Your private agent could not read the selected mailbox.");
+    if (current() && (error.code === "GMAIL_CONNECTION_CHANGED" || isReceiptConnectionLostError(error))) notifyMailGrantsChanged("recheck");
+    throw error;
+  }
   const result: unknown = await response.json();
   if (!current()) throw new Error("Mail session changed.");
   return result;
@@ -815,13 +819,14 @@ export class GmailReceiptsService {
     idToken: string;
     vaultOwnerToken: string;
     userId: string;
+    accountId?: string;
     privateMailbox?: PrivateReceiptMailbox;
     accountKey: string;
     receiptKeys: string[];
     prior: Array<{ id: string; kind: string; provider: string; headline: string }>;
     signal?: AbortSignal;
   }): Promise<NoticeCheck> {
-    if (params.privateMailbox) return parseNoticeResponse(await privateReceiptRead(params.privateMailbox, params.userId, "notice", { receipt_keys: params.receiptKeys.slice(0, 40), prior: params.prior.slice(0, 12) }, params.signal), params.accountKey);
+    if (params.privateMailbox) return parseNoticeResponse(await privateReceiptRead(params.privateMailbox, params.userId, "notice", { receipt_keys: params.receiptKeys.slice(0,40), prior: params.prior.slice(0,12) }, params.signal), params.accountKey);
     if (await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError('Mail receipt insights');
     const response = await ApiService.apiFetch(GMAIL_RECEIPTS_API_TEMPLATES.receiptNotice, {
       method: "POST",
@@ -830,6 +835,7 @@ export class GmailReceiptsService {
       headers: { ...buildSealedHeaders(params.idToken, params.vaultOwnerToken), "Content-Type": "application/json" },
       body: JSON.stringify({
         user_id: params.userId,
+        ...(params.accountId ? { account_id: params.accountId } : {}),
         account_key: params.accountKey,
         receipt_keys: params.receiptKeys.slice(0, 40),
         prior: params.prior.slice(0, 12),
@@ -849,6 +855,7 @@ export class GmailReceiptsService {
     idToken: string;
     vaultOwnerToken: string;
     userId: string;
+    accountId?: string;
     privateMailbox?: PrivateReceiptMailbox;
     accountKey: string;
     openKey: string;
@@ -861,7 +868,12 @@ export class GmailReceiptsService {
       cache: "no-store",
       signal: params.signal,
       headers: { ...buildSealedHeaders(params.idToken, params.vaultOwnerToken), "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: params.userId, account_key: params.accountKey, open_key: params.openKey }),
+      body: JSON.stringify({
+        user_id: params.userId,
+        ...(params.accountId ? { account_id: params.accountId } : {}),
+        account_key: params.accountKey,
+        open_key: params.openKey,
+      }),
     });
     if (!response.ok) throw await extractLiveReceiptError(response, "That email isn't available.");
     const payload: unknown = await response.json().catch(() => { throw invalidLiveReceiptResponse(); });
@@ -922,7 +934,7 @@ export class GmailReceiptsService {
     includeGrantedScopes: boolean;
     purpose?: "read" | "send" | "compose" | "modify" | "settings" | "full";
   }): Promise<GmailConnectStartResponse> {
-    await requireSharedGoogleExchange();
+    if (await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError('Shared Gmail exchange');
     trackGmailEventForOwner(params.userId, "gmail_connect_started", {
       action: params.includeGrantedScopes ? "incremental" : "full",
       result: "success",
@@ -972,7 +984,7 @@ export class GmailReceiptsService {
     userId: string;
     purpose?: "read" | "send" | "compose";
   }): Promise<GmailNativeConnectStartResponse> {
-    await requireSharedGoogleExchange();
+    if (await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError('Shared Gmail exchange');
     trackGmailEventForOwner(params.userId, "gmail_connect_started", {
       action: params.purpose === "send" ? "incremental" : "full",
       result: "success",
@@ -1015,7 +1027,7 @@ export class GmailReceiptsService {
     serverAuthCode: string;
     purpose?: "read" | "send";
   }): Promise<GmailConnectionStatus> {
-    await requireSharedGoogleExchange();
+    if (await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError('Shared Gmail exchange');
     try {
       const response = await ApiService.apiFetch(
         GMAIL_RECEIPTS_API_TEMPLATES.connectNativeComplete,
@@ -1083,7 +1095,7 @@ export class GmailReceiptsService {
     code: string;
     state: string;
   }, options: { recordTelemetry?: boolean } = {}): Promise<GmailConnectionStatus> {
-    await requireSharedGoogleExchange();
+    if (await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError('Shared Gmail exchange');
     const recordTelemetry = options.recordTelemetry !== false;
     try {
       const response = await ApiService.apiFetch(
@@ -1280,6 +1292,7 @@ export class GmailReceiptsService {
     idToken: string;
     vaultOwnerToken: string;
     userId: string;
+    accountId?: string;
     privateMailbox?: PrivateReceiptMailbox;
     page?: number;
     cursor?: string | null;
@@ -1298,13 +1311,14 @@ export class GmailReceiptsService {
         Math.trunc(params.perPage ?? MAX_LIVE_RECEIPTS_PER_PAGE),
       ),
     );
-    if (params.privateMailbox) {
-      const result = await privateReceiptRead(params.privateMailbox, params.userId, "scan", {
-        page, per_page: perPage, incremental: params.incremental ?? false, cursor: params.cursor, checkpoint: params.checkpoint,
-      }, params.signal);
-      return parseLiveReceiptScanResponse(result, { page, perPage });
-    }
     try {
+      if (params.privateMailbox) {
+        const data = await privateReceiptRead(params.privateMailbox, params.userId, "scan",
+          { page, per_page: perPage, incremental: params.incremental ?? false, cursor: params.cursor, checkpoint: params.checkpoint }, params.signal);
+        const parsed = parseLiveReceiptScanResponse(data, { page, perPage });
+        trackGmailEventForOwner(params.userId, "gmail_receipts_loaded", { result: "success" });
+        return parsed;
+      }
       const response = await ApiService.apiFetch(
         GMAIL_RECEIPTS_API_TEMPLATES.receiptsScan,
         {
@@ -1317,6 +1331,7 @@ export class GmailReceiptsService {
           },
           body: JSON.stringify({
             user_id: params.userId,
+            ...(params.accountId ? { account_id: params.accountId } : {}),
             page,
             per_page: perPage,
             ...(params.accountKey ? { account_key: params.accountKey } : {}),
@@ -1352,19 +1367,16 @@ export class GmailReceiptsService {
     idToken: string;
     vaultOwnerToken: string;
     userId: string;
+    accountId?: string;
     privateMailbox?: PrivateReceiptMailbox;
     sourceId: string;
     signal?: AbortSignal;
   }): Promise<GmailLiveReceiptDetailResponse> {
-    if (!params.privateMailbox && await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError('Mail receipt details');
+    if (params.privateMailbox) return parseLiveReceiptDetailResponse(await privateReceiptRead(params.privateMailbox, params.userId, "detail", { source_id: params.sourceId }, params.signal), params.sourceId);
+    if (await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError('Mail receipt details');
     const sourceId = params.sourceId.trim();
     if (!sourceId || sourceId.length > 340) {
       throw new Error("The selected Mail receipt is not available.");
-    }
-    if (params.privateMailbox) {
-      return parseLiveReceiptDetailResponse(await privateReceiptRead(
-        params.privateMailbox, params.userId, "detail", { source_id: sourceId }, params.signal,
-      ), sourceId);
     }
     const response = await ApiService.apiFetch(
       GMAIL_RECEIPTS_API_TEMPLATES.receiptDetail,
@@ -1378,6 +1390,7 @@ export class GmailReceiptsService {
         },
         body: JSON.stringify({
           user_id: params.userId,
+          ...(params.accountId ? { account_id: params.accountId } : {}),
           source_id: sourceId,
         }),
       },

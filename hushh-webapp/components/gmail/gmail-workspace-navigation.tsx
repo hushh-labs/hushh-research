@@ -5,25 +5,25 @@ import type { ReactNode } from "react";
 import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
 
-export const MAIL_WORKSPACE_TABS = [
-  { value: "overview", label: "Overview" },
-  { value: "views", label: "Views" },
-] as const;
+/**
+ * Overview, Follow-ups and Receipts are the three Mail tabs. `kyc` is not one of
+ * them: it names the KYC request-and-review screen, which is its own route and
+ * is never offered here.
+ */
+export type GmailWorkspace = "overview" | "followups" | "receipts" | "kyc";
+export type GmailWorkspaceTab = Exclude<GmailWorkspace, "kyc">;
 
-export const MAIL_PINNED_VIEWS = [
+const OPTIONS = [
+  { value: "overview", label: "Overview" },
   { value: "followups", label: "Follow-ups" },
   { value: "receipts", label: "Receipts" },
-  { value: "kyc", label: "Info Requests" },
 ] as const;
-
-type MailWorkspaceTab = (typeof MAIL_WORKSPACE_TABS)[number]["value"];
-export type MailPinnedView = (typeof MAIL_PINNED_VIEWS)[number]["value"];
-export type GmailWorkspace = MailWorkspaceTab | MailPinnedView;
-
-export function mailTabForWorkspace(workspace: GmailWorkspace): MailWorkspaceTab {
-  return workspace === "overview" ? "overview" : "views";
-}
 const TAB_SET_ID = "gmail-workspace";
+
+/** The Mail tab a value selects; `kyc` is not a tab, so it falls back to Overview. */
+export function gmailWorkspaceTab(workspace: GmailWorkspace): GmailWorkspaceTab {
+  return workspace === "kyc" ? "overview" : workspace;
+}
 
 export function GmailWorkspaceNavigation({
   value,
@@ -33,16 +33,16 @@ export function GmailWorkspaceNavigation({
   onValueChange: (workspace: GmailWorkspace) => void;
 }) {
   return (
-    <div className="flex h-[var(--top-tabs-h)] w-full items-center justify-center">
+    <div className="flex h-[var(--top-tabs-h)] w-full items-center">
       <SegmentedTabs
-        value={mailTabForWorkspace(value)}
-        onValueChange={(next) => onValueChange(next as MailWorkspaceTab)}
-        options={[...MAIL_WORKSPACE_TABS]}
-        mobileColumns={2}
+        value={gmailWorkspaceTab(value)}
+        onValueChange={(next) => onValueChange(next as GmailWorkspace)}
+        options={[...OPTIONS]}
+        mobileColumns={3}
         ariaLabel="Gmail workspace"
         tabSetId={TAB_SET_ID}
         variant="agent-top"
-        className={`${mailStyles.track} max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] bg-[color:var(--app-neutral-fill)] p-0.5 [&>button]:mx-0`}
+        className={`${mailStyles.track} bg-[color:var(--app-neutral-fill)] p-0.5 [&>button]:mx-0`}
       />
     </div>
   );
@@ -57,19 +57,19 @@ export function GmailWorkspacePanels({
 }: {
   value: GmailWorkspace;
   onValueChange: (workspace: GmailWorkspace) => void;
-  panels: Record<MailWorkspaceTab, ReactNode>;
+  panels: Record<GmailWorkspaceTab, ReactNode>;
 }) {
   return (
     <SwipeViews
-      options={MAIL_WORKSPACE_TABS}
+      options={OPTIONS}
       tabSetId={TAB_SET_ID}
-      activeValue={mailTabForWorkspace(value)}
-      onSelectionChange={(next) => onValueChange(next as MailWorkspaceTab)}
+      activeValue={gmailWorkspaceTab(value)}
+      onSelectionChange={(next) => onValueChange(next as GmailWorkspace)}
       panelInset="none"
       viewportMinHeight="fill"
       heightMode="active"
     >
-      {MAIL_WORKSPACE_TABS.map((option) => (
+      {OPTIONS.map((option) => (
         <div key={option.value} className="space-y-4">
           {panels[option.value]}
         </div>

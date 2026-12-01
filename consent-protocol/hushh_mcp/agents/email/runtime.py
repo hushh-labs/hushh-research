@@ -419,7 +419,6 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                 "type": "OBJECT",
                 "properties": {
                     "kind": {"type": "STRING", "enum": ["reply", "follow_up"]},
-                    "view": {"type": "STRING", "enum": ["general", "receipt", "info_request"]},
                     "thread": _S,
                     "title": _S,
                     "reason": _S,
@@ -443,7 +442,6 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                 },
                 "required": [
                     "kind",
-                    "view",
                     "thread",
                     "title",
                     "reason",
@@ -474,7 +472,6 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                         "required": ["ref", "quote"],
                     },
                     "after": _BRIEF_QUOTE,
-                    "shared_reference": _NS,
                     "action": {"type": "STRING", "enum": ["thank", "none"]},
                     "draft": _NS,
                 },
@@ -485,27 +482,14 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "line",
                     "before",
                     "after",
-                    "shared_reference",
                     "action",
                     "draft",
                 ],
             },
         },
-        "topics": {
-            "type": "ARRAY",
-            "items": {
-                "type": "OBJECT",
-                "properties": {
-                    "name": _S,
-                    "reason": _S,
-                    "evidence": {"type": "ARRAY", "items": _BRIEF_QUOTE},
-                },
-                "required": ["name", "reason", "evidence"],
-            },
-        },
         "none_reason": _S,
     },
-    "required": ["attention", "updates", "topics", "none_reason"],
+    "required": ["attention", "updates", "none_reason"],
 }
 
 
@@ -579,11 +563,11 @@ async def run_email_gene(
 
 __all__ = [
     "EMAIL_DRAFT_SCHEMA",
-    "EMAIL_OVERVIEW_BRIEF_SCHEMA",
     "EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA",
     "EMAIL_REQUEST_CLASSIFIER_SCHEMA",
     "EMAIL_RECEIPT_EXTRACTOR_SCHEMA",
     "EMAIL_RECEIPT_MEMORY_SCHEMA",
+    "EMAIL_OVERVIEW_BRIEF_SCHEMA",
     "EMAIL_RECEIPT_NOTICE_SCHEMA",
     "load_email_gene",
     "run_email_gene",

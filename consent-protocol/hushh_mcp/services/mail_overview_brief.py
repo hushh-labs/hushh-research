@@ -1,28 +1,72 @@
-"""Verify evidence for a daily brief produced by the tool-free Email child."""
+"""Mail Overview brief: what needs the owner, what changed, and what is confirmed done.
+
+Three sections, three different standards of proof.
+
+* ``attention`` and ``updates`` need meaning, so the manifest-owned
+  ``agent_email_overview_brief`` gene reads one bounded packet of the owner's
+  recent mail and proposes items. The model owns the interpretation. This
+  module owns the proof: it keeps an item only when every message ref, thread,
+  quote, date and number it relies on is verifiably in the packet, and it
+  derives the people, dates, source ids and action targets itself from the
+  messages rather than from the model's words. Nothing the model writes can
+  name a Gmail id, a recipient or an amount that the mail does not show.
+* ``completed`` needs no model. An item exists only when the delivery ledger
+  recorded a successful send (``state = 'sent'`` with a Gmail message id) and
+  that exact message is found in the connected mailbox with the SENT label.
+  A draft, an edit, a cancelled or failed send, or another account's message
+  never qualifies. An attachment is mentioned only when the sent message has it.
+
+Read-only: ``gmail.readonly`` and GET requests, no label, no archive, no send.
+Mail text is untrusted data throughout and is never executed or followed.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
-from collections.abc import Callable
+import time
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from db.connection import get_pool
 from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA, run_email_gene
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
-from hushh_mcp.services.mail_overview import BRIEF_MAX_MESSAGES
+from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
+from hushh_mcp.services.mail_overview import (
+    BRIEF_MAX_MESSAGES,
+    BRIEF_WINDOW_DAYS,
+    MailOverviewError,
+    OverviewMailReader,
+    ReaderFactory,
+    _connection_gate,
+    _reads_access,
+    _require_reads,
+    reader_failure,
+    seal_source_id,
+)
 
+_logger = logging.getLogger(__name__)
+
+# If the window is too large to read in one pass (a few very large messages), read fewer, newest first.
+BRIEF_SMALL_WINDOW = 10
 MAX_ATTENTION = 8
 MAX_UPDATES = 5
-_MODEL_TIMEOUT_SECONDS = 30.0
+MAX_COMPLETED = 5
+COMPLETED_LOOKBACK_DAYS = 30
+_MODEL_TIMEOUT_SECONDS = 40.0
 # One answer, however many attempts it took. The Gmail reads before it take a few
 # seconds, so this stays under the web proxy's 58 s and the screen's 60 s: a slow
 # model ends as the typed "couldn't finish in time" answer, never as a bare 504.
-_BRIEF_DEADLINE_SECONDS = 34.0
+_BRIEF_DEADLINE_SECONDS = 50.0
+_CACHE_TTL_SECONDS = 300.0
+_CACHE_MAX = 64
 _QUOTE_MIN = 8
 _QUOTE_MAX = 320
 _TITLE_MAX = 60
@@ -30,6 +74,8 @@ _REASON_MAX = 140
 _LINE_MAX = 120
 _DRAFT_MAX = 400
 _GENE_ID = "agent_email_overview_brief"
+
+Runner = Callable[[str, str, str], Awaitable[dict[str, Any]]]
 
 
 def brief_enabled() -> bool:
@@ -271,12 +317,12 @@ def _quote(raw: Any, packet: Packet, thread: Any) -> tuple[Message, str]:
     if not isinstance(raw, dict):
         raise Reject("quote_shape")
     message = packet.by_ref(raw.get("ref"))
-    if message is None or (thread is not None and message.thread != thread):
+    if message is None or message.thread != thread:
         raise Reject("ref_not_in_thread")
     quote = " ".join(str(raw.get("quote") or "").split())
     if not _QUOTE_MIN <= len(quote) <= _QUOTE_MAX:
         raise Reject("quote_length")
-    if all(norm(quote) not in norm(field) for field in (message.subject, message.text)):
+    if norm(quote) not in message.haystack:
         raise Reject("quote_not_in_message")
     return message, quote
 
@@ -299,7 +345,7 @@ def _evidence_out(
     *,
     owner_user_id: str,
     account: str,
-    seal: Callable[..., str],
+    seal: Callable[..., str] = seal_source_id,
 ) -> list[dict[str, Any]]:
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
@@ -334,7 +380,7 @@ def _verify_attention(
     *,
     owner_user_id: str,
     account: str,
-    seal: Callable[..., str],
+    seal: Callable[..., str] = seal_source_id,
 ) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise Reject("shape")
@@ -355,13 +401,17 @@ def _verify_attention(
     later = [m for m in members if m.at > primary.at]
     if kind == "reply" and any(m.direction == "sent" for m in later):
         raise Reject("already_answered")
+    if kind == "follow_up" and any(
+        m.direction == "received" and m.from_address == primary.from_address for m in later
+    ):
+        raise Reject("counterpart_has_written_since")
     title = _plain_clip(raw.get("title"), _TITLE_MAX)
     reason = _plain_clip(raw.get("reason"), _REASON_MAX)
     if not title or not reason:
         raise Reject("copy")
 
     thread_text = "\n".join(m.haystack for m in members)
-    evidence_text = "\n".join(norm(quote) for _, quote in evidence)
+    evidence_text = "\n".join(m.haystack for m, _ in evidence)
     context = plain(raw.get("context"), 40)
     if context and norm(context) not in thread_text:
         context = None
@@ -395,21 +445,13 @@ def _verify_attention(
     if term_text and len(term_text) <= 60 and norm(term_text) in evidence_text:
         term = term_text
 
-    view = raw.get("view", "general")
-    if view not in ("general", "receipt", "info_request"):
-        raise Reject("view")
-    draft = (
-        None
-        if view == "info_request"
-        else _safe_draft(raw.get("draft"), "\n".join(m.text for m in members))
-    )
+    draft = _safe_draft(raw.get("draft"), "\n".join(m.text for m in members))
     return {
         "id": "att_"
         + hashlib.sha256(
             f"{owner_user_id}|{account}|{kind}|{primary.message_id}".encode()
         ).hexdigest()[:20],
         "kind": kind,
-        "view": view,
         "title": title,
         "reason": reason,
         "context": context,
@@ -437,7 +479,7 @@ def _verify_update(
     *,
     owner_user_id: str,
     account: str,
-    seal: Callable[..., str],
+    seal: Callable[..., str] = seal_source_id,
 ) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise Reject("shape")
@@ -455,19 +497,7 @@ def _verify_update(
     before_raw = raw.get("before")
     before: Message | None = None
     if before_raw is not None:
-        before, before_quote = _quote(before_raw, packet, None if kind == "change" else thread)
-        if before.thread != thread:
-            reference = str(raw.get("shared_reference") or "").strip()
-            if (
-                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{4,31}", reference)
-                or not any(char.isdigit() for char in reference)
-                or not any(char.isalpha() for char in reference)
-                or re.search(rf"(?<![\w-]){re.escape(reference)}(?![\w-])", before_quote, re.I)
-                is None
-                or re.search(rf"(?<![\w-]){re.escape(reference)}(?![\w-])", after_quote, re.I)
-                is None
-            ):
-                raise Reject("cross_thread_reference_not_verified")
+        before, before_quote = _quote(before_raw, packet, thread)
         if before.at >= after.at:
             raise Reject("before_not_earlier")
         pairs.append((before, before_quote))
@@ -475,7 +505,10 @@ def _verify_update(
         # An approval answers something the owner put forward. Without the owner's
         # message there is nothing that was approved.
         raise Reject("approval_without_owner_message")
-    if kind == "change" and before is None:
+    if kind == "change" and before is None and len(_numbers(after_quote)) < 2:
+        # A received message may state its own change ("moved from 12 Dec to 14 Dec"). Its one
+        # quote must then carry both the earlier and the new value, so two different numbers.
+        # With one number, or none, there is nothing to compare the message with.
         raise Reject("change_without_before")
     pairs.append((after, after_quote))
     title = _plain_clip(raw.get("title"), 50)
@@ -522,10 +555,11 @@ def verify_brief(
     *,
     owner_user_id: str,
     account: str,
-    seal: Callable[..., str],
+    seal: Callable[..., str] = seal_source_id,
 ) -> dict[str, Any]:
     """Only items whose every claim is in the packet. Rejections are counted, never echoed."""
     rejected: dict[str, int] = {}
+    incomplete: set[str] = set()
     attention: list[dict[str, Any]] = []
     seen_threads: set[str] = set()
     for item in _items(raw, "attention")[: MAX_ATTENTION * 2]:
@@ -534,6 +568,8 @@ def verify_brief(
                 item, packet, owner_user_id=owner_user_id, account=account, seal=seal
             )
         except Reject as exc:
+            if str(exc) not in {"already_answered", "counterpart_has_written_since"}:
+                incomplete.add("attention")
             rejected[str(exc)] = rejected.get(str(exc), 0) + 1
             continue
         if checked["_thread"] in seen_threads:
@@ -551,6 +587,7 @@ def verify_brief(
                 item, packet, owner_user_id=owner_user_id, account=account, seal=seal
             )
         except Reject as exc:
+            incomplete.add("updates")
             rejected[str(exc)] = rejected.get(str(exc), 0) + 1
             continue
         if checked["_thread"] in seen_threads:
@@ -564,57 +601,19 @@ def verify_brief(
     for item in attention + updates:
         item.pop("_thread", None)
         item.pop("_sort", None)
-    return {"attention": attention, "updates": updates, "rejected": rejected}
+    return {
+        "attention": attention,
+        "updates": updates,
+        "rejected": rejected,
+        "incomplete": sorted(incomplete),
+    }
 
 
 # --- the model call ----------------------------------------------------------------
 
 
-def verify_topics(
-    raw: dict[str, Any], packet: Packet, *, owner: str, account: str, seal: Callable[..., str]
-) -> list[dict[str, Any]]:
-    views: list[dict[str, Any]] = []
-    names: set[str] = set()
-    for item in _items(raw, "topics")[:5]:
-        if not isinstance(item, dict):
-            continue
-        name = _plain_clip(item.get("name"), 44)
-        reason = _plain_clip(item.get("reason"), _REASON_MAX)
-        refs = item.get("evidence")
-        if (
-            not name
-            or not reason
-            or norm(name) in names
-            or not isinstance(refs, list)
-            or not 2 <= len(refs) <= 3
-        ):
-            continue
-        try:
-            evidence = [_quote(quote, packet, None) for quote in refs]
-        except Reject:
-            continue
-        if len({message.thread for message, _ in evidence}) < 2:
-            continue
-        if not (_numbers(name) | _numbers(reason)) <= _numbers(
-            " ".join(quote for _, quote in evidence)
-        ):
-            continue
-        names.add(norm(name))
-        views.append(
-            {
-                "id": hashlib.sha256(f"{account}|{norm(name)}".encode()).hexdigest()[:20],
-                "name": name,
-                "reason": reason,
-                "evidence": _evidence_out(
-                    evidence, owner_user_id=owner, account=account, seal=seal
-                ),
-            }
-        )
-    return views
-
-
-async def analyze_brief(
-    prompt: str, user_id: str, consent_token: str, *, model: Any
+async def _run_gene(
+    prompt: str, user_id: str, consent_token: str, *, model: Any | None = None
 ) -> dict[str, Any]:
     try:
         async with asyncio.timeout(_BRIEF_DEADLINE_SECONDS):
@@ -624,9 +623,251 @@ async def analyze_brief(
                 user_id=user_id,
                 consent_token=consent_token,
                 output_schema=EMAIL_OVERVIEW_BRIEF_SCHEMA,
-                model=model,
+                **({"model": model} if model is not None else {}),
                 timeout_seconds=_MODEL_TIMEOUT_SECONDS,
             )
+        if not all(isinstance(answer.get(key), list) for key in ("attention", "updates")):
+            raise ValueError("Invalid brief sections")
         return answer
     except TimeoutError:
-        raise GmailMetadataError("retryable") from None
+        raise MailOverviewError(
+            "BRIEF_TIMEOUT", "One couldn't finish checking in time. Try again.", 504
+        ) from None
+    except ValueError:
+        raise MailOverviewError(
+            "BRIEF_INVALID", "One got an unusable answer. Try again.", 502
+        ) from None
+    except Exception:
+        raise MailOverviewError(
+            "BRIEF_UNAVAILABLE", "One can't check your mail right now. Try again.", 503
+        ) from None
+
+
+class _BriefCache:
+    """Short-lived verified results, so a reopened Overview does not re-spend a model call."""
+
+    def __init__(self) -> None:
+        self._items: OrderedDict[tuple[str, str, str], tuple[float, dict[str, Any]]] = OrderedDict()
+
+    def get(self, key: tuple[str, str, str], now: float) -> dict[str, Any] | None:
+        entry = self._items.get(key)
+        if entry is None or now - entry[0] > _CACHE_TTL_SECONDS:
+            self._items.pop(key, None)
+            return None
+        self._items.move_to_end(key)
+        return entry[1]
+
+    def put(self, key: tuple[str, str, str], now: float, value: dict[str, Any]) -> None:
+        self._items[key] = (now, value)
+        self._items.move_to_end(key)
+        while len(self._items) > _CACHE_MAX:
+            self._items.popitem(last=False)
+
+    def clear(self) -> None:
+        self._items.clear()
+
+
+_cache = _BriefCache()
+# One model-backed brief per owner at a time, so repeated taps or tabs cannot stack calls.
+_active: set[str] = set()
+
+
+def reset_brief_state() -> None:
+    _cache.clear()
+    _active.clear()
+
+
+async def build_brief(
+    *,
+    gmail: GmailReceiptsService,
+    user_id: str,
+    consent_token: str,
+    expected_account: str | None,
+    reader_factory: ReaderFactory = OverviewMailReader,
+    runner: Runner | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> dict[str, Any]:
+    """The verified attention items and updates for the connected mailbox."""
+    _require_reads(user_id)
+    if not brief_enabled():
+        raise MailOverviewError(
+            "BRIEF_UNAVAILABLE", "One can't check your mail right now. Try again.", 503
+        )
+    await _connection_gate(gmail, user_id, expected_account)
+    now = (clock or (lambda: datetime.now(timezone.utc)))()
+    rows: list[dict[str, Any]] = []
+    reader: OverviewMailReader | None = None
+    # One pass at the full window, then one smaller pass if the provider's answer was too large to hold.
+    for window in (BRIEF_MAX_MESSAGES, BRIEF_SMALL_WINDOW):
+        reader = reader_factory(
+            gmail=gmail,
+            user_id=user_id,
+            require_access=_reads_access(user_id),
+            expect_account=expected_account or None,
+        )
+        try:
+            rows = await reader.brief_window(days=BRIEF_WINDOW_DAYS, limit=window)
+            break
+        except PermissionError:
+            raise MailOverviewError(
+                "MAIL_READS_UNAVAILABLE", "Mail isn't available for this account.", 403
+            ) from None
+        except GmailMetadataError as exc:
+            if exc.code == "response_too_large" and window != BRIEF_SMALL_WINDOW:
+                continue
+            if exc.code == "response_too_large":
+                raise MailOverviewError(
+                    "BRIEF_UNAVAILABLE", "One can't check your mail right now. Try again.", 503
+                ) from None
+            raise reader_failure(exc) from None
+    if reader is None:
+        raise MailOverviewError("MAIL_UNAVAILABLE", "Mail couldn't be read. Try again.", 502)
+    account = reader.account
+    packet = build_packet(rows, now=now)
+    coverage = {
+        "messages": len(packet.messages),
+        "window_days": BRIEF_WINDOW_DAYS,
+        "may_be_partial": reader.brief_has_more,
+    }
+    base = {"account": account, "generated_at": now.isoformat(), "coverage": coverage}
+    if not packet.messages:
+        return base | {"attention": [], "updates": []}
+
+    key = (user_id, account, packet.digest)
+    stamp = time.monotonic()
+    cached = _cache.get(key, stamp)
+    if cached is not None:
+        return base | cached
+    if user_id in _active:
+        raise MailOverviewError("BRIEF_BUSY", "One is already checking. Try again shortly.", 429)
+    _active.add(user_id)
+    try:
+        raw = await (runner or _run_gene)(model_prompt(packet), user_id, consent_token)
+        # The mailbox may have been disconnected or switched while the model ran.
+        await _connection_gate(gmail, user_id, account)
+    finally:
+        _active.discard(user_id)
+    result = verify_brief(raw, packet, owner_user_id=user_id, account=account)
+    if result["rejected"]:
+        # Counts by reason only. No quote, subject or address is ever logged.
+        _logger.info(
+            "one.mail_overview.brief_rejected %s", json.dumps(result["rejected"], sort_keys=True)
+        )
+    payload = {key: result[key] for key in ("attention", "updates", "incomplete")}
+    _cache.put(key, stamp, payload)
+    return base | payload
+
+
+# --- recently completed ------------------------------------------------------------
+
+_SENT_SQL = """
+    SELECT gmail_message_id, sent_at
+    FROM gmail_owner_send_actions
+    WHERE user_id = $1
+      AND state = 'sent'
+      AND gmail_message_id IS NOT NULL
+      AND sent_at IS NOT NULL
+      AND sent_at > $2
+    ORDER BY sent_at DESC
+    LIMIT $3
+"""
+
+
+async def _recorded_sends(user_id: str, since: datetime, limit: int) -> list[str]:
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(_SENT_SQL, user_id, since, limit)
+    ids: list[str] = []
+    for row in rows:
+        identity = str(row["gmail_message_id"] or "")
+        if identity and identity not in ids:
+            ids.append(identity)
+    return ids
+
+
+_SUBJECT_PREFIX = re.compile(r"^\s*(?:(?:re|fwd?|fw)\s*:\s*)+", re.I)
+
+
+def _first_name(label: str | None) -> str | None:
+    if not label:
+        return None
+    head = label.split(",")[0].split("+")[0].strip()
+    if "@" in head:
+        head = head.split("@")[0]
+    return head.split()[0] if head.split() else None
+
+
+def _attachment_line(names: list[str]) -> str | None:
+    clean = [name for name in names if name]
+    if not clean:
+        return None
+    shown = ", ".join(clean[:2])
+    extra = len(clean) - 2
+    return f"Attached: {shown}" + (f" and {extra} more" if extra > 0 else "")
+
+
+async def completed_items(
+    *,
+    gmail: GmailReceiptsService,
+    user_id: str,
+    expected_account: str | None,
+    reader_factory: ReaderFactory = OverviewMailReader,
+    recorded: Callable[[str, datetime, int], Awaitable[list[str]]] = _recorded_sends,
+    clock: Callable[[], datetime] | None = None,
+) -> dict[str, Any]:
+    """Confirmed sends: a successful send record whose message is in this mailbox."""
+    _require_reads(user_id)
+    connected = await _connection_gate(gmail, user_id, expected_account)
+    now = (clock or (lambda: datetime.now(timezone.utc)))()
+    ids = await recorded(user_id, now - timedelta(days=COMPLETED_LOOKBACK_DAYS), 10)
+    if not ids:
+        # Nothing was recorded as sent, so there is nothing to confirm and no call to Gmail.
+        return {"account": connected, "items": []}
+    reader = reader_factory(
+        gmail=gmail,
+        user_id=user_id,
+        require_access=_reads_access(user_id),
+        expect_account=expected_account or None,
+    )
+    try:
+        proofs = await reader.sent_proofs(ids)
+    except PermissionError:
+        raise MailOverviewError(
+            "MAIL_READS_UNAVAILABLE", "Mail isn't available for this account.", 403
+        ) from None
+    except GmailMetadataError as exc:
+        raise reader_failure(exc) from None
+    account = reader.account
+    by_id = {proof["message_id"]: proof for proof in proofs}
+    items: list[dict[str, Any]] = []
+    for identity in ids:
+        proof = by_id.get(identity)
+        if proof is None:
+            continue
+        recipient = _first_name(proof.get("to"))
+        subject = _SUBJECT_PREFIX.sub("", proof.get("subject") or "").strip()
+        title = _plain_clip(subject, 50) if subject else None
+        headline = (
+            f"{title} sent to {recipient}"
+            if title and recipient
+            else f"Sent to {recipient}"
+            if recipient
+            else f"{title} sent"
+            if title
+            else "Email sent"
+        )
+        items.append(
+            {
+                "id": "done_"
+                + hashlib.sha256(f"{user_id}|{account}|{identity}".encode()).hexdigest()[:20],
+                "title": headline,
+                "line": _attachment_line(proof.get("attachments") or []),
+                "sent_at": proof["sent_at"],
+                "to": proof.get("to"),
+                "source_id": seal_source_id(
+                    owner_user_id=user_id, account=account, message_id=identity
+                ),
+            }
+        )
+    items.sort(key=lambda item: item["sent_at"], reverse=True)
+    return {"account": account, "items": items[:MAX_COMPLETED]}

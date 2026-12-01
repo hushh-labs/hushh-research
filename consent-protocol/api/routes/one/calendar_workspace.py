@@ -600,11 +600,8 @@ async def meeting_context(
     firebase_uid: str = Depends(require_firebase_auth),
 ):
     verify_user_id_match(firebase_uid, token["user_id"])
-    if payload.account_id != "default":
-        raise HTTPException(
-            status_code=403,
-            detail={"message": "Meeting chat uses the original Calendar connection."},
-        )
+    # Any connected account may be selected; the reader still proves that account's own
+    # Calendar grant and its matching Drive connection before it returns any meeting text.
     from api.routes.one.calendar_meeting_actions import meeting_chat_context
 
     return await meeting_chat_context(

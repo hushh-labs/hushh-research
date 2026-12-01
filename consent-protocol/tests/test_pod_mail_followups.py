@@ -334,94 +334,268 @@ async def test_professor_promise_preserves_source_due_day_and_no_time(monkeypatc
     )
 
 
-@pytest.mark.asyncio
-async def test_overview_thread_retains_selected_source_after_thread_truncation():
-    selected = row("mail:1", "The selected message.", "2026-11-19T11:00:00Z")
-    selection = mail.Source(**{key: REQUEST[key] for key in ("account", "connection", "source")})
-    bounded = SimpleNamespace(
-        read_threads=AsyncMock(
-            return_value={"untrusted_external_content": [selected], "truncated": True}
-        ),
-        offered_message_ids=lambda: ("not-selected",),
-    )
-    exact = SimpleNamespace(
-        read_threads=AsyncMock(
-            return_value={"untrusted_external_content": [selected], "truncated": False}
-        ),
+@pytest.mark.parametrize("summarize", [False, True])
+async def test_open_selected_email_read_only_summary_and_original(monkeypatch, summarize):
+    message = row("mail:1", "Upload A by June 2. Ask Sam for B.", "2026-05-01T00:00:00Z")
+    message.update(subject="Review", sender="Reviewer", body_truncated=True)
+    reader = SimpleNamespace(
+        read_threads=AsyncMock(return_value={"untrusted_external_content": [message]}),
         offered_message_ids=lambda: ("abcd",),
         require_current=AsyncMock(),
     )
-    readers = iter((bounded, exact))
+    model = object()
+    gene = AsyncMock(
+        return_value={"answer": "Upload A by June 2. Ask Sam for B.", "source_refs": ["mail:1"]}
+    )
+    monkeypatch.setattr(mail, "run_email_gene", gene)
     result = await mail.assess_mail(
-        "thread",
-        selection,
+        "open",
+        mail.OpenMessage(account="c", connection="slot-c", source=SOURCE, summarize=summarize),
         owner="owner",
-        new_reader=lambda: next(readers),
-        credential_id=selection.connection,
+        new_reader=lambda: reader,
+        credential_id="slot-c",
         key_resolver=lambda: KEY,
-        owner_address=None,
+        owner_address=lambda: "",
         consent_token=None,
-        model_factory=None,
+        model_factory=lambda: model,
     )
-    assert result["truncated"] is True
-    assert result["items"][0]["body"] == "The selected message."
-    exact.read_threads.assert_awaited_once_with(message_ids=["abcd"], whole_thread=False)
-
-
-@pytest.mark.parametrize(
-    ("reference", "expected"),
-    [("AB12CD", True), ("2026-11-28", False), ("booking", False), ("OTHER9", False)],
-)
-def test_overview_cross_thread_change_requires_matching_bookings(reference, expected):
-    from datetime import UTC, datetime
-
-    from hushh_mcp.services.mail_overview_brief import build_packet, verify_brief
-
-    before = "Your booking AB12CD departs at 9:00 on 2026-11-28."
-    after = "Your booking AB12CD departs at 10:30 on 2026-11-28."
-    packet = build_packet(
-        [
-            {
-                "message_id": "abcd",
-                "thread_id": "t01",
-                "direction": "received",
-                "text": before,
-                "received_at": "2026-11-24T09:00:00+00:00",
-            },
-            {
-                "message_id": "cafe",
-                "thread_id": "t02",
-                "direction": "received",
-                "text": after,
-                "received_at": "2026-11-25T09:00:00+00:00",
-            },
-        ],
-        now=datetime(2026, 11, 26, tzinfo=UTC),
+    reader.read_threads.assert_awaited_once_with(
+        message_ids=["abcd"], whole_thread=False, include_headers=True
     )
-    original = next(row for row in packet.messages if row.message_id == "abcd")
-    update = next(row for row in packet.messages if row.message_id == "cafe")
-    result = verify_brief(
-        {
-            "updates": [
-                {
-                    "kind": "change",
-                    "thread": update.thread,
-                    "shared_reference": reference,
-                    "title": "Booking time changed",
-                    "line": "Moved from 9:00 to 10:30",
-                    "before": {"ref": original.ref, "quote": before},
-                    "after": {"ref": update.ref, "quote": after},
-                }
-            ]
-        },
-        packet,
-        owner_user_id="owner",
-        account="grant",
-        seal=lambda **terms: terms["message_id"],
-    )
-    assert bool(result["updates"]) is expected
-    if expected:
-        assert [entry["source_id"] for entry in result["updates"][0]["evidence"]] == [
-            "abcd",
-            "cafe",
+    reader.require_current.assert_awaited_once()
+    assert result["body_truncated"] is True
+    if summarize:
+        assert result["summary"] == gene.return_value["answer"]
+        assert gene.await_args.kwargs["gene_id"] == "agent_email_read_interpreter"
+        assert gene.await_args.kwargs["model"] is model
+    else:
+        gene.assert_not_awaited()
+        assert "summary" not in result
+
+
+@pytest.mark.asyncio
+async def test_progressive_brief_freezes_window_and_assesses_split_threads_together(monkeypatch):
+    import json
+
+    from hushh_mcp.services import private_mail_brief_batches as batches
+
+    threads = {str(i): str(i) for i in range(24)}
+    threads["6"] = "0"
+    reads, packets = [], []
+
+    async def fetch(ids):
+        reads.append(ids)
+        return [
+            dict(
+                message_id=i,
+                thread_id=threads[i],
+                subject="Fixture",
+                received_at="2026-11-29T11:00:00Z",
+                text="Synthetic question",
+            )
+            for i in ids
         ]
+
+    async def gene(prompt, *args, **kwargs):
+        messages = json.loads(prompt)["messages"]
+        packets.append(messages)
+        first = messages[0]
+        return {
+            "attention": [
+                {
+                    "thread": first["thread"],
+                    "kind": "reply",
+                    "evidence": [{"ref": first["ref"], "quote": "Synthetic question"}],
+                    "title": "Reply to the question",
+                    "reason": "A question is pending.",
+                }
+            ],
+            "updates": [],
+        }
+
+    reader = SimpleNamespace(
+        brief_listing=AsyncMock(return_value=threads), brief_has_more=True, brief_batch=fetch
+    )
+    monkeypatch.setattr(batches.brief, "_run_gene", gene)
+    stream = batches.brief_batches(
+        lambda: reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object
+    )
+    first = await anext(stream)
+    assert first["scan"] == {"checked": 6, "total": 24, "complete": False}
+    assert len(first["attention"]) == 1
+    assert len(reads) == 1
+    assert all(m["ref"] != "m1" for m in packets[0])
+    remaining = [frame async for frame in stream]
+    assert [frame["scan"]["checked"] for frame in remaining] == [12, 18, 24]
+    assert remaining[-1]["scan"]["complete"]
+    assert remaining[-1]["coverage"]["may_be_partial"]
+    assert len(remaining[-1]["attention"]) == 4
+    assert first["attention"][0]["id"] in {item["id"] for item in remaining[-1]["attention"]}
+    assert [i for batch in reads for i in batch] == list(threads)
+    assert {m["ref"] for m in packets[1] if m["thread"] == "t1"} == {"m1", "m7"}
+    assert sum(map(len, packets)) == 24
+    reader.brief_listing.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_brief_retries_only_failed_batch_and_stops_on_revocation():
+    from hushh_mcp.services import private_mail_brief_batches as batches
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+
+    ids = [str(i) for i in range(18)]
+    reader = SimpleNamespace(
+        brief_listing=AsyncMock(return_value={i: i for i in ids}),
+        brief_batch=AsyncMock(side_effect=[[], GmailMetadataError("retryable"), [], []]),
+        brief_has_more=False,
+    )
+    check = AsyncMock()
+    stream = batches.brief_batches(
+        lambda: reader, check, "owner", "slot", "grant", KEY, "consent", object
+    )
+    assert (await anext(stream))["scan"]["checked"] == 6
+    assert (await anext(stream))["scan"]["checked"] == 12
+    check.side_effect = HTTPException(409)
+    with pytest.raises(HTTPException):
+        await anext(stream)
+    assert [c.args[0] for c in reader.brief_batch.await_args_list] == [
+        ids[:6],
+        ids[6:12],
+        ids[6:12],
+        ids[12:],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_model_call_is_retried_instead_of_ending_the_scan(monkeypatch):
+    from hushh_mcp.services import private_mail_brief_batches as batches
+    from hushh_mcp.services.mail_overview import MailOverviewError
+
+    monkeypatch.setattr(batches, "_MODEL_RETRY_PAUSE_SECONDS", 0)
+    calls = []
+
+    async def gene(prompt, *args, **kwargs):
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise MailOverviewError("BRIEF_UNAVAILABLE", "One can't check right now.", 503)
+        return {"attention": [], "updates": []}
+
+    monkeypatch.setattr(batches.brief, "_run_gene", gene)
+    ids = [str(i) for i in range(6)]
+
+    async def fetch(batch):
+        return [
+            dict(
+                message_id=i,
+                thread_id=i,
+                subject="Fixture",
+                received_at="2026-11-29T11:00:00Z",
+                text="Synthetic note",
+            )
+            for i in batch
+        ]
+
+    reader = SimpleNamespace(
+        brief_listing=AsyncMock(return_value={i: i for i in ids}),
+        brief_batch=fetch,
+        brief_has_more=False,
+    )
+    frames = [
+        frame
+        async for frame in batches.brief_batches(
+            lambda: reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object
+        )
+    ]
+    assert [frame["scan"]["complete"] for frame in frames] == [True]
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_model_call_that_keeps_failing_or_times_out_is_not_retried_forever(monkeypatch):
+    from hushh_mcp.services import private_mail_brief_batches as batches
+    from hushh_mcp.services.mail_overview import MailOverviewError
+
+    monkeypatch.setattr(batches, "_MODEL_RETRY_PAUSE_SECONDS", 0)
+
+    async def fetch(batch):
+        return [
+            dict(
+                message_id=i,
+                thread_id=i,
+                subject="Fixture",
+                received_at="2026-11-29T11:00:00Z",
+                text="Synthetic note",
+            )
+            for i in batch
+        ]
+
+    def reader():
+        return SimpleNamespace(
+            brief_listing=AsyncMock(return_value={"0": "0"}),
+            brief_batch=fetch,
+            brief_has_more=False,
+        )
+
+    for code, expected_calls in (("BRIEF_UNAVAILABLE", 3), ("BRIEF_TIMEOUT", 1)):
+        calls = []
+
+        async def gene(prompt, *args, _code=code, _calls=calls, **kwargs):
+            _calls.append(prompt)
+            raise MailOverviewError(_code, "Not now.", 503)
+
+        monkeypatch.setattr(batches.brief, "_run_gene", gene)
+        shared = reader()
+        with pytest.raises(MailOverviewError) as failure:
+            _ = [
+                frame
+                async for frame in batches.brief_batches(
+                    lambda shared=shared: shared,
+                    AsyncMock(),
+                    "owner",
+                    "slot",
+                    "grant",
+                    KEY,
+                    "consent",
+                    object,
+                )
+            ]
+        assert failure.value.code == code
+        assert len(calls) == expected_calls
+
+
+@pytest.mark.asyncio
+async def test_draft_model_authorization_is_distinct_from_mailbox_access(monkeypatch):
+    message = row("mail:1", "Please confirm collection.", "2026-05-01T00:00:00Z")
+    reader = SimpleNamespace(
+        account="c",
+        read_threads=AsyncMock(return_value={"untrusted_external_content": [message]}),
+        offered_message_ids=lambda: ("abcd",),
+        reply_source=AsyncMock(return_value={}),
+        require_current=AsyncMock(),
+    )
+    from hushh_mcp.services import gmail_reply_source_service
+
+    monkeypatch.setattr(
+        gmail_reply_source_service,
+        "reply_source_from_message",
+        lambda **kwargs: SimpleNamespace(recipient_email="lab@example.test", subject="Re: Kit"),
+    )
+    refusal = RuntimeError()
+    refusal.status_code = 401
+    monkeypatch.setattr(mail, "run_email_gene", AsyncMock(side_effect=refusal))
+    with pytest.raises(HTTPException) as error:
+        await mail.assess_mail(
+            "draft",
+            mail.Track(
+                account="c", connection="slot-c", source=SOURCE, expectation="Confirm receipt"
+            ),
+            owner="owner",
+            new_reader=lambda: reader,
+            credential_id="slot-c",
+            key_resolver=lambda: KEY,
+            owner_address=lambda: "me@example.test",
+            consent_token=None,
+            model_factory=object,
+        )
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE"
+    reader.reply_source.assert_awaited_once()

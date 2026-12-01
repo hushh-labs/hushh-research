@@ -210,8 +210,8 @@ export const ROUTES = {
   MARKETPLACE: "/marketplace",
   MARKETPLACE_CONNECTIONS: "/marketplace/connections",
   MARKETPLACE_RIA_PROFILE: "/marketplace/ria",
-  /** Retired mailbox-KYC compatibility target; personal Gmail KYC lives in Email. */
-  ONE_KYC: "/one/email",
+  /** The KYC request-and-review screen. It is its own screen, not a Mail tab. */
+  ONE_KYC: "/one/kyc",
   ONE_FILES: "/one/files",
   ONE_DOCUMENTS_OPEN: "/one/documents/open",
   ONE_CAREER: "/one/career",
@@ -282,25 +282,29 @@ export const ROUTES = {
 } as const;
 
 /**
- * Views and pinned Mail destinations a link may open directly.
- * Keep the existing `kyc` URL for the Info Requests queue.
+ * Names a link may carry in `/one/gmail?workspace=...`. Overview is the page's
+ * own default, so it never needs a link. `kyc` is not a Mail tab: personal-detail
+ * requests are answered on their own screen (`ROUTES.ONE_KYC`), and the Mail page
+ * sends every existing `workspace=kyc` link there.
  */
-export const GMAIL_DEEP_LINK_WORKSPACES = ["views", "followups", "kyc", "receipts"] as const;
+export const GMAIL_DEEP_LINK_WORKSPACES = ["kyc", "followups", "receipts"] as const;
 export type GmailDeepLinkWorkspace = (typeof GMAIL_DEEP_LINK_WORKSPACES)[number];
 
-/** The destination a Mail `workspace` query names. */
+/** The Mail tab a `workspace` query names, or undefined for anything else. */
 export function gmailDeepLinkWorkspace(
   value: string | null | undefined,
 ): GmailDeepLinkWorkspace | undefined {
-  if (value === "info_requests") return "kyc";
   return (GMAIL_DEEP_LINK_WORKSPACES as readonly string[]).includes(String(value ?? ""))
     ? (value as GmailDeepLinkWorkspace)
     : undefined;
 }
 
-/** Open a Mail destination without carrying its source information in the URL. */
+/**
+ * The link that opens Mail on one tab (the tab name is the only query), or, for
+ * `kyc`, the KYC screen itself.
+ */
 export function buildGmailWorkspaceRoute(workspace: GmailDeepLinkWorkspace): string {
-  return withQuery(ROUTES.GMAIL, { workspace });
+  return workspace === "kyc" ? ROUTES.ONE_KYC : withQuery(ROUTES.GMAIL, { workspace });
 }
 
 export function buildMarketplaceRiaProfileRoute(riaId?: string | null) {

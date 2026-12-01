@@ -22,6 +22,7 @@ import { notifyCalendarChanged, calendarRefreshKey } from "@/lib/calendar/calend
 import { CacheService } from "@/lib/services/cache-service";
 import { ROUTES } from "@/lib/navigation/routes";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
+import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import { isCalendarEventEnded, isFinalInvitationResponse } from "@/lib/calendar/calendar-event-status";
 import { boardOccasionKind, isCountedBoardEvent } from "@/lib/calendar/calendar-board-event";
 import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
@@ -343,9 +344,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" className={`${styles.shell} ${presentationStyles.scope}`} data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
     <div className={styles.content} data-calendar-account-board data-calendar-presentation>
       <PageHeader title="Calendar" titleRole="agent" titleVisuallyHidden actionsInlineMobile className={styles.accountSummary}
-        description={<span className={styles.description}>{status.accounts?.length || accounts.length} of 3 Google accounts added</span>}
+        description={<span className={styles.description}>{status.accounts?.length || accounts.length} of {calendarAccountLimit(status)} Google accounts added</span>}
         actions={<div className={styles.headerActions}>
-          <CalendarCompactAction disabled={busy || actionBusy || (status.accounts?.length || 0) >= 3} onClick={onAddAccount}><Plus aria-hidden className="size-4" />Add account</CalendarCompactAction>
+          <CalendarCompactAction disabled={busy || actionBusy || (status.accounts?.length || 0) >= calendarAccountLimit(status)} onClick={onAddAccount}><Plus aria-hidden className="size-4" />Add account</CalendarCompactAction>
           <Button variant="plain" size="icon" className="text-[color:var(--app-accent)]" aria-label="Refresh Calendar" disabled={busy || actionBusy} onClick={refreshCurrentView}><RefreshCw aria-hidden className="size-5" /></Button>
         </div>} />
       {connectionNotice}
@@ -512,9 +513,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   if (!nativeEnabled) return content;
   const selectedPaneAccount = tab === "invitations" ? invitationAccount : insightsAccount;
   const selectedPaneConnected = status.accounts?.find(account => account.account_id === selectedPaneAccount)?.connected;
-  const base: CalendarNativeSection[] = [{ key: "calendar-controls", title: `${status.accounts?.length || accounts.length} of 3 Google accounts added`, layout: "toolbar", rows: [
+  const base: CalendarNativeSection[] = [{ key: "calendar-controls", title: `${status.accounts?.length || accounts.length} of ${calendarAccountLimit(status)} Google accounts added`, layout: "toolbar", rows: [
     { key: "account-actions", label: "Calendar actions", inlineActions: [
-      { key: "add-account", label: "Add account", tone: "primary", symbol: "plus", enabled: !busy && !actionBusy && (status.accounts?.length || 0) < 3, web: true, run: onAddAccount },
+      { key: "add-account", label: "Add account", tone: "primary", symbol: "plus", enabled: !busy && !actionBusy && (status.accounts?.length || 0) < calendarAccountLimit(status), web: true, run: onAddAccount },
       { key: "refresh", label: "Refresh Calendar", tone: "ghost", symbol: "arrow.clockwise", enabled: !busy && !actionBusy, run: refreshCurrentView },
       { key: "ask-one", label: "Try Calendar Agent with One", tone: "ghost", placement: "menu", enabled: !busy, run: () => onChat() },
     ] },

@@ -25,7 +25,7 @@ export function AttemptEmailPanel({ owner }: { owner: string | null }) {
         title="Activity emails"
         description={<>
           <span id={descriptionId}>
-            One status email per recorded agent attempt.
+            Instant status updates in your inbox whenever an agent finishes or needs your attention.
             {model.value && !canEnable ? (
               <span className="block">
                 {model.value.enabled ? "Unavailable now. You can still turn emails off." : "Unavailable for this account."}
@@ -58,9 +58,16 @@ export function AttemptEmailPanel({ owner }: { owner: string | null }) {
         </p>
       ) : null}
       {hasChanges || model.busy ? (
-        <div className="flex justify-end px-4 pb-1">
-          <Button data-voice-control-id="one_attempt_email_save" type="submit" variant="link" className="min-h-11 px-2" disabled={model.busy} aria-label="Save activity email choice">
-            {model.busy ? "Saving…" : "Save"}
+        <div className="mx-4 mb-2 mt-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5">
+          <span className="text-xs font-medium text-foreground">
+            {model.busy
+              ? "Saving your activity email preference…"
+              : model.enabledDraft
+                ? "Confirm to receive an inbox update for each recorded agent action."
+                : "Confirm to pause activity emails."}
+          </span>
+          <Button data-voice-control-id="one_attempt_email_save" type="submit" size="sm" className="min-h-9 px-4" disabled={model.busy} aria-label="Save activity email choice">
+            {model.busy ? "Saving…" : "Save choice"}
           </Button>
         </div>
       ) : null}

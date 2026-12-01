@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from api.middleware import require_firebase_auth, verify_user_id_match
 from api.middlewares.rate_limit import limiter
+from hushh_mcp.services.google_calendar_account_status import CALENDAR_ACCOUNT_LIMIT
 from hushh_mcp.services.google_calendar_service import (
     calendar_reads_via_door,
     get_google_calendar_service,
@@ -89,9 +90,11 @@ class CalendarProposal(_UserRequest):
     send_updates: bool = True
     account_id: str = Field(default="default", min_length=1, max_length=128)
     booking_source: Literal["board"] | None = None
-    checked_account_ids: list[str] | None = Field(default=None, min_length=1, max_length=3)
+    checked_account_ids: list[str] | None = Field(
+        default=None, min_length=1, max_length=CALENDAR_ACCOUNT_LIMIT
+    )
     calendar_overrides_by_account: dict[str, dict[str, StrictBool]] | None = Field(
-        default=None, max_length=3
+        default=None, max_length=CALENDAR_ACCOUNT_LIMIT
     )
     selected_date: str | None = Field(default=None, min_length=10, max_length=10)
     meeting_type: Literal["google_meet", "external_link", "in_person"] | None = None

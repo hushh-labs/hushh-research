@@ -59,10 +59,10 @@ def organization_model_binding() -> (
         # This marker currently identifies managed Dev pods. Fail closed even
         # if it is malformed or the model later becomes project-local.
         raise FilesRefused("FILES_MODEL_UNAVAILABLE", 503)
-    from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime
+    from hushh_mcp.services import pod_owner_cloud
 
     platform = workload_platform()
-    if platform == "ace" or hosted_ace_runtime():
+    if platform == "ace" or getattr(pod_owner_cloud, "hosted_ace_runtime", lambda: False)():
         sentinel_enabled = getattr(runtime_settings, "pod_sentinel_model_enabled", None)
         if not callable(sentinel_enabled) or not sentinel_enabled():
             raise FilesRefused("FILES_MODEL_UNAVAILABLE", 503)

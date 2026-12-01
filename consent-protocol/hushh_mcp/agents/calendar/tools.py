@@ -1511,8 +1511,8 @@ async def propose_calendar_reschedule(
     contact_ordinals: list[int] | None = None,
     reminder_minutes: list[int] | None = None,
     add_reminder_minutes: list[int] | None = None,
-    attendee_names: list[str] | None = None,
     add_meet_link: bool | None = None,
+    attendee_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """Prepare a reschedule for a real event id. It is not changed until confirmed.
 
@@ -2420,10 +2420,13 @@ async def calendar_invitations(
             "events": [{**e, "ordinal": i + 1} for i, e in enumerate(offered)],
             "account_email": account,
             "pending_count": result["pending_count"],
+            # Each event's conflicts come from this account alone; the opened review
+            # checks every connected account before an Accept can be recommended.
+            "conflict_scope": "invited_account_only",
             "truncated": len(events) > len(offered),
             "complete": result["complete"],
             "directive": directive,
-            "message": "Invitations are shown inside this conversation. No response was changed. Use open_calendar_invitation to prepare the owner's requested decision; only their explicit browser confirmation can apply it.",
+            "message": "Invitations are shown inside this conversation. No response was changed. Conflicts listed here cover only that invited account; open_calendar_invitation checks every connected account. Use open_calendar_invitation to prepare the owner's requested decision; only their explicit browser confirmation can apply it.",
         }
 
     return await _run_calendar_read(

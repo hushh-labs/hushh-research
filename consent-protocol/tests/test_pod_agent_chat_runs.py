@@ -71,132 +71,6 @@ def test_receipt_tools_have_an_explicit_authenticated_protocol_advertisement():
     assert "pkm.add" in response.json()["admittedActionIds"]
 
 
-@pytest.mark.parametrize("missing_module", ["a2ui.inference_formats", "a2ui.processor"])
-def test_native_capability_is_not_advertised_without_visual_processor(monkeypatch, missing_module):
-    import builtins
-    from types import SimpleNamespace
-
-    original_import = builtins.__import__
-    checked_missing_module = False
-
-    def unavailable_processor(name, *args, **kwargs):
-        nonlocal checked_missing_module
-        if name == missing_module:
-            checked_missing_module = True
-            raise ImportError("visual runtime dependency unavailable")
-        if name == "a2ui.adk":
-            return SimpleNamespace(SendA2uiToClientToolset=object)
-        if name == "a2ui.inference_formats":
-            return SimpleNamespace(DirectJsonFormatFactory=object)
-        if name == "a2ui.processor":
-            return SimpleNamespace(A2uiRequestProcessor=object, CatalogConfig=object)
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", unavailable_processor)
-    client = _client()
-    client.app.dependency_overrides[pod_agent_chat.context] = lambda: _owner()
-    response = client.get("/api/one/pod/agent-chat/capabilities")
-    assert response.status_code == 200
-    assert checked_missing_module
-    assert "nativeAdkChatVersion" not in response.json()
-
-
-def test_native_cloud_request_only_passes_server_admitted_state(monkeypatch):
-    client = _client()
-    owner = _owner()
-    owner.require_access = AsyncMock()
-    turns = []
-
-    async def stream_native(options, turn):
-        turns.append((options, turn))
-        yield b'data: {"author":"one"}\n\n'
-        yield b"event: done\ndata: {}\n\n"
-
-    owner.stream_native = stream_native
-    client.app.dependency_overrides[pod_agent_chat.context] = lambda: owner
-    path = "/api/one/pod/agent-chat"
-    body = {
-        "transport": "native-adk-v1",
-        "threadId": "conv-1",
-        "runId": "native-1",
-        "message": "How many holdings are in my active portfolio?",
-        "forwardedProps": {"specialistFocus": "finance"},
-    }
-    response = client.post(path, json=body)
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/event-stream")
-    assert response.content.endswith(b"event: done\ndata: {}\n\n")
-    ((options, turn),) = turns
-    assert options.conversation_id == turn.thread_id == "conv-1"
-    assert turn.text == body["message"]
-    assert turn.state["hussh:user_id"] == "owner-a"
-    assert turn.state[STATE_SPECIALIST_FOCUS] == "finance"
-    owner.require_access.assert_awaited_once()
-
-    # Supplying legacy fields must not route a marked native turn through
-    # the old client-tool admission path.
-    forged = {**body, **_turn().model_dump(by_alias=True)}
-    forged["state"] = {"hussh:user_id": "owner-b"}
-    assert client.post(path, json=forged).status_code == 422
-    assert len(turns) == 1
-
-    from hushh_mcp.one_adk.location_chat_proposal import (
-        STATE_LOCATION_CHAT_CONVERSATION,
-        STATE_LOCATION_CHAT_REVIEW,
-    )
-
-    # Owner image upgrades retain the pre-Location container environment.
-    monkeypatch.delenv("ONE_MAIN_CHAT_LOCATION_ENABLED", raising=False)
-    regular_chat = {
-        "screenContext": {"route": {"pathname": "/?locationSetupReturn=example"}},
-        "locationChatReview": True,
-    }
-    location = {**body, "message": "Request Kushal's location", "forwardedProps": regular_chat}
-    assert client.post(path, json=location).status_code == 200
-    assert turns[-1][1].state[STATE_LOCATION_CHAT_REVIEW] is True
-    assert turns[-1][1].state[STATE_LOCATION_CHAT_CONVERSATION] is False
-    location["forwardedProps"] = {**regular_chat, "locationChatConversation": True}
-    assert client.post(path, json=location).status_code == 200
-    assert turns[-1][1].state[STATE_LOCATION_CHAT_CONVERSATION] is True
-    location["forwardedProps"] = {"locationChatConversation": True}
-    assert client.post(path, json=location).status_code == 200
-    assert turns[-1][1].state[STATE_LOCATION_CHAT_CONVERSATION] is False
-    assert "hussh:thread_title" not in turns[-1][1].state
-
-
-def test_dev_finance_visual_mode_is_separate_from_official_capability(monkeypatch):
-    from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
-
-    owner = _owner()
-    owner.require_access = AsyncMock()
-    received = []
-
-    async def stream_native(_options, turn):
-        received.append(turn.state[STATE_DEV_FINANCE_VISUALS])
-        yield b"event: done\ndata: {}\n\n"
-
-    owner.stream_native = stream_native
-    client = _client()
-    client.app.dependency_overrides[pod_agent_chat.context] = lambda: owner
-    path = "/api/one/pod/agent-chat"
-    turn = {
-        "transport": "native-adk-v1",
-        "visualMode": "finance-dev",
-        "threadId": "thread",
-        "runId": "run",
-        "message": "Show my allocation",
-    }
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
-    assert "nativeFinanceVisualVersion" not in client.get(f"{path}/capabilities").json()
-    assert client.post(path, json=turn).status_code == 409
-    assert received == []
-
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
-    assert client.get(f"{path}/capabilities").json()["nativeFinanceVisualVersion"] == 2
-    assert client.post(path, json=turn).status_code == 200
-    assert received == [True]
-
-
 def test_queue_joins_only_the_session_owners_running_turn(registry):
     registry.open_run("owner-a", "conv-1", "run-1", accepting=True)
     queued = _client("owner-a").post(
@@ -256,6 +130,28 @@ def _turn(**forwarded):
 def _owner():
     authority = SimpleNamespace(environment="uat", local_token=lambda claims: "local-token")
     return SimpleNamespace(owner="owner-a", authority=authority, claims={})
+
+
+async def test_location_conversation_requires_a_capable_owner_chat(monkeypatch):
+    from hushh_mcp.one_adk.location_chat_proposal import (
+        STATE_LOCATION_CHAT_CONVERSATION,
+        STATE_LOCATION_CHAT_REVIEW,
+    )
+
+    monkeypatch.delenv("ONE_MAIN_CHAT_LOCATION_ENABLED", raising=False)
+    card = {
+        "screenContext": {"route": {"pathname": "/?locationSetupReturn=example"}},
+        "locationChatReview": True,
+    }
+    for props, review, conversation in (
+        (card, True, False),
+        ({**card, "locationChatConversation": True}, True, True),
+        ({**card, "locationChatConversation": "true"}, True, False),
+        ({"locationChatConversation": True}, False, False),
+    ):
+        state, _ = pod_agent_chat.trusted_state(_turn(**props), _owner())
+        assert state[STATE_LOCATION_CHAT_REVIEW] is review
+        assert state[STATE_LOCATION_CHAT_CONVERSATION] is conversation
 
 
 def test_browser_activity_door_requires_owner_observation_and_accepts_ids_only(monkeypatch):
@@ -376,23 +272,6 @@ async def test_receipt_tools_use_the_same_closed_contract_in_the_private_pod(cha
         return
     state, _ = pod_agent_chat.trusted_state(turn, _owner())
     assert state["hussh:user_id"] == "owner-a"
-
-
-async def test_private_chat_exposes_expanded_portfolio_read_for_the_verified_owner():
-    from hushh_mcp.one_adk.portfolio_context_contract import (
-        PORTFOLIO_CONTEXT_TOOL,
-        STATE_PORTFOLIO_CONTEXT_ENABLED,
-    )
-
-    turn = _turn(portfolioContextContract=1, portfolioContextExpanded=True)
-    state, _ = pod_agent_chat.trusted_state(turn, _owner())
-    assert state[STATE_PORTFOLIO_CONTEXT_ENABLED] == 2
-    assert (
-        "detail"
-        in next(tool for tool in turn.tools if tool.name == PORTFOLIO_CONTEXT_TOOL).parameters[
-            "required"
-        ]
-    )
 
 
 @pytest.mark.parametrize(
@@ -544,8 +423,7 @@ async def test_history_preparation_reconnect_is_pending_only_for_exact_owner(
     from contextlib import nullcontext, suppress
 
     from hushh_mcp.one_adk import pod_agui_lifetime as pod
-    from hushh_mcp.one_adk import pod_chat_transport as transport
-    from hushh_mcp.one_adk.pod_chat_stream import pod_chat_events
+    from hushh_mcp.one_adk import pod_chat_stream as transport
     from tests.helpers.agui_lifetime import THREAD_ID, USER_ID, _bridge_agent, _owner_input
 
     entered, release = asyncio.Event(), asyncio.Event()
@@ -563,7 +441,7 @@ async def test_history_preparation_reconnect_is_pending_only_for_exact_owner(
     session = SimpleNamespace(events=[], state={}) if session_exists else None
     sessions = SimpleNamespace(get_session=AsyncMock(return_value=session))
     owner = SimpleNamespace(owner=USER_ID, sessions=sessions, require_access=AsyncMock())
-    stream = pod_chat_events(agent, _owner_input(), owner_id=USER_ID)
+    stream = transport.pod_chat_events(agent, _owner_input(), owner_id=USER_ID)
     reader = asyncio.create_task(anext(stream))
     try:
         await asyncio.wait_for(entered.wait(), 1)

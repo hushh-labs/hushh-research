@@ -7,10 +7,18 @@ import type { LiveMirrorViewState } from "@/lib/pkm/use-live-mirror-view";
 
 const mocks = vi.hoisted(() => ({
   load: vi.fn(), replace: vi.fn(), peek: vi.fn(), retrySync: vi.fn(), loadContext: vi.fn(), clearContext: vi.fn(),
+  trackEvent: vi.fn(), attemptStarted: vi.fn(), attemptSettled: vi.fn(), captureAttempt: vi.fn(),
   toast: { error: vi.fn(), success: vi.fn() }, revision: 0,
   back: null as null | (() => boolean),
   memoryListeners: new Map<string, Set<() => void>>(),
   mirror: { status: "loading", view: null } as LiveMirrorViewState,
+}));
+vi.mock("@/lib/observability/client", () => ({ trackEvent: mocks.trackEvent }));
+vi.mock("@/lib/observability/product-activity-client", () => ({
+  captureProductAttempt: (...args: unknown[]) => {
+    mocks.captureAttempt(...args);
+    return { started: mocks.attemptStarted, settled: mocks.attemptSettled };
+  },
 }));
 vi.mock("@/lib/pkm/use-live-mirror-view", () => ({ useLiveMirrorView: () => mocks.mirror }));
 vi.mock("@/lib/pkm/markdown-memory", () => ({
@@ -106,6 +114,14 @@ describe("memory.md editor", () => {
       userId: "owner-a", expectedMarkdown: markdown, expectedPersisted: true, markdown: "# Updated",
     })));
     await waitFor(() => expect(mocks.clearContext).toHaveBeenCalledWith("owner-a", { preserveMarkdown: true }));
+    expect(mocks.captureAttempt).toHaveBeenCalledWith("pkm.edit_memory", "owner-a");
+    expect(mocks.attemptStarted).toHaveBeenCalledTimes(1);
+    expect(mocks.attemptSettled).toHaveBeenCalledWith("returned");
+    expect(mocks.trackEvent).toHaveBeenCalledWith("one_memory_action", {
+      route_id: "pkm",
+      action: "detail_edited",
+      result: "success",
+    });
     expect(mocks.toast.success).toHaveBeenCalledWith("memory.md saved");
   });
 
@@ -121,6 +137,12 @@ describe("memory.md editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await screen.findByRole("button", { name: "Reload latest version" });
     expect(screen.getByRole("textbox", { name: "Memory document" })).toHaveValue("My unsaved edit");
+    expect(mocks.attemptSettled).toHaveBeenCalledWith("blocked");
+    expect(mocks.trackEvent).toHaveBeenCalledWith("one_memory_action", {
+      route_id: "pkm",
+      action: "detail_edited",
+      result: "expected_error",
+    });
     expect(mocks.toast.success).not.toHaveBeenCalled();
   });
 

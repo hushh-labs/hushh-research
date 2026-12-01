@@ -130,7 +130,7 @@ async def receipt_read(
                         code="GMAIL_RECEIPT_SCAN_BUSY",
                     )
             async with _SCANS:
-                async with asyncio.timeout(78 if operation == "notice" else 60):
+                async with asyncio.timeout(60):
                     if operation == "scan":
                         result = await service._scan_page(
                             user_id=claims["user_id"],
@@ -182,106 +182,9 @@ async def receipt_read(
                         raise HTTPException(422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"})
             await current()
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
-        except TimeoutError:
-            return JSONResponse(
-                status_code=504,
-                content={"detail": {"code": "GMAIL_PROVIDER_UNAVAILABLE"}},
-                headers={"Cache-Control": "no-store"},
-            )
         except GmailApiError as exc:
             return JSONResponse(
                 status_code=exc.status_code,
                 content={"detail": {"code": exc.code}},
                 headers={"Cache-Control": "no-store"},
             )
-
-
-class MailStateRead(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    credential_id: str = Field(
-        pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
-    )
-
-
-class MailStateEnvelope(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    ciphertext: str = Field(min_length=4, max_length=350000, pattern=r"^[A-Za-z0-9+/]+={0,2}$")
-    iv: str = Field(min_length=12, max_length=32, pattern=r"^[A-Za-z0-9+/]+={0,2}$")
-    tag: str = Field(min_length=16, max_length=40, pattern=r"^[A-Za-z0-9+/]+={0,2}$")
-
-
-class MailStateWrite(MailStateRead):
-    expected_revision: int = Field(ge=0, le=2**31)
-    sealed: MailStateEnvelope
-
-
-@router.post("/{account_id}/state/{state}/{operation}")
-async def private_mail_state(
-    account_id: str,
-    state: Literal["tracking", "topics"],
-    operation: Literal["read", "write"],
-    request: Request,
-    authorization: str | None = Header(default=None),
-):
-    from hushh_mcp.services import pod_connector_credentials as credentials
-    from hushh_mcp.services.pod_commit_log import PodLogConflict
-    from hushh_mcp.services.pod_mail_accounts import ACCOUNT_ID
-    from hushh_mcp.services.pod_mail_private_state import latest_mail_state, save_mail_state
-    from hushh_mcp.services.pod_memory_service import _resolve_log
-
-    _require_enabled()
-    if not ACCOUNT_ID.fullmatch(account_id):
-        raise HTTPException(404, detail="not found")
-    scope = "pod.act" if operation == "write" else "pkm.read"
-    authority, claims = verified_session(authorization, role="app", scope=scope)
-    try:
-        await authority.require_held()
-    except PodSessionRefused as exc:
-        raise HTTPException(exc.status, detail={"code": exc.code}) from None
-    raw = bytearray()
-    try:
-        async with asyncio.timeout(10):
-            async for chunk in request.stream():
-                if len(raw) + len(chunk) > 352000:
-                    raise HTTPException(413, detail="Mail information is too large")
-                raw.extend(chunk)
-        body = (MailStateWrite if operation == "write" else MailStateRead).model_validate_json(raw)
-    except ValueError:
-        raise HTTPException(422, detail="Invalid Mail information") from None
-    except TimeoutError:
-        raise HTTPException(408, detail="Mail request timed out") from None
-
-    async def current():
-        active, current_claims = verified_session(authorization, role="app", scope=scope)
-        if active is not authority or current_claims != claims:
-            raise HTTPException(403, detail="owner session changed")
-        try:
-            await active.require_held()
-        except PodSessionRefused as exc:
-            raise HTTPException(exc.status, detail={"code": exc.code}) from None
-        held = credentials.active_mail_account(account_id)
-        if (
-            not held
-            or held.credential_id != body.credential_id
-            or not credentials.connector_permissions(held)["capabilities"]["read"]
-        ):
-            raise HTTPException(409, detail={"code": "MAIL_CONNECTION_CHANGED"})
-
-    await current()
-    log = _resolve_log()
-    if log is None:
-        raise HTTPException(503, detail="Private storage is unavailable")
-    binding = [claims["user_id"], account_id, body.credential_id, state]
-    if isinstance(body, MailStateWrite):
-        try:
-            revision = await save_mail_state(
-                log, binding, body.expected_revision, body.sealed.model_dump(), current
-            )
-        except PodLogConflict:
-            raise HTTPException(409, detail={"code": "MAIL_STATE_CONFLICT"}) from None
-        return JSONResponse({"revision": revision}, headers={"Cache-Control": "private, no-store"})
-    result, _ = await latest_mail_state(log, binding)
-    await current()
-    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})

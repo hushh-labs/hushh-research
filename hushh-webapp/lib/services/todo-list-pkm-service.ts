@@ -477,7 +477,10 @@ async function write(
       const state = readTodoListState(currentDomain);
       const updatedAt = new Date().toISOString();
       const updatedTasks = update(state);
-      if (updatedTasks === state.tasks && (source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder")) {
+      // Nothing to write: a reminder already in place, or an email that is already tracked.
+      // Writing again under the same plan id would be refused as a different request.
+      if (updatedTasks === state.tasks && (source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder" ||
+        (source === "one_todo_list_gmail_follow_up" && selectedCapabilities === undefined))) {
         return { unchanged: true, domainData: currentDomain, summary: {} };
       }
       const tasks = updatedTasks.map((task) => {
@@ -571,30 +574,38 @@ export const TodoListPkmService = {
       title: item.title, date: item.due_date ?? null, time: item.due_time ?? null, notes: item.fulfilment });
     return write(persistence, "one_todo_list_gmail_follow_up", `one_todo_list:create:${task.id}`,
       current => current.tasks.some(existing => existing.id === task.id)
-        ? current.tasks : [{ ...task, mailFollowup: item }, ...current.tasks]);
+        ? current.tasks : [{ ...task, mailFollowup: { ...item, watching: item.watching ?? true } }, ...current.tasks]);
   },
 
   updateMail(persistence: TodoWriteParams, task: TodoItem, change:
     | { received: NonNullable<MailFollowup["received"]> }
     | { scheduleId: string; watching: true }
     | { watching: true }
+    | { draftPlan: MailFollowup["draftPlan"] }
     | { reviewed: true }
     | { draft: NonNullable<MailFollowup["draft"]> }, isCurrent?: () => boolean, verifyAuthority?: () => Promise<void>) {
     const expected = task.mailFollowup;
     if (!expected) throw new Error("Missing mail obligation.");
     const now = new Date().toISOString();
-    const autoSettle = "received" in change && expected.watching === true && !!verifyAuthority;
-    return write(persistence, autoSettle ? "one_todo_list_mail_watch" : "one_todo_list_gmail_follow_up", `one_todo_list:mail:${task.id}:${crypto.randomUUID()}`,
+    const autoSettle = "received" in change && (expected.watching === true || !!expected.draftPlan) && !!verifyAuthority;
+    const autoDraft = "draft" in change && !!verifyAuthority;
+    return write(persistence, autoSettle || autoDraft ? "one_todo_list_mail_watch" : "one_todo_list_gmail_follow_up", `one_todo_list:mail:${task.id}:${crypto.randomUUID()}`,
       current => {
         if (!current.tasks.some(row => row.id === task.id)) throw new Error("This task no longer exists.");
         return current.tasks.map(row => {
         if (row.id !== task.id) return row;
         const item = row.mailFollowup;
         if (!item || item.key !== expected.key || row.status === "deleted" ||
-          row.revision !== task.revision || (autoSettle && !item.watching)) throw new Error("This task changed. Reopen Follow-ups.");
+          row.revision !== task.revision || (autoSettle && !item.watching && !item.draftPlan)) throw new Error("This task changed. Reopen Follow-ups.");
         if ("received" in change && row.status !== "pending") return row;
+        if (autoDraft && (row.status !== "pending" || item.account !== expected.account || item.connection !== expected.connection ||
+          item.source !== expected.source || item.thread !== expected.thread || !expected.draftPlan || !item.draftPlan ||
+          item.draftPlan.dueAt !== expected.draftPlan.dueAt || item.draftPlan.instruction !== expected.draftPlan.instruction ||
+          Date.parse(item.draftPlan.dueAt) > Date.now() || item.received || item.draft)) throw new Error("The draft plan changed.");
+        if ("draftPlan" in change && (row.status !== "pending" || item.received || item.draft ||
+          (change.draftPlan && !(Date.parse(change.draftPlan.dueAt) > Date.now())))) throw new Error("Choose a future time for an open follow-up.");
         if ("reviewed" in change && !item.received?.filename) throw new Error("Document unavailable.");
-        return { ...row, mailFollowup: followupSchema.parse({ ...item, ...change, ...("received" in change ? { watching: false, draft: undefined } : {}) }),
+        return { ...row, mailFollowup: followupSchema.parse({ ...item, ...change, ...("draft" in change ? { draftPlan: undefined } : {}), ...("received" in change ? { watching: false, draft: undefined, draftPlan: undefined } : {}) }),
           ...("received" in change ? { status: "done" as const, completedAt: now } : {}), updatedAt: now };
       }); }, undefined, isCurrent, verifyAuthority);
   },

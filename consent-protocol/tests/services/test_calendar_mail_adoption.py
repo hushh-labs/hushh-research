@@ -8,7 +8,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from hushh_mcp.services.calendar_mail_adoption import adopt_primary_mail_grant
+from hushh_mcp.services.calendar_mail_adoption import (
+    adopt_primary_mail_grant,
+    mail_access_already_held,
+)
 from hushh_mcp.services.google_calendar_authorization import (
     CALENDAR_MAIL_READ_SCOPE,
     CALENDAR_MAIL_SEND_SCOPE,
@@ -115,3 +118,138 @@ async def test_every_other_refusal_leaves_calendar_connected_and_mail_unavailabl
         gmail, same_client=case != "client", refresh="" if case == "no_refresh" else "r"
     )
     assert outcome == "unavailable"
+
+
+def _held(existing, **overrides):
+    options = {"user_id": "o", "subject": "sub-a", "email": "a@example.com", "same_client": True}
+    return mail_access_already_held(_gmail(existing), **{**options, **overrides})
+
+
+_FULL = f"{CALENDAR_MAIL_READ_SCOPE} {CALENDAR_MAIL_SEND_SCOPE}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "existing,overrides,reusable",
+    [
+        ({"status": "connected", "google_sub": "sub-a", "scope_csv": _FULL}, {}, True),
+        # The address stands in only when no verified subject is known on either side.
+        (
+            {"status": "connected", "google_email": "A@Example.com", "scope_csv": _FULL},
+            {"subject": ""},
+            True,
+        ),
+        # Another Google account's Mail is never reused for this identity.
+        ({"status": "connected", "google_sub": "sub-b", "scope_csv": _FULL}, {}, False),
+        (
+            {"status": "connected", "google_email": "b@example.com", "scope_csv": _FULL},
+            {"subject": ""},
+            False,
+        ),
+        # Read-only Mail, a revoked connection, no Mail and another OAuth client all ask again.
+        (
+            {"status": "connected", "google_sub": "sub-a", "scope_csv": CALENDAR_MAIL_READ_SCOPE},
+            {},
+            False,
+        ),
+        (
+            {"status": "connected", "revoked": True, "google_sub": "sub-a", "scope_csv": _FULL},
+            {},
+            False,
+        ),
+        (None, {}, False),
+        (
+            {"status": "connected", "google_sub": "sub-a", "scope_csv": _FULL},
+            {"same_client": False},
+            False,
+        ),
+        (
+            {"status": "connected", "google_sub": "sub-a", "scope_csv": _FULL},
+            {"subject": "", "email": ""},
+            False,
+        ),
+    ],
+    ids=[
+        "same-sub",
+        "same-email",
+        "other-sub",
+        "other-email",
+        "read-only",
+        "revoked",
+        "none",
+        "other-client",
+        "unknown-identity",
+    ],
+)
+async def test_mail_is_reused_only_for_the_same_verified_identity_with_full_access(
+    existing, overrides, reusable
+):
+    assert await _held(existing, **overrides) is reusable
+
+
+def _consent_service(monkeypatch, *, primary, mail_row, client="client"):
+    from hushh_mcp.services import gmail_receipts_service
+    from hushh_mcp.services.google_connection_service import GoogleConnectionService
+
+    gmail = _gmail(mail_row)
+    gmail._oauth_client_id.return_value = client
+    monkeypatch.setattr(gmail_receipts_service, "get_gmail_receipts_service", lambda: gmail)
+    service = GoogleConnectionService(db=object())
+    monkeypatch.setattr(service, "_client_id", lambda: "client")
+    service._connection = AsyncMock(return_value=primary)
+    return service
+
+
+async def _asks_for_mail(service, **overrides):
+    options = {
+        "user_id": "o",
+        "service": "calendar",
+        "calendar_additional": False,
+        "login_hint": None,
+        "include_mail_access": True,
+    }
+    return await service._calendar_mail_access(**{**options, **overrides})
+
+
+@pytest.mark.asyncio
+async def test_calendar_consent_skips_mail_the_same_account_already_holds(monkeypatch):
+    held = {"status": "connected", "google_sub": "sub-a", "scope_csv": _FULL}
+    primary = {
+        "status": "connected",
+        "provider_subject": "sub-a",
+        "provider_email": "a@example.com",
+    }
+    assert (
+        await _asks_for_mail(_consent_service(monkeypatch, primary=primary, mail_row=held)) is False
+    )
+    # A different account on Calendar, a Mail grant that expired, or another OAuth client
+    # all keep the full request; so does an account added beside the primary one.
+    other = {**primary, "provider_subject": "sub-b"}
+    assert await _asks_for_mail(_consent_service(monkeypatch, primary=other, mail_row=held)) is True
+    expired = {**held, "revoked": True}
+    assert (
+        await _asks_for_mail(_consent_service(monkeypatch, primary=primary, mail_row=expired))
+        is True
+    )
+    foreign = _consent_service(monkeypatch, primary=primary, mail_row=held, client="other-client")
+    assert await _asks_for_mail(foreign) is True
+    assert (
+        await _asks_for_mail(
+            _consent_service(monkeypatch, primary=primary, mail_row=held), calendar_additional=True
+        )
+        is True
+    )
+    # Nothing was asked for, so nothing is added.
+    assert (
+        await _asks_for_mail(
+            _consent_service(monkeypatch, primary=primary, mail_row=held), include_mail_access=False
+        )
+        is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_reuse_probe_never_blocks_the_calendar_consent(monkeypatch):
+    service = _consent_service(monkeypatch, primary=None, mail_row=None)
+    service._connection = AsyncMock(side_effect=RuntimeError("database unavailable"))
+    assert await _asks_for_mail(service) is True

@@ -6,6 +6,7 @@ from hushh_mcp.services.pod_scheduled_tasks import ScheduleAccess, ScheduledTask
 
 
 def active_scheduled_tasks() -> ScheduledTasks:
+    from hushh_mcp.services import pod_owner_cloud
     from hushh_mcp.services.pod_memory_service import _resolve_log
     from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime
     from hushh_mcp.services.pod_platform import workload_platform
@@ -49,7 +50,8 @@ def active_scheduled_tasks() -> ScheduledTasks:
         await authority.require_held()
 
     grants = ScheduledGrantAuthority(authority, owner, check)
-    sandbox = hosted_ace_runtime() or workload_platform() == "ace"
+    hosted_ace = getattr(pod_owner_cloud, "hosted_ace_runtime", lambda: False)()
+    sandbox = hosted_ace or hosted_ace_runtime() or workload_platform() == "ace"
     resident_delivery: ResidentScheduledDelivery | None = None
     if sandbox:
         resident_delivery = ResidentScheduledDelivery()
