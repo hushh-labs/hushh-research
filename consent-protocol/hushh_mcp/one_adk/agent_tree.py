@@ -50,6 +50,7 @@ from hushh_mcp.agents.calendar.opening_tools import (
 from hushh_mcp.agents.calendar.tools import (
     calendar_availability,
     calendar_calendars,
+    calendar_changes,
     calendar_event_detail,
     calendar_events,
     calendar_free_slots,
@@ -3253,6 +3254,7 @@ def _one_roster_tools(
         get_my_location,
         calendar_summary,
         calendar_insights,
+        calendar_changes,
         calendar_invitations,
         open_calendar_invitation,
         calendar_calendars,

@@ -80,6 +80,7 @@ SAFE_BACKGROUND_READ_TOOLS: frozenset[str] = frozenset(
         "read_workspace_tool",
         "calendar_summary",
         "calendar_insights",
+        "calendar_changes",
         "calendar_invitations",
         "calendar_calendars",
         "calendar_events",

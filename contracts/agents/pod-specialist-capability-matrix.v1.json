@@ -17,6 +17,7 @@
         "one_tool_names": [
           "calendar_availability",
           "calendar_calendars",
+          "calendar_changes",
           "calendar_event_detail",
           "calendar_events",
           "calendar_free_slots",

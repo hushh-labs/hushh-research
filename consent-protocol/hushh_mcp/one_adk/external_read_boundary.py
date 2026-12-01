@@ -113,6 +113,7 @@ _CALENDAR_READ_TOOLS = frozenset(
     {
         "calendar_summary",
         "calendar_insights",
+        "calendar_changes",
         "calendar_invitations",
         "calendar_calendars",
         "calendar_events",
@@ -162,6 +163,7 @@ READ_TOOLS = {
     # its arguments/results must be removed from durable ADK history.
     "calendar_summary": None,
     "calendar_insights": None,
+    "calendar_changes": None,
     "calendar_invitations": None,
     "calendar_calendars": None,
     "calendar_events": None,
@@ -292,6 +294,7 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
     if name in {
         "calendar_summary",
         "calendar_insights",
+        "calendar_changes",
         "calendar_invitations",
         "calendar_calendars",
         "calendar_events",

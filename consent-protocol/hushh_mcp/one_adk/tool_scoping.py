@@ -21,6 +21,7 @@ CALENDAR_LEAF_TOOLS: frozenset[str] = frozenset(
     {
         "calendar_summary",
         "calendar_insights",
+        "calendar_changes",
         "calendar_invitations",
         "open_calendar_invitation",
         "calendar_calendars",
