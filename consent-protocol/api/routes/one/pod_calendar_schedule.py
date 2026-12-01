@@ -86,13 +86,15 @@ def _failure(exc: Exception) -> HTTPException:
     if not isinstance(exc, GoogleConnectionError):
         return _refuse(503, "CALENDAR_READ_UNAVAILABLE")
     reason = (exc.reason_code or "calendar_read_unavailable").replace("google_", "calendar_", 1)
-    status = 409 if exc.status_code in {401, 403} else exc.status_code
-    error = _refuse(status, reason)
-    error.detail = {**error.detail, "message": str(exc)}
+    detail: dict[str, Any] = {"code": reason, "reason_code": reason.lower(), "message": str(exc)}
     options = getattr(exc, "calendar_options", None)
     if isinstance(options, list):
-        error.detail["calendar_options"] = _sources(options)
-    return error
+        detail["calendar_options"] = _sources(options)
+    return HTTPException(
+        status_code=409 if exc.status_code in {401, 403} else exc.status_code,
+        detail=detail,
+        headers=_HEADERS,
+    )
 
 
 def _schedule() -> tuple[Any, Any]:
