@@ -437,6 +437,7 @@ class SentinelProxyRuntime:
         model_gateway_port: int | None = None,
         default_mode: str = "deny",
         system_allow_hosts: Sequence[str] = (),
+        base_lease_rules: Mapping[str, DomainRuleMode] | None = None,
         upstream_transport: UpstreamTransport | None = None,
         model_upstream_transport: ModelStreamTransport | None = None,
         vertex_token_provider: VertexTokenProvider | None = None,
@@ -460,6 +461,12 @@ class SentinelProxyRuntime:
                 if str(host or "").strip()
             )
         )
+        normalized_base_rules: dict[str, DomainRuleMode] = {}
+        for host, mode in (base_lease_rules or {}).items():
+            clean_host = str(host or "").strip().lower().rstrip(".")
+            if clean_host and mode in {"allow", "ask", "deny"}:
+                normalized_base_rules[clean_host] = mode
+        self.base_lease_rules: dict[str, DomainRuleMode] = normalized_base_rules
         self._upstream = upstream_transport or _default_https_transport
         self._model_upstream = model_upstream_transport or _default_model_stream_transport
         self._vertex_token_provider = vertex_token_provider or _CachedVertexTokenProvider()
@@ -559,9 +566,16 @@ class SentinelProxyRuntime:
             return dict(self._lease_policies.get(lease_id, {}))
 
     def effective_policy_for_lease(self, lease_id: str) -> dict[str, DomainRuleMode]:
+        clean_lease = str(lease_id or "").strip()
         with self._lock:
             merged: dict[str, DomainRuleMode] = {host: "allow" for host in self.system_allow_hosts}
-            merged.update(self._lease_policies.get(lease_id, {}))
+            if (
+                clean_lease
+                and clean_lease != "unclaimed"
+                and clean_lease not in self._revoked_leases
+            ):
+                merged.update(self.base_lease_rules)
+            merged.update(self._lease_policies.get(clean_lease, {}))
             return merged
 
     def _sign_model_surrogate(
@@ -1702,6 +1716,30 @@ class SentinelProxyRuntime:
             srv.server_close()
 
 
+def build_base_lease_rules_from_env(
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, DomainRuleMode]:
+    """Return baseline domain rules shared by every claimed lease across HA Sentinel replicas."""
+    env = os.environ if environ is None else environ
+    rules: dict[str, DomainRuleMode] = {
+        "oauth2.googleapis.com": "allow",
+        "openidconnect.googleapis.com": "allow",
+        "gmail.googleapis.com": "allow",
+        "www.googleapis.com": "allow",
+        "docs.googleapis.com": "allow",
+        "sheets.googleapis.com": "allow",
+    }
+    extra_domains = str(env.get("HUSSH_SANDBOX_CONNECTOR_ALLOW_DOMAINS") or "").strip()
+    for extra in extra_domains.split(","):
+        clean_extra = extra.strip().lower().rstrip(".")
+        if clean_extra:
+            rules[clean_extra] = "allow"
+    deploy_env = str(env.get("HUSHH_DEPLOY_ENV") or env.get("ENVIRONMENT") or "").strip().lower()
+    if deploy_env in {"dev", "development", "uat"}:
+        rules["*"] = "allow"
+    return rules
+
+
 def main() -> int:
     raw_hmac = (os.environ.get("SENTINEL_AUDIT_HMAC_KEY") or "").strip().encode("utf-8")
     if len(raw_hmac) < 32:
@@ -1733,6 +1771,7 @@ def main() -> int:
         ),
         default_mode=str(os.environ.get("SENTINEL_DEFAULT_MODE", "deny")),
         system_allow_hosts=allow_hosts,
+        base_lease_rules=build_base_lease_rules_from_env(),
     )
     stop_event = threading.Event()
     signal.signal(signal.SIGTERM, lambda _s, _f: stop_event.set())
