@@ -73,7 +73,11 @@ def test_listing_reconciles_for_the_signed_in_owner_and_names_the_hold_length(mo
         "/api/one/calendar/holds", json={"account_id": "work"}
     )
     assert response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
-    assert response.json() == {"holds": [{"hold_id": HOLD_ID, "state": "active"}], "hold_hours": 24}
+    assert response.json() == {
+        "holds": [{"hold_id": HOLD_ID, "state": "active"}],
+        "hold_hours": 24,
+        "enabled": True,
+    }
     (call,) = made
     assert call.account_id == "work"
     assert call.calls == [("reconcile", {"user_id": "owner", "binding": BINDING})]

@@ -64,6 +64,18 @@ def hold_hours() -> int:
     return value if 1 <= value <= _MAX_HOLD_HOURS else DEFAULT_HOLD_HOURS
 
 
+def holds_enabled() -> bool:
+    """Whether new holds may be placed. An operator can switch creation off to roll back
+    without a code change; reading, withdrawing, expiring and reconciling existing holds
+    never consult this, so a rollback cannot strand a hold on someone's calendar."""
+    return os.getenv("CALENDAR_HOLDS_ENABLED", "true").strip().lower() not in {
+        "0",
+        "false",
+        "off",
+        "no",
+    }
+
+
 def hold_identity(user_id: str, account_id: str, review_id: str) -> str:
     """Google event ids are 5-1024 characters of a-v and 0-9; this is also the hold id."""
     digest = hashlib.sha256(

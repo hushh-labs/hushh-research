@@ -34,7 +34,7 @@ from hushh_mcp.services.calendar_attendance_confirmation import (
     send_reviewed_organizer_mail,
 )
 from hushh_mcp.services.calendar_decline_comment import clean_decline_reason, patch_with_comment
-from hushh_mcp.services.calendar_holds import CalendarHoldService, hold_hours
+from hushh_mcp.services.calendar_holds import CalendarHoldService, hold_hours, holds_enabled
 from hushh_mcp.services.calendar_invitations import own_attendee
 from hushh_mcp.services.gmail_delivery_service import get_gmail_delivery_service
 from hushh_mcp.services.google_calendar_service import (
@@ -984,6 +984,12 @@ class CalendarScheduleService:
             offer_times and exact_time and response_status == "declined" and not mail_only_retry
         ):
             raise _error("A hold needs one exact alternative time offered with your decline.")
+        if hold and not holds_enabled():
+            raise _error(
+                "Holding a time is switched off right now. Offer the time without a hold.",
+                409,
+                "calendar_hold_unavailable",
+            )
         if compose_message and not (send_message or offer_times):
             raise _error("Email composition requires an organiser message.")
         if (offer_times or send_message) and response_status != "declined":
@@ -1319,6 +1325,12 @@ class CalendarScheduleService:
             if plan.get("hold") and not mail_only_retry:
                 # Reserve the time first: it is private and reversible. If it cannot be
                 # placed, nothing has been declined or sent and the owner can try again.
+                if not holds_enabled():
+                    raise _error(
+                        "Holding a time was switched off after this review, so nothing was declined or sent. Offer the time without a hold.",
+                        409,
+                        "calendar_hold_unavailable",
+                    )
                 held = plan["hold"]
                 placed = await CalendarHoldService(calendar=self.calendar, db=self.db).create(
                     user_id=user_id,
