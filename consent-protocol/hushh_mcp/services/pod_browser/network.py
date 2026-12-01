@@ -33,6 +33,7 @@ from .origin import public_origin as public_origin
 logger = logging.getLogger(__name__)
 
 _MAX_OPEN_WEB_ORIGINS = 256
+_KEEPALIVE_EXPIRY_SECONDS = 4.0
 
 
 def _resolve_sentinel_proxy_url() -> str | None:
@@ -120,6 +121,7 @@ class BrowserNetworkBroker:
                     ssl_context=httpcore.default_ssl_context(),
                     max_connections=24,
                     max_keepalive_connections=12,
+                    keepalive_expiry=_KEEPALIVE_EXPIRY_SECONDS,
                     retries=2,
                 )
             )
@@ -129,6 +131,7 @@ class BrowserNetworkBroker:
                 network_backend=PublicNetworkBackend(),
                 max_connections=24,
                 max_keepalive_connections=12,
+                keepalive_expiry=_KEEPALIVE_EXPIRY_SECONDS,
                 retries=0,
             )
         self._closed = False
@@ -305,8 +308,9 @@ class BrowserNetworkBroker:
             # Takeover/Stop can win any awaited review or ledger operation.
             # Check live authority after the last await, immediately before IO.
             self._validate(request)
-            response = await self._pool.handle_async_request(
-                httpcore.Request(
+
+            def _build_raw_request() -> httpcore.Request:
+                return httpcore.Request(
                     method=request.method,
                     url=request.url,
                     # Raw httpcore requests do not add HTTP/1.1 framing.
@@ -321,7 +325,18 @@ class BrowserNetworkBroker:
                     content=request.body,
                     extensions={"timeout": {"connect": 5, "read": 10, "write": 5, "pool": 5}},
                 )
-            )
+
+            try:
+                response = await self._pool.handle_async_request(_build_raw_request())
+            except (httpcore.RemoteProtocolError, httpcore.ReadError, httpcore.WriteError):
+                # An idle server-closed keep-alive socket may fail before any response
+                # bytes arrive. Retry once only for unjournaled idempotent reads; never
+                # replay a journaled effect-bearing request.
+                if dispatched or request.method not in {"GET", "HEAD", "OPTIONS"}:
+                    raise
+                self._validate(request)
+                await self._authority.check_binding(self._binding)
+                response = await self._pool.handle_async_request(_build_raw_request())
             try:
                 result = await self._read_response(response)
                 # Revocation/expiry is checked again before returning private
