@@ -13,6 +13,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from itertools import combinations
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -424,35 +425,137 @@ def _parse_decimal(raw: str) -> Decimal | None:
     return val.quantize(Decimal("0.01"))
 
 
-def _extract_primary_amount(text: str) -> tuple[Decimal | None, str | None, str | None]:
-    """Extract the most authoritative (amount, currency, quote) from email text."""
-    # 1. Prefer explicitly labelled totals ("Total paid: $1.00", "Amount due: ₹1,200")
+# A total is checked against the amounts printed beside it: this many at most, so the check stays exact and small.
+_MAX_COMPONENT_AMOUNTS = 12
+_MAX_COMPONENTS_IN_A_SUM = 4
+_MAX_AMOUNT_CANDIDATES = 6
+
+
+def _money_amounts(text: str) -> list[tuple[Decimal, str]]:
+    """Every currency-stated amount printed in the text, each occurrence once."""
+    found: list[tuple[int, int, Decimal, str]] = []
+    for match in _AMOUNT_PREFIX_RE.finditer(text):
+        cur = _normalize_currency(match.group("cur_after") or match.group("cur"))
+        amt = _parse_decimal(match.group("num"))
+        if cur and amt is not None and amt > Decimal("0"):
+            found.append((match.start(), match.end(), amt, cur))
+    for match in _AMOUNT_SUFFIX_RE.finditer(text):
+        # "$10.00 USD" is one amount, already found by the prefix pattern.
+        if any(start <= match.start() < end for start, end, _, _ in found):
+            continue
+        cur = _normalize_currency(match.group("cur"))
+        amt = _parse_decimal(match.group("num"))
+        if cur and amt is not None and amt > Decimal("0"):
+            found.append((match.start(), match.end(), amt, cur))
+    found.sort(key=lambda item: item[0])
+    return [(amt, cur) for _, _, amt, cur in found]
+
+
+def _is_sum_of(target: Decimal, parts: Sequence[Decimal]) -> bool:
+    """Exact: whether two or more of the printed amounts add up to the target."""
+    pool = sorted(parts, reverse=True)[:_MAX_COMPONENT_AMOUNTS]
+    for size in range(2, _MAX_COMPONENTS_IN_A_SUM + 1):
+        for chosen in combinations(pool, size):
+            if sum(chosen, Decimal("0")) == target:
+                return True
+    return False
+
+
+def _amount_evidence(text: str) -> dict[str, Any]:
+    """The amount this email states as what was paid or is payable, and how that was established.
+
+    Every stated total is a candidate. One distinct amount is taken as stated. When several differ
+    (a subtotal printed above the final total, for instance), the final total is the one that the
+    other printed amounts add up to, checked in exact decimals; the largest such amount wins because
+    a total contains the subtotal. If no candidate is explained, no amount is claimed and the
+    candidates are returned so they can be shown or asked about. Nothing here names a merchant,
+    a language or a particular label.
+    """
+    labelled: dict[tuple[str, Decimal], str] = {}
     for match in _TOTAL_LABEL_RE.finditer(text):
         cur = _normalize_currency(match.group("cur") or match.group("cur_after"))
         if not cur:
             continue
         amt = _parse_decimal(match.group("num"))
         if amt is not None and amt > Decimal("0"):
-            return amt, cur, match.group(0).strip()[:80]
+            labelled.setdefault((cur, amt), match.group(0).strip()[:80])
 
-    # 2. Prefix currency matches ("$1.00 USD", "₹499", "INR 6,97,112.02")
-    prefix_hits: list[tuple[Decimal, str, str]] = []
-    for match in _AMOUNT_PREFIX_RE.finditer(text):
-        cur = _normalize_currency(match.group("cur_after") or match.group("cur"))
-        amt = _parse_decimal(match.group("num"))
-        if cur and amt is not None and amt > Decimal("0"):
-            prefix_hits.append((amt, cur, match.group(0).strip()[:80]))
-    if prefix_hits:
-        return prefix_hits[0]
+    if not labelled:
+        # No stated total: the first printed amount, exactly as before, and said to be unlabelled.
+        amounts = _money_amounts(text)
+        if not amounts:
+            return {
+                "amount": None,
+                "currency": None,
+                "quote": None,
+                "basis": None,
+                "candidates": [],
+            }
+        amt, cur = amounts[0]
+        quote = None
+        for pattern in (_AMOUNT_PREFIX_RE, _AMOUNT_SUFFIX_RE):
+            for match in pattern.finditer(text):
+                found = _parse_decimal(match.group("num"))
+                found_cur = _normalize_currency(
+                    match.groupdict().get("cur_after") or match.group("cur")
+                )
+                if found == amt and found_cur == cur:
+                    quote = match.group(0).strip()[:80]
+                    break
+            if quote:
+                break
+        return {
+            "amount": amt,
+            "currency": cur,
+            "quote": quote,
+            "basis": "unlabelled",
+            "candidates": [],
+        }
 
-    # 3. Suffix currency matches ("1.00 USD", "500 INR")
-    for match in _AMOUNT_SUFFIX_RE.finditer(text):
-        cur = _normalize_currency(match.group("cur"))
-        amt = _parse_decimal(match.group("num"))
-        if cur and amt is not None and amt > Decimal("0"):
-            return amt, cur, match.group(0).strip()[:80]
+    candidates = [
+        {"amount": str(amt), "currency": cur, "quote": quote}
+        for (cur, amt), quote in labelled.items()
+    ][:_MAX_AMOUNT_CANDIDATES]
+    if len(labelled) == 1:
+        (cur, amt), quote = next(iter(labelled.items()))
+        return {
+            "amount": amt,
+            "currency": cur,
+            "quote": quote,
+            "basis": "single",
+            "candidates": candidates,
+        }
 
-    return None, None, None
+    printed = _money_amounts(text)
+    verified = [
+        (amt, cur, quote)
+        for (cur, amt), quote in labelled.items()
+        if _is_sum_of(
+            amt, [value for value, value_cur in printed if value_cur == cur and value < amt]
+        )
+    ]
+    if verified:
+        amt, cur, quote = max(verified, key=lambda item: item[0])
+        return {
+            "amount": amt,
+            "currency": cur,
+            "quote": quote,
+            "basis": "sum_verified",
+            "candidates": candidates,
+        }
+    return {
+        "amount": None,
+        "currency": None,
+        "quote": None,
+        "basis": "ambiguous",
+        "candidates": candidates,
+    }
+
+
+def _extract_primary_amount(text: str) -> tuple[Decimal | None, str | None, str | None]:
+    """Extract the verified (amount, currency, quote) from email text, or none when it is unclear."""
+    evidence = _amount_evidence(text)
+    return evidence["amount"], evidence["currency"], evidence["quote"]
 
 
 def _infer_merchant(sender: str, subject: str) -> str:
@@ -565,7 +668,12 @@ def extract_receipt_record(
     header_plus_snippet = f"{subject}\n{snippet}"
 
     has_financial = bool(_FINANCIAL_SIGNAL_RE.search(combined))
-    amount, currency, amount_quote = _extract_primary_amount(combined)
+    amount_evidence = _amount_evidence(combined)
+    amount, currency, amount_quote = (
+        amount_evidence["amount"],
+        amount_evidence["currency"],
+        amount_evidence["quote"],
+    )
     has_pdf_csv = _has_parseable_attachment(attachments)
 
     if not has_financial and amount is None:
@@ -590,9 +698,10 @@ def extract_receipt_record(
         kind = "pending_invoice"
     elif is_statement and not is_paid:
         kind = "statement"
-    elif is_paid or amount is not None:
+    elif is_paid:
         kind = "paid_receipt"
     else:
+        # An amount alone is not a payment: without a confirmation the email is an update.
         kind = "order_update"
 
     tax_amount: Decimal | None = None
@@ -636,6 +745,10 @@ def extract_receipt_record(
         "amount": str(amount) if amount is not None else None,
         "currency": currency,
         "amount_quote": amount_quote,
+        "amount_basis": amount_evidence["basis"],
+        "amount_candidates": amount_evidence["candidates"]
+        if amount_evidence["basis"] == "ambiguous"
+        else [],
         "reference_id": ref_id,
         "payment_method": payment_method,
         "due_date": due_date,
@@ -768,6 +881,13 @@ def aggregate_receipt_scan(
         else:
             other_items.append(item)
 
+    unconfirmed_payment_count = sum(
+        1 for item in other_items if item.get("amount") and item.get("currency")
+    )
+    ambiguous_amount_count = sum(
+        1 for item in unique_records if item.get("amount_basis") == "ambiguous"
+    )
+
     formatted_totals: dict[str, dict[str, Any]] = {}
     for cur, b in sorted(totals_by_currency.items()):
         net = b["gross_spend"] - b["refunds"]
@@ -810,6 +930,10 @@ def aggregate_receipt_scan(
         "refund_count": len(refund_items),
         "pending_invoice_count": len(pending_invoices),
         "inward_credit_count": len(inward_credits),
+        # Amounts stated by emails that do not confirm a payment: listed, never added to what was paid.
+        "unconfirmed_payment_count": unconfirmed_payment_count,
+        # Emails that state several different totals that the other amounts cannot explain.
+        "ambiguous_amount_count": ambiguous_amount_count,
         "duplicate_transactions_collapsed": len(duplicates),
         "duplicates": duplicates[:15],
         "by_merchant": by_merchant[:25],
