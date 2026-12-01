@@ -82,9 +82,11 @@ class ScheduledTasks:
         )
         rows, _ = await self._snapshot()
         previous = rows.get(schedule_id)
-        if previous:
+        # A stopped schedule is the owner's own decision: a new approval for the same request replaces
+        # it. Any other earlier schedule, including one that sent, stays the one approval for it.
+        if previous and previous["state"] != "cancelled":
             if previous["request_fingerprint"] != fingerprint:
-                raise ScheduleRefused("SCHEDULE_REQUEST_CONFLICT")
+                raise ScheduleRefused("SCHEDULE_REQUEST_CONFLICT", schedule_id=schedule_id)
             if previous["state"] == "pending_delivery":
                 await self._offer(previous, caller_check=caller_check)
             return await self.get(schedule_id)
@@ -96,9 +98,9 @@ class ScheduledTasks:
 
         def edit(rows):
             previous = rows.get(schedule_id)
-            if previous:
+            if previous and previous["state"] != "cancelled":
                 if previous["request_fingerprint"] != fingerprint:
-                    raise ScheduleRefused("SCHEDULE_REQUEST_CONFLICT")
+                    raise ScheduleRefused("SCHEDULE_REQUEST_CONFLICT", schedule_id=schedule_id)
                 # An exact duplicate returns the durable operation outside CAS.
                 raise ExistingSchedule(previous)
             if request.first_run_at <= now or request.authorization_expires_at > now + 366 * 86400:
@@ -120,8 +122,9 @@ class ScheduledTasks:
                 "next_run_at": request.first_run_at,
                 "authorization_expires_at": request.authorization_expires_at,
                 "request_fingerprint": fingerprint,
-                "revision": 1,
-                "delivery_revision": 1,
+                # History is a chain: a replacement continues the stopped schedule's revisions.
+                "revision": previous["revision"] + 1 if previous else 1,
+                "delivery_revision": previous["revision"] + 1 if previous else 1,
                 "state": "pending_delivery",
                 "last_run": None,
             }

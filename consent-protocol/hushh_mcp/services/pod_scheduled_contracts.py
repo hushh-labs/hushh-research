@@ -25,8 +25,10 @@ if TYPE_CHECKING:
 
 
 class ScheduleRefused(RuntimeError):
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, schedule_id: str | None = None):
         self.code = code
+        # The owner's own existing schedule, named only where a refusal is about that schedule.
+        self.schedule_id = schedule_id
         super().__init__(code)
 
 
