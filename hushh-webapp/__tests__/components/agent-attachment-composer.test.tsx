@@ -70,10 +70,10 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
 
     screen.getByTestId("agent-chat-attach-trigger").focus();
     fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
-    // Desktop web hides Camera and exposes strictly Photos, Files, and One Files.
+    // Desktop web hides native Camera and Photos pickers and exposes Photos & files + One Files.
     expect(screen.queryByTestId("attach-source-camera")).not.toBeInTheDocument();
-    expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
-    expect(screen.getByTestId("attach-source-device")).toHaveTextContent("Files");
+    expect(screen.queryByTestId("attach-source-photos")).not.toBeInTheDocument();
+    expect(screen.getByTestId("attach-source-device")).toHaveTextContent("Photos & files");
     expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-browser")).not.toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();

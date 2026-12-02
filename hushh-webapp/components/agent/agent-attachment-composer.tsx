@@ -48,8 +48,11 @@ import {
   type ChatAttachmentSource,
   type PendingChatAttachment,
 } from "@/lib/agent/chat-attachments";
+import { activeFilesAccess } from "@/lib/files/connection";
 import { FilesService, type FileEntry } from "@/lib/files/service";
+import { withUnlockedFilesConnection } from "@/lib/files/use-files-connection";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { ApiService } from "@/lib/services/api-service";
 import {
   captureNativeCameraPhoto,
   captureNativePhotos,
@@ -98,6 +101,9 @@ const ACCEPTED_DEVICE_FILES = [
 export function AgentAttachmentLeadingControls({
   disabled,
   vaultUnlocked,
+  ownerId,
+  vaultKey,
+  vaultOwnerToken,
   attachmentCount,
   openSignal,
   nativeAttachRequest,
@@ -108,6 +114,9 @@ export function AgentAttachmentLeadingControls({
 }: {
   disabled?: boolean;
   vaultUnlocked: boolean;
+  ownerId?: string | null;
+  vaultKey?: string | null;
+  vaultOwnerToken?: string | null;
   attachmentCount: number;
   openSignal?: number;
   nativeAttachRequest?: NativeAttachRequest | null;
@@ -119,7 +128,11 @@ export function AgentAttachmentLeadingControls({
   const isMobile = useIsMobile();
   const isNative = Capacitor.isNativePlatform();
   const isAndroidNative = isNative && Capacitor.getPlatform() === "android";
-  const showCameraSource = isNative || isMobile;
+  // Camera and Photos library pickers are native device capabilities. Web
+  // browsers (desktop Mac Chrome/Safari and mobile web) use the OS-native
+  // file/media chooser via the unified "Photos & files" source.
+  const showNativeCameraSource = isNative;
+  const showNativePhotosSource = isNative;
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [oneFilesView, setOneFilesView] = useState(false);
@@ -128,6 +141,7 @@ export function AgentAttachmentLeadingControls({
   const [oneFilesError, setOneFilesError] = useState<string | null>(null);
   const handledOpenSignalRef = useRef(openSignal ?? 0);
   const handledAttachSeqRef = useRef(nativeAttachRequest?.seq ?? 0);
+  const oneFilesAbortRef = useRef<AbortController | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const photosInputRef = useRef<HTMLInputElement | null>(null);
@@ -145,26 +159,81 @@ export function AgentAttachmentLeadingControls({
   }, [vaultUnlocked, onRequireVault]);
 
   const loadOneFilesEntries = useCallback(async () => {
+    oneFilesAbortRef.current?.abort();
+    const controller = new AbortController();
+    oneFilesAbortRef.current = controller;
     setOneFilesView(true);
     setOneFilesLoading(true);
     setOneFilesError(null);
+    const listRoot = async () => {
+      if (activeFilesAccess()) {
+        return FilesService.list("root", "", false, controller.signal);
+      }
+      if (ownerId && vaultKey && vaultOwnerToken) {
+        return withUnlockedFilesConnection(
+          {
+            userId: ownerId,
+            vaultKey,
+            vaultOwnerToken,
+            signal: controller.signal,
+          },
+          async () => FilesService.list("root", "", false, controller.signal),
+        );
+      }
+      return FilesService.list("root", "", false, controller.signal);
+    };
+    const retryDelaysMs = [1500, 2500];
     try {
-      const page = await FilesService.list("root");
+      let page;
+      let wokeOnce = false;
+      let reconnectedOnce = false;
+      let attempt = 0;
+      while (true) {
+        try {
+          page = await listRoot();
+          break;
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          const msg = err instanceof Error ? err.message : String(err ?? "");
+          const mayBeWaking = /503|wake|waking|fenced|POD_NOT_REACHED|Failed to fetch/i.test(msg);
+          const mayNeedReconnect = /401|403|BINDING_|POD_CHALLENGE|POD_ADMISSION/i.test(msg);
+          const delay = retryDelaysMs[attempt];
+          if ((!mayBeWaking && !mayNeedReconnect) || delay === undefined) {
+            throw err;
+          }
+          attempt += 1;
+          if (mayBeWaking && !wokeOnce && typeof ApiService.wakePod === "function") {
+            wokeOnce = true;
+            void ApiService.wakePod().catch(() => undefined);
+          }
+          if (mayNeedReconnect && !reconnectedOnce && typeof ApiService.reconnectOwnerPod === "function") {
+            reconnectedOnce = true;
+            await ApiService.reconnectOwnerPod().catch(() => undefined);
+            if (controller.signal.aborted) return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          if (controller.signal.aborted) return;
+        }
+      }
+      if (controller.signal.aborted) return;
       setOneFilesEntries(
         page.entries.filter((entry: FileEntry) => entry.kind === "file" && entry.state === "ready"),
       );
     } catch {
+      if (controller.signal.aborted) return;
       setOneFilesError("Could not load your encrypted One Files library right now.");
       setOneFilesEntries([]);
     } finally {
-      setOneFilesLoading(false);
+      if (!controller.signal.aborted) {
+        setOneFilesLoading(false);
+      }
     }
-  }, []);
+  }, [ownerId, vaultKey, vaultOwnerToken]);
 
   const triggerCamera = useCallback(async () => {
     if (disabled || atLimit || !ensureUnlocked()) return;
-    setMenuOpen(false);
     if (Capacitor.isNativePlatform()) {
+      setMenuOpen(false);
       try {
         const file = await captureNativeCameraPhoto();
         if (file) onSelectLocalFiles([file], "camera");
@@ -174,12 +243,13 @@ export function AgentAttachmentLeadingControls({
       return;
     }
     cameraInputRef.current?.click();
+    setMenuOpen(false);
   }, [disabled, atLimit, ensureUnlocked, onSelectLocalFiles]);
 
   const triggerPhotos = useCallback(async () => {
     if (disabled || atLimit || !ensureUnlocked()) return;
-    setMenuOpen(false);
     if (Capacitor.isNativePlatform()) {
+      setMenuOpen(false);
       try {
         const files = await captureNativePhotos(remainingSlots);
         if (files.length > 0) onSelectLocalFiles(files, "photos");
@@ -189,19 +259,25 @@ export function AgentAttachmentLeadingControls({
       return;
     }
     photosInputRef.current?.click();
+    setMenuOpen(false);
   }, [disabled, atLimit, ensureUnlocked, onSelectLocalFiles, remainingSlots]);
 
   const triggerDeviceFiles = useCallback(async () => {
     if (disabled || atLimit || !ensureUnlocked()) return;
-    setMenuOpen(false);
     if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios") {
+      setMenuOpen(false);
       const picked = await pickNativeIosFiles(remainingSlots);
       if (picked !== null) {
         if (picked.length > 0) onSelectLocalFiles(picked, "device");
         return;
       }
+      deviceFileInputRef.current?.click();
+      return;
     }
+    // Trigger the hidden file input synchronously within the user click gesture
+    // before closing Radix Popover/Sheet so Chrome/Safari never drop activation.
     deviceFileInputRef.current?.click();
+    setMenuOpen(false);
   }, [disabled, atLimit, ensureUnlocked, onSelectLocalFiles, remainingSlots]);
 
   const openOneFilesBrowser = useCallback(async () => {
@@ -260,10 +336,16 @@ export function AgentAttachmentLeadingControls({
 
   useEffect(() => {
     if (!menuOpen) {
+      oneFilesAbortRef.current?.abort();
+      oneFilesAbortRef.current = null;
       setOneFilesView(false);
       setOneFilesError(null);
     }
   }, [menuOpen]);
+
+  useEffect(() => () => {
+    oneFilesAbortRef.current?.abort();
+  }, []);
 
   const handleFileInputChange = (
     event: React.ChangeEvent<HTMLInputElement>,
@@ -328,9 +410,16 @@ export function AgentAttachmentLeadingControls({
           <span>Loading encrypted files...</span>
         </div>
       ) : oneFilesError ? (
-        <p className="rounded-[14px] border border-destructive/20 bg-destructive/[0.06] px-3 py-3 text-xs text-foreground">
-          {oneFilesError}
-        </p>
+        <div className="flex items-center justify-between gap-2 rounded-[14px] border border-destructive/20 bg-destructive/[0.06] px-3 py-3 text-xs text-foreground">
+          <p className="min-w-0 flex-1">{oneFilesError}</p>
+          <button
+            type="button"
+            onClick={() => void loadOneFilesEntries()}
+            className="shrink-0 rounded-full bg-foreground/[0.07] px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.12] dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
+          >
+            Retry
+          </button>
+        </div>
       ) : oneFilesEntries.length === 0 ? (
         <p className="rounded-[14px] bg-foreground/[0.04] px-3 py-6 text-center text-xs text-muted-foreground">
           No ready files in your One Files root yet.
@@ -338,7 +427,7 @@ export function AgentAttachmentLeadingControls({
       ) : (
         <div
           data-ui-role="grouped-card"
-          className="max-h-[42dvh] divide-y divide-[color:var(--app-separator)] overflow-y-auto rounded-[16px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)]"
+          className="max-h-[42dvh] divide-y divide-[color:var(--app-separator)] overflow-y-auto rounded-[16px] border border-[color:var(--app-glass-border)] bg-background/60 dark:bg-white/[0.04]"
         >
           {oneFilesEntries.map((entry) => {
             const mimeType = normalizeClientMimeType(undefined, entry.name);
@@ -384,9 +473,9 @@ export function AgentAttachmentLeadingControls({
   ) : (
     <div
       data-ui-role="grouped-card"
-      className="divide-y divide-[color:var(--app-separator)] overflow-hidden rounded-[16px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)]"
+      className="divide-y divide-[color:var(--app-separator)] overflow-hidden rounded-[16px] border border-[color:var(--app-glass-border)] bg-background/60 dark:bg-white/[0.04]"
     >
-      {showCameraSource ? (
+      {showNativeCameraSource ? (
         <AttachSourceRow
           testId="attach-source-camera"
           icon={<Camera className="size-[18px]" aria-hidden="true" />}
@@ -396,19 +485,25 @@ export function AgentAttachmentLeadingControls({
           onClick={() => void triggerCamera()}
         />
       ) : null}
-      <AttachSourceRow
-        testId="attach-source-photos"
-        icon={<ImageIcon className="size-[18px]" aria-hidden="true" />}
-        title="Photos"
-        subtitle="Choose images from your library"
-        disabled={atLimit}
-        onClick={() => void triggerPhotos()}
-      />
+      {showNativePhotosSource ? (
+        <AttachSourceRow
+          testId="attach-source-photos"
+          icon={<ImageIcon className="size-[18px]" aria-hidden="true" />}
+          title="Photos"
+          subtitle="Choose images from your library"
+          disabled={atLimit}
+          onClick={() => void triggerPhotos()}
+        />
+      ) : null}
       <AttachSourceRow
         testId="attach-source-device"
         icon={<FileUp className="size-[18px]" aria-hidden="true" />}
-        title="Files"
-        subtitle="PDF, audio, CSV, Excel, Markdown, code, or ZIP"
+        title={isNative ? "Files" : "Photos & files"}
+        subtitle={
+          isNative
+            ? "PDF, audio, CSV, Excel, Markdown, code, or ZIP"
+            : "Images, PDF, audio, CSV, Excel, Markdown, code, or ZIP"
+        }
         disabled={atLimit}
         onClick={() => void triggerDeviceFiles()}
       />
@@ -452,10 +547,11 @@ export function AgentAttachmentLeadingControls({
           {hideTrigger ? null : <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>}
           <PopoverContent
             data-testid="agent-chat-attach-popover"
+            withBackdrop
             side="top"
             align="start"
             sideOffset={10}
-            className="w-80 rounded-[20px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-2 shadow-[var(--app-card-shadow-feature)]"
+            className="w-80 rounded-[20px] border border-[color:var(--app-glass-border)] bg-background/88 p-2 shadow-[0_28px_72px_-42px_rgba(15,23,42,0.44)] backdrop-blur-xl supports-[backdrop-filter]:bg-background/76"
           >
             {menuBody}
           </PopoverContent>

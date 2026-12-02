@@ -7,7 +7,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { formatAgentChatErrorMessage } from "@/lib/services/agent-chat-client";
-import { ownerPodTurnRecoveryPanel } from "@/lib/agent/owner-pod-turn-errors";
+import {
+  ownerPodTurnRecoveryAction,
+  ownerPodTurnRecoveryPanel,
+} from "@/lib/agent/owner-pod-turn-errors";
 
 vi.mock("@/lib/services/api-service", () => ({ ApiService: {} }));
 
@@ -90,10 +93,17 @@ describe("direct-path turn errors", () => {
       formatAgentChatErrorMessage("Failed to fetch"),
       formatAgentChatErrorMessage("POD_DEVICE_OFFLINE", "POD_DEVICE_OFFLINE"),
       formatAgentChatErrorMessage("POD_SEND_UNCONFIRMED", "POD_SEND_UNCONFIRMED"),
+      formatAgentChatErrorMessage("x", "POD_CHAT_CAPABILITIES_INVALID"),
       "",
       null,
     ]) {
       expect(ownerPodTurnRecoveryPanel(nonSettings)).toBeNull();
     }
+
+    const capInvalid = formatAgentChatErrorMessage("x", "POD_CHAT_CAPABILITIES_INVALID");
+    expect(ownerPodTurnRecoveryAction(capInvalid, { isNative: false })).toBe("refresh");
+    expect(ownerPodTurnRecoveryAction(capInvalid, { isNative: true })).toBe("update-app");
+    expect(ownerPodTurnRecoveryAction(formatAgentChatErrorMessage("POD_WAKE_TIMEOUT", "POD_WAKE_TIMEOUT"))).toBe("hosting");
+    expect(ownerPodTurnRecoveryAction(formatAgentChatErrorMessage("x", "POD_CHAT_UPDATING"))).toBe("software-updates");
   });
 });
