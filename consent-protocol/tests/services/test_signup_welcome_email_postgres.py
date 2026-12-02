@@ -257,23 +257,55 @@ async def _exercise_welcome_sql_contracts(
         assert claim_writes == 1
         assert sent_count == 1
 
-        # 4. Full account deletion tombstone barrier (with valid `<= now` token and `418`/`423`-compliant erased tombstone)
+        # 4. Full account deletion tombstone barrier (provider_cleanup retains row so active_projection_user_ids barrier is directly proven)
+        cleanup_id = str(uuid4())
         async with pool.acquire() as conn:
             await conn.execute(
                 """INSERT INTO account_deletion_tombstones(
                        user_id_hash,
                        firebase_uid,
+                       account_owner_id,
                        firebase_identity_hash,
                        cleanup_intent_kind,
                        cleanup_status,
-                       erasure_phase
+                       erasure_phase,
+                       provider_cleanup_id,
+                       provider_cleanup_inventory,
+                       provider_cleanup_receipt
                    )
-                   VALUES($1, NULL, $2, 'full_account', 'completed', 'erased')""",
+                   VALUES(
+                       $1,
+                       $2,
+                       $3,
+                       $4,
+                       'full_account',
+                       'pending',
+                       'provider_cleanup',
+                       $5::uuid,
+                       '{}'::jsonb,
+                       jsonb_build_object(
+                           'version', 2,
+                           'cleanupId', $5::text,
+                           'ownerHash', $1,
+                           'inventorySha256', encode(sha256(convert_to('{}'::jsonb::text,'UTF8')),'hex'),
+                           'items', '{}'::jsonb
+                       )
+                   )""",
                 owner_hash,
+                firebase_uid,
+                owner_id,
                 identity_hash,
+                cleanup_id,
             )
         later_token = build_welcome_unsubscribe_token(owner_id, issued_at=int(time.time()))
         tombstoned_res = await unsubscribe_welcome_followups(later_token)
         assert tombstoned_res == {"version": 1, "unsubscribed": True, "revoked": False}
+        async with pool.acquire() as conn:
+            retained_row = await conn.fetchrow(
+                "SELECT enabled, revision FROM one_marketing_preferences WHERE user_id=$1",
+                owner_id,
+            )
+            assert retained_row is not None
+            assert retained_row["enabled"] is True and retained_row["revision"] == 3
     finally:
         await pool.close()
