@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { A2uiCatalogMatrixSpecimen } from "./a2ui-catalog-matrix-specimen";
 import { HoldingsSurfaceSpecimen } from "./holdings-surface-specimen";
 import {
@@ -345,6 +345,12 @@ export function ReferenceStorybook() {
                   <div
                     aria-hidden
                     className="ambient-chrome-mask ambient-chrome-mask--top pointer-events-none absolute inset-x-0 top-0 -z-10 h-20"
+                    style={
+                      {
+                        "--top-shell-mask-solid-height": "56px",
+                        "--top-fade-active": "20px",
+                      } as CSSProperties
+                    }
                   />
                   <span className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
                     Files · Personal wiki
