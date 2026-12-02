@@ -219,6 +219,45 @@ async def test_incomplete_account_never_produces_shared_free_time(monkeypatch, f
     assert result["accounts"][2]["status"] == "incomplete"
 
 
+class _RangeSchedule(_Schedule):
+    seen: dict
+
+    async def today(self, **kwargs):
+        assert kwargs["through"] == "2026-10-25"
+        if self.fail:
+            raise GoogleConnectionError("Provider unavailable", status_code=503)
+        event = _event(
+            self.account_id, f"{self.account_id}-1", "2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z"
+        )
+        return {"events": [event], "calendars": [{"id": "primary"}], "unreadable_calendars": []}
+
+
+@pytest.mark.asyncio
+async def test_range_read_tags_every_account_and_reports_an_unreadable_one(monkeypatch):
+    schedules = {
+        name: _RangeSchedule(name, fail=name == "third") for name in ("default", "second", "third")
+    }
+    monkeypatch.setattr(
+        board_module, "account_schedule", lambda account_id, connections: schedules[account_id]
+    )
+    result = await CalendarAccountBoardService(_Connections()).events_between(
+        user_id="owner", start_date="2026-10-19", end_date="2026-10-25", time_zone="UTC"
+    )
+    assert result["complete"] is False
+    assert [a["status"] for a in result["accounts"]] == ["complete", "complete", "incomplete"]
+    assert result["accounts"][1]["events"][0]["account_email"] == "second@example.com"
+    # An account that failed is reported as unchecked, never as an empty week.
+    assert result["accounts"][2]["events"] == [] and result["accounts"][2]["error"]
+
+
+@pytest.mark.asyncio
+async def test_range_read_refuses_more_than_six_weeks():
+    with pytest.raises(GoogleConnectionError):
+        await CalendarAccountBoardService(_Connections()).events_between(
+            user_id="owner", start_date="2026-10-01", end_date="2026-12-31", time_zone="UTC"
+        )
+
+
 def _meeting(
     account, event_id, guests, *, organiser="host@example.com", uid="shared", omitted=False
 ):

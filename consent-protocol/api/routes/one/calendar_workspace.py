@@ -19,6 +19,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarAttendanceReview,
     CalendarAvailabilityWindow,
     CalendarBoardDay,
+    CalendarBoardRange,
     CalendarConflictConfirmRequest,
     CalendarConflictReviewRequest,
     CalendarDay,
@@ -90,6 +91,23 @@ async def calendar_board_day(
 
         response.headers["Cache-Control"] = "private, no-store"
         return await CalendarAccountBoardService().day(user_id=firebase_uid, **payload.model_dump())
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/board/range")
+async def calendar_board_range(
+    payload: CalendarBoardRange,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    try:
+        from hushh_mcp.services.calendar_account_board_service import CalendarAccountBoardService
+
+        response.headers["Cache-Control"] = "private, no-store"
+        return await CalendarAccountBoardService().events_between(
+            user_id=firebase_uid, **payload.model_dump()
+        )
     except Exception as exc:
         raise _http(exc) from exc
 

@@ -47,7 +47,7 @@ function NotePreview({ item }: { item: MeetingArtifact }) {
     components={{ a: ({ children }) => <span>{children}</span> }}>{item.text}</ReactMarkdown></div>;
 }
 
-function Artifact({ item, onOpen, onDownload }: { item: MeetingArtifact; onOpen: (item: MeetingArtifact) => void; onDownload: (item: MeetingArtifact) => void }) {
+export function Artifact({ item, onOpen, onDownload }: { item: MeetingArtifact; onOpen: (item: MeetingArtifact) => void; onDownload: (item: MeetingArtifact) => void }) {
   if (item.state !== "available" || (item.kind !== "recording" && item.kind !== "notes")) return null;
   const link = safeMeetingProviderUrl(item.url);
   return <div className="space-y-2 border-b py-3 last:border-0">
