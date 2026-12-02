@@ -543,6 +543,7 @@ export function A2uiSurfaceView({
   onSurfaceAction,
   onFollowUpPrompt,
   onBridgeReady,
+  hostOnly = false,
 }: {
   surfaceId?: string;
   surface: A2uiSurface;
@@ -553,6 +554,8 @@ export function A2uiSurfaceView({
   onSurfaceAction?: A2uiSurfaceActionHandler;
   onFollowUpPrompt?: (prompt: string) => void;
   onBridgeReady?: (bridge: A2uiAgentBridgeInstance) => void;
+  /** Keep host-owned review controls out of the agent's action bridge. */
+  hostOnly?: boolean;
 }) {
   const [fieldValues, setFieldValues] = useState<A2uiSurfaceFieldValues>(() =>
     defaultFieldValuesForSurface(surface),
@@ -610,6 +613,7 @@ export function A2uiSurfaceView({
   );
 
   useEffect(() => {
+    if (hostOnly) return;
     const bridge = createA2uiAgentBridge({
       getSurfaces: () => new Map([[surfaceId, surfaceRef.current]]),
       getFieldValues: () => fieldValuesRef.current,
@@ -621,7 +625,7 @@ export function A2uiSurfaceView({
     const unregister = registerActiveA2uiBridge(surfaceId, bridge);
     onBridgeReadyRef.current?.(bridge);
     return unregister;
-  }, [hasSecretRefValue, setFieldValue, surfaceId]);
+  }, [hasSecretRefValue, hostOnly, setFieldValue, surfaceId]);
 
   const inputCtx = useMemo<A2uiInputContext>(
     () => ({

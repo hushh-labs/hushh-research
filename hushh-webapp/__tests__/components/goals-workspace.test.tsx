@@ -162,10 +162,11 @@ describe("Goals workspace", () => {
     const draft = readGoalPlanProposal(proposal)!;
     expect(draft.taskIds).toEqual([]);
     mocks.create.mockResolvedValue({ goalId: goal.id, result: { success: true } });
-    render(<ChatGoalPlanCard proposal={draft} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }}
-      onDismiss={vi.fn()} />);
+    render(<ChatGoalPlanCard proposal={draft} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    const review = screen.getByRole("button", { name: "Review plan" });
+    expect(review.closest("[data-a2ui-surface]")).not.toBeNull();
+    fireEvent.click(review);
     expect(await screen.findByLabelText("Task 1")).toHaveValue("Draft the notes");
     act(() => { expect(unwindBackLayer("/")).toBe(true); });
     expect(mocks.create).not.toHaveBeenCalled();
@@ -174,7 +175,8 @@ describe("Goals workspace", () => {
     fireEvent.change(await screen.findByLabelText("Task 1"), { target: { value: "Organize the notes" } });
     fireEvent.click(screen.getByRole("checkbox", { name: /Draft agenda/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
-    expect(await screen.findByRole("link", { name: "Open Goals" })).toHaveAttribute("href", "/one/goals");
+    expect(await screen.findByRole("link", { name: "View in Tasks" })).toHaveAttribute("href", "/one/tasks");
+    expect(screen.queryByRole("button", { name: "Review plan" })).not.toBeInTheDocument();
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ steps: ["Organize the notes"], taskIds: [task.id] }),
       expect.objectContaining({ confirmedByUser: true, draftId: expect.any(String) }),

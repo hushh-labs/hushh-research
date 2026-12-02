@@ -1,4 +1,5 @@
 import { compactActivityReceipts, type CompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
+import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import type { MeetingSelection } from "@/lib/services/calendar-insights-service";
 import type { AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
@@ -72,6 +73,7 @@ import type { LocationConversationScope } from "@/lib/agent/main-chat-location-c
 
 export type AgentMessage = {
   compactActivityReceipts?: CompactActivityReceipt[];
+  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[] };
   locationChatProposal?: MainLocationProposal;
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
