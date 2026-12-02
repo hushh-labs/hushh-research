@@ -62714,13 +62714,25 @@
   ],
   "semantic_diff": {
     "added": [
-      "screens:screen:/email/unsubscribe/[token]"
+      "actions:credentials.add",
+      "actions:credentials.cancel",
+      "actions:credentials.edit",
+      "actions:credentials.forget_browser",
+      "actions:credentials.refresh",
+      "actions:credentials.remove",
+      "actions:credentials.save",
+      "actions:credentials.share",
+      "actions:credentials.share_cancel",
+      "actions:credentials.share_confirm",
+      "actions:route.one_pkm_logins",
+      "screens:screen:/email/unsubscribe/[token]",
+      "screens:screen:/one/pkm/logins"
     ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": "9bc57f5af30ec6a0",
+    "from_revision": "d08f8e86eff7643e",
     "migrated": [],
     "removed": []
   },
