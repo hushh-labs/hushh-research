@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import re
 import time
@@ -259,6 +261,15 @@ async def _exercise_welcome_sql_contracts(
 
         # 4. Full account deletion tombstone barrier (provider_cleanup retains row so active_projection_user_ids barrier is directly proven)
         cleanup_id = str(uuid4())
+        receipt_json = json.dumps(
+            {
+                "version": 2,
+                "cleanupId": cleanup_id,
+                "ownerHash": owner_hash,
+                "inventorySha256": hashlib.sha256(b"{}").hexdigest(),
+                "items": {},
+            }
+        )
         async with pool.acquire() as conn:
             await conn.execute(
                 """INSERT INTO account_deletion_tombstones(
@@ -274,28 +285,23 @@ async def _exercise_welcome_sql_contracts(
                        provider_cleanup_receipt
                    )
                    VALUES(
-                       $1,
-                       $2,
-                       $3,
-                       $4,
+                       $1::text,
+                       $2::text,
+                       $3::text,
+                       $4::text,
                        'full_account',
                        'pending',
                        'provider_cleanup',
                        $5::uuid,
                        '{}'::jsonb,
-                       jsonb_build_object(
-                           'version', 2,
-                           'cleanupId', $5::text,
-                           'ownerHash', $1,
-                           'inventorySha256', encode(sha256(convert_to('{}'::jsonb::text,'UTF8')),'hex'),
-                           'items', '{}'::jsonb
-                       )
+                       $6::jsonb
                    )""",
                 owner_hash,
                 firebase_uid,
                 owner_id,
                 identity_hash,
                 cleanup_id,
+                receipt_json,
             )
         later_token = build_welcome_unsubscribe_token(owner_id, issued_at=int(time.time()))
         tombstoned_res = await unsubscribe_welcome_followups(later_token)
