@@ -781,8 +781,16 @@ public class HushhAuthPlugin: CAPPlugin, CAPBridgedPlugin {
             calendarScopes.append("https://www.googleapis.com/auth/drive.metadata.readonly")
         }
         if call.getBool("includeMailAccess") == true {
-            calendarScopes.append("https://www.googleapis.com/auth/gmail.readonly")
-            calendarScopes.append("https://www.googleapis.com/auth/gmail.send")
+            // Ask only for the Mail scopes the server named (what Mail does not hold yet).
+            // A server that names none asks for the whole pair, as it always did.
+            let named = Set(call.getArray("mailScopes", String.self) ?? [])
+            let wanted = ["read", "send"].filter { named.isEmpty || named.contains($0) }
+            if wanted.contains("read") {
+                calendarScopes.append("https://www.googleapis.com/auth/gmail.readonly")
+            }
+            if wanted.contains("send") {
+                calendarScopes.append("https://www.googleapis.com/auth/gmail.send")
+            }
         }
         if call.getBool("forceSelectAccount") == true {
             GIDSignIn.sharedInstance.signOut()

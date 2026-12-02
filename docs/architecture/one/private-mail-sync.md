@@ -87,8 +87,9 @@ obligation key and the source stay bound to the mailbox, so another mailbox cann
 - **Context caching and pooled runners.** Every Email gene call builds its own session and runner. A shared
   pool and a prompt cache belong to the ADK runtime that Receipts also uses, so they are not changed here.
   The ledger removes the repeated calls instead.
-- **Shared hosting.** No Shared Hub content route exists or is added for these. A shared owner is pointed
-  to Hosting settings, which is where the owner moves to a private agent.
+- **Shared hosting.** No Shared Hub content route exists or is added for these, so a shared owner's
+  Overview still comes from the hub's short window and tracked follow-ups still need a private agent.
+  Their header sits where a private owner's does, and nothing else on their screens was changed.
 
 Code: `consent-protocol/hushh_mcp/services/private_mail_brief_batches.py` (the run),
 `pod_mail_sync_state.py` (the sealed state), `mail_overview.py` (`scan_page`, `thread_states`,
