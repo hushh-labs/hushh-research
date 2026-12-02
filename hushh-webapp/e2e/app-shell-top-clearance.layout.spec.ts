@@ -308,3 +308,184 @@ test.describe("app shell top clearance", () => {
     expect(measured.top).toBeGreaterThanOrEqual(measured.visible);
   });
 });
+
+async function writeLocationScrollFixture(params: {
+  htmlClass: string;
+  topInsetPx: number;
+}): Promise<string> {
+  const css = await buildStylesheet(CANDIDATES);
+  const offset = resolveSignedInShellContentOffset({
+    shellVisible: true,
+    routeLayoutMode: "standard",
+    localOffset: "0px",
+  });
+  const shellStyle = inlineStyle({
+    ...offset.style,
+    ...resolveTopShellGeometryStyle({ hasTabs: false }),
+  });
+  const dir = fs.mkdtempSync(
+    path.join(os.tmpdir(), "app-shell-location-scroll-overlap-"),
+  );
+  fs.writeFileSync(path.join(dir, "fixture.css"), css);
+  fs.writeFileSync(
+    path.join(dir, "fixture.html"),
+    `<!doctype html><html class="${params.htmlClass}" data-ambient-chrome-primed="true"><head><meta charset="utf-8">
+<style>${productFontStyle()}</style>
+<link rel="stylesheet" href="fixture.css">
+<style>
+  html {
+    --top-chrome-collapse-px: 0px;
+    --app-system-safe-area-top: ${params.topInsetPx}px;
+    --app-safe-area-top-effective: ${params.topInsetPx}px;
+    --top-shell-safe-area: ${params.topInsetPx}px;
+    --top-inset: ${params.topInsetPx}px;
+  }
+  body {
+    margin: 0;
+    background: var(--app-layout-surface, var(--background));
+  }
+</style></head>
+<body>
+  <div data-app-shell-root="true" style="${shellStyle}">
+    <div data-app-top-bar style="position:fixed;inset-inline:0;top:0;z-index:50;">
+      <div data-testid="app-top-shell-layout" style="position:relative;width:100%;min-height:var(--top-shell-reserved-height);">
+        <div style="position:absolute;inset-inline:0;top:0;height:var(--top-shell-mask-visible-height);">
+          <div data-top-mask class="ambient-chrome-mask ambient-chrome-mask--top" style="height:100%;width:100%;"></div>
+        </div>
+      </div>
+    </div>
+    <div data-app-scroll-root="true" style="position:fixed;inset:0;overflow-y:auto;">
+      <div data-app-shell-top-spacer="true" aria-hidden></div>
+      <main data-location-page class="app-page-shell" data-app-shell-width="reading">
+        <div data-eyebrow-probe style="height:12px;width:100%;background:#ff00aa;"></div>
+        <div data-heavy-heading-probe style="margin-top:8px;height:40px;width:100%;background:#ff00aa;"></div>
+        <div style="height:1600px;"></div>
+      </main>
+    </div>
+  </div>
+</body></html>`,
+  );
+  return `file://${path.join(dir, "fixture.html")}`;
+}
+
+async function sampleScreenshotPixel(
+  page: import("@playwright/test").Page,
+  x: number,
+  y: number,
+): Promise<[number, number, number]> {
+  const pngBase64 = (await page.screenshot({ type: "png" })).toString("base64");
+  return page.evaluate(
+    async ({ base64, px, py }) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${base64}`;
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error("Failed to decode screenshot PNG"));
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      const [r, g, b] = ctx.getImageData(px, py, 1, 1).data;
+      return [r, g, b] as [number, number, number];
+    },
+    { base64: pngBase64, px: Math.round(x), py: Math.round(y) },
+  );
+}
+
+test.describe("top chrome scroll occlusion across web, iOS, and Android", () => {
+  const PROFILES = [
+    { name: "web light", htmlClass: "", topInsetPx: 0, width: 390 },
+    { name: "web dark", htmlClass: "dark", topInsetPx: 0, width: 1280 },
+    { name: "iOS Dynamic Island light", htmlClass: "native-ios", topInsetPx: 59, width: 393 },
+    { name: "iOS Dynamic Island dark", htmlClass: "native-ios dark", topInsetPx: 59, width: 393 },
+    { name: "Android blur-free light", htmlClass: "native-android", topInsetPx: 36, width: 412 },
+    { name: "Android blur-free dark", htmlClass: "native-android dark", topInsetPx: 36, width: 412 },
+  ] as const;
+
+  for (const profile of PROFILES) {
+    test(`occludes scrolled Location heading behind top chrome on ${profile.name}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: profile.width, height: 844 });
+      await page.goto(
+        await writeLocationScrollFixture({
+          htmlClass: profile.htmlClass,
+          topInsetPx: profile.topInsetPx,
+        }),
+      );
+      await awaitProductFont(page);
+
+      const geometry = await page.evaluate(() => {
+        const scrollRoot = document.querySelector<HTMLElement>('[data-app-scroll-root="true"]')!;
+        const eyebrow = document.querySelector<HTMLElement>("[data-eyebrow-probe]")!;
+        const heading = document.querySelector<HTMLElement>("[data-heavy-heading-probe]")!;
+        const topShell = document.querySelector<HTMLElement>('[data-testid="app-top-shell-layout"]')!;
+        const probe = document.createElement("div");
+        probe.style.cssText =
+          "position:absolute;visibility:hidden;background:var(--app-layout-surface,var(--background));height:var(--top-shell-mask-solid-height);";
+        document.querySelector("[data-app-shell-root]")!.appendChild(probe);
+        const solidHeight = probe.getBoundingClientRect().height;
+        const canvasBg = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        const rgbMatch = canvasBg.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
+        return {
+          solidHeight,
+          topShellHeight: topShell.getBoundingClientRect().height,
+          eyebrowTop: eyebrow.getBoundingClientRect().top,
+          headingTop: heading.getBoundingClientRect().top,
+          scrollRootMask: getComputedStyle(scrollRoot).maskImage,
+          canvasRgb: [rgbMatch[0] ?? 0, rgbMatch[1] ?? 0, rgbMatch[2] ?? 0] as [number, number, number],
+        };
+      });
+
+      // Scroll root must stay unmasked (render-performance contract).
+      expect(geometry.scrollRootMask).toBe("none");
+
+      // At rest (scrollY = 0), Location's compact eyebrow starts cleanly below
+      // the feather and must render at full magenta contrast with zero veil washout.
+      const restingEyebrowRgb = await sampleScreenshotPixel(
+        page,
+        profile.width / 2,
+        geometry.eyebrowTop + 6,
+      );
+      expect(restingEyebrowRgb[0]).toBeGreaterThan(245);
+      expect(restingEyebrowRgb[1]).toBeLessThan(15);
+      expect(restingEyebrowRgb[2]).toBeGreaterThan(160);
+
+      // Scroll the heavy heading directly behind the middle of the top header
+      // row (where "Location > Share location" sits).
+      const headerRowMidY = geometry.solidHeight - 28;
+      await page.evaluate(
+        ({ headingTop, targetY }) => {
+          const scrollRoot = document.querySelector<HTMLElement>('[data-app-scroll-root="true"]')!;
+          scrollRoot.scrollTop = Math.max(0, headingTop - targetY + 12);
+        },
+        { headingTop: geometry.headingTop, targetY: headerRowMidY },
+      );
+
+      // Sample directly over the breadcrumb band and near the bottom of the
+      // interactive controls: zero magenta heading pixels may bleed through.
+      for (const sampleY of [headerRowMidY, geometry.solidHeight - 8]) {
+        const renderedRgb = await sampleScreenshotPixel(
+          page,
+          profile.width / 2,
+          sampleY,
+        );
+        expect(
+          Math.abs(renderedRgb[0] - geometry.canvasRgb[0]),
+          `${profile.name} red channel bled through at y=${sampleY} (got ${renderedRgb.join(",")}, canvas ${geometry.canvasRgb.join(",")})`,
+        ).toBeLessThanOrEqual(2);
+        expect(
+          Math.abs(renderedRgb[1] - geometry.canvasRgb[1]),
+          `${profile.name} green channel bled through at y=${sampleY} (got ${renderedRgb.join(",")}, canvas ${geometry.canvasRgb.join(",")})`,
+        ).toBeLessThanOrEqual(2);
+        expect(
+          Math.abs(renderedRgb[2] - geometry.canvasRgb[2]),
+          `${profile.name} blue channel bled through at y=${sampleY} (got ${renderedRgb.join(",")}, canvas ${geometry.canvasRgb.join(",")})`,
+        ).toBeLessThanOrEqual(2);
+      }
+    });
+  }
+});
