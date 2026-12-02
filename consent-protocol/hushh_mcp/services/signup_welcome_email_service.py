@@ -67,9 +67,7 @@ SOCIAL_LINKS: tuple[tuple[str, str, str], ...] = (
 
 _ISOLATED_SECRETS: tuple[str, ...] = (
     "APP_SIGNING_KEY",
-    "SECRET_KEY",
     "VAULT_DATA_KEY",
-    "VAULT_ENCRYPTION_KEY",
     "ONE_PLG_ATTEMPT_EMAIL_SECRET",
     "ONE_PLG_EXPORT_SECRET",
     "ONE_PLG_AUDIENCE_SECRET",
