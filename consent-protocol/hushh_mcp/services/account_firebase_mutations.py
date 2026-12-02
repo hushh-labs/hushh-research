@@ -247,6 +247,22 @@ def begin(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:identity,199))"),
             {"identity": identity_hash},
         )
+        if (
+            purpose == "welcome_marker"
+            and conn.execute(
+                text(
+                    """SELECT EXISTS(
+                        SELECT 1 FROM account_firebase_mutations
+                        WHERE owner_hash=:owner
+                          AND authority_project=:project
+                          AND purpose='welcome_marker'
+                          AND state IN ('dispatched','succeeded','uncertain')
+                    )"""
+                ),
+                {"owner": owner_hash, "project": authority_project},
+            ).scalar_one()
+        ):
+            raise FirebaseMutationRejected("welcome_already_claimed")
         permit = FirebaseMutationPermit(
             str(uuid4()), owner_hash, identity_hash, str(uuid4()), firebase_uid
         )

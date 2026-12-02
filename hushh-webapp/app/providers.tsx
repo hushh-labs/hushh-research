@@ -681,7 +681,12 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
 
   useEffect(() => {
     if (authLoading || isAuthenticated || !profilePaneUrlState.open) return;
-    clearProfilePaneQuery(pathname || ROUTES.ONE_HOME, searchParams);
+    const activePathname = pathname || ROUTES.ONE_HOME;
+    // Protected routes (e.g. `/one?profile_pane=1&profile_panel=account#email-updates`)
+    // are handed off to `/login?redirect=...` by `VaultLockGuard` / `SignedInGate`;
+    // only public shell routes strip stale signed-out pane query params in place.
+    if (!isPublicRoute(activePathname)) return;
+    clearProfilePaneQuery(activePathname, searchParams);
   }, [
     authLoading,
     isAuthenticated,

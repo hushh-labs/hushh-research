@@ -1,53 +1,38 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-development-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-development-light.png" />
-    <img alt="Development and Contracts" src="../assets/brand/pillar-development-light.png" width="100%" />
-  </picture>
-</p>
-
 # Development
 
-[Documentation](../README.md) · **Intent:** Tutorials, how-to guides & contracts
+[Documentation](../README.md)
 
-Build from the canonical branch for your work (`dev`, `uat`, or `main`), use the existing package owners, and validate every contract your change touches locally before pushing.
+Clone the repository, bootstrap your local environment, and verify every contract your change touches before opening a pull request.
 
 ## Visual Map
 
 ```mermaid
-flowchart LR
-  subgraph LocalLoop["Local Engineering Loop"]
-    setup["1. Bootstrap locally"]
-    locate["2. Locate owning module"]
-    change["3. Implement & test locally"]
-  end
-
-  subgraph GovernanceGate["Governed Admission"]
-    pr["4. Open PR & pass CI"]
-    queue["5. Merge Queue combined check"]
-    release["6. Separate authorized release"]
-  end
+flowchart TB
+  setup["1. Bootstrap Locally"]
+  locate["2. Locate Owning Module"]
+  change["3. Implement & Test"]
+  pr["4. Open PR & Pass CI"]
+  queue["5. Merge Queue Validation"]
 
   setup --> locate
   locate --> change
   change --> pr
   pr --> queue
-  queue --> release
 ```
 
-## Core developer guides
+## Developer guides
 
-| Goal | Intent | Start here |
-| --- | --- | --- |
-| Set up your machine and local services | `Tutorial` | [Getting started](guides/getting-started.md) · [Environments](../operations/environments.md) |
-| Orient across the monorepo | `Explanation` | [Repository map](repository-map.md) · [Architecture modules](../architecture/README.md#modules) |
-| Contribute cleanly and pass PR gates | `How-To` | [Contributor guide](../../contributing.md) · [Testing](../../TESTING.md) · [PR checklist](quality/pr-impact-checklist.md) |
-| Read API, route, cache, and native contracts | `Reference` | [Technical references](references.md) · [Web & mobile docs](../../hushh-webapp/docs/README.md) · [Backend docs](../../consent-protocol/docs/README.md) |
-| Author or evolve documentation | `How-To` | [Documentation standard](documentation.md) |
-| Work with the coding-agent framework | `Reference` | [Engineering principles](engineering-principles.md) · [`.agents` guide](../../.agents/README.md) · [Framework checks](agents/README.md) |
+| Goal | Start here |
+| --- | --- |
+| Set up your machine and local services | [Getting started](guides/getting-started.md) · [Environments](../operations/environments.md) |
+| Orient across the monorepo | [Repository map](repository-map.md) · [Architecture modules](../architecture/README.md#modules) |
+| Contribute and pass PR checks | [Contributor guide](../../contributing.md) · [Testing](../../TESTING.md) · [PR checklist](quality/pr-impact-checklist.md) |
+| Read API, route, cache, and native contracts | [Technical references](references.md) · [Web & mobile docs](../../hushh-webapp/docs/README.md) · [Backend docs](../../consent-protocol/docs/README.md) |
+| Author or update documentation | [Documentation standard](documentation.md) |
+| Work with the coding-agent framework | [Engineering principles](engineering-principles.md) · [`.agents` guide](../../.agents/README.md) · [Framework checks](agents/README.md) |
 
 > [!NOTE]
-> Release permissions, branch rules, and deployment workflows live exclusively in [Operations](../operations/README.md) so there is never a competing release procedure.
+> Release permissions, branch governance, and deployment runbooks live under [Operations](../operations/README.md).
 
 ## Further reading
 
