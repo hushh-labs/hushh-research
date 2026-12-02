@@ -18,6 +18,7 @@ import type { ConnectorsPanelPresentation, ConnectorDetailPresentation } from "@
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import type { PrepareRecovery } from "@/lib/connections/custom-connector-setup";
+import { connectorAccessPurpose } from "@/lib/agent/connector-access-copy";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 
 /** Connector setup stays on the existing owner-vault and pod transport paths. */
@@ -110,7 +111,11 @@ export function PrivateOwnerConnectorsPanel(props: {
         ? "Verified · Account and balance tools ready"
         : stripe.status === "connected"
           ? "Connected · Account tools need verification"
-          : "Payouts and optional Stripe tools";
+          : stripe.status === "saved"
+            ? "Saved · Check connection"
+            : stripe.status === "unavailable"
+              ? "Your agent could not verify this connection"
+              : "Not connected";
     const webBody = <div className={inDrawer ? "flex h-full min-h-0 flex-col bg-background text-foreground" : "min-w-0 space-y-5"}>
       {inDrawer ? (
         <header className="flex shrink-0 items-center justify-between gap-2 px-4 pb-3 pt-4">
@@ -145,8 +150,17 @@ export function PrivateOwnerConnectorsPanel(props: {
                 testId="private-stripe-row"
                 leading={<ConnectorVectorGlyph id="stripe" variant="profile" />}
                 title="Stripe"
-                description={stripeSummaryDescription}
-                textOverflow="truncate"
+                description={
+                  props.showAccessDetails ? (
+                    <>
+                      <span>{stripeSummaryDescription}</span>
+                      <span className="block pt-0.5">{connectorAccessPurpose("stripe")}</span>
+                    </>
+                  ) : (
+                    stripeSummaryDescription
+                  )
+                }
+                textOverflow={props.showAccessDetails ? undefined : "truncate"}
                 onClick={() => select("stripe")}
                 chevron
               />

@@ -19,6 +19,7 @@ import {
 } from "@/lib/google/google-oauth-popup";
 import {
   clearGmailOAuthPopupAttempt,
+  consumeStoredGmailOAuthPopupSettlement,
   createGmailOAuthPopupAttempt,
   isGmailOAuthPopupSettlement,
   navigateGmailOAuthPopup,
@@ -324,6 +325,8 @@ export function connectGmailInPlace(
           ),
           matches: settlement.matches,
           storageValue: readGmailOAuthPopupSettlementFallback,
+          readStoredSettlement: () =>
+            consumeStoredGmailOAuthPopupSettlement(attempt.attemptId),
         });
         if (!current()) return "stale";
         if (input.cancelSignal?.aborted) return "not_connected";
@@ -514,6 +517,8 @@ export function connectCalendarInPlace(
             value.service === "calendar" &&
             value.attemptId === attempt.attemptId,
           storageValue: readGoogleOAuthPopupSettlement,
+          readStoredSettlement: () =>
+            consumeStoredGoogleOAuthPopupSettlement(attempt.attemptId),
         });
         if (!current()) return "stale";
         if (input.cancelSignal?.aborted) return "not_connected";

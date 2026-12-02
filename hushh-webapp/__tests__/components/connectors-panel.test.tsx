@@ -2152,5 +2152,60 @@ describe("supported connector catalog", () => {
       expect(within(region).getByRole("button", { name: "Refresh live" })).toBeEnabled();
       expect(within(region).getByRole("button", { name: "Add bank" })).toBeEnabled();
     });
+
+    it("renders uniform Connect actions for Plaid, Stripe, and live Google Drive without Discovery pending jargon", async () => {
+      state.financial = { loading: false, error: null, data: { data: {} } };
+      state.overview.mockResolvedValue({
+        connectors: [
+          {
+            connectorId: "google_drive",
+            displayName: "Drive",
+            description: "Full Google Drive",
+            authStyle: "oauth",
+            status: "not_connected",
+            profile: "live",
+            available: true,
+          },
+          {
+            connectorId: "stripe",
+            displayName: "Stripe",
+            description: "Stripe payments and MCP tools",
+            authStyle: "oauth",
+            status: "not_connected",
+            available: false,
+            catalogCard: true,
+            catalogState: "discovery_pending",
+            stripeReadiness: {
+              toolingConnected: false,
+              accountVerified: false,
+              environmentVerified: false,
+              accountToolsAvailable: false,
+              capability: "documentation_only",
+              nextStep: "authenticated_account_contract_required",
+              managementPath: "/one/profile/connectors",
+              verificationState: "unsupported",
+            },
+          },
+        ],
+        features: {
+          connections_panel_v2: true,
+          google_drive_connection: true,
+          google_drive_live: true,
+        },
+      });
+      render(panel());
+      const gmailConnect = await screen.findByRole("button", { name: "Connect Gmail" });
+      const driveConnect = screen.getByRole("button", { name: "Review Google Drive access" });
+      const calendarConnect = screen.getByRole("button", { name: "Connect Calendar" });
+      const plaidConnect = screen.getByRole("button", { name: "Connect Plaid" });
+      const stripeConnect = screen.getByRole("button", { name: "Connect Stripe" });
+      for (const button of [gmailConnect, driveConnect, calendarConnect, plaidConnect, stripeConnect]) {
+        expect(button).toHaveTextContent("Connect");
+        expect(button).toBeEnabled();
+      }
+      expect(screen.queryByText("Discovery pending")).not.toBeInTheDocument();
+      fireEvent.click(stripeConnect);
+      expect(await screen.findByRole("region", { name: "Stripe details" })).toBeInTheDocument();
+    });
   });
 });
