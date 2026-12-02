@@ -48,12 +48,12 @@ Every root, pillar, and module entrypoint uses a **Hybrid Tiered** layout:
 
 ### 2. Full brand visual system and living diagrams
 
-- **Theme-aware hero assets on root and pillar doors:** Landing pages use GitHub-native `<picture>` dark/light 2x Retina brand graphics stored under `docs/assets/brand/` so documentation renders cleanly in both dark and light GitHub themes.
+- **Mobile-first dark/light hero assets:** Root `README.md` and `docs/README.md` use compact `800px`-logical 2x Retina `<picture>` hero banners (`docs/assets/brand/`) with large display typography (`>= 22px` logical) and zero text-heavy raster diagrams or skinny pillar banners, so pages remain effortless to read on phones and desktop alike.
 - **Three-tier living Mermaid standard:** Upgrade flat box charts into reviewable Mermaid-as-code diagrams covering:
   1. **Trust-boundary and topology subgraphs** separating Owner Device, Control Plane, Private Runtimes (Personal Sandbox / BYOC), and External Connectors.
   2. **End-to-end sequence flows** showing consent, encryption, wake, and refusal paths.
   3. **Lifecycle state machines** showing hosting cutover, background preparation, and approval transitions.
-- **Scannable GitHub primitives:** Use GitHub callout alerts (`NOTE`, `IMPORTANT`, `CAUTION`), explicit maturity pills (`Live`, `Preview`, `Proposed`), compact comparison tables, and collapsible drawers for deep agent checklists.
+- **Scannable, mobile-first GitHub primitives:** Lead with confident product and architectural clarity (never internal staging or validation logs on public front doors), use vertical `flowchart TB` Mermaid diagrams with concise node labels, prefer clean bullets and 2-column tables over wide status matrices, use modular `Community` navigation, and keep coding-agent checklists inside collapsible drawers.
 - **Clean typography:** Never use em dashes or en dashes in maintained documentation prose or diagrams.
 
 ### 3. Zero-archive distillation and truthfulness

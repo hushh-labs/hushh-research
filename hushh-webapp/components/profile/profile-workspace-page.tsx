@@ -173,6 +173,7 @@ import {
 } from "@/lib/navigation/profile-routes";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import {
+  attachEmailPreferenceAnchorScroll,
   buildProfilePaneHref,
   popProfilePaneLocation,
   profileLegalParentForPresentation,
@@ -2955,6 +2956,37 @@ function ProfilePageContent({
     vaultAccess.needsUnlock,
   ]);
 
+  const paneSurfaceOpen =
+    presentation === "pane"
+      ? resolveProfilePaneUrlState(searchParams).open
+      : presentation === "native-page"
+        ? nativeMenuOpen
+        : true;
+
+  useEffect(() => {
+    if (
+      authLoading ||
+      !user ||
+      !applicationOwnerId ||
+      vaultAccess.needsUnlock ||
+      !paneSurfaceOpen ||
+      activePanel !== "account" ||
+      activeDetail !== null ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+    return attachEmailPreferenceAnchorScroll(window, document);
+  }, [
+    activeDetail,
+    activePanel,
+    applicationOwnerId,
+    authLoading,
+    paneSurfaceOpen,
+    user,
+    vaultAccess.needsUnlock,
+  ]);
+
   if (authLoading || !user || !applicationOwnerId) {
     return null;
   }
@@ -3745,8 +3777,12 @@ function ProfilePageContent({
           chevron onClick={() => openVaultBackedPanel("payouts")} />
       </SettingsGroup>
       <SettingsGroup title="Email preferences">
-        <MarketingPreferencePanel model={emailPreference} />
-        <AttemptEmailPanel owner={activePanel === "account" ? applicationOwnerId ?? null : null} />
+        <div id="email-updates">
+          <MarketingPreferencePanel model={emailPreference} />
+        </div>
+        <div id="activity-emails">
+          <AttemptEmailPanel owner={activePanel === "account" ? applicationOwnerId ?? null : null} />
+        </div>
       </SettingsGroup>
       <SettingsGroup title="Account actions">
         <SettingsRow

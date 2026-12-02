@@ -1,49 +1,36 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-operations-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-operations-light.png" />
-    <img alt="Operations and Release Governance" src="../assets/brand/pillar-operations-light.png" width="100%" />
-  </picture>
-</p>
-
 # Operations
 
-[Documentation](../README.md) · **Intent:** Runbooks & acceptance truth
+[Documentation](../README.md)
+
+Runbooks for hosting, environment profiles, CI admission, explicit releases, observability, and recovery.
 
 > [!CAUTION]
-> **Operate What Is Actually Serving:** Verify live revision state and recorded operations before retrying updates, cleanup, or provider mutations. Merging code to any branch never deploys automatically.
-
-Trusted deployment workflows execute from `main` while application sources stay isolated on their protected environment branches (`dev`, `uat`, `main`). Live GitHub teams, exact-SHA validation, `YY.M.N` release-train tracking, zero-traffic dark Production staging gates, and rollback checks remain authoritative.
+> **Verify Live State Before Mutating:** Confirm active revision state and recorded operations before retrying deployments, cleanup, or cloud mutations. Merging code to any branch never deploys automatically.
 
 ## Visual Map
 
 ```mermaid
-flowchart LR
-  subgraph Admission["Source & Admission"]
-    source["Reviewed source revision"]
-    validate["Exact-SHA CI & Merge Queue"]
-  end
-
-  subgraph Rollout["Explicit Release & Proof"]
-    release["Authorized workflow dispatch"]
-    observe["Live health & provenance readback"]
-    recover["Rollback or reconciled cleanup"]
-  end
+flowchart TB
+  source["Reviewed Source Revision"]
+  validate["Exact-SHA CI & Merge Queue"]
+  release["Explicit Workflow Dispatch"]
+  observe["Live Health & Provenance Check"]
+  recover["Rollback or Reconciled Cleanup"]
 
   source --> validate
   validate --> release
   release --> observe
-  observe -.->|Incident or drift| recover
+  observe -.->|"Incident or drift"| recover
 ```
 
 ## Operator runbook map
 
 | Operational task | Guide |
 | --- | --- |
-| Branches, teams, CI, and deployment flow | [CI and releases](releases/ci.md) · [Branch governance](releases/branch-governance.md) · [YY.M.N release control](releases/release-control-and-versioning.md) |
+| Branches, teams, CI, and deployment flow | [CI and releases](releases/ci.md) · [Branch governance](releases/branch-governance.md) · [Release control](releases/release-control-and-versioning.md) |
 | Local and cloud environment profiles | [Environments](environments.md) · [Configuration and secrets](configuration/env-and-secrets.md) |
 | Install or update a private agent | [Private deployment runbook](hosting/dev-pod-first-light-runbook.md) |
-| Verify source truth versus live acceptance | [Private-agent acceptance](acceptance/private-agents.md) |
+| Verify installed runtime acceptance | [Private-agent acceptance](acceptance/private-agents.md) |
 | Operate encrypted Files libraries | [Files operations](hosting/private-files-library.md) |
 | Remove cloud resources or delete accounts | [Cleanup and deletion](identity/account-deletion-rollout.md) |
 | Recover from failure | [Pod recovery](hosting/pod-backup-and-recovery.md) · [Database recovery](production-db-backup-and-recovery.md) · [Source rollback](releases/source-snapshot-rollback.md) |
@@ -72,6 +59,6 @@ Follow the canonical [Admin release SOP](../../.agents/skills/repo-operations/re
 <summary><strong>For coding agents: release safety invariants</strong></summary>
 
 - Always dispatch `deploy-dev.yml`, `deploy-uat.yml`, and `deploy-production.yml` with `--ref main` while passing the exact tested `sha` for the target branch.
-- Preserve UAT and Production runtimes untouched when working on Dev-scoped tasks; docs-only PRs across `dev`, `uat`, and `main` never trigger runtime deployments.
+- Docs-only PRs across `dev`, `uat`, and `main` never trigger runtime deployments.
 
 </details>

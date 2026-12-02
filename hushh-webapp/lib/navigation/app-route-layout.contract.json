@@ -1432,6 +1432,44 @@
     }
   },
   {
+    "route": "/email/unsubscribe/[token]",
+    "mode": "hidden",
+    "persistentChrome": "none",
+    "exemptionReason": "Public one-click email unsubscribe route is a standalone unauthenticated preference confirmation surface outside the signed-in app shell.",
+    "voicePlaybook": {
+      "playbookId": "route.email.unsubscribe.token",
+      "purpose": "Help the person confirm or review their email unsubscribe preference through the visible controls.",
+      "screen": "app",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Completion is shown only after the correlated browser settlement succeeds.",
+      "nextRoute": null,
+      "returnPolicy": "navigate",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/email/unsubscribe/uat-preview",
+          "expected": null
+        }
+      ],
+      "kind": "surface-owned",
+      "reason": "Public one-click email unsubscribe route is a standalone unauthenticated preference confirmation surface outside the signed-in app shell."
+    }
+  },
+  {
     "route": "/one/location/request/[token]",
     "mode": "hidden",
     "exemptionReason": "Legacy public one-location link path. Forwards to /one/location/view/[token]; kept only so links minted before the rename keep resolving.",
