@@ -121,6 +121,20 @@ class GmailLiveReceiptDetailRequest(BaseModel):
     source_id: str = Field(min_length=1, max_length=340)
 
 
+class GmailLiveReceiptResolveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str = Field(min_length=1, max_length=128)
+    source_id: str = Field(min_length=1, max_length=340)
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    owner_category_vocabulary: list[str] = Field(
+        default_factory=list, max_length=MAX_OWNER_VOCABULARY
+    )
+    owner_merchant_overrides: list[GmailOwnerMerchantOverride] = Field(
+        default_factory=list, max_length=MAX_OWNER_OVERRIDES
+    )
+
+
 class GmailReceiptNoticePrior(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -242,6 +256,9 @@ class GmailLiveReceiptItem(BaseModel):
         ]
         | None
     ) = None
+    resolvable_signals: list[Literal["thread_context", "attachment_ocr", "merchant_peers"]] = Field(
+        default_factory=list, max_length=3
+    )
     receipt_date: str | None = Field(default=None, max_length=64)
     gmail_internal_date: str | None = Field(default=None, max_length=64)
     subject: str | None = Field(default=None, max_length=1_000)
@@ -375,6 +392,17 @@ class GmailLiveReceiptDetailResponse(BaseModel):
     )
 
 
+class GmailLiveReceiptResolveResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["resolved", "unchanged", "unavailable"]
+    item: GmailLiveReceiptItem | None = None
+    tools_used: list[str] = Field(default_factory=list, max_length=8)
+    reason_code: Literal[
+        "resolved", "disabled", "no_new_evidence", "multimodal_unsupported", "timeout", "busy"
+    ]
+
+
 def _service():
     return get_gmail_receipts_service()
 
@@ -500,6 +528,7 @@ def _live_receipt_http_error(exc: Exception) -> HTTPException:
             "GMAIL_RECEIPT_NOTICE_UNAVAILABLE": "One can't check right now.",
             "GMAIL_RECEIPT_NOTICE_INVALID": "One got an unusable answer.",
             "GMAIL_RECEIPT_NOTICE_IN_PROGRESS": "One is already checking.",
+            "GMAIL_RECEIPT_RESOLVE_BUSY": "Deep receipt resolution is busy. Please try again shortly.",
         }
         return HTTPException(
             status_code=503
@@ -515,6 +544,7 @@ def _live_receipt_http_error(exc: Exception) -> HTTPException:
                 in {
                     "GMAIL_CONNECTION_CHANGED",
                     "GMAIL_RECEIPT_SCAN_IN_PROGRESS",
+                    "GMAIL_RECEIPT_RESOLVE_BUSY",
                     "GMAIL_PROVIDER_UNAVAILABLE",
                     "GMAIL_RECEIPT_SCAN_TIMEOUT",
                     "GMAIL_RECEIPT_DETAIL_TIMEOUT",
@@ -1014,6 +1044,72 @@ async def gmail_live_receipt_detail(
         raise
     except Exception as exc:
         logger.warning("kai.gmail.live_receipt_detail_failed error=%s", type(exc).__name__)
+        raise _live_receipt_http_error(exc) from None
+
+
+@router.post("/gmail/receipts/resolve", response_model=GmailLiveReceiptResolveResponse)
+async def gmail_live_receipt_resolve(
+    payload: GmailLiveReceiptResolveRequest,
+    response: Response,
+    firebase_uid: str = Depends(require_firebase_auth),
+    token_data: dict = Depends(hub_content_owner),
+):
+    """On-demand Stage-4 ADK deep resolution for one selected receipt."""
+
+    owner = _live_receipt_owner(
+        firebase_uid=firebase_uid,
+        token_data=token_data,
+        requested_user_id=payload.user_id,
+    )
+    _no_store(response)
+
+    async def require_current_access() -> None:
+        await _revalidate_live_receipt_access(token_data=token_data, owner=owner)
+
+    try:
+        account = payload.account_id or "default"
+        result = await _live_receipts_service().resolve(
+            user_id=owner,
+            source_id=payload.source_id,
+            consent_token=str(token_data.get("token") or ""),
+            require_access=require_current_access,
+            **({"account_id": account} if account != "default" else {}),
+            **(
+                {"owner_category_vocabulary": payload.owner_category_vocabulary}
+                if payload.owner_category_vocabulary
+                else {}
+            ),
+            **(
+                {
+                    "owner_merchant_overrides": [
+                        item.model_dump(exclude_none=True)
+                        for item in payload.owner_merchant_overrides
+                    ]
+                }
+                if payload.owner_merchant_overrides
+                else {}
+            ),
+        )
+        GmailLiveReceiptResolveResponse.model_validate(result)
+        logger.info(
+            "kai.gmail.live_receipt_resolve_completed status=%s reason_code=%s tools=%d",
+            result.get("status") if isinstance(result, dict) else None,
+            result.get("reason_code") if isinstance(result, dict) else None,
+            len(result.get("tools_used") or []) if isinstance(result, dict) else 0,
+        )
+        return result
+    except HTTPException:
+        raise
+    except ValidationError:
+        raise _live_receipt_http_error(
+            GmailApiError(
+                "Receipt deep resolution could not validate its response.",
+                status_code=500,
+                code="GMAIL_RECEIPT_CONTRACT_MISMATCH",
+            )
+        ) from None
+    except Exception as exc:
+        logger.warning("kai.gmail.live_receipt_resolve_failed error=%s", type(exc).__name__)
         raise _live_receipt_http_error(exc) from None
 
 

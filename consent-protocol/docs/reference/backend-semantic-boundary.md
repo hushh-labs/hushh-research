@@ -991,6 +991,69 @@ would sit on the drift list above. It is declared, and scoped, as catalog search
   recording only sanitized counts/status and never mailbox content or
   identifiers.
 
+### Declared: on-demand receipt deep resolution
+
+- Owning agents: the Email specialist children
+  `agent_email_receipt_deep_resolver` (ADK `LlmAgent(mode="task")` with
+  pinned read-only tools) and `agent_email_receipt_ocr` (ADK `single_turn`
+  multimodal OCR gene for receipt images and scanned PDFs). No parallel router
+  or unpinned Gmail tool participates in deep resolution; these manifest-owned
+  children decide whether retrieved thread replies, attachments, or peer
+  messages resolve missing or low-confidence amounts, merchants, categories, or
+  statuses.
+- Manifest path: `consent-protocol/hushh_mcp/agents/email/agent.yaml` (mirrored
+  into `contracts/agents/product-agent-registry.v2.json` via
+  `generate_product_agent_registry.py`; kill switch
+  `KAI_RECEIPT_DEEP_RESOLVER_ENABLED` is read in Python code, returning
+  `status="unavailable"`, `reason_code="disabled"` with 0 Gmail/LLM calls when
+  disabled).
+- Structured output contracts: `ReceiptDeepResolutionOutput` and
+  `ReceiptOcrOutput` in `consent-protocol/hushh_mcp/agents/email/runtime.py`,
+  `GmailLiveReceiptResolveResponse` (`status`, `item`, `tools_used`,
+  `reason_code`) and `resolvable_signals` on `GmailLiveReceiptItem` in
+  `consent-protocol/api/routes/kai/gmail.py`, plus the strictly content-free
+  doorbell `sync-hint` response (`pending_count`, `latest_history_id`,
+  `watch_active`, `watch_expires_ms`, `recovery_required`, `watch_scope`) on
+  `GET /api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint`.
+- Pinned tool & validator boundaries:
+  - `receipt_resolver_tools.py` exposes exactly 3 read-only ADK
+    `FunctionTool`s pinned server-side to the target receipt (the model can
+    never pass arbitrary `thread_id`, `attachment_id`, `message_id`, domain, or
+    query strings): `read_same_thread_messages` (<= 4 siblings),
+    `read_receipt_attachment` (0-based index `0..3`, strict magic-byte check
+    for `%PDF-`, PNG, JPEG, WebP and `<= 3 MB`, rejecting SVG/HTML/macros/
+    unknown; text PDFs use `IsolatedDocumentParser`, scanned PDFs and images
+    invoke `agent_email_receipt_ocr` with graceful `multimodal_unsupported`
+    degradation on text-only models), and `read_batch_merchant_peers` (<= 3
+    peers via `from:{sender_root_domain} newer_than:180d`, strictly refused
+    with 0 Gmail calls unless `sender_domain_role == "direct_candidate"`).
+  - `receipt_deep_resolver.py` & `receipt_deep_validation.py` bound execution
+    to `max_llm_calls=4`, `total_timeout_s=25.0`, per-tool `8.0s`, and `6 MB`
+    Gmail byte budget. Every resolved field passes deterministic verification
+    through `ReceiptGroundingPlugin` (`verify_grounded_money` across target +
+    retrieved pools), `category_contract.py`, and `merchant_domain.py`;
+    hallucinated or unquoted values are rejected fail-closed (`unchanged` /
+    `no_new_evidence`). Verified resolutions set `extraction_tier =
+    "tier2_adk_deep"` and grounded `amount_provenance` (`thread`,
+    `attachment_ocr`, `pdf_attachment`, or `email_body`).
+  - `ReceiptTelemetryPlugin` (`receipt_telemetry_plugin.py`) emits strictly
+    numeric/enum `receipt_pipeline.telemetry` logs across batch extraction,
+    reconciliation, deep resolution, and attachment OCR with zero plaintext PII.
+  - Pod ingress (`api/middlewares/pod_ingress.py`) allowlists only
+    `/receipts/resolve` and `/receipts/sync-hint` under the owner app session
+    (`role="app"`, `scope="pkm.read"`). Pod deep resolve uses a separate
+    `_RESOLVE_SEMAPHORE(2)` returning HTTP `503` `GMAIL_RECEIPT_RESOLVE_BUSY`
+    when saturated so on-demand resolves never block page scans. Doorbell
+    all-mail watch (`labelFilterAction: "exclude"`, `labelIds: ["SPAM",
+    "TRASH", "DRAFT"]`) is gated by `POD_GMAIL_WATCH_ALL_MAIL_ENABLED` for
+    instant rollback to `INBOX` scope.
+- Live eval before production promotion: `consent-protocol/scripts/eval_mail_receipts_harness.py
+  --mode offline` verifies all deterministic Stage 1–4 security, grounding,
+  pinned-tool, magic-byte, and telemetry PII-canary invariants at `$0` cost in
+  CI. Opt-in `--mode live` (with `--max-llm-calls` & `--max-usd-budget` guards)
+  plus consented UAT live evaluation on real multi-language, scanned-attachment,
+  and thread-followup receipts remain required before production promotion.
+
 ### Declared: Email receipt requests handed back to One's receipt functions
 
 - Owning agent: `agent_email_read_planner`. From the owner's current request alone

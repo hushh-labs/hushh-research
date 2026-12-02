@@ -162,7 +162,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^browser\/tasks\/browser_[a-f0-9]{32}\/captured-login\/(claim|dismiss)$/,
   /^connectors\/(gmail|calendar|drive|contacts)$/,
   /^connectors\/gmail\/accounts(\/[a-f0-9]{32})?$/,
-  /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/(scan|detail|notice|notice-source)$/,
+  /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/(scan|detail|notice|notice-source|resolve|sync-hint)$/,
   /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/state\/(tracking|topics|receipt_prefs)\/(read|write)$/,
   /^circle-rules\/rule_[a-z0-9][a-z0-9_-]{7,63}(\/toggle)?$/,
   /^agent-chat\/(history|conversations)\/[A-Za-z0-9_-]{1,256}$/,
@@ -336,9 +336,16 @@ export async function ownerPodRequest(
       throw new Error("POD_PLAID_VAULT_REQUEST_REFUSED");
     }
   }
-  if (/^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\//.test(route) &&
-      (session.role !== "app" || !session.scopes.includes("pkm.read") || method !== "POST")) {
-    throw new Error("POD_MAIL_RECEIPT_READ_REFUSED");
+  if (/^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\//.test(route)) {
+    const isSyncHint = route.endsWith("/receipts/sync-hint");
+    if (
+      session.role !== "app" ||
+      !session.scopes.includes("pkm.read") ||
+      method !== (isSyncHint ? "GET" : "POST") ||
+      (isSyncHint && body != null)
+    ) {
+      throw new Error("POD_MAIL_RECEIPT_READ_REFUSED");
+    }
   }
   if (/^connectors\/gmail\/accounts\/[a-f0-9]{32}\/state\//.test(route) &&
       (session.role !== "app" || !session.scopes.includes(route.endsWith("/write") ? "pod.act" : "pkm.read") || method !== "POST")) {

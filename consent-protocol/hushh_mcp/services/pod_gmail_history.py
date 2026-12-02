@@ -6,12 +6,40 @@ No message bodies or model calls are admitted by provider notifications.
 
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable, Optional, Protocol
+import os
+from typing import Any, Awaitable, Callable, Literal, Optional, Protocol
 
 from hushh_mcp.services import pod_gmail_work as work_queue
 
 MAX_PAGES = 5
+_EXCLUDED_LABELS = frozenset({"SPAM", "TRASH", "DRAFT"})
 Listener = Callable[[list[str]], Awaitable[None]]
+
+
+def watch_all_mail_enabled() -> bool:
+    """Honor kill switch for all-mail Gmail watch (excluding SPAM/TRASH/DRAFT)."""
+    raw = os.getenv("POD_GMAIL_WATCH_ALL_MAIL_ENABLED", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def watch_scope() -> Literal["all_mail", "inbox"]:
+    return "all_mail" if watch_all_mail_enabled() else "inbox"
+
+
+def watch_request_payload(topic: str) -> tuple[dict[str, Any], Literal["all_mail", "inbox"]]:
+    if watch_all_mail_enabled():
+        return (
+            {
+                "topicName": topic,
+                "labelIds": ["SPAM", "TRASH", "DRAFT"],
+                "labelFilterAction": "exclude",
+            },
+            "all_mail",
+        )
+    return (
+        {"topicName": topic, "labelIds": ["INBOX"], "labelFilterBehavior": "INCLUDE"},
+        "inbox",
+    )
 
 
 class GmailDoorbellUnavailable(RuntimeError):
@@ -21,9 +49,15 @@ class GmailDoorbellUnavailable(RuntimeError):
 class HistoryPort(Protocol):
     @property
     def history_sequence(self) -> int: ...
-    async def stored_point(self) -> Optional[dict[str, Any]]: ...
+    async def stored_point(self, *, account_id: str = "") -> Optional[dict[str, Any]]: ...
     async def _store(
-        self, history_id: int, email: str, *, expected_seq: int | None = None, **extra: Any
+        self,
+        history_id: int,
+        email: str,
+        *,
+        expected_seq: int | None = None,
+        account_id: str = "",
+        **extra: Any,
     ) -> None: ...
     async def _call(
         self, method: str, path: str, token: str, **kwargs: Any
@@ -40,12 +74,14 @@ def history_id(value: Any) -> Optional[int]:
 async def read_page(
     doorbell: HistoryPort, token: str, start: int, page: str = ""
 ) -> dict[str, Any]:
-    params = {
+    all_mail = watch_all_mail_enabled()
+    params: dict[str, Any] = {
         "startHistoryId": str(start),
         "historyTypes": "messageAdded",
-        "labelId": "INBOX",
         "maxResults": 100,
     }
+    if not all_mail:
+        params["labelId"] = "INBOX"
     if page:
         params["pageToken"] = page
     status, body = await doorbell._call("GET", "/history", token, params=params)
@@ -56,7 +92,16 @@ async def read_page(
     ids: list[str] = []
     for entry in body.get("history") or []:
         for added in (entry or {}).get("messagesAdded") or []:
-            message_id = str(((added or {}).get("message") or {}).get("id") or "")
+            msg_obj = (added or {}).get("message") or {}
+            if all_mail:
+                labels = {
+                    str(lbl).upper()
+                    for lbl in (msg_obj.get("labelIds") or [])
+                    if isinstance(lbl, str)
+                }
+                if labels & _EXCLUDED_LABELS:
+                    continue
+            message_id = str(msg_obj.get("id") or "")
             if message_id and message_id not in ids:
                 if len(message_id) > 256 or len(ids) >= 1000:
                     raise GmailDoorbellUnavailable("HISTORY_PAGE_TOO_LARGE")
@@ -77,6 +122,8 @@ async def prepare_batch(
     observed_seq: int,
     binding: dict[str, str],
     listeners: tuple[Listener, ...],
+    *,
+    account_id: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any], int]:
     batch = pending.get("batch")
     if batch is None:
@@ -88,6 +135,7 @@ async def prepare_batch(
                 start,
                 email,
                 expected_seq=observed_seq,
+                account_id=account_id,
                 **doorbell._watch_fields(point),
                 pending=pending,
             )
@@ -98,6 +146,7 @@ async def prepare_batch(
             start,
             email,
             expected_seq=observed_seq,
+            account_id=account_id,
             **doorbell._watch_fields(point),
             pending=pending,
         )
@@ -107,10 +156,10 @@ async def prepare_batch(
     try:
         # The identifier consumer and cursor share one sealed CAS below.
         # Optional sinks must also be durable and idempotent before return.
-        work = work_queue.enqueue(point, list(batch["ids"]), binding)
+        work = work_queue.enqueue(point, list(batch["ids"]), binding, account_id=account_id)
         for listener in listeners:
             await listener(list(batch["ids"]))
-        work_queue.require_binding(binding)
+        work_queue.require_binding(binding, account_id)
     except Exception as exc:
         reason = str(exc)
         pending["errorCode"] = (
@@ -127,6 +176,7 @@ async def prepare_batch(
             start,
             email,
             expected_seq=observed_seq,
+            account_id=account_id,
             **doorbell._watch_fields(point),
             pending=pending,
         )
@@ -141,9 +191,11 @@ async def advance(
     to: Optional[int],
     binding: dict[str, str],
     listeners: tuple[Listener, ...],
+    *,
+    account_id: str = "",
 ) -> dict[str, Any]:
-    work_queue.require_binding(binding)
-    point = await doorbell.stored_point()
+    work_queue.require_binding(binding, account_id)
+    point = await doorbell.stored_point(account_id=account_id)
     start = history_id((point or {}).get("historyId"))
     if start is None:
         raise GmailDoorbellUnavailable("WATCH_BASELINE_REQUIRED")
@@ -153,27 +205,38 @@ async def advance(
     ):
         raise GmailDoorbellUnavailable("MAILBOX_CHANGED_REQUIRES_RECOVERY")
     if (point.get("work") or {}).get("messageIds"):
-        work_queue.require_binding(point["work"])
+        work_queue.require_binding(point["work"], account_id)
     pending = dict(point.get("pending") or {})
     if pending.get("batch") and not pending.get("binding"):
         raise GmailDoorbellUnavailable("MAILBOX_CHANGED_REQUIRES_RECOVERY")
     if pending.get("binding"):
-        work_queue.require_binding(pending["binding"])
+        work_queue.require_binding(pending["binding"], account_id)
     if to is not None and to <= start and not pending:
         return {"status": "duplicate", "new": 0}
     target = max(history_id(pending.get("target")) or start, to or start)
     if not pending or target != history_id(pending.get("target")):
         pending.update(target=str(target), binding=binding)
-        await doorbell._store(start, email, **doorbell._watch_fields(point), pending=pending)
+        await doorbell._store(
+            start, email, account_id=account_id, **doorbell._watch_fields(point), pending=pending
+        )
     count = 0
     for _ in range(MAX_PAGES):
-        point = await doorbell.stored_point()
+        point = await doorbell.stored_point(account_id=account_id)
         observed_seq = doorbell.history_sequence
         if int(point["historyId"]) != start:
             raise GmailDoorbellUnavailable("WORK_CHANGED_RETRY")
         pending = dict(point.get("pending") or {})
         batch, work, observed_seq = await prepare_batch(
-            doorbell, token, start, email, point, pending, observed_seq, binding, listeners
+            doorbell,
+            token,
+            start,
+            email,
+            point,
+            pending,
+            observed_seq,
+            binding,
+            listeners,
+            account_id=account_id,
         )
         count += len(batch["ids"])
         fields = {**doorbell._watch_fields(point), "work": work}
@@ -188,6 +251,7 @@ async def advance(
                 start,
                 email,
                 expected_seq=observed_seq,
+                account_id=account_id,
                 **fields,
                 pending=pending,
             )
@@ -199,6 +263,7 @@ async def advance(
             newest,
             email,
             expected_seq=observed_seq,
+            account_id=account_id,
             **fields,
             pending=remaining,
         )
@@ -214,6 +279,7 @@ def watch_fields(point: dict[str, Any]) -> dict[str, Any]:
             "watchRenewedMs",
             "watchTopic",
             "watchConfigGeneration",
+            "watchScope",
             "work",
             "accountSubject",
         )
@@ -234,4 +300,37 @@ async def notification_status(doorbell: HistoryPort) -> dict[str, Any]:
         "queuedCount": queued,
         "watchExpiresMs": point.get("watchExpiresMs"),
         "configGeneration": point.get("watchConfigGeneration"),
+    }
+
+
+def build_receipt_sync_hint(
+    point: dict[str, Any], *, expected_subject: str, now_ms: int
+) -> dict[str, Any]:
+    """Project one mailbox's watch point into a strictly content-free receipt sync hint."""
+    pending_map = point.get("pending") if isinstance(point.get("pending"), dict) else {}
+    work_map = point.get("work") if isinstance(point.get("work"), dict) else {}
+    queued_ids = work_map.get("messageIds") if isinstance(work_map.get("messageIds"), list) else []
+    batch_ids = (
+        (pending_map.get("batch") or {}).get("ids")
+        if isinstance(pending_map.get("batch"), dict)
+        else []
+    ) or []
+    pending_count = len(set(queued_ids) | set(batch_ids))
+    raw_history = history_id(point.get("historyId"))
+    expires_val = history_id(point.get("watchExpiresMs"))
+    error_code = str(pending_map.get("errorCode") or "")
+    recovery_required = error_code in {
+        "HISTORY_GAP_REQUIRES_RECOVERY",
+        "MAILBOX_CHANGED_REQUIRES_RECOVERY",
+        "OWNER_READ_BACKLOG_FULL",
+    } or (bool(point.get("accountSubject")) and point.get("accountSubject") != expected_subject)
+    stored_scope = point.get("watchScope")
+    effective_scope = stored_scope if stored_scope in {"all_mail", "inbox"} else watch_scope()
+    return {
+        "pending_count": pending_count,
+        "latest_history_id": str(raw_history) if raw_history is not None else None,
+        "watch_active": expires_val is not None and expires_val > now_ms,
+        "watch_expires_ms": expires_val,
+        "recovery_required": recovery_required,
+        "watch_scope": effective_scope,
     }

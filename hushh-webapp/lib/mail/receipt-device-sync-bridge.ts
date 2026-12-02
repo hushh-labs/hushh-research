@@ -8,7 +8,7 @@ import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { MailReceiptResourceService } from "@/lib/services/mail-receipt-resource-service";
 import { useVault } from "@/lib/vault/vault-context";
 
-import { registerReceiptSyncAuth, startBackgroundReceiptSync } from "./receipt-device-sync";
+import { registerReceiptSyncAuth, startBackgroundReceiptSync, warmHydrateReceiptsOnUnlock } from "./receipt-device-sync";
 
 /**
  * App-level: once unlocked with Gmail connected (including right after a new
@@ -31,6 +31,16 @@ export function ReceiptDeviceSyncBridge(): null {
   const account = mail?.resolving ? null : mail?.private ? slot : status?.connected === true && !status.revoked && status.needs_reauth !== true && status.receipt_sync_available !== false
     ? status.google_sub || status.google_email || null : null;
   useEffect(() => (ownerId && user ? registerReceiptSyncAuth(ownerId, idTokenProvider) : undefined), [ownerId, user, idTokenProvider]);
+  useEffect(() => {
+    if (!unlocked || !ownerId || !vaultKey || !vaultOwnerToken) return;
+    let active = true;
+    // Hydrate local encrypted IndexedDB immediately on unlock, in parallel with mailbox inventory verification.
+    void warmHydrateReceiptsOnUnlock(
+      { userId: ownerId, vaultKey, vaultOwnerToken, isCurrent: () => active },
+      slot,
+    ).catch(() => undefined);
+    return () => { active = false; };
+  }, [unlocked, ownerId, vaultKey, vaultOwnerToken, slot]);
   useEffect(() => {
     if (!unlocked || !ownerId || !vaultKey || !vaultOwnerToken || !account) return;
     let active = true;

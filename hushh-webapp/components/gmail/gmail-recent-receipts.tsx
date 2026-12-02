@@ -19,7 +19,7 @@ import { ReceiptCollectionOverview, receiptCollectionOverview } from "./receipt-
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { MailActionButton as Button } from "./mail-action-button";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { ChevronRight } from "@/components/icons";
+import { ChevronRight, Loader2, ScanSearch } from "@/components/icons";
 import { SectionHeader } from "@/components/app-ui/page-sections";
 import { surfaceDataTableShellClassName } from "@/lib/morphy-ux/surfaces";
 import {
@@ -52,12 +52,18 @@ import { summarizeMonth } from "@/lib/mail/receipt-month-summary";
 import { calendarDatePattern, parseReceiptDate } from "@/lib/mail/receipt-date";
 import { InsightCard, InsightReviewSheet, InsightsSheet, useCancellationConfirmation, useNoticeInsights } from "./receipts/receipt-insights-ui";
 import { MonthHeader, ReceiptControls, ReceiptRowButton } from "./receipts/receipt-list-ui";
+import {
+  useReceiptAutoEnrich,
+  type ReceiptResolveOutcome,
+  type ResolveReceiptHandler,
+} from "./receipts/use-receipt-auto-enrich";
 import { useReceiptTracking } from "./receipts/receipt-tracking-context";
 import { pendingCancellations } from "@/lib/mail/receipt-tracking";
 import {
   buildReceiptLogoUrl,
   buildRecentReceiptRows,
   formatReceiptAmount,
+  receiptAmountProvenanceLabel,
   receiptSelectionKey,
   receiptStatusLabel,
   receiptAttentionLabel,
@@ -208,6 +214,69 @@ export function ReceiptMerchantLogo({
   );
 }
 
+function ReceiptResolveAction({
+  online,
+  resolving,
+  error,
+  note,
+  onResolve,
+}: {
+  online: boolean;
+  resolving: boolean;
+  error: string | null;
+  note: string | null;
+  onResolve: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        "space-y-2",
+        error &&
+          "rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4 py-3 text-sm",
+      )}
+      data-testid="receipt-resolve-section"
+    >
+      {error ? (
+        <p className="text-muted-foreground" role="status">
+          {error}
+        </p>
+      ) : null}
+      <Button
+        className={`${mailStyles.wideAction} min-h-11 w-full`}
+        data-testid="receipt-resolve-button"
+        aria-busy={resolving}
+        disabled={!online || resolving}
+        type="button"
+        variant="outline"
+        onClick={onResolve}
+      >
+        {resolving ? (
+          <>
+            <Loader2 aria-hidden="true" className="mr-2 size-4 animate-spin" />
+            Checking details…
+          </>
+        ) : error ? (
+          "Try again"
+        ) : (
+          <>
+            <ScanSearch aria-hidden="true" className="mr-2 size-4" />
+            Resolve details
+          </>
+        )}
+      </Button>
+      {!online ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          Connect to the internet to check attachments or thread details.
+        </p>
+      ) : !error && note ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          {note}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function ReceiptMerchantVisit({ homepageUrl }: { homepageUrl: string }) {
   const [openError, setOpenError] = useState(false);
   return (
@@ -315,6 +384,10 @@ export function GmailRecentReceipts({
   showInsights = true,
   prefsSession = null,
   onSaveCategoryOverride,
+  resolvingKeys,
+  onResolveReceipt,
+  isScanning = false,
+  autoEnrichActive = true,
 }: {
   accountKey: string | null | undefined;
   /** Renders a section heading; the current receipts view shows its own header instead. */
@@ -336,6 +409,14 @@ export function GmailRecentReceipts({
     merchantName: string | null;
     receiptKey: string;
   }) => Promise<void> | void;
+  /** Source keys currently undergoing on-demand deep resolution. */
+  resolvingKeys?: ReadonlySet<string> | readonly string[];
+  /** On-demand deep resolver for receipts with resolvable signals. */
+  onResolveReceipt?: ResolveReceiptHandler;
+  /** Pauses frugal background auto-enrich while a live scan is running. */
+  isScanning?: boolean;
+  /** Gates frugal background auto-enrich to when Receipts is active. */
+  autoEnrichActive?: boolean;
   receipts: readonly ReceiptListItem[];
   savedRows?: readonly RecentReceiptRow[];
   sourceKeyAliases?: Readonly<Record<string, string>>;
@@ -376,6 +457,43 @@ export function GmailRecentReceipts({
   const [detailError, setDetailError] = useState<string | null>(null);
   const [liveUnavailable, setLiveUnavailable] = useState<string | null>(null);
   const [detailAttempt, setDetailAttempt] = useState(0);
+  const online = useSyncExternalStore(
+    subscribeToConnectivity,
+    getConnectivitySnapshot,
+    () => true,
+  );
+  const [localResolvingKeys, setLocalResolvingKeys] = useState<readonly string[]>([]);
+  const [localResolvedEnrichment, setLocalResolvedEnrichment] = useState<
+    Readonly<Record<string, "resolved" | "unavailable">>
+  >({});
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [resolveNote, setResolveNote] = useState<string | null>(null);
+  const activeDetailKeyRef = useRef<string | null>(null);
+  activeDetailKeyRef.current = selectedReceiptKey;
+  const manualResolveAbortRef = useRef<AbortController | null>(null);
+  const setLocalResolving = useCallback((key: string, active: boolean) => {
+    setLocalResolvingKeys((prev) => {
+      const has = prev.includes(key);
+      if (active === has) return prev;
+      return active ? [...prev, key] : prev.filter((item) => item !== key);
+    });
+  }, []);
+  const resolvingSet = useMemo(() => {
+    const set = new Set<string>(localResolvingKeys);
+    if (resolvingKeys) {
+      for (const key of resolvingKeys) set.add(key);
+    }
+    return set;
+  }, [localResolvingKeys, resolvingKeys]);
+  const isRowResolving = useCallback(
+    (row: RecentReceiptRow) =>
+      resolvingSet.has(row.primaryReceiptKey) ||
+      row.sourceReceiptKeys.some((key) => resolvingSet.has(key)),
+    [resolvingSet],
+  );
+  useEffect(() => {
+    setLocalResolvedEnrichment({});
+  }, [accountKey]);
   const tracking = useReceiptTracking();
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<ReceiptFilterSelection>(DEFAULT_FILTERS);
@@ -559,6 +677,28 @@ export function GmailRecentReceipts({
     () => groupReceiptRowsByMonth(visibleRows),
     [visibleRows],
   );
+  const handleAutoResolvedItem = useCallback(
+    (key: string, result: ReceiptResolveOutcome) => {
+      if (result.status === "resolved" && result.item) {
+        setLocalResolvedEnrichment((prev) => ({ ...prev, [key]: "resolved" }));
+        if (activeDetailKeyRef.current === key) {
+          setReceiptDetail(result.item);
+          onReceiptDetailLoaded?.(result.item);
+        }
+      } else {
+        setLocalResolvedEnrichment((prev) => ({ ...prev, [key]: "unavailable" }));
+      }
+    },
+    [onReceiptDetailLoaded],
+  );
+  useReceiptAutoEnrich({
+    enabled: Boolean(autoEnrichActive && online && !isScanning && onResolveReceipt),
+    visibleRows,
+    accountKey,
+    onResolveReceipt,
+    onResolvingChange: setLocalResolving,
+    onResolvedItem: handleAutoResolvedItem,
+  });
   const selectedListReceipt = useMemo(
     () =>
       receipts.find(
@@ -639,16 +779,67 @@ export function GmailRecentReceipts({
   ]);
 
   const closeDetail = useCallback(() => {
+    manualResolveAbortRef.current?.abort();
+    manualResolveAbortRef.current = null;
     setSelectedRowId(null);
     setSelectedReceiptKey(null);
     setReceiptDetail(null);
     setEmailExcerpt(null);
     setSourceEvidence([]);
     setDetailError(null);
+    setResolveError(null);
+    setResolveNote(null);
     window.requestAnimationFrame(() => {
       selectedRowTriggerRef.current?.focus({ preventScroll: true });
     });
   }, []);
+
+  useEffect(() => {
+    manualResolveAbortRef.current?.abort();
+    manualResolveAbortRef.current = null;
+    setResolveError(null);
+    setResolveNote(null);
+  }, [selectedReceiptKey]);
+
+  useEffect(
+    () => () => {
+      manualResolveAbortRef.current?.abort();
+      manualResolveAbortRef.current = null;
+    },
+    [],
+  );
+
+  const handleManualResolve = useCallback(async () => {
+    if (!selectedReceiptKey || !onResolveReceipt || !online) return;
+    const targetKey = selectedReceiptKey;
+    manualResolveAbortRef.current?.abort();
+    const controller = new AbortController();
+    manualResolveAbortRef.current = controller;
+    setResolveError(null);
+    setResolveNote(null);
+    setLocalResolving(targetKey, true);
+    try {
+      const result = await onResolveReceipt(targetKey, { signal: controller.signal });
+      if (controller.signal.aborted || activeDetailKeyRef.current !== targetKey) return;
+      if (result.status === "resolved" && result.item) {
+        setReceiptDetail(result.item);
+        onReceiptDetailLoaded?.(result.item);
+        setLocalResolvedEnrichment((prev) => ({ ...prev, [targetKey]: "resolved" }));
+      } else {
+        setLocalResolvedEnrichment((prev) => ({ ...prev, [targetKey]: "unavailable" }));
+        setResolveNote("No additional details were found in attachments or thread.");
+      }
+    } catch (error) {
+      if (controller.signal.aborted || activeDetailKeyRef.current !== targetKey) return;
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setResolveError("Couldn’t check receipt details right now.");
+    } finally {
+      if (manualResolveAbortRef.current === controller) {
+        manualResolveAbortRef.current = null;
+      }
+      setLocalResolving(targetKey, false);
+    }
+  }, [onReceiptDetailLoaded, onResolveReceipt, online, selectedReceiptKey, setLocalResolving]);
 
   const receiptDate = receiptDetail
     ? formatReceiptDate(
@@ -674,17 +865,25 @@ export function GmailRecentReceipts({
   const detailLineItems = receiptDetail?.line_items?.length
     ? receiptDetail.line_items
     : selectedRow?.lineItems ?? [];
-  const detailSourceLabel = (() => {
-    const tier = receiptDetail?.extraction_tier ?? selectedRow?.extractionTier ?? null;
-    const provenance = receiptDetail?.amount_provenance ?? selectedRow?.amountProvenance ?? null;
-    if (tier === "tier0_structured" || provenance === "structured_jsonld") {
-      return "Structured receipt";
-    }
-    if (provenance === "pdf_attachment") {
-      return "Attached PDF";
-    }
-    return null;
-  })();
+  const detailSourceLabel = receiptAmountProvenanceLabel(
+    receiptDetail?.amount_provenance ?? selectedRow?.amountProvenance ?? null,
+    receiptDetail?.extraction_tier ?? selectedRow?.extractionTier ?? null,
+  );
+  const selectedEnrichment =
+    (selectedReceiptKey ? localResolvedEnrichment[selectedReceiptKey] : undefined) ??
+    (selectedRow?.enrichmentState === "resolved" || receiptDetail?.enrichment_state === "resolved"
+      ? "resolved"
+      : selectedRow?.enrichmentState ?? receiptDetail?.enrichment_state ?? "none");
+  const selectedSignals = selectedRow?.resolvableSignals?.length
+    ? selectedRow.resolvableSignals
+    : (receiptDetail?.resolvable_signals ?? []);
+  const showResolveAction = Boolean(
+    onResolveReceipt && selectedSignals.length > 0 && selectedEnrichment !== "resolved",
+  );
+  const isSelectedResolving = Boolean(
+    selectedReceiptKey &&
+      (resolvingSet.has(selectedReceiptKey) || (selectedRow && isRowResolving(selectedRow))),
+  );
 
   const fallback = (
     <ReceiptScrollContinuity scope={scope}>
@@ -733,6 +932,7 @@ export function GmailRecentReceipts({
                   {group.rows.map((row) => (
                     <ReceiptRowButton
                       key={row.id}
+                      resolving={isRowResolving(row)}
                       onSelect={(selected, trigger) => {
                         selectedRowTriggerRef.current = trigger;
                         setSelectedRowId(selected.id);
@@ -1018,6 +1218,15 @@ export function GmailRecentReceipts({
                   ))}
                 </ul>
               </div>
+            ) : null}
+            {showResolveAction ? (
+              <ReceiptResolveAction
+                online={online}
+                resolving={isSelectedResolving}
+                error={resolveError}
+                note={resolveNote}
+                onResolve={() => void handleManualResolve()}
+              />
             ) : null}
             {detailBrand?.homepageUrl ? (
               <ReceiptMerchantVisit key={detailBrand.homepageUrl} homepageUrl={detailBrand.homepageUrl} />

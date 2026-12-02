@@ -3,10 +3,12 @@ import type {
   ReceiptCategory,
   ReceiptAttentionReason,
   ReceiptAttentionState,
+  ReceiptEnrichmentState,
   ReceiptExtractionTier,
   ReceiptLifecycleStatus,
   ReceiptLineItem,
   ReceiptRecurrence,
+  ReceiptResolvableSignal,
   ReceiptListItem,
 } from "@/lib/services/gmail-receipts-service";
 import { currencyExponent, DECIMAL_AMOUNT_PATTERN } from "@/lib/mail/receipt-money";
@@ -57,6 +59,8 @@ export type RecentReceiptRow = {
   lineItems?: readonly ReceiptLineItem[];
   extractionTier?: ReceiptExtractionTier | null;
   amountProvenance?: ReceiptAmountProvenance | null;
+  resolvableSignals?: readonly ReceiptResolvableSignal[];
+  enrichmentState?: ReceiptEnrichmentState;
   /** The source the amount was read from, when that amount and its currency are both verified. */
   amountSourceKey: string | null;
   /** A source in this group states that it was paid. Nothing else counts toward what the owner paid. */
@@ -163,6 +167,26 @@ export function receiptIdentifierLabel(
   return {
     order: "Order", invoice: "Invoice", receipt: "Receipt", pnr: "PNR",
   }[kind] || "Identifier";
+}
+
+export function receiptAmountProvenanceLabel(
+  provenance: ReceiptAmountProvenance | null | undefined,
+  extractionTier?: ReceiptExtractionTier | null,
+): string | null {
+  if (extractionTier === "tier0_structured" || provenance === "structured_jsonld") {
+    return "Structured receipt";
+  }
+  if (!provenance) return null;
+  return (
+    {
+      pdf_attachment: "PDF attachment",
+      thread: "Order thread",
+      attachment_ocr: "Scanned attachment",
+      structured_jsonld: "Structured receipt",
+      email_body: null,
+      subject: null,
+    }[provenance] ?? null
+  );
 }
 
 /** Presentation of backend facts only; no inference from email text. */
@@ -501,6 +525,33 @@ function canonicalRecurrence(candidates: readonly ReceiptCandidate[]): ReceiptRe
   return "unknown";
 }
 
+function canonicalEnrichmentState(
+  candidates: readonly ReceiptCandidate[],
+): ReceiptEnrichmentState {
+  if (candidates.some(({ receipt }) => receipt.enrichment_state === "resolved")) {
+    return "resolved";
+  }
+  if (candidates.some(({ receipt }) => receipt.enrichment_state === "unavailable")) {
+    return "unavailable";
+  }
+  return "none";
+}
+
+function canonicalResolvableSignals(
+  candidates: readonly ReceiptCandidate[],
+  enrichmentState: ReceiptEnrichmentState,
+): ReceiptResolvableSignal[] {
+  if (enrichmentState === "resolved") return [];
+  const seen = new Set<ReceiptResolvableSignal>();
+  for (const { receipt } of candidates) {
+    for (const signal of receipt.resolvable_signals ?? []) {
+      seen.add(signal);
+      if (seen.size >= 3) return [...seen];
+    }
+  }
+  return [...seen];
+}
+
 function receiptSortTimestamp(value: string | null | undefined): number {
   const timestamp = new Date(String(value || "")).getTime();
   return Number.isFinite(timestamp) ? timestamp : 0;
@@ -620,6 +671,8 @@ function toRecentReceiptRow(
   const money = groupAmount(candidates, representative);
   const status = lifecycleStatus(candidates);
   const attention = canonicalAttention(candidates);
+  const enrichmentState = canonicalEnrichmentState(candidates);
+  const resolvableSignals = canonicalResolvableSignals(candidates, enrichmentState);
   const receiptDate = representative.receipt.transaction_date ||
     representative.receipt.receipt_date ||
     representative.receipt.gmail_internal_date ||
@@ -665,6 +718,8 @@ function toRecentReceiptRow(
         : candidates.find(({ receipt }) => receipt.line_items?.length)?.receipt.line_items) ?? [],
     extractionTier: money.extractionTier,
     amountProvenance: money.amountProvenance,
+    resolvableSignals,
+    enrichmentState,
     amountSourceKey: money.sourceKey,
     paymentConfirmed: candidates.some(({ receipt }) => receipt.status === "paid"),
     searchText: buildSearchText(candidates),

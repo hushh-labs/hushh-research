@@ -51,6 +51,7 @@ from hushh_mcp.operons.mail.receipt_fencing import (
 from hushh_mcp.operons.mail.receipt_grounding_plugin import ReceiptGroundingPlugin
 from hushh_mcp.operons.mail.receipt_preparse_agent import ReceiptPreparseAgent
 from hushh_mcp.operons.mail.receipt_reconciler import ReceiptFallbackGateAgent
+from hushh_mcp.operons.mail.receipt_telemetry_plugin import ReceiptTelemetryPlugin
 from hushh_mcp.runtime_providers import build_managed_regional_gemini_adk_model
 from hushh_mcp.runtime_providers.gemini_config import (
     build_generate_content_config,
@@ -273,12 +274,20 @@ def _build_batch_runner(
         sub_agents=[preparse, *extract_stage, fallback_gate],
     )
     plugin = InvocationBudgetPlugin()
-    grounding_plugin = ReceiptGroundingPlugin()
+    telemetry_plugin = ReceiptTelemetryPlugin(
+        stage="batch_extract",
+        default_cache_mode="explicit_adk" if cache_cfg is not None else "implicit_only",
+    )
     app_name = f"hushh_receipt_batch_{worker_count}"
     app_kwargs: dict[str, Any] = {
         "name": app_name,
         "root_agent": root_agent,
-        "plugins": [plugin, grounding_plugin, *product_activity_plugins("agent_email")],
+        "plugins": [
+            plugin,
+            ReceiptGroundingPlugin(),
+            telemetry_plugin,
+            *product_activity_plugins("agent_email"),
+        ],
     }
     if cache_cfg is not None:
         app_kwargs["context_cache_config"] = cache_cfg

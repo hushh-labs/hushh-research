@@ -2,7 +2,7 @@
 
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import { receiptAttentionLabel, receiptStatusLabel } from "@/lib/profile/gmail-receipt-presentation";
-import { ChevronDown, ChevronRight, Search } from "@/components/icons";
+import { ChevronDown, ChevronRight, Loader2, Search } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import {
   DATE_FILTERS,
@@ -129,7 +129,15 @@ function rowStatus(row: RecentReceiptRow): { text: string | null; tone: "neutral
   return { text: label, tone: kind === "failed" || row.status === "overdue" || row.status === "suspended" ? "bad" : "neutral" };
 }
 
-export function ReceiptRowButton({ row, onSelect }: { row: RecentReceiptRow; onSelect: (row: RecentReceiptRow, trigger: HTMLButtonElement) => void }) {
+export function ReceiptRowButton({
+  row,
+  onSelect,
+  resolving = false,
+}: {
+  row: RecentReceiptRow;
+  onSelect: (row: RecentReceiptRow, trigger: HTMLButtonElement) => void;
+  resolving?: boolean;
+}) {
   const amount = formatMajorCompact(row.amount, row.currency, row.amountDecimal);
   const status = rowStatus(row);
   const kind = receiptMoneyKind(row);
@@ -143,6 +151,7 @@ export function ReceiptRowButton({ row, onSelect }: { row: RecentReceiptRow; onS
         className="grid min-h-[72px] w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-foreground/[0.04] active:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
         data-receipt-row-id={row.id}
         data-testid="receipt-row"
+        aria-busy={resolving || undefined}
         onClick={(event) => onSelect(row, event.currentTarget)}
       >
         <span className="flex min-w-0 items-center gap-3">
@@ -165,7 +174,15 @@ export function ReceiptRowButton({ row, onSelect }: { row: RecentReceiptRow; onS
               {kind === "refund" && amount ? `+${amount}` : amount ?? "—"}
               {!amount ? <span className="sr-only">Amount not found</span> : null}
             </span>
-            {status.text ? (
+            {resolving ? (
+              <span
+                className="inline-flex items-center justify-end gap-1 whitespace-nowrap text-[12px] leading-[18px] text-muted-foreground"
+                data-testid="receipt-row-resolving"
+              >
+                <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin" />
+                <span>Checking details…</span>
+              </span>
+            ) : status.text ? (
               <span className={cn("block text-[12px] leading-[18px]", status.tone === "bad" ? "text-[color:var(--app-destructive-deep)] dark:text-[color:var(--app-destructive-bright)]" : "text-muted-foreground")}>{status.text}</span>
             ) : null}
           </span>

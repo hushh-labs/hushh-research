@@ -417,3 +417,97 @@ def test_private_mail_state_receipt_prefs_ingress_and_roundtrip(mail, monkeypatc
     )
     assert read_resp.status_code == 200
     assert read_resp.json() == {"revision": 1, "sealed": sealed}
+
+
+def test_pod_ingress_allowlist_and_sync_hint_route(mail, monkeypatch):
+    from api.middlewares.pod_ingress import is_app_surface
+
+    acct_id = public_account_id(mail.second)
+    assert is_app_surface(f"/api/one/pod/connectors/gmail/accounts/{acct_id}/receipts/resolve")
+    assert is_app_surface(f"/api/one/pod/connectors/gmail/accounts/{acct_id}/receipts/sync-hint")
+    assert not is_app_surface(
+        f"/api/one/pod/connectors/gmail/accounts/{acct_id}/receipts/unreviewed"
+    )
+
+    hint_payload = {
+        "pending_count": 3,
+        "latest_history_id": "998877",
+        "watch_active": True,
+        "watch_expires_ms": 1900000000000,
+        "recovery_required": False,
+        "watch_scope": "all_mail",
+    }
+    fake_bell = SimpleNamespace(get_receipt_sync_hint=AsyncMock(return_value=hint_payload))
+    monkeypatch.setattr(route, "pod_gmail_doorbell", lambda: fake_bell)
+
+    resp = mail.client.get(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/sync-hint",
+        params={"credential_id": mail.second.credential_id},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["cache-control"] == "private, no-store"
+    assert resp.json() == hint_payload
+    fake_bell.get_receipt_sync_hint.assert_awaited_once_with(
+        account_id=acct_id, credential_id=mail.second.credential_id
+    )
+
+    stale = mail.client.get(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/sync-hint",
+        params={"credential_id": mail.first.credential_id},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "GMAIL_CONNECTION_CHANGED"
+
+
+async def test_pod_resolve_route_succeeds_and_returns_503_when_semaphore_saturated(
+    mail, monkeypatch
+):
+    acct_id = public_account_id(mail.second)
+    resolve_payload = {
+        "status": "resolved",
+        "item": None,
+        "tools_used": ["read_same_thread_messages"],
+        "reason_code": "resolved",
+    }
+
+    def factory(connection, require_access):
+        async def current():
+            await require_access()
+            connection.current()
+
+        async def resolve(**kwargs):
+            await kwargs["require_access"]()
+            assert kwargs["source_id"] == "gmail_live_abc.sig"
+            assert kwargs["expected_account"] == acct_id
+            return resolve_payload
+
+        return SimpleNamespace(resolve=resolve), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", factory)
+
+    ok = mail.client.post(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/resolve",
+        json={"credential_id": mail.second.credential_id, "source_id": "gmail_live_abc.sig"},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert ok.status_code == 200
+    assert ok.headers["cache-control"] == "private, no-store"
+    assert ok.json() == resolve_payload
+
+    # Negative control: saturate _RESOLVE_SEMAPHORE(2) -> 503 GMAIL_RECEIPT_RESOLVE_BUSY.
+    saturated = asyncio.Semaphore(2)
+    await saturated.acquire()
+    await saturated.acquire()
+    monkeypatch.setattr(route, "_RESOLVE_SEMAPHORE", saturated)
+    busy = mail.client.post(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/resolve",
+        json={"credential_id": mail.second.credential_id, "source_id": "gmail_live_abc.sig"},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert busy.status_code == 503
+    assert busy.headers["cache-control"] == "private, no-store"
+    assert busy.json() == {"detail": {"code": "GMAIL_RECEIPT_RESOLVE_BUSY"}}
+    saturated.release()
+    saturated.release()

@@ -7,7 +7,7 @@ import time
 from functools import partial
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,6 +24,7 @@ from hushh_mcp.services.gmail_receipt_notice_service import (
     _run_notice_gene,
 )
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
+from hushh_mcp.services.pod_gmail_doorbell import GmailDoorbellUnavailable, pod_gmail_doorbell
 from hushh_mcp.services.pod_mail_receipts import PodReceiptConnection, owner_receipt_service
 from hushh_mcp.services.pod_session_authority import PodSessionRefused
 
@@ -31,7 +32,10 @@ router = APIRouter(prefix="/connectors/gmail/accounts", tags=["personal-agent"])
 # One owner per pod. Serialize all mailbox scans under the same admitted owner
 # budget; an account adapter must never open a hub DB advisory-lock session.
 _SCANS = asyncio.Lock()
+_RESOLVE_SEMAPHORE = asyncio.Semaphore(2)
 _SCAN_IN_PROGRESS_DETAIL = {"detail": {"code": "GMAIL_RECEIPT_SCAN_IN_PROGRESS"}}
+_RESOLVE_BUSY_DETAIL = {"detail": {"code": "GMAIL_RECEIPT_RESOLVE_BUSY"}}
+_CREDENTIAL_UUID_PATTERN = r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
 # Refuse to launch fresh LLM receipt extraction if queueing behind pod admission
 # already consumed so much of the 150s outer deadline that extraction would abort
 # mid-flight and waste upstream model tokens.
@@ -76,6 +80,18 @@ class ReceiptRead(BaseModel):
     )
 
 
+class ReceiptResolveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    credential_id: str = Field(pattern=_CREDENTIAL_UUID_PATTERN)
+    source_id: str = Field(min_length=1, max_length=1024)
+    owner_category_vocabulary: list[str] = Field(
+        default_factory=list, max_length=MAX_OWNER_VOCABULARY
+    )
+    owner_merchant_overrides: list[OwnerMerchantOverride] = Field(
+        default_factory=list, max_length=MAX_OWNER_OVERRIDES
+    )
+
+
 async def _read_body(request: Request) -> ReceiptRead:
     raw = bytearray()
     try:
@@ -90,6 +106,140 @@ async def _read_body(request: Request) -> ReceiptRead:
     except TimeoutError:
         raise HTTPException(408, detail="receipt request timed out") from None
     return body
+
+
+async def _read_resolve_body(request: Request) -> ReceiptResolveRequest:
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(10):
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw) > 49152:
+                    raise HTTPException(413, detail="receipt resolve request too large")
+        return ReceiptResolveRequest.model_validate_json(bytes(raw))
+    except ValueError:
+        raise HTTPException(422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"}) from None
+    except TimeoutError:
+        raise HTTPException(408, detail="receipt resolve request timed out") from None
+
+
+@router.get("/{account_id}/receipts/sync-hint")
+async def receipt_sync_hint(
+    account_id: str,
+    credential_id: str = Query(..., pattern=_CREDENTIAL_UUID_PATTERN),
+    authorization: str | None = Header(default=None),
+):
+    """Zero-plaintext doorbell sync hint for one connected private mailbox."""
+    from hushh_mcp.services.pod_mail_accounts import ACCOUNT_ID
+
+    _require_enabled()
+    if not ACCOUNT_ID.fullmatch(account_id):
+        raise HTTPException(404, detail="not found")
+    authority, claims = verified_session(authorization, role="app", scope="pkm.read")
+    try:
+        await authority.require_held()
+    except PodSessionRefused as exc:
+        raise HTTPException(exc.status, detail={"code": exc.code}) from None
+    try:
+        PodReceiptConnection(claims["user_id"], account_id, credential_id).current()
+        hint = await pod_gmail_doorbell().get_receipt_sync_hint(
+            account_id=account_id, credential_id=credential_id
+        )
+    except GmailApiError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": {"code": exc.code}},
+            headers={"Cache-Control": "private, no-store"},
+        )
+    except GmailDoorbellUnavailable:
+        return JSONResponse(
+            status_code=409,
+            content={"detail": {"code": "GMAIL_CONNECTION_CHANGED"}},
+            headers={"Cache-Control": "private, no-store"},
+        )
+    try:
+        await authority.require_held()
+    except PodSessionRefused as exc:
+        raise HTTPException(exc.status, detail={"code": exc.code}) from None
+    return JSONResponse(hint, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/{account_id}/receipts/resolve")
+async def receipt_resolve(
+    account_id: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    """On-demand Stage-4 ADK deep resolution isolated from the page-scan lock."""
+    from hushh_mcp.services.pod_mail_accounts import ACCOUNT_ID
+
+    _require_enabled()
+    initial, _ = verified_session(authorization, role="app", scope="pkm.read")
+    try:
+        await initial.require_held()
+    except PodSessionRefused as exc:
+        raise HTTPException(exc.status, detail={"code": exc.code}) from None
+    body = await _read_resolve_body(request)
+    if _RESOLVE_SEMAPHORE.locked():
+        return JSONResponse(
+            status_code=503,
+            content=_RESOLVE_BUSY_DETAIL,
+            headers={"Cache-Control": "private, no-store"},
+        )
+    async with _admitted(authorization, request) as claims:
+        if not ACCOUNT_ID.fullmatch(account_id):
+            raise HTTPException(404, detail="not found")
+        authority, _ = verified_session(authorization, role="app", scope="pkm.read")
+
+        async def require_access():
+            current, current_claims = verified_session(authorization, role="app", scope="pkm.read")
+            if current is not authority or current_claims != claims:
+                raise HTTPException(403, detail="owner session changed")
+            await current.require_held()
+
+        if _RESOLVE_SEMAPHORE.locked():
+            return JSONResponse(
+                status_code=503,
+                content=_RESOLVE_BUSY_DETAIL,
+                headers={"Cache-Control": "private, no-store"},
+            )
+        try:
+            connection = PodReceiptConnection(claims["user_id"], account_id, body.credential_id)
+            service, current = owner_receipt_service(connection, require_access)
+            await current()
+            async with _RESOLVE_SEMAPHORE:
+                async with asyncio.timeout(30):
+                    result = await service.resolve(
+                        user_id=claims["user_id"],
+                        source_id=body.source_id,
+                        consent_token="pod-owner-receipts",  # noqa: S106 -- invocation label
+                        require_access=current,
+                        expected_account=account_id,
+                        owner_category_vocabulary=body.owner_category_vocabulary,
+                        owner_merchant_overrides=[
+                            item.model_dump(exclude_none=True)
+                            for item in body.owner_merchant_overrides
+                        ],
+                    )
+            await current()
+            return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+        except TimeoutError:
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "status": "unavailable",
+                    "item": None,
+                    "tools_used": [],
+                    "reason_code": "timeout",
+                },
+                headers={"Cache-Control": "private, no-store"},
+            )
+        except GmailApiError as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"detail": {"code": exc.code}},
+                headers={"Cache-Control": "private, no-store"},
+            )
 
 
 @router.post("/{account_id}/receipts/{operation}")

@@ -66,6 +66,7 @@ from hushh_mcp.operons.mail.receipt_reconciler import (
     reconcile_receipt_batch,
     reconciler_enabled,
 )
+from hushh_mcp.operons.mail.receipt_resolver_tools import compute_resolvable_signals
 from hushh_mcp.operons.mail.receipt_runner import (
     BatchBranchResult,
     batch_extractor_enabled,
@@ -87,7 +88,12 @@ from hushh_mcp.services.gmail_receipt_continuity import (
     bootstrap_window,
     should_scan_delta,
 )
-from hushh_mcp.services.gmail_receipt_documents import MAX_PDF_BYTES, html_fallback, pdf_candidates
+from hushh_mcp.services.gmail_receipt_documents import (
+    MAX_PDF_BYTES,
+    html_fallback,
+    pdf_candidates,
+    resolvable_attachments,
+)
 from hushh_mcp.services.gmail_receipt_history import HistoryPorts, scan_history_page
 from hushh_mcp.services.gmail_receipts_service import (
     GmailApiError,
@@ -600,6 +606,7 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
         "order_candidates": order_candidates,
         "total_candidates": total_candidates,
         "event_candidates": event_candidates,
+        "resolvable_attachments": resolvable_attachments(message.get("payload")),
     }
 
 
@@ -1008,6 +1015,18 @@ def _validated_projection(
         ):
             derived_merchant_domain = verified_merchant["merchant_domain"]
 
+    gmail_thread_id = _text(message.get("threadId"), 200) or None
+    resolvable_signals = compute_resolvable_signals(
+        amount=amount,
+        attention_state=enrichment.get("attention_state"),
+        attention_reason=enrichment.get("attention_reason"),
+        gmail_thread_id=gmail_thread_id,
+        has_resolvable_attachment=bool(evidence.get("resolvable_attachments")),
+        category=category,
+        merchant_name=merchant_name,
+        sender_domain_role=evidence.get("sender_domain_role"),
+    )
+
     return {
         "id": compatibility_id,
         "source_id": source_id,
@@ -1017,7 +1036,7 @@ def _validated_projection(
         "icon_hint": icon_hint,
         "category_confidence": category_confidence,
         "gmail_message_id": message_id,
-        "gmail_thread_id": _text(message.get("threadId"), 200) or None,
+        "gmail_thread_id": gmail_thread_id,
         "merchant_name": merchant_name,
         "merchant_domain": derived_merchant_domain,
         "sender_domain": evidence["sender_domain"],
@@ -1030,6 +1049,7 @@ def _validated_projection(
         "line_items": line_items,
         "extraction_tier": extraction_tier,
         "amount_provenance": amount_provenance,
+        "resolvable_signals": resolvable_signals,
         "receipt_date": _iso_date(message, headers),
         "gmail_internal_date": _iso_date(message, headers),
         "subject": evidence["subject"] or None,
@@ -2815,6 +2835,32 @@ class GmailLiveReceiptsService:
                 status_code=502,
                 code="GMAIL_PROVIDER_UNAVAILABLE",
             ) from None
+
+    async def resolve(
+        self,
+        *,
+        user_id: str,
+        source_id: str,
+        consent_token: str,
+        require_access: RequireAccess,
+        account_id: str = "default",
+        expected_account: str | None = None,
+        owner_category_vocabulary: Sequence[str] = (),
+        owner_merchant_overrides: Sequence[dict[str, str]] = (),
+    ) -> dict[str, Any]:
+        from hushh_mcp.services.gmail_receipt_resolver_service import resolve_live_receipt
+
+        return await resolve_live_receipt(
+            self,
+            user_id=user_id,
+            source_id=source_id,
+            consent_token=consent_token,
+            require_access=require_access,
+            account_id=account_id,
+            expected_account=expected_account,
+            owner_category_vocabulary=owner_category_vocabulary,
+            owner_merchant_overrides=owner_merchant_overrides,
+        )
 
 
 _live_receipts_service: GmailLiveReceiptsService | None = None

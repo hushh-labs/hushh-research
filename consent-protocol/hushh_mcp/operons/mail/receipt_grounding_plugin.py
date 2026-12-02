@@ -71,9 +71,15 @@ def _source_pools(evidence: dict[str, Any]) -> list[tuple[AmountProvenance, str]
     jsonld_text = _norm_ws(evidence.get("structured_jsonld_text"))
     if jsonld_text:
         pools.append(("structured_jsonld", jsonld_text))
+    ocr_text = _norm_ws(evidence.get("attachment_ocr_text"))
+    if ocr_text:
+        pools.append(("attachment_ocr", ocr_text))
     pdf_text = _norm_ws(evidence.get("pdf_text"))
     if pdf_text:
         pools.append(("pdf_attachment", pdf_text))
+    thread_text = _norm_ws(evidence.get("thread_text"))
+    if thread_text:
+        pools.append(("thread", thread_text))
     email_body = _norm_ws(evidence.get("email_body") or evidence.get("body"))
     snippet = _norm_ws(evidence.get("snippet"))
     body_text = " ".join(part for part in (snippet, email_body) if part)

@@ -21,6 +21,7 @@ from typing import Any
 
 from google.adk.agents import BaseAgent, LlmAgent, SequentialAgent
 from google.adk.agents.invocation_context import InvocationContext
+from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.apps import App
 from google.adk.events import Event, EventActions
 from google.adk.runners import Runner
@@ -40,6 +41,11 @@ from hushh_mcp.operons.mail.category_contract import (
     normalize_icon_hint,
     validate_owner_category_vocabulary,
     validate_owner_merchant_overrides,
+)
+from hushh_mcp.operons.mail.receipt_telemetry_plugin import (
+    ReceiptTelemetryPlugin,
+    ReceiptTelemetryRecord,
+    emit_receipt_telemetry,
 )
 from hushh_mcp.runtime_providers import build_managed_regional_gemini_adk_model
 from hushh_mcp.runtime_providers.gemini_config import (
@@ -254,7 +260,25 @@ def _should_skip_reconciler(
 ) -> bool:
     if not reconciler_enabled() or not summary:
         return True
-    return len(summary) < 2 and not vocab and not overrides
+    if vocab or overrides:
+        return False
+    if len(summary) < 2:
+        return True
+    # Skip when every item already shares one identical merchant, domain, and specific category.
+    signatures = {
+        (
+            str(row.get("merchant_name") or "").strip().casefold(),
+            str(row.get("merchant_domain") or "").strip().casefold(),
+            str(row.get("category") or "").strip().casefold(),
+        )
+        for row in summary
+    }
+    if len(signatures) == 1:
+        merchant, _domain, category = next(iter(signatures))
+        has_details = any(bool(row.get("short_detail")) for row in summary)
+        if merchant and ((category and category != "uncategorized") or not has_details):
+            return True
+    return False
 
 
 def _build_reconciler_app(
@@ -296,7 +320,10 @@ def _build_reconciler_app(
     return App(
         name="hushh_receipt_reconciler",
         root_agent=SequentialAgent(name="receipt_reconciler_pipeline", sub_agents=[agent]),
-        plugins=[*product_activity_plugins("agent_email")],
+        plugins=[
+            ReceiptTelemetryPlugin(stage="reconcile", default_cache_mode="implicit_only"),
+            *product_activity_plugins("agent_email"),
+        ],
     )
 
 
@@ -315,34 +342,45 @@ async def _run_reconciler_llm(
     runner = Runner(app=app, session_service=session_service)
     session_id = f"receipt-reconcile-{uuid.uuid4().hex}"
     await session_service.create_session(
-        app_name=app.name, user_id=user_id, session_id=session_id, state={}
+        app_name=app.name,
+        user_id=user_id,
+        session_id=session_id,
+        state={"_telemetry_run_key": session_id},
     )
     raw_chunks: list[str] = []
     try:
-        with private_telemetry("agent_email", gene.id, operation="reconcile_batch"):
-            with HushhContext(user_id=user_id, consent_token=consent_token):
-                events = runner.run_async(
-                    user_id=user_id,
-                    session_id=session_id,
-                    new_message=types.Content(
-                        role="user", parts=[types.Part.from_text(text=prompt)]
-                    ),
-                )
-                async with asyncio.timeout(timeout_seconds):
-                    async for event in bounded_adk_events(
-                        events, timeout_seconds=timeout_seconds, max_events=16
-                    ):
-                        content = getattr(event, "content", None)
-                        for part in getattr(content, "parts", None) or ():
-                            text = getattr(part, "text", None)
-                            if text:
-                                raw_chunks.append(text)
+        with (
+            HushhContext(user_id=user_id, consent_token=consent_token),
+            bind_validated_output_schema(output_schema),
+        ):
+            events = runner.run_async(
+                user_id=user_id,
+                session_id=session_id,
+                new_message=types.Content(role="user", parts=[types.Part.from_text(text=prompt)]),
+                run_config=RunConfig(
+                    max_llm_calls=1,
+                    streaming_mode=StreamingMode.NONE,
+                    telemetry=private_telemetry(),
+                ),
+            )
+            async with asyncio.timeout(timeout_seconds):
+                async for event in bounded_adk_events(
+                    events,
+                    first_event_timeout_s=timeout_seconds,
+                    between_event_timeout_s=timeout_seconds,
+                    total_timeout_s=timeout_seconds,
+                ):
+                    content = getattr(event, "content", None)
+                    for part in getattr(content, "parts", None) or ():
+                        text = getattr(part, "text", None)
+                        if isinstance(text, str) and text and not getattr(part, "thought", False):
+                            raw_chunks.append(text)
     finally:
         await session_service.delete_session(
             app_name=app.name, user_id=user_id, session_id=session_id
         )
         await _close_runner(runner)
-    return _decode("".join(raw_chunks), output_schema, agent_id=gene.id)
+    return _decode("".join(raw_chunks), output_schema)
 
 
 async def reconcile_receipt_batch(
@@ -362,6 +400,9 @@ async def reconcile_receipt_batch(
     clean_overrides = validate_owner_merchant_overrides(list(owner_merchant_overrides))
     summary = build_reconciler_summary(items)
     if _should_skip_reconciler(summary, clean_vocab, clean_overrides):
+        emit_receipt_telemetry(
+            ReceiptTelemetryRecord(stage="reconcile", reconciler_skipped=True, cache_mode="off")
+        )
         return ReconcilerOutcome(adjustments={}, skipped=True, degraded=False)
     prompt = build_reconciler_prompt(
         summary,
@@ -370,10 +411,9 @@ async def reconcile_receipt_batch(
     )
     try:
         gene = gene_loader()
-        bound_schema = bind_validated_output_schema(output_schema)
         decoded = await _run_reconciler_llm(
             gene=gene,
-            output_schema=bound_schema,
+            output_schema=output_schema,
             prompt=prompt,
             user_id=user_id,
             consent_token=consent_token,

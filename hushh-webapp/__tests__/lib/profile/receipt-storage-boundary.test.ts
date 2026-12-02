@@ -673,4 +673,132 @@ describe("receipt continuity failure boundaries", () => {
     expect(saved.prefs.merchant_overrides["apollo clinic"]?.category).toBe("Wellness");
     expect(readSpy).toHaveBeenCalled();
   });
+
+  it("persists Phase-4 resolvable_signals and enrichment_state while keeping Phase-2/Phase-3 v3 valid and fencing deep resolution writes", async () => {
+    const unresolved = receipt(30, {
+      event_id: "d".repeat(64),
+      merchant_name: "Apollo Clinic",
+      category: "Healthcare",
+      icon_hint: "health",
+      amount: null,
+      amount_decimal: null,
+      currency: null,
+      attention_state: "needs_review",
+      attention_reason: "low_confidence",
+      durable_source_ref: "grs1_" + "b".repeat(40),
+      resolvable_signals: ["attachment_ocr", "thread_context"],
+    });
+    const scan = vi.spyOn(GmailReceiptsService, "scanReceipts").mockResolvedValueOnce(scanPage([unresolved]));
+    const initial = await Resource.refresh(session, "account", async () => "synthetic");
+    expect(scan).toHaveBeenCalledOnce();
+    expect(initial.snapshot.schema).toBe("mail_receipt_snapshot.v3");
+    expect(initial.snapshot.rows[0]?.resolvable_signals).toEqual(["attachment_ocr", "thread_context"]);
+    expect(initial.snapshot.rows[0]?.enrichment_state).toBeUndefined();
+
+    // Backward compatibility: Phase-2/Phase-3 v3 rows without resolvable_signals/enrichment_state remain valid.
+    const phase3V3 = {
+      ...initial.snapshot,
+      rows: initial.snapshot.rows.map(({ resolvable_signals: _rs, enrichment_state: _es, ...rest }) => rest),
+      sync: {
+        ...initial.snapshot.sync!,
+        records: initial.snapshot.sync!.records.map((rec) => {
+          const { resolvable_signals: _rs, enrichment_state: _es, ...rest } = rec.row;
+          return { ...rec, row: rest };
+        }),
+      },
+    };
+    expect(() => validateReceiptSnapshot(phase3V3)).not.toThrow();
+
+    // Negative controls: invalid resolvable_signals and invalid enrichment_state are rejected.
+    const badSignal = structuredClone(initial.snapshot);
+    (badSignal.rows[0] as Record<string, unknown>).resolvable_signals = ["not_a_signal"];
+    expect(() => validateReceiptSnapshot(badSignal)).toThrow();
+    const dupSignals = structuredClone(initial.snapshot);
+    (dupSignals.rows[0] as Record<string, unknown>).resolvable_signals = ["thread_context", "thread_context"];
+    expect(() => validateReceiptSnapshot(dupSignals)).toThrow();
+    const badEnrichment = structuredClone(initial.snapshot);
+    (badEnrichment.rows[0] as Record<string, unknown>).enrichment_state = "pending";
+    expect(() => validateReceiptSnapshot(badEnrichment)).toThrow();
+    const nullEnrichment = structuredClone(initial.snapshot);
+    (nullEnrichment.rows[0] as Record<string, unknown>).enrichment_state = null;
+    expect(() => validateReceiptSnapshot(nullEnrichment)).toThrow();
+
+    // Deduplicated revision-fenced deep resolution persists resolved fields and clears resolvable_signals.
+    const targetRef = initial.snapshot.rows[0]!.primary_event_ref;
+    let finishResolve!: (value: Awaited<ReturnType<typeof GmailReceiptsService.resolveReceipt>>) => void;
+    const resolveSpy = vi.spyOn(GmailReceiptsService, "resolveReceipt").mockImplementationOnce(
+      () => new Promise((resolve) => { finishResolve = resolve; }),
+    );
+    const first = Resource.resolveReceipt(session, "account", targetRef, async () => "synthetic");
+    const second = Resource.resolveReceipt(session, "account", targetRef, async () => "synthetic");
+    expect(second).toBe(first);
+    expect(Resource.peek("owner", "account").resolvingRefs).toEqual([targetRef]);
+    await vi.waitFor(() => expect(finishResolve).toBeTypeOf("function"));
+    expect(resolveSpy).toHaveBeenCalledOnce();
+    expect(resolveSpy.mock.calls[0]?.[0].sourceId).toBe("grs1_" + "b".repeat(40));
+
+    finishResolve({
+      status: "resolved",
+      item: {
+        ...unresolved,
+        source_id: "grs1_" + "b".repeat(40),
+        receipt_key: "grs1_" + "b".repeat(40),
+        source_kind: "gmail_live",
+        amount: 1450,
+        amount_decimal: "1450.00",
+        currency: "INR",
+        attention_state: "none",
+        attention_reason: null,
+        extraction_tier: "tier2_adk_deep",
+        amount_provenance: "attachment_ocr",
+        classification_confidence: 0.96,
+        classification_source: "agent",
+      } as NonNullable<Awaited<ReturnType<typeof GmailReceiptsService.resolveReceipt>>["item"]>,
+      tools_used: ["attachment_ocr"],
+    });
+    const resolvedResult = await first;
+    expect(Resource.peek("owner", "account").resolvingRefs).toEqual([]);
+    expect(resolvedResult.status).toBe("resolved");
+    const restored = receiptSnapshotRows((await loadReceiptSnapshot(session, "account"))!.value);
+    expect(restored[0]).toMatchObject({
+      amount: 1450,
+      amountDecimal: "1450.00",
+      currency: "INR",
+      amountProvenance: "attachment_ocr",
+      extractionTier: "tier2_adk_deep",
+      enrichmentState: "resolved",
+      resolvableSignals: [],
+    });
+
+    // Unavailable verdict persists enrichment_state="unavailable" so failed items never loop;
+    // aborting before completion never writes stale state.
+    const item2 = receipt(31, {
+      event_id: "e".repeat(64),
+      merchant_name: "Corner Cafe",
+      amount: null,
+      amount_decimal: null,
+      currency: null,
+      attention_state: "needs_review",
+      durable_source_ref: "grs1_" + "c".repeat(40),
+      resolvable_signals: ["thread_context"],
+    });
+    scan.mockResolvedValueOnce(scanPage([item2], { sync_mode: "delta", checkpoint: checkpoint("d") }));
+    const withSecond = await Resource.refresh(session, "account", async () => "synthetic");
+    const secondRef = withSecond.snapshot.rows.find((r) => r.merchant === "Corner Cafe")!.primary_event_ref;
+
+    const controller = new AbortController();
+    let finishAborted!: (value: Awaited<ReturnType<typeof GmailReceiptsService.resolveReceipt>>) => void;
+    resolveSpy.mockImplementationOnce(() => new Promise((resolve) => { finishAborted = resolve; }));
+    const cancelled = Resource.resolveReceipt(session, "account", secondRef, async () => "synthetic", { signal: controller.signal });
+    await vi.waitFor(() => expect(finishAborted).toBeTypeOf("function"));
+    controller.abort();
+    finishAborted({ status: "unavailable", item: null });
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    expect((await loadReceiptSnapshot(session, "account"))?.value.rows.find((r) => r.primary_event_ref === secondRef)?.enrichment_state).toBeUndefined();
+
+    resolveSpy.mockResolvedValueOnce({ status: "unavailable", item: null, reason_code: "NO_EVIDENCE" });
+    await Resource.resolveReceipt(session, "account", secondRef, async () => "synthetic");
+    const afterUnavailable = receiptSnapshotRows((await loadReceiptSnapshot(session, "account"))!.value);
+    expect(afterUnavailable.find((r) => r.primaryReceiptKey === secondRef)?.enrichmentState).toBe("unavailable");
+  });
 });

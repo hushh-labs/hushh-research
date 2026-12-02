@@ -654,3 +654,39 @@ it.each(["caller", "owner", "vault"] as const)("refuses a retired %s after crede
   await expect(ownerPodRequest(credentialRetryRoute, { method: "POST", body: "{}" }, ports, "ha1_owner")).rejects.toThrow(/POD_(OWNER|VAULT_SESSION)_CHANGED/);
   expect(fetch).toHaveBeenCalledOnce();
 });
+
+it("admits receipt resolve (POST) and sync-hint (GET) only with app pkm.read authority and refuses wrong methods or unreviewed paths", async () => {
+  const fetch = vi.fn(async () => Response.json({ ok: true }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const accountId = "a".repeat(32);
+  const resolveRoute = `connectors/gmail/accounts/${accountId}/receipts/resolve`;
+  const hintRoute = `connectors/gmail/accounts/${accountId}/receipts/sync-hint?credential_id=cred_1`;
+  const connection = {
+    endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app", endpointVersion: 1 },
+    session: { session: "pst1_valid", role: "device", scopes: ["pkm.read"] },
+  };
+  pod.currentPodConnection.mockResolvedValue(connection);
+
+  // Wrong role and missing scope refused before any network dispatch.
+  await expect(ownerPodRequest(resolveRoute, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  await expect(ownerPodRequest(hintRoute, { method: "GET" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  connection.session.role = "app";
+  connection.session.scopes = ["pod.status"];
+  await expect(ownerPodRequest(resolveRoute, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  await expect(ownerPodRequest(hintRoute, { method: "GET" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+
+  // Exact method enforcement + unreviewed receipt path rejection.
+  connection.session.scopes = ["pkm.read"];
+  await expect(ownerPodRequest(resolveRoute, { method: "GET" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  await expect(ownerPodRequest(hintRoute, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  await expect(ownerPodRequest(hintRoute, { method: "GET", body: "{}" }, ports)).rejects.toThrow("POD_MAIL_RECEIPT_READ_REFUSED");
+  await expect(ownerPodRequest(`connectors/gmail/accounts/${accountId}/receipts/unreviewed`, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+
+  // Admitted routes forward cleanly with exact query string preserved.
+  expect((await ownerPodRequest(resolveRoute, { method: "POST", body: JSON.stringify({ source_id: "grs1_x" }) }, ports)).ok).toBe(true);
+  expect((await ownerPodRequest(hintRoute, { method: "GET" }, ports)).ok).toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[0]?.[0]).toBe(`https://owner.a.run.app/api/one/pod/${resolveRoute}`);
+  expect(fetch.mock.calls[1]?.[0]).toBe(`https://owner.a.run.app/api/one/pod/${hintRoute}`);
+});

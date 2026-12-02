@@ -2,9 +2,10 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { webcrypto } from "node:crypto";
-import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { registerReceiptSyncAuth, startBackgroundReceiptSync, syncReceiptsOnDevice } from "@/lib/mail/receipt-device-sync";
+import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { lastMailSlot, registerReceiptSyncAuth, startBackgroundReceiptSync, syncReceiptsOnDevice, warmHydrateReceiptsOnUnlock } from "@/lib/mail/receipt-device-sync";
 import { loadReceiptSnapshot } from "@/lib/mail/receipt-store";
+import { ApiService } from "@/lib/services/api-service";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { GmailReceiptsService, type GmailConnectionStatus, type GmailLiveReceiptScanResponse } from "@/lib/services/gmail-receipts-service";
 import { MailReceiptResourceService as Resource } from "@/lib/services/mail-receipt-resource-service";
@@ -21,7 +22,7 @@ const emptyPage = (): GmailLiveReceiptScanResponse => ({ items: [], page: 1, per
     reached_limit: false, query_scope: "receipt_signals_all_mail_except_spam_trash", rejection_counts: { missing_receipt_signal: 0, extractor_not_receipt: 0 },
     evidence_counts: { gmail_category: 0, subject_signal: 0, body_signal: 0, verified_merchant: 0, order_candidate: 0, total_candidate: 0 } } });
 beforeEach(() => {
-  Resource.clear("owner"); vi.restoreAllMocks(); publishValidatedAuthSessionOwner("owner"); advanceVaultSessionEpoch();
+  Resource.clear("owner"); vi.restoreAllMocks(); localStorage.clear(); publishValidatedAuthSessionOwner("owner"); advanceVaultSessionEpoch();
   connector.status = { configured: true, connected: true, revoked: false, google_sub: "account", receipt_sync_available: true };
   Object.defineProperty(window, "indexedDB", { value: new IDBFactory(), configurable: true });
   Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
@@ -124,5 +125,81 @@ describe("receipt sync on by default", () => {
     await act(async () => { await result.current.disconnectGmail(); });
     expect(outcome).toBe("failed");
     await expect(loadReceiptSnapshot(session, "account")).resolves.toBeNull();
+  });
+
+  it("warms local encrypted IndexedDB for lastSlot(owner) immediately on unlock so opening Receipts hits memory", async () => {
+    const slot = "a".repeat(32);
+    const privateMailbox = { accountId: slot, credentialId: "cred-warm-1" };
+    localStorage.setItem(`one.mail.slot.v1:${encodeURIComponent("owner")}`, slot);
+    expect(lastMailSlot("owner")).toBe(slot);
+
+    // Seed an encrypted v3 snapshot on device, then clear in-memory cache to simulate fresh unlock.
+    const scan = vi.spyOn(GmailReceiptsService, "scanReceipts").mockResolvedValueOnce(emptyPage());
+    await Resource.refresh(session, slot, async () => "id-token", { privateMailbox });
+    scan.mockClear();
+    Resource.clear("owner");
+    expect(Resource.peek("owner", slot).hydrated).toBe(false);
+
+    // Warm hydration runs immediately on unlock without any network call.
+    const warmed = await warmHydrateReceiptsOnUnlock(session);
+    expect(warmed).not.toBeNull();
+    expect(Resource.peek("owner", slot).hydrated).toBe(true);
+    expect(scan).not.toHaveBeenCalled();
+
+    // Navigating to /one/gmail hits memory directly with zero IndexedDB round trips.
+    const idbRead = vi.spyOn(window.indexedDB, "open");
+    const cached = await Resource.hydrate(session, slot);
+    expect(cached).toEqual(warmed);
+    expect(idbRead).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits private mailbox refresh when sync-hint reports pending_count === 0, bypasses on force:true, and falls back gracefully on 404 pods", async () => {
+    const slot = "b".repeat(32);
+    const privateMailbox = { accountId: slot, credentialId: "cred-hint-1" };
+    publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 0 });
+
+    // Initial bootstrap establishes a verified local snapshot with a non-null sync.checkpoint.
+    const scan = vi.spyOn(GmailReceiptsService, "scanReceipts").mockResolvedValueOnce(emptyPage());
+    const initial = await Resource.refresh(session, slot, async () => "id-token", { privateMailbox });
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(initial.snapshot.sync?.checkpoint).toBe("grc1_" + "a".repeat(64));
+
+    // Doorbell sync-hint reports 0 pending & no recovery -> zero scan calls while updating freshness.
+    const hintSpy = vi.spyOn(GmailReceiptsService, "getReceiptSyncHint").mockResolvedValueOnce({
+      pending_count: 0,
+      latest_history_id: "12345",
+      watch_active: true,
+      watch_expires_ms: Date.now() + 60_000,
+      recovery_required: false,
+      watch_scope: "all_mail",
+    });
+    const noOp = await Resource.refresh(session, slot, async () => "id-token", { privateMailbox });
+    expect(hintSpy).toHaveBeenCalledTimes(1);
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(noOp.complete).toBe(true);
+    expect(Date.parse(noOp.snapshot.freshness)).toBeGreaterThanOrEqual(Date.parse(initial.snapshot.freshness));
+
+    // Manual Refresh (force: true) bypasses sync-hint short-circuit and runs live delta scan.
+    scan.mockResolvedValueOnce({ ...emptyPage(), sync_mode: "delta", checkpoint: "grc1_" + "b".repeat(64) });
+    await Resource.refresh(session, slot, async () => "id-token", { privateMailbox, force: true });
+    expect(hintSpy).toHaveBeenCalledTimes(1);
+    expect(scan).toHaveBeenCalledTimes(2);
+
+    // Older pod returning 404 on sync-hint falls back gracefully to null and runs normal scan.
+    hintSpy.mockRestore();
+    const podSpy = vi.spyOn(ApiService, "ownerPodRequest").mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 }),
+    );
+    scan.mockResolvedValueOnce({ ...emptyPage(), sync_mode: "delta", checkpoint: "grc1_" + "c".repeat(64) });
+    await Resource.refresh(session, slot, async () => "id-token", { privateMailbox });
+    expect(podSpy).toHaveBeenCalledWith(
+      `connectors/gmail/accounts/${slot}/receipts/sync-hint?credential_id=cred-hint-1`,
+      expect.objectContaining({ method: "GET", cache: "no-store" }),
+      false,
+      undefined,
+      undefined,
+      expect.any(Function),
+    );
+    expect(scan).toHaveBeenCalledTimes(3);
   });
 });

@@ -925,4 +925,301 @@ describe("receipt merchant logo", () => {
       icon_hint: "cloud",
     });
   });
+
+  it("shows zero-shift Checking details indicator, supports manual Resolve details with error retry, offline disable, and Back abort", async () => {
+    const receipts: ReceiptListItem[] = [
+      {
+        id: 91,
+        source_id: "resolve-source-1",
+        source_kind: "gmail_live",
+        gmail_message_id: "resolve-msg-1",
+        merchant_name: "Apollo Clinic",
+        category: "Healthcare",
+        category_confidence: 0.94,
+        status: null,
+        attention_state: "needs_review",
+        attention_reason: "low_confidence",
+        amount: null,
+        currency: null,
+        resolvable_signals: ["attachment_ocr", "thread_context"],
+        receipt_date: "2026-10-18T10:00:00Z",
+      },
+    ];
+    let resolveDeferred!: (value: { status: "resolved" | "unchanged" | "unavailable"; item: ReceiptListItem | null }) => void;
+    let capturedSignal: AbortSignal | undefined;
+    const onResolve = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Transient error"))
+      .mockImplementationOnce((_key: string, opts?: { signal?: AbortSignal }) => {
+        capturedSignal = opts?.signal;
+        return new Promise((resolve) => {
+          resolveDeferred = resolve;
+        });
+      });
+
+    // External resolvingKeys replaces "Needs review" cleanly with "Checking details…".
+    const { rerender } = render(
+      <GmailRecentReceipts
+        accountKey="resolve-account"
+        receipts={receipts}
+        loadReceiptDetail={detailLoader(receipts)}
+        resolvingKeys={["resolve-source-1"]}
+        onResolveReceipt={onResolve}
+        autoEnrichActive={false}
+      />,
+    );
+    expect(screen.getByTestId("receipt-row-resolving")).toHaveTextContent("Checking details…");
+    expect(screen.queryByText("Needs review")).not.toBeInTheDocument();
+
+    // Clear external resolvingKeys -> "Needs review" returns.
+    rerender(
+      <GmailRecentReceipts
+        accountKey="resolve-account"
+        receipts={receipts}
+        loadReceiptDetail={detailLoader(receipts)}
+        resolvingKeys={[]}
+        onResolveReceipt={onResolve}
+        autoEnrichActive={false}
+      />,
+    );
+    expect(screen.getByText("Needs review")).toBeVisible();
+
+    // Open Detail -> click Resolve details -> transient error shows calm inline error + Try again.
+    fireEvent.click(screen.getByTestId("receipt-row"));
+    const detail = within(await screen.findByTestId("receipt-detail"));
+    const resolveButton = detail.getByTestId("receipt-resolve-button");
+    expect(resolveButton).toHaveTextContent("Resolve details");
+    fireEvent.click(resolveButton);
+    await waitFor(() => {
+      expect(detail.getByText(/Couldn’t check receipt details right now/i)).toBeVisible();
+    });
+    expect(detail.getByTestId("receipt-resolve-button")).toHaveTextContent("Try again");
+
+    // Retry -> enters aria-busy="true", then updates amount & "Scanned attachment" provenance on success.
+    fireEvent.click(detail.getByTestId("receipt-resolve-button"));
+    await waitFor(() => {
+      expect(detail.getByTestId("receipt-resolve-button")).toHaveAttribute("aria-busy", "true");
+    });
+    expect(capturedSignal?.aborted).toBe(false);
+    act(() => {
+      resolveDeferred({
+        status: "resolved",
+        item: {
+          ...receipts[0]!,
+          amount: 1450,
+          amount_decimal: "1450.00",
+          currency: "INR",
+          attention_state: "none",
+          attention_reason: null,
+          extraction_tier: "tier2_adk_deep",
+          amount_provenance: "attachment_ocr",
+          resolvable_signals: [],
+          enrichment_state: "resolved",
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(detail.queryByTestId("receipt-resolve-button")).not.toBeInTheDocument();
+    });
+    expect(detail.getByText("Scanned attachment")).toBeVisible();
+    expect(detail.getByText(/1,450\.00/)).toBeVisible();
+
+    // Offline disables the Resolve details button and shows calm offline note.
+    fireEvent.click(screen.getByRole("button", { name: "Close detail panel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    const offlineItem: ReceiptListItem = {
+      ...receipts[0]!,
+      id: 92,
+      source_id: "resolve-source-offline",
+      gmail_message_id: "resolve-msg-offline",
+    };
+    rerender(
+      <GmailRecentReceipts
+        accountKey="resolve-account-offline"
+        receipts={[offlineItem]}
+        loadReceiptDetail={detailLoader([offlineItem])}
+        onResolveReceipt={onResolve}
+        autoEnrichActive={false}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("receipt-row"));
+    const offlineDetail = within(await screen.findByTestId("receipt-detail"));
+    expect(offlineDetail.getByTestId("receipt-resolve-button")).toBeDisabled();
+    expect(
+      offlineDetail.getByText("Connect to the internet to check attachments or thread details."),
+    ).toBeVisible();
+
+    // Pressing Back / closing Detail while resolving dismisses immediately and aborts the signal.
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    let abortedSignal: AbortSignal | undefined;
+    const hangingResolve = vi.fn((_key: string, opts?: { signal?: AbortSignal }) => {
+      abortedSignal = opts?.signal;
+      return new Promise<{ status: "resolved"; item: ReceiptListItem }>(() => undefined);
+    });
+    rerender(
+      <GmailRecentReceipts
+        accountKey="resolve-account-abort"
+        receipts={[offlineItem]}
+        loadReceiptDetail={detailLoader([offlineItem])}
+        onResolveReceipt={hangingResolve}
+        autoEnrichActive={false}
+      />,
+    );
+    const activeDetail = within(await screen.findByTestId("receipt-detail"));
+    fireEvent.click(activeDetail.getByTestId("receipt-resolve-button"));
+    await waitFor(() => expect(hangingResolve).toHaveBeenCalledOnce());
+    expect(abortedSignal?.aborted).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Close detail panel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(abortedSignal?.aborted).toBe(true);
+  });
+
+  it("frugally auto-enriches at most 2 visible needs_review rows strictly 1 at a time and never loops on unavailable", async () => {
+    const receipts: ReceiptListItem[] = [
+      {
+        id: 101,
+        source_id: "auto-1",
+        source_kind: "gmail_live",
+        gmail_message_id: "auto-msg-1",
+        merchant_name: "Store One",
+        category: "Shopping",
+        category_confidence: 0.9,
+        attention_state: "needs_review",
+        attention_reason: "low_confidence",
+        resolvable_signals: ["thread_context"],
+        receipt_date: "2026-10-20T10:00:00Z",
+      },
+      {
+        id: 102,
+        source_id: "auto-2",
+        source_kind: "gmail_live",
+        gmail_message_id: "auto-msg-2",
+        merchant_name: "Store Two",
+        category: "Shopping",
+        category_confidence: 0.9,
+        attention_state: "needs_review",
+        attention_reason: "low_confidence",
+        resolvable_signals: ["attachment_ocr"],
+        receipt_date: "2026-10-19T10:00:00Z",
+      },
+      {
+        id: 103,
+        source_id: "auto-3",
+        source_kind: "gmail_live",
+        gmail_message_id: "auto-msg-3",
+        merchant_name: "Store Three",
+        category: "Shopping",
+        category_confidence: 0.9,
+        attention_state: "needs_review",
+        attention_reason: "low_confidence",
+        resolvable_signals: ["merchant_peers"],
+        receipt_date: "2026-10-18T10:00:00Z",
+      },
+      {
+        id: 104,
+        source_id: "auto-unavailable",
+        source_kind: "gmail_live",
+        gmail_message_id: "auto-msg-4",
+        merchant_name: "Store Four",
+        category: "Shopping",
+        category_confidence: 0.9,
+        attention_state: "needs_review",
+        attention_reason: "low_confidence",
+        resolvable_signals: ["thread_context"],
+        enrichment_state: "unavailable",
+        receipt_date: "2026-10-21T10:00:00Z",
+      },
+    ];
+
+    let activeCount = 0;
+    let maxConcurrency = 0;
+    const calls: string[] = [];
+    const resolvers: Array<() => void> = [];
+    const onResolve = vi.fn(async (key: string, opts?: { signal?: AbortSignal; timeoutMs?: number }) => {
+      expect(opts?.timeoutMs).toBe(20_000);
+      calls.push(key);
+      activeCount += 1;
+      maxConcurrency = Math.max(maxConcurrency, activeCount);
+      await new Promise<void>((resolve) => {
+        resolvers.push(() => {
+          activeCount -= 1;
+          resolve();
+        });
+      });
+      if (key === "auto-1") {
+        return { status: "unavailable" as const, item: null };
+      }
+      return {
+        status: "resolved" as const,
+        item: { ...receipts[1]!, amount: 42, currency: "USD", enrichment_state: "resolved" as const, resolvable_signals: [] },
+      };
+    });
+
+    const { rerender } = render(
+      <GmailRecentReceipts
+        accountKey="auto-enrich-account"
+        receipts={receipts}
+        loadReceiptDetail={detailLoader(receipts)}
+        onResolveReceipt={onResolve}
+        autoEnrichActive
+      />,
+    );
+
+    // Strictly 1 at a time: only auto-1 starts first (auto-unavailable is skipped!).
+    await waitFor(() => expect(calls).toEqual(["auto-1"]));
+    expect(maxConcurrency).toBe(1);
+
+    // Complete auto-1 as "unavailable" -> auto-2 starts next, never retrying auto-1.
+    act(() => {
+      resolvers.shift()?.();
+    });
+    await waitFor(() => expect(calls).toEqual(["auto-1", "auto-2"]));
+    expect(maxConcurrency).toBe(1);
+
+    // Complete auto-2 -> hard cap of 2 reached, auto-3 is NEVER called!
+    act(() => {
+      resolvers.shift()?.();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    rerender(
+      <GmailRecentReceipts
+        accountKey="auto-enrich-account"
+        receipts={[...receipts]}
+        loadReceiptDetail={detailLoader(receipts)}
+        onResolveReceipt={onResolve}
+        autoEnrichActive
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(calls).toEqual(["auto-1", "auto-2"]);
+    expect(onResolve).toHaveBeenCalledTimes(2);
+
+    // Tab hide aborts any in-flight background auto-enrich immediately.
+    let activeAutoSignal: AbortSignal | undefined;
+    const hideResolve = vi.fn((_key: string, opts?: { signal?: AbortSignal }) => {
+      activeAutoSignal = opts?.signal;
+      return new Promise<{ status: "resolved"; item: ReceiptListItem }>(() => undefined);
+    });
+    rerender(
+      <GmailRecentReceipts
+        accountKey="auto-enrich-hide-account"
+        receipts={[receipts[0]!]}
+        loadReceiptDetail={detailLoader([receipts[0]!])}
+        onResolveReceipt={hideResolve}
+        autoEnrichActive
+      />,
+    );
+    await waitFor(() => expect(hideResolve).toHaveBeenCalledOnce());
+    expect(activeAutoSignal?.aborted).toBe(false);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(activeAutoSignal?.aborted).toBe(true);
+  });
 });

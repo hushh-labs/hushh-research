@@ -224,7 +224,7 @@ APP_SURFACE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         rf"/api/one/pod/agent-chat/proposals/{_UUID}(?:/(?:settle|dispatch))?",
         r"/api/one/pod/connectors/(?:gmail|calendar|drive|contacts)",
         r"/api/one/pod/connectors/gmail/accounts(?:/[a-f0-9]{32})?",
-        r"/api/one/pod/connectors/gmail/accounts/[a-f0-9]{32}/receipts/(?:scan|detail|notice|notice-source)",
+        r"/api/one/pod/connectors/gmail/accounts/[a-f0-9]{32}/receipts/(?:scan|detail|notice|notice-source|resolve|sync-hint)",
         r"/api/one/pod/connectors/gmail/accounts/[a-f0-9]{32}/state/(?:tracking|topics|receipt_prefs)/(?:read|write)",
         r"/api/one/pod/circle-rules/rule_[a-z0-9][a-z0-9_-]{7,63}(?:/toggle)?",
         r"/api/one/pod/actions/(?:gcal|gmod|gdrv)_[A-Za-z0-9_-]{16,64}/confirm",

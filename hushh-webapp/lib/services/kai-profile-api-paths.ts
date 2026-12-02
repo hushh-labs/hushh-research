@@ -11,6 +11,7 @@ export const GMAIL_RECEIPTS_API_TEMPLATES = {
   receipts: "/api/kai/gmail/receipts/{user_id}",
   receiptsScan: "/api/kai/gmail/receipts/scan",
   receiptDetail: "/api/kai/gmail/receipts/detail",
+  receiptResolve: "/api/kai/gmail/receipts/resolve",
   receiptNotice: "/api/kai/gmail/receipts/notice",
   receiptNoticeSource: "/api/kai/gmail/receipts/notice/source",
   nudges: "/api/kai/gmail/nudges/{user_id}",

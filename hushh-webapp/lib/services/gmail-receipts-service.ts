@@ -172,6 +172,11 @@ export type ReceiptAmountProvenance =
   | "subject"
   | "thread"
   | "attachment_ocr";
+export type ReceiptResolvableSignal =
+  | "thread_context"
+  | "attachment_ocr"
+  | "merchant_peers";
+export type ReceiptEnrichmentState = "none" | "resolved" | "unavailable";
 
 export interface ReceiptListItem {
   id: number;
@@ -184,6 +189,8 @@ export interface ReceiptListItem {
   line_items?: ReceiptLineItem[];
   extraction_tier?: ReceiptExtractionTier | null;
   amount_provenance?: ReceiptAmountProvenance | null;
+  resolvable_signals?: ReceiptResolvableSignal[];
+  enrichment_state?: ReceiptEnrichmentState | null;
   /** Stable, account-bound identity used for backend detail selection. */
   source_id?: string;
   receipt_key?: string;
@@ -352,6 +359,22 @@ export interface GmailLiveReceiptDetailResponse {
   source_evidence: GmailReceiptSourceEvidence[];
 }
 
+export interface ReceiptResolveResponse {
+  status: "resolved" | "unchanged" | "unavailable";
+  item: GmailLiveReceiptItem | null;
+  tools_used?: string[];
+  reason_code?: string;
+}
+
+export interface ReceiptSyncHint {
+  pending_count: number;
+  latest_history_id: string | null;
+  watch_active: boolean;
+  watch_expires_ms: number | null;
+  recovery_required: boolean;
+  watch_scope?: "all_mail" | "inbox";
+}
+
 export type GmailNudgeType = "needs_reply" | "upcoming_meeting";
 
 export interface GmailNudge {
@@ -518,6 +541,20 @@ const AMOUNT_PROVENANCES = new Set([
   "thread",
   "attachment_ocr",
 ]);
+const RESOLVABLE_SIGNALS = new Set([
+  "thread_context",
+  "attachment_ocr",
+  "merchant_peers",
+]);
+const ENRICHMENT_STATES = new Set(["none", "resolved", "unavailable"]);
+
+function isResolvableSignalList(value: unknown): value is ReceiptResolvableSignal[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 3 &&
+    value.every((entry) => typeof entry === "string" && RESOLVABLE_SIGNALS.has(entry))
+  );
+}
 
 function isReceiptLineItemList(value: unknown): value is ReceiptLineItem[] {
   return (
@@ -559,7 +596,11 @@ function parseLiveReceiptItem(value: unknown): GmailLiveReceiptItem {
         !EXTRACTION_TIERS.has(value.extraction_tier))) ||
     (value.amount_provenance != null &&
       (typeof value.amount_provenance !== "string" ||
-        !AMOUNT_PROVENANCES.has(value.amount_provenance)))
+        !AMOUNT_PROVENANCES.has(value.amount_provenance))) ||
+    (value.resolvable_signals != null && !isResolvableSignalList(value.resolvable_signals)) ||
+    (value.enrichment_state != null &&
+      (typeof value.enrichment_state !== "string" ||
+        !ENRICHMENT_STATES.has(value.enrichment_state)))
   ) {
     throw invalidLiveReceiptResponse();
   }
@@ -799,6 +840,72 @@ function parseLiveReceiptDetailResponse(
   };
 }
 
+function parseReceiptResolveResponse(payload: unknown): ReceiptResolveResponse {
+  if (!isRecord(payload)) throw invalidLiveReceiptResponse();
+  if (
+    payload.status !== "resolved" &&
+    payload.status !== "unchanged" &&
+    payload.status !== "unavailable"
+  ) {
+    throw invalidLiveReceiptResponse();
+  }
+  const item =
+    payload.item === null || payload.item === undefined
+      ? null
+      : parseLiveReceiptItem(payload.item);
+  if (payload.status === "resolved" && !item) {
+    throw invalidLiveReceiptResponse();
+  }
+  if (
+    payload.tools_used != null &&
+    (!Array.isArray(payload.tools_used) ||
+      payload.tools_used.length > 10 ||
+      payload.tools_used.some(
+        (entry) => typeof entry !== "string" || entry.trim().length === 0 || entry.length > 64,
+      ))
+  ) {
+    throw invalidLiveReceiptResponse();
+  }
+  if (
+    payload.reason_code != null &&
+    (typeof payload.reason_code !== "string" || payload.reason_code.length > 100)
+  ) {
+    throw invalidLiveReceiptResponse();
+  }
+  return {
+    status: payload.status,
+    item,
+    ...(payload.tools_used ? { tools_used: payload.tools_used as string[] } : {}),
+    ...(typeof payload.reason_code === "string" ? { reason_code: payload.reason_code } : {}),
+  };
+}
+
+function parseReceiptSyncHint(payload: unknown): ReceiptSyncHint | null {
+  if (!isRecord(payload)) return null;
+  if (
+    !isIntegerInRange(payload.pending_count, 0) ||
+    (payload.latest_history_id !== undefined && !isNullableString(payload.latest_history_id)) ||
+    typeof payload.watch_active !== "boolean" ||
+    (payload.watch_expires_ms !== undefined &&
+      payload.watch_expires_ms !== null &&
+      (typeof payload.watch_expires_ms !== "number" || !Number.isFinite(payload.watch_expires_ms))) ||
+    typeof payload.recovery_required !== "boolean" ||
+    (payload.watch_scope != null &&
+      payload.watch_scope !== "all_mail" &&
+      payload.watch_scope !== "inbox")
+  ) {
+    return null;
+  }
+  return {
+    pending_count: payload.pending_count,
+    latest_history_id: (payload.latest_history_id ?? null) as string | null,
+    watch_active: payload.watch_active,
+    watch_expires_ms: (payload.watch_expires_ms ?? null) as number | null,
+    recovery_required: payload.recovery_required,
+    ...(payload.watch_scope ? { watch_scope: payload.watch_scope } : {}),
+  };
+}
+
 async function parseNativeConnectStartResponse(
   response: Response,
 ): Promise<GmailNativeConnectStartResponse> {
@@ -862,7 +969,7 @@ function buildSealedHeaders(
 
 export type PrivateReceiptMailbox = { accountId: string; credentialId: string };
 
-async function privateReceiptRead(mailbox: PrivateReceiptMailbox, owner: string, operation: "scan" | "detail" | "notice" | "notice-source",
+async function privateReceiptRead(mailbox: PrivateReceiptMailbox, owner: string, operation: "scan" | "detail" | "notice" | "notice-source" | "resolve",
   body: object, signal?: AbortSignal) {
   const { snapshotValidatedAuthSessionPrincipal } = await import("@/lib/auth/session-owner");
   const current = () => snapshotValidatedAuthSessionPrincipal()?.ownerId === owner && !signal?.aborted;
@@ -1516,6 +1623,110 @@ export class GmailReceiptsService {
     }
     const payload: unknown = await response.json();
     return parseLiveReceiptDetailResponse(payload, sourceId);
+  }
+
+  /**
+   * Zero-plaintext doorbell check on the owner's private pod. Returns `null`
+   * gracefully on older pods (404) or transient transport failures so scans
+   * seamlessly fall back without breaking compatibility.
+   */
+  static async getReceiptSyncHint(params: {
+    privateMailbox: PrivateReceiptMailbox;
+    userId?: string;
+    signal?: AbortSignal;
+  }): Promise<ReceiptSyncHint | null> {
+    try {
+      const { snapshotValidatedAuthSessionPrincipal } = await import("@/lib/auth/session-owner");
+      const principal = snapshotValidatedAuthSessionPrincipal();
+      if (!principal || (params.userId && principal.ownerId !== params.userId) || params.signal?.aborted) {
+        return null;
+      }
+      const ownerId = principal.ownerId;
+      const current = () =>
+        snapshotValidatedAuthSessionPrincipal()?.ownerId === ownerId && !params.signal?.aborted;
+      const query = new URLSearchParams({ credential_id: params.privateMailbox.credentialId }).toString();
+      const response = await ApiService.ownerPodRequest(
+        `connectors/gmail/accounts/${params.privateMailbox.accountId}/receipts/sync-hint?${query}`,
+        { method: "GET", cache: "no-store", signal: params.signal },
+        false,
+        undefined,
+        undefined,
+        current,
+      );
+      if (!response.ok || !current()) return null;
+      const payload: unknown = await response.json().catch(() => null);
+      if (!current()) return null;
+      return parseReceiptSyncHint(payload);
+    } catch {
+      return null;
+    }
+  }
+
+  /** On-demand Tier-2 deep resolution for a single receipt with resolvable signals. */
+  static async resolveReceipt(params: {
+    idToken: string;
+    vaultOwnerToken: string;
+    userId: string;
+    accountId?: string;
+    privateMailbox?: PrivateReceiptMailbox;
+    sourceId: string;
+    ownerCategoryVocabulary?: readonly string[];
+    ownerMerchantOverrides?: ReadonlyArray<{
+      merchant: string;
+      category: string;
+      icon_hint?: ReceiptIconHint;
+    }>;
+    signal?: AbortSignal;
+  }): Promise<ReceiptResolveResponse> {
+    const sourceId = params.sourceId.trim();
+    if (!sourceId || sourceId.length > 340) {
+      throw new Error("The selected Mail receipt is not available.");
+    }
+    const owner_category_vocabulary = [...(params.ownerCategoryVocabulary ?? [])].slice(0, 40);
+    const owner_merchant_overrides = [...(params.ownerMerchantOverrides ?? [])].slice(0, 60);
+    if (params.privateMailbox) {
+      const data = await privateReceiptRead(
+        params.privateMailbox,
+        params.userId,
+        "resolve",
+        {
+          source_id: sourceId,
+          owner_category_vocabulary,
+          owner_merchant_overrides,
+        },
+        params.signal,
+      );
+      return parseReceiptResolveResponse(data);
+    }
+    if (await ownerUsesPrivateConnectorCustody()) {
+      throw new PrivateGoogleUnsupportedError("Mail receipt details");
+    }
+    const response = await ApiService.apiFetch(GMAIL_RECEIPTS_API_TEMPLATES.receiptResolve, {
+      method: "POST",
+      cache: "no-store",
+      signal: params.signal,
+      headers: {
+        ...buildSealedHeaders(params.idToken, params.vaultOwnerToken),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        user_id: params.userId,
+        ...(params.accountId ? { account_id: params.accountId } : {}),
+        source_id: sourceId,
+        owner_category_vocabulary,
+        owner_merchant_overrides,
+      }),
+    });
+    if (!response.ok) {
+      throw await extractLiveReceiptError(
+        response,
+        "Couldn't check receipt details right now.",
+      );
+    }
+    const payload: unknown = await response.json().catch(() => {
+      throw invalidLiveReceiptResponse();
+    });
+    return parseReceiptResolveResponse(payload);
   }
 
   static async listReceipts(params: {
