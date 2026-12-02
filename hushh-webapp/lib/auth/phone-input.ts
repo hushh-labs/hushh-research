@@ -54,8 +54,12 @@ export function getCountryOptionForPhoneNumber(
   const longestMatches = matchingOptions.filter(
     (option) => option.dialCode.length === longestDialCodeLength,
   );
+  // libphonenumber-js lists the primary country first for every shared calling code.
+  const primaryCountry =
+    mobilePhoneMetadata.country_calling_codes[firstMatch.dialCode.slice(1)]?.[0] ??
+    DEFAULT_COUNTRY_VALUE;
   return (
-    longestMatches.find((option) => option.value === DEFAULT_COUNTRY_VALUE) ??
+    longestMatches.find((option) => option.value === primaryCountry) ??
     firstMatch
   );
 }
