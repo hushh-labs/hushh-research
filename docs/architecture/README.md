@@ -1,93 +1,55 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-architecture-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-architecture-light.png" />
-    <img alt="Architecture and Trust Boundaries" src="../assets/brand/pillar-architecture-light.png" width="100%" />
-  </picture>
-</p>
-
 # Architecture
 
-[Documentation](../README.md) · **Intent:** Explanation & technical reference
+[Documentation](../README.md)
 
-Start with [how the system works](system.md), then jump directly to the module that owns your question. Every subsystem below separates human intent and trust boundaries from deep coding-agent contracts.
-
-> [!NOTE]
-> Architecture pages describe verified source contracts alongside current Dev, UAT, and Production ring posture. Live availability in a given environment depends on explicit release admission and acceptance under [Operations](../operations/README.md).
+Start with [how the system works](system.md), then jump directly to the module that owns your question. Every subsystem below leads with clear trust boundaries and diagrams before linking to deep coding-agent contracts.
 
 ## Visual Map
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/architecture-topology-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/architecture-topology-light.png" />
-    <img alt="hussh One Three-Layer Sovereign Architecture Topology" src="../assets/brand/architecture-topology-light.png" width="100%" />
-  </picture>
-</p>
-
 ```mermaid
 flowchart TB
-  subgraph ClientLayer["Owner Devices"]
-    clients["App & native clients<br/>Web · iOS · Android"]
-    replica["Encrypted Local Replica<br/>0ms to 150ms IndexedDB"]
-  end
+  clients["Owner Devices<br/>Web · iOS · Android · Local Replica"]
+  control["hussh Control Plane<br/>Identity · Consent · Placement"]
+  edge["Stateless TLS Edge Gateway"]
+  runtime["Unified Sovereign Agent Runtime<br/>Confidential Sandbox · BYOC · Local Puppy"]
+  one["One & Specialists<br/>Kai · Mail · Files · Browser · Terminal · Voice"]
+  information["Encrypted Per-Owner Namespace<br/>PKM Mirror · Wiki · Chat · Files"]
+  services["Sentinel Egress & Connected Services"]
 
-  subgraph ControlPlane["hussh Control Plane"]
-    control["Identity, consent & placement"]
-    delivery["CI validation & explicit releases"]
-  end
-
-  Edge["Stateless TLS Edge Gateway<br/>sub-2s Self-Heal & 12h Session"]
-
-  subgraph RuntimeLayer["Unified Single-Owner Agent Runtime (3 Placements)"]
-    confidential["hussh Confidential Sandbox<br/>GKE Autopilot · Dev & UAT Live · Prod 0% Dark Stage"]
-    byoc["Bring Your Own Cloud<br/>GCP / Azure Customer KMS"]
-    puppy["Local Puppy<br/>Owner Silicon"]
-    one["One & specialists<br/>Kai, Browser, Files, Terminal, Live Voice"]
-    information["Encrypted Per-Owner Namespace<br/>PKM Mirror, Wiki, Chat, Files, Goals"]
-    services["Sentinel Gate & Connected Services"]
-  end
-
-  clients --> replica
-  replica <-->|"Encrypted Sync"| information
   clients --> control
-  clients <-->|"12h Session / Admitted TLS"| Edge
-  Edge --> one
-  control --> one
-  confidential --> one
-  byoc --> one
-  puppy --> one
+  clients <--> edge
+  edge --> runtime
+  control --> runtime
+  runtime --> one
   one <--> information
   one --> services
-  delivery --> control
-  delivery --> one
 ```
 
 ## Modules
 
-| Area | Status | Purpose |
-| --- | --- | --- |
-| [App and native clients](modules/clients.md) | `Live` | Unified Web, iOS, and Android experience with local vault unlock, `0ms to 150ms` (`<100ms` target) encrypted local read replica for Chats, Files, and Personal Wiki, and reviewed actions. |
-| [One and specialists](modules/one.md) | `Live` | Root Google ADK agent coordinating bounded specialists (`Kai`, Mail, Calendar, Files, Browser, Voice, Sharing) under existing consent authority. |
-| [Identity, vault and consent](modules/identity.md) | `Live` | Strict separation between identity proof (`id.hussh.si` / `id.hussh.ai`), client key custody, and revocable consent tokens. |
-| [Memory and PKM](modules/memory.md) | `Live` | Owner-private agent memory, Personal Wiki (live on Dev and UAT; dark-staged for Production), and Zero-Knowledge Central Encrypted PKM Mirror. |
-| [Files and documents](modules/files.md) | `Live` | Encrypted file explorer (`4 MiB` incremental CAS chunks) and bounded document workflows with separate processing approval. |
-| [Connected services](modules/connections.md) | `Live` | Multi-account OAuth and MCP connections mediated via stateless multi-replica Sentinel egress with 6-surface prompt-injection quarantine. |
-| [Sharing and MCP](modules/sharing.md) | `Live` | Unified Zero-Knowledge Information Exchange, single-item Secrets sharing, paid escrow settlement, and `@hushh/mcp` without standalone Drive workers. |
-| [Hosting and lifecycle](modules/hosting.md) | `Live (Dev & UAT)` · `Dark Staging (Prod)` | Single-container sovereign runtime (`2 vCPU / 4 GiB`, `$0` idle) across `hussh` Confidential Sandbox (GKE Autopilot), Bring Your Own Cloud (GCP/Azure), and Local Puppy. |
-| [Browser](modules/browser.md) | `Preview` | Supervised Chromium inside a qualified owner container with direct owner takeover, saved Secrets login leases, and immediate stop controls. |
-| [Puppy](modules/puppy.md) | `Live` | Trusted local-computer model relay bound to an owner's BYOC pod or `hussh` Confidential Sandbox Edge Gateway relay. |
-| [Finance specialist](modules/finance.md) | `Live` | `Kai` financial analysis under One's task authority with explicit provenance, switchable Plaid sandbox/production, and transparent degraded states. |
-| [Delivery and operations](modules/delivery.md) | `Live` | Exact-source validation, Merge Queue admission, `YY.M.N` release control, and separate environment promotion across Dev, UAT, and Production. |
+| Module | Purpose |
+| --- | --- |
+| [App and native clients](modules/clients.md) | Unified Web, iOS, and Android experience with local vault unlock, encrypted IndexedDB read replica (`0ms to 150ms`), and reviewed actions |
+| [One and specialists](modules/one.md) | Root Google ADK agent coordinating bounded specialists (`Kai`, Mail, Calendar, Files, Browser, Voice, Sharing) under explicit consent |
+| [Identity, vault and consent](modules/identity.md) | Strict separation between identity proof (`id.hussh.si`), client key custody, and revocable consent tokens |
+| [Memory and PKM](modules/memory.md) | Owner-private agent memory, encrypted Personal Wiki, and Zero-Knowledge Central Encrypted PKM Mirror |
+| [Files and documents](modules/files.md) | Encrypted file explorer (`4 MiB` incremental CAS chunks) and bounded document workflows with separate processing approval |
+| [Connected services](modules/connections.md) | Multi-account OAuth and MCP connections mediated via stateless multi-replica Sentinel egress with prompt-injection quarantine |
+| [Sharing and MCP](modules/sharing.md) | Unified Zero-Knowledge Information Exchange, single-item Secrets sharing, paid escrow settlement, and `@hushh/mcp` |
+| [Hosting and lifecycle](modules/hosting.md) | Single-container sovereign runtime (`2 vCPU / 4 GiB`, `$0` idle) across `hussh` Confidential Sandbox (GKE Autopilot), Bring Your Own Cloud (GCP/Azure), and Local Puppy |
+| [Browser](modules/browser.md) | Owner-supervised Chromium inside a qualified sandbox with direct takeover, saved Secrets login leases, and immediate stop controls |
+| [Puppy](modules/puppy.md) | Trusted local-computer model relay bound to an owner's BYOC pod or `hussh` Confidential Sandbox Edge Gateway relay |
+| [Finance specialist](modules/finance.md) | `Kai` financial analysis under One's task authority with explicit provenance and transparent degraded states |
+| [Delivery and operations](modules/delivery.md) | Exact-SHA validation, Merge Queue admission, and explicit environment promotion |
 
 ## Detailed views and references
 
 - [System and runtime views](views/README.md): composition, execution, hosting, and information boundaries.
-- [Private-agent requirements](../product/principles/private-agent-requirements.md): target custody and owner authority; requirements are distinct from rollout claims.
+- [Private-agent requirements](../product/principles/private-agent-requirements.md): custody, recovery, revocation, and erasure guarantees.
 - [Repository orientation](../development/repository-map.md): locate the implementing packages.
 - [Engineering architecture principles](engineering-principles.md): concrete module and ownership rules.
 - [Implementation references](../development/references.md): API, routes, persistence, and specialist contracts.
-- [Roadmap](../roadmap/README.md): active unimplemented designs.
+- [Roadmap](../roadmap/README.md): active architecture proposals and research tracks.
 
 ## Further reading
 
