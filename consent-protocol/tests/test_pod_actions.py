@@ -1238,3 +1238,85 @@ async def test_scoped_mail_reply_claims_once_and_rechecks_exact_mailbox(monkeypa
             user_id="owner", proposal_id=review["proposal_id"], require_access=require
         )
     assert dispatch.await_count == (1 if drift == "none" else 0)
+
+
+async def test_the_schedule_prepares_a_reviewed_create_and_the_owner_confirms_it_once(agent):
+    """A booking from Schedule is prepared on the agent's own login, then confirmed on the existing door."""
+    _log, _tokens, google = agent
+    client = _client()
+    body = {
+        "title": "Focus: invite customers",
+        "start_at": "2026-10-07T12:00:00Z",
+        "end_at": "2026-10-07T12:30:00Z",
+        "time_zone": "UTC",
+    }
+    prepared = client.post(
+        "/api/one/pod/actions/calendar/proposals", json=body, headers=OWNER_SESSION
+    )
+    assert prepared.status_code == 200, prepared.text
+    review = prepared.json()
+    assert review["proposal_id"].startswith("gcal_") and review["confirmation_required"] is True
+    assert review["plan"]["start_at"].startswith("2026-10-07T12:00") and review["overlaps"] == []
+    assert google.calls("POST", EVENTS) == [], "preparing a booking creates nothing"
+
+    confirmed = client.post(
+        f"/api/one/pod/actions/{review['proposal_id']}/confirm", headers=OWNER_SESSION
+    )
+    repeated = client.post(
+        f"/api/one/pod/actions/{review['proposal_id']}/confirm", headers=OWNER_SESSION
+    )
+    assert confirmed.status_code == 200 and repeated.status_code == 409
+    assert len(google.calls("POST", EVENTS)) == 1
+
+
+async def test_a_newly_occupied_slot_is_reported_when_the_booking_is_prepared(agent):
+    _log, _tokens, google = agent
+    busy = {
+        "id": "taken",
+        "status": "confirmed",
+        "summary": "Client call",
+        "start": {"dateTime": "2026-10-07T12:15:00Z"},
+        "end": {"dateTime": "2026-10-07T12:45:00Z"},
+    }
+    google.on("GET", EVENTS, {"items": [busy]})
+    google.on(
+        "POST",
+        f"{h.CALENDAR}/freeBusy",
+        {
+            "calendars": {
+                "primary": {
+                    "busy": [{"start": "2026-10-07T12:15:00Z", "end": "2026-10-07T12:45:00Z"}]
+                }
+            }
+        },
+    )
+    prepared = _client().post(
+        "/api/one/pod/actions/calendar/proposals",
+        json={
+            "title": "Focus",
+            "start_at": "2026-10-07T12:00:00Z",
+            "end_at": "2026-10-07T12:30:00Z",
+            "time_zone": "UTC",
+        },
+        headers=OWNER_SESSION,
+    )
+    assert prepared.status_code == 200, prepared.text
+    assert prepared.json()["overlaps"], "the clash is shown before anyone confirms"
+
+
+@pytest.mark.parametrize(
+    "extra", [{"account_id": "someone-else"}, {"calendar_id": "other"}, {"title": ""}]
+)
+async def test_the_schedule_booking_door_takes_only_the_reviewed_terms(agent, extra):
+    _log, _tokens, google = agent
+    body = {
+        "title": "Focus",
+        "start_at": "2026-10-07T12:00:00Z",
+        "end_at": "2026-10-07T12:30:00Z",
+        "time_zone": "UTC",
+        **extra,
+    }
+    refused = _client().post(
+        "/api/one/pod/actions/calendar/proposals", json=body, headers=OWNER_SESSION
+    )
+    assert refused.status_code == 422 and google.calls("POST", EVENTS) == []

@@ -35,6 +35,7 @@ import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { useCalendarFollowupStartup } from "@/lib/calendar/use-calendar-followup-startup";
 import { useCalendarSyncFeed } from "@/lib/calendar/use-calendar-sync-feed";
+import { useScheduleTasks } from "@/lib/calendar/use-schedule-tasks";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { calendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 import { CalendarJoinLink } from "./calendar-join-link";
@@ -106,9 +107,10 @@ export function CalendarConnectedWorkspace(props: Props) {
   });
   const accountKey = (props.status.accounts || []).map(account => `${account.account_id}:${account.google_email}:${account.status}:${account.grant_generation || ""}`).join("|") || props.status.google_email || "";
   const calendarPeople = useCalendarHusshPeople({ userId: props.userId, accountKey, connectionRevision: props.connectionRevision, getIdToken: props.getIdToken, vaultOwnerToken });
+  const scheduleTasks = useScheduleTasks(props.userId, { getVaultKey, vaultOwnerToken });
   if (props.status.accounts?.length && props.onAddAccount && props.onDisconnectAccount && props.onReconnectAccount) {
     return <CalendarAccountBoard key={props.userId} {...props} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAddAccount={props.onAddAccount}
-      onReconnectAccount={props.onReconnectAccount} calendarPeople={calendarPeople}
+      onReconnectAccount={props.onReconnectAccount} calendarPeople={calendarPeople} scheduleTasks={scheduleTasks}
       onDisconnectAccount={props.onDisconnectAccount} token={vaultOwnerToken} />;
   }
   return <ConnectedSchedule key={props.userId} {...props} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} calendarPeople={calendarPeople} />;
