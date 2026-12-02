@@ -10,22 +10,34 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ token: navMocks.token }),
 }));
 
+import * as emailUnsubscribeRouteModule from "@/app/api/email/unsubscribe/[token]/route";
 import {
+  dynamic as emailUnsubscribeDynamic,
   GET,
   POST,
-  resetEmailUnsubscribeRateLimitForTests,
+  runtime as emailUnsubscribeRuntime,
 } from "@/app/api/email/unsubscribe/[token]/route";
+import {
+  clientIpKey,
+  resetEmailUnsubscribeRateLimitForTests,
+} from "@/app/api/_utils/email-unsubscribe";
 import EmailUnsubscribePage, {
   generateStaticParams,
   metadata as emailUnsubscribeMetadata,
 } from "@/app/email/unsubscribe/[token]/page";
 import EmailUnsubscribePageClient from "@/app/email/unsubscribe/[token]/page-client";
 import {
+  attachEmailPreferenceAnchorScroll,
+  PROFILE_PANE_SHOWN_EVENT,
+} from "@/lib/navigation/profile-pane";
+import {
   isAnalyticsExemptRoute,
   isOnboardingAdmissionExemptRoute,
   isPublicEditorialOrLegalRoute,
   isPublicRoute,
 } from "@/lib/navigation/routes";
+import { normalizeApiPathToTemplate } from "@/lib/observability/api-route-map";
+import { captureGrowthAttribution } from "@/lib/observability/growth";
 import { redactObservabilityLog } from "@/lib/observability/log-redactor";
 import {
   buildWebAnalyticsBootstrap,
@@ -113,6 +125,26 @@ describe("One-domain email unsubscribe flow", () => {
     expect(resolveRouteId(path)).toBe("email_unsubscribe");
     expect(resolveRouteId("/email/unsubscribe/")).toBe("email_unsubscribe");
 
+    expect(emailUnsubscribeDynamic).toBe("force-dynamic");
+    expect(emailUnsubscribeRuntime).toBe("nodejs");
+    expect(Object.keys(emailUnsubscribeRouteModule).sort()).toEqual([
+      "GET",
+      "POST",
+      "dynamic",
+      "runtime",
+    ]);
+
+    expect(
+      normalizeApiPathToTemplate(`/api/email/unsubscribe/${SAMPLE_WELCOME_TOKEN}`),
+    ).toBe("/api/email/unsubscribe/{token}");
+    expect(
+      normalizeApiPathToTemplate(`/api/email/unsubscribe/${SAMPLE_ACTIVITY_TOKEN}?x=1`),
+    ).toBe("/api/email/unsubscribe/{token}");
+
+    window.localStorage.removeItem("hushh_growth_context_v1");
+    captureGrowthAttribution(`/email/unsubscribe/${SAMPLE_WELCOME_TOKEN}`);
+    expect(window.localStorage.getItem("hushh_growth_context_v1")).toBeNull();
+
     const ctx = resolveAnalyticsPageContext(
       `https://one.hussh.ai/email/unsubscribe/${SAMPLE_WELCOME_TOKEN}?utm_source=email#frag`,
       `https://one.hussh.ai/email/unsubscribe/${SAMPLE_ACTIVITY_TOKEN}`,
@@ -170,10 +202,13 @@ describe("One-domain email unsubscribe flow", () => {
       const url = String(input);
       expect(init?.redirect).toBe("error");
       if (url.includes("/api/one/plg/attempt-email/unsubscribe")) {
-        return new Response("<!doctype html><p>ok</p>", {
-          status: 200,
-          headers: { "Content-Type": "text/html; charset=utf-8" },
-        });
+        return new Response(
+          "<!doctype html><title>Activity emails</title><p>Activity emails for this choice are off.</p>",
+          {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          },
+        );
       }
       if (url.includes("/api/account/welcome/unsubscribe")) {
         return new Response(
@@ -449,5 +484,161 @@ describe("One-domain email unsubscribe flow", () => {
     expect(
       screen.getByRole("link", { name: /Open email preferences in Hussh One/i }),
     ).toHaveAttribute("href", "/one/profile/account#email-updates");
+  });
+
+  it("rejects arbitrary 200 text/html on activity POST and enforces chunked 413 + GCLB hop rate limits", async () => {
+    // 1. Arbitrary 200 text/html (e.g. SSO/WAF page) on activity POST MUST return 503, never 200
+    global.fetch = vi.fn(async () =>
+      new Response("<!doctype html><html><body>Sign in</body></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      }),
+    ) as typeof fetch;
+
+    const wafHtmlRes = await POST(
+      new NextRequest(
+        `https://uat.one.hussh.ai/api/email/unsubscribe/${SAMPLE_ACTIVITY_TOKEN}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: "List-Unsubscribe=One-Click",
+        },
+      ),
+      { params: Promise.resolve({ token: SAMPLE_ACTIVITY_TOKEN }) },
+    );
+    expect(wafHtmlRes.status).toBe(503);
+
+    // 2. Chunked stream exceeding 256 bytes WITHOUT Content-Length header returns 413
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"action":"'));
+        controller.enqueue(new TextEncoder().encode("u".repeat(300)));
+        controller.enqueue(new TextEncoder().encode('"}'));
+        controller.close();
+      },
+    });
+    const chunkedReq = new NextRequest(
+      `https://uat.one.hussh.ai/api/email/unsubscribe/${SAMPLE_UPDATES_TOKEN}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: chunkedStream,
+        duplex: "half",
+      },
+    );
+    expect(chunkedReq.headers.get("content-length")).toBeNull();
+    const chunked413 = await POST(chunkedReq, {
+      params: Promise.resolve({ token: SAMPLE_UPDATES_TOKEN }),
+    });
+    expect(chunked413.status).toBe(413);
+
+    // 3. Trusted proxy hop (GCLB -> Cloud Run): shared rightmost GCLB IP must NOT lock out other visitors
+    resetEmailUnsubscribeRateLimitForTests();
+    const visitor1Req = () =>
+      new NextRequest("https://uat.one.hussh.ai/api/email/unsubscribe/uat-preview", {
+        headers: { "X-Forwarded-For": "203.0.113.10, 34.111.0.5" },
+      });
+    expect(clientIpKey(visitor1Req())).toBe("203.0.113.10");
+
+    for (let i = 0; i < 30; i += 1) {
+      const ok = await GET(visitor1Req(), {
+        params: Promise.resolve({ token: "uat-preview" }),
+      });
+      expect(ok.status).toBe(200);
+    }
+    const throttledVisitor1 = await GET(visitor1Req(), {
+      params: Promise.resolve({ token: "uat-preview" }),
+    });
+    expect(throttledVisitor1.status).toBe(429);
+
+    // Spoofed caller prefix on visitor 1 still resolves to 203.0.113.10 and stays 429
+    const spoofedVisitor1 = await GET(
+      new NextRequest("https://uat.one.hussh.ai/api/email/unsubscribe/uat-preview", {
+        headers: { "X-Forwarded-For": "1.2.3.4, 203.0.113.10, 34.111.0.5" },
+      }),
+      { params: Promise.resolve({ token: "uat-preview" }) },
+    );
+    expect(spoofedVisitor1.status).toBe(429);
+
+    // Visitor 2 sharing the exact same GCLB IP (34.111.0.5) is NOT locked out
+    const visitor2Res = await GET(
+      new NextRequest("https://uat.one.hussh.ai/api/email/unsubscribe/uat-preview", {
+        headers: { "X-Forwarded-For": "198.51.100.42, 34.111.0.5" },
+      }),
+      { params: Promise.resolve({ token: "uat-preview" }) },
+    );
+    expect(visitor2Res.status).toBe(200);
+  });
+
+  it("renders legacy 409 state UI and scrolls #email-updates / #activity-emails across deferred portal attach and reopen", async () => {
+    navMocks.token = SAMPLE_UPDATES_TOKEN;
+    global.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          error: "Legacy email link requires account check",
+          code: "LEGACY_LINK",
+          manageHref: "/one/profile/account#email-updates",
+        }),
+        { status: 409, headers: { "Content-Type": "application/json" } },
+      ),
+    ) as typeof fetch;
+
+    render(<EmailUnsubscribePageClient />);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", {
+          name: /Manage email updates in your account/i,
+        }),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("link", { name: /Manage email preferences in Hussh One/i }),
+    ).toHaveAttribute("href", "/one/profile/account#email-updates");
+
+    // Simulate prewarmed detached RetainedProfileActivityPortal attaching after 2 animation frames
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+
+    const detachedHost = document.createElement("div");
+    const emailUpdatesCard = document.createElement("section");
+    emailUpdatesCard.id = "email-updates";
+    const scrollEmailUpdates = vi.fn();
+    emailUpdatesCard.scrollIntoView = scrollEmailUpdates;
+    detachedHost.appendChild(emailUpdatesCard);
+
+    const activityEmailsCard = document.createElement("section");
+    activityEmailsCard.id = "activity-emails";
+    const scrollActivityEmails = vi.fn();
+    activityEmailsCard.scrollIntoView = scrollActivityEmails;
+    detachedHost.appendChild(activityEmailsCard);
+
+    window.location.hash = "#email-updates";
+    const detach = attachEmailPreferenceAnchorScroll(window, document);
+
+    // Frame 0 & Frame 1: detachedHost is not yet in document -> no premature scroll
+    expect(scrollEmailUpdates).not.toHaveBeenCalled();
+    const f1 = rafQueue.shift();
+    f1?.(16);
+    expect(scrollEmailUpdates).not.toHaveBeenCalled();
+
+    // Frame 2 + startTransition attaches retainedHost into document
+    document.body.appendChild(detachedHost);
+    const f2 = rafQueue.shift();
+    f2?.(32);
+    expect(scrollEmailUpdates).toHaveBeenCalledTimes(1);
+    expect(scrollEmailUpdates).toHaveBeenCalledWith({ block: "start" });
+
+    // Reopening Account from heldLocation with #activity-emails fires PROFILE_PANE_SHOWN_EVENT
+    window.location.hash = "#activity-emails";
+    window.dispatchEvent(new CustomEvent(PROFILE_PANE_SHOWN_EVENT));
+    expect(scrollActivityEmails).toHaveBeenCalledTimes(1);
+    expect(scrollActivityEmails).toHaveBeenCalledWith({ block: "start" });
+
+    detach();
+    detachedHost.remove();
   });
 });

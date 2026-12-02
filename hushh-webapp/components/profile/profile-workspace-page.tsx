@@ -173,6 +173,7 @@ import {
 } from "@/lib/navigation/profile-routes";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import {
+  attachEmailPreferenceAnchorScroll,
   buildProfilePaneHref,
   popProfilePaneLocation,
   profileLegalParentForPresentation,
@@ -2955,40 +2956,33 @@ function ProfilePageContent({
     vaultAccess.needsUnlock,
   ]);
 
+  const paneSurfaceOpen =
+    presentation === "pane"
+      ? resolveProfilePaneUrlState(searchParams).open
+      : presentation === "native-page"
+        ? nativeMenuOpen
+        : true;
+
   useEffect(() => {
     if (
       authLoading ||
       !user ||
       !applicationOwnerId ||
       vaultAccess.needsUnlock ||
+      !paneSurfaceOpen ||
       activePanel !== "account" ||
       activeDetail !== null ||
       typeof window === "undefined"
     ) {
       return;
     }
-    const scrollEmailAnchor = () => {
-      const rawHash = window.location.hash.replace(/^#/, "");
-      if (rawHash !== "email-updates" && rawHash !== "activity-emails") {
-        return;
-      }
-      const element = document.getElementById(rawHash);
-      if (element && typeof element.scrollIntoView === "function") {
-        element.scrollIntoView({ block: "start" });
-      }
-    };
-    scrollEmailAnchor();
-    const rafId = window.requestAnimationFrame(scrollEmailAnchor);
-    window.addEventListener("hashchange", scrollEmailAnchor);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener("hashchange", scrollEmailAnchor);
-    };
+    return attachEmailPreferenceAnchorScroll(window, document);
   }, [
     activeDetail,
     activePanel,
     applicationOwnerId,
     authLoading,
+    paneSurfaceOpen,
     user,
     vaultAccess.needsUnlock,
   ]);

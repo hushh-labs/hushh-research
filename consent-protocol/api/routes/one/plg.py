@@ -293,6 +293,7 @@ def _nonproduction_export_scope(environment: Literal["dev", "uat"]):
                     "ONE_PLG_AUDIENCE_SECRET",
                     "ONE_PLG_UAT_AUDIENCE_SECRET",
                     "ONE_PLG_SUBSCRIPTION_SECRET",
+                    "ONE_PLG_WELCOME_EMAIL_SECRET",
                 )
                 if key != secret_name
             ),
@@ -332,6 +333,7 @@ def _owner_export_scope(environment: Literal["dev", "uat", "production"]):
                 "ONE_PLG_UAT_AUDIENCE_SECRET",
                 "ONE_PLG_SUBSCRIPTION_SECRET",
                 "ONE_PLG_ATTEMPT_EMAIL_SECRET",
+                "ONE_PLG_WELCOME_EMAIL_SECRET",
             ),
         )
     ):
