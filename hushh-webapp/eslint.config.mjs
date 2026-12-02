@@ -131,6 +131,43 @@ export default [
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
+  // Enforce design-system purity: base UI primitives must not import app, services, or app-ui.
+  {
+    files: ["components/ui/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/app",
+                "@/app/*",
+                "@/app/**",
+                "@/lib/services",
+                "@/lib/services/*",
+                "@/lib/services/**",
+                "@/components/app-ui",
+                "@/components/app-ui/*",
+                "@/components/app-ui/**",
+                "../app-ui",
+                "../app-ui/*",
+                "../app-ui/**",
+                "../../app",
+                "../../app/*",
+                "../../app/**",
+                "../../lib/services",
+                "../../lib/services/*",
+                "../../lib/services/**",
+              ],
+              message:
+                "Base primitives in components/ui cannot import app routes, services, or app-ui.",
+            },
+          ],
+        },
+      ],
+    },
+  },
   // Override for API routes, services, and plugins (fetch allowed, storage allowed)
   {
     files: [
