@@ -2111,16 +2111,6 @@ jobs:
             "--substitutions=_DEPLOY_ENV=uat,_DEPLOY_SHA=${{ steps.resolve-sha.outputs.sha }},_IMAGE_TAG=${pod_tag},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
           echo "pod_tag=${pod_tag}" >> "$GITHUB_OUTPUT"
 
-      - name: Reconcile UAT Sandbox Edge Gateway
-        id: reconcile-uat-sandbox-edge
-        if: steps.scope.outputs.deploy_backend == 'true'
-        shell: bash
-        env:
-          HUSSH_EXPECTED_POD_TAG: ${{ steps.build-uat-pod-image.outputs.pod_tag }}
-        run: |
-          set -euo pipefail
-          bash scripts/deploy/reconcile-uat-sandbox-edge.sh
-
       - name: Deploy backend using Cloud Build
         id: deploy-backend
         if: steps.scope.outputs.deploy_backend == 'true'
@@ -3022,6 +3012,17 @@ jobs:
               --region="${{ env.GCP_REGION }}" \
               --to-revisions="${{ steps.candidate-state.outputs.frontend_revision }}=100"
           fi
+          echo "promoted=true" >> "$GITHUB_OUTPUT"
+
+      - name: Reconcile UAT Sandbox Edge Gateway
+        id: reconcile-uat-sandbox-edge
+        if: success() && steps.scope.outputs.deploy_backend == 'true' && steps.promote-uat-traffic.outputs.promoted == 'true'
+        shell: bash
+        env:
+          HUSSH_EXPECTED_POD_TAG: ${{ steps.build-uat-pod-image.outputs.pod_tag }}
+        run: |
+          set -euo pipefail
+          bash scripts/deploy/reconcile-uat-sandbox-edge.sh
 
       - name: Resolve current deployed Cloud Run state
         id: current-state
