@@ -120,6 +120,7 @@ POST /api/kai/gmail/receipts-memory/preview
 GET /api/kai/gmail/receipts/{user_id}
 POST /api/kai/gmail/receipts/scan
 POST /api/kai/gmail/receipts/detail
+POST /api/kai/gmail/receipts/resolve
 POST /api/kai/gmail/receipts/notice
 POST /api/kai/gmail/receipts/notice/source
 POST /api/kai/gmail/reconcile

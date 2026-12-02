@@ -112,6 +112,9 @@ _CALENDAR_CONNECTION_ANSWERS = {
 _CALENDAR_READ_TOOLS = frozenset(
     {
         "calendar_summary",
+        "calendar_meeting_notes",
+        "calendar_insights",
+        "calendar_changes",
         "calendar_invitations",
         "calendar_calendars",
         "calendar_events",
@@ -160,6 +163,8 @@ READ_TOOLS = {
     # this invocation's action authority just like a Mail or Drive read, and
     # its arguments/results must be removed from durable ADK history.
     "calendar_summary": None,
+    "calendar_insights": None,
+    "calendar_changes": None,
     "calendar_invitations": None,
     "calendar_calendars": None,
     "calendar_events": None,
@@ -168,6 +173,8 @@ READ_TOOLS = {
     "calendar_free_slots": None,
     "calendar_shared_free_slots": None,
     "calendar_opening_detail": None,
+    "calendar_meeting_notes": None,
+    "calendar_evidence_check": None,
     "search_my_contacts": None,
     # Per-provider admission and owner authority are checked inside the tool.
     # Establish the content barrier before dispatch, regardless of provider.
@@ -288,6 +295,8 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
     name = getattr(tool, "name", None)
     if name in {
         "calendar_summary",
+        "calendar_insights",
+        "calendar_changes",
         "calendar_invitations",
         "calendar_calendars",
         "calendar_events",
@@ -308,6 +317,10 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         from hushh_mcp.agents.calendar import opening_tools as calendar_opening_tools
 
         return tool.func is getattr(calendar_opening_tools, name)
+    if name in {"calendar_meeting_notes", "calendar_evidence_check"}:
+        from hushh_mcp.agents.calendar import evidence_tools as calendar_evidence_tools
+
+        return tool.func is getattr(calendar_evidence_tools, name)
     if name in {
         "gmail_search_mail",
         "gmail_scan_receipts",

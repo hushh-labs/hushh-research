@@ -51,12 +51,12 @@ function isCancellation(error: unknown, signal?: AbortSignal | null): boolean {
  * still shows its setup card from the specific code, and a hub turn never passes
  * through here.
  */
-function legacyReceiptResults(request: RequestInit): RequestInit {
+function legacyReceiptResults(request: RequestInit, version: 1 | 2): RequestInit {
   const turn = JSON.parse(String(request.body)) as { forwardedProps?: { receiptToolResults?: unknown } } | null;
   const results = turn?.forwardedProps?.receiptToolResults;
   if (!turn?.forwardedProps || !Array.isArray(results)) return request;
   turn.forwardedProps.receiptToolResults = results.map((item: { result?: unknown } | null) => {
-    const result = legacyReceiptResult(item?.result);
+    const result = legacyReceiptResult(item?.result, version);
     return result === item?.result ? item : { ...item, result };
   });
   return { ...request, body: JSON.stringify(turn) };
@@ -73,7 +73,7 @@ function legacyReceiptResults(request: RequestInit): RequestInit {
 const receiptCapabilities = new WeakMap<
   object,
   {
-    version: 0 | 1 | 2;
+    version: 0 | 1 | 2 | 3;
     plaidVersion: 0 | 1;
     clientWikiVersion: 0 | 1;
     admittedActions: ReadonlySet<string> | null;
@@ -180,7 +180,7 @@ export async function sendChatTurn(
   if (receipts) {
     if (version === undefined) throw new Error("POD_CHAT_CAPABILITIES_INVALID");
     request = projectPodReceiptTools(request, version);
-    if (version === 1) request = legacyReceiptResults(request);
+    if (version === 1 || version === 2) request = legacyReceiptResults(request, version);
   }
   request = projectPodActionTools(request, admittedActions, {
     plaidVersion,

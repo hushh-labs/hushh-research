@@ -27,25 +27,34 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).toContain("--top-shell-mask-visible-height");
     expect(styles).toContain("--ambient-chrome-top-solid-height");
     expect(styles).toContain("var(--top-chrome-collapse-px, 0px)");
-    // The top edge uses Agent Chat's exact continuous 0%-to-100% raised-cosine
-    // progressive blur + translucent canvas fade (no solid opaque plateau down
-    // to --ambient-chrome-top-solid-height that creates a milky cliff).
+    // The top edge stays 100% opaque across the entire interactive bar
+    // (--ambient-chrome-top-fade-start derived from --ambient-chrome-top-solid-height)
+    // so scrolled headings never bleed through on web, iOS WKWebView, or
+    // blur-free Android WebView while [data-app-scroll-root="true"] stays
+    // unmasked, then feathers softly along the raised-cosine curve below the bar.
     const topRuleStart = styles.indexOf(".ambient-chrome-mask--top {");
     const topRule = styles.slice(
       topRuleStart,
       styles.indexOf("}", topRuleStart),
     );
     expect(topRule).toContain("--ambient-chrome-top-solid-height");
+    expect(topRule).toContain("--ambient-chrome-top-fade-start");
+    expect(topRule).toContain("--ambient-chrome-top-fade-span");
     expect(topRule).toContain("backdrop-filter: blur(20px) saturate(180%)");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.97) 18%");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.88) 34%");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.71) 50%");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.50) 64%");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.28) 78%");
-    expect(topRule).toContain("rgba(0, 0, 0, 0.10) 90%");
-    expect(topRule).toContain("color-mix(in srgb, var(--ambient-chrome-bg) 88%, transparent) 0%");
-    expect(topRule).toContain("color-mix(in srgb, var(--ambient-chrome-bg) 50%, transparent) 52%");
-    expect(topRule).not.toContain("#000 var(--ambient-chrome-top-solid-height)");
+    expect(topRule).toContain("#000 var(--ambient-chrome-top-fade-start)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.97)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.88)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.71)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.5)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.28)");
+    expect(topRule).toContain("rgba(0, 0, 0, 0.1)");
+    expect(topRule).toContain(
+      "color-mix(in srgb, var(--ambient-chrome-bg) var(--ambient-chrome-wash), transparent)",
+    );
+    expect(topRule).not.toContain("#000 0%,");
+    expect(topRule).not.toContain(
+      "color-mix(in srgb, var(--ambient-chrome-bg) 50%, transparent) 52%",
+    );
     const uncommentedStyles = styles.replace(/\/\*[\s\S]*?\*\//g, "");
     expect(uncommentedStyles).not.toMatch(
       /\[data-app-scroll-root="true"\][^{]*\{[^}]*mask-image/,

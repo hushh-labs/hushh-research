@@ -134,6 +134,25 @@ export function toMinor(
   return Math.round(amount * 10 ** exponent);
 }
 
+/**
+ * Exact minor units preferring the decimal wire string (`parseDecimalToMinorBigInt`)
+ * before falling back to binary float `toMinor`, preventing IEEE-754 drift.
+ */
+export function toMinorPreferDecimal(
+  amount: number | null | undefined,
+  amountDecimal: string | null | undefined,
+  currency: string | null | undefined,
+): number | null {
+  if (amountDecimal) {
+    const exact = parseDecimalToMinorBigInt(amountDecimal, currency);
+    if (exact !== null) {
+      const asNum = Number(exact);
+      if (Number.isSafeInteger(asNum)) return asNum;
+    }
+  }
+  return toMinor(amount, currency);
+}
+
 /** Locale-appropriate minor-unit currency display ("en-IN" for INR, standard grouping otherwise). */
 export function formatMinor(minor: number, currency: string): string {
   const raw = currency.trim();

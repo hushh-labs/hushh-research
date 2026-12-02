@@ -9,7 +9,7 @@ import type { PrivateReceiptMailbox } from "./gmail-receipts-service";
 import { decryptExport, encryptForExport } from "@/lib/vault/export-encrypt";
 import { receiptStoreGuard, type ReceiptStoreSession } from "@/lib/mail/receipt-store";
 
-type MailStateKind = "tracking" | "topics";
+type MailStateKind = "tracking" | "topics" | "receipt_prefs";
 const version = z.object({ revision: z.number().int().positive() });
 const envelope = version.extend({
   sealed: z.object({ ciphertext: z.string(), iv: z.string(), tag: z.string() }),

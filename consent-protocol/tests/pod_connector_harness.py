@@ -57,7 +57,8 @@ class FakeTokens:
         self.forgotten: list[str] = []
         self.refuse: dict[str, str] = {}
 
-    async def access_token(self, service: str, level: str = "read") -> str:
+    async def access_token(self, service: str, level: str = "read", *, account_id: str = "") -> str:
+        _ = account_id
         self.asks.append((service, level))
         if service in self.refuse:
             raise pod_connector_tokens.ConnectorTokenError(self.refuse[service])

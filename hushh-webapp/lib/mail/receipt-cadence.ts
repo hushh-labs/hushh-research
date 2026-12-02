@@ -1,7 +1,7 @@
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import { receiptMoneyKind } from "./receipt-month-summary";
 import { parseReceiptDate } from "./receipt-date";
-import { toMinor } from "./receipt-money";
+import { toMinorPreferDecimal } from "./receipt-money";
 
 export type Cadence = "weekly" | "monthly" | "quarterly" | "yearly";
 
@@ -32,7 +32,7 @@ export function merchantSeries(rows: readonly RecentReceiptRow[]): MerchantSerie
   for (const row of rows) {
     if (row.archived || receiptMoneyKind(row) !== "payment" || !row.receiptDate) continue;
     const at = parseReceiptDate(row.receiptDate);
-    const minor = toMinor(row.amount, row.currency);
+    const minor = toMinorPreferDecimal(row.amount, row.amountDecimal, row.currency);
     if (Number.isNaN(at.getTime()) || minor === null || !row.currency) continue;
     const currency = row.currency.trim().toUpperCase();
     const key = `${merchantKey(row)}|${currency}`;
