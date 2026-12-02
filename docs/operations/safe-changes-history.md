@@ -92,7 +92,7 @@ GitHub Actions holds only: `GCP_PROJECT_ID`, `GCP_SA_KEY`, `GCP_SA_KEY_UAT`,
 | `FIREBASE_ADMIN_CREDENTIALS_JSON` | backend Cloud Run, frontend Cloud Run, `SupportEmailService` (Gmail send via domain-wide delegation) | login/token verification **and** support email, in one move |
 | `BACKEND_URL` (prod) | bound twice into the frontend, as `BACKEND_URL` **and** `DEVELOPER_API_URL` | the app and the developer/MCP surface together |
 | `APP_SIGNING_KEY` | every consent token ever issued | rotating invalidates all live tokens |
-| `VAULT_DATA_KEY` | every encrypted vault row | rotating makes stored data undecryptable |
+| `VAULT_DATA_KEY` | every encrypted vault row | rotating makes stored information undecryptable |
 | `consent-protocol-runtime@hushh-pda-uat` | `consent-protocol` **and** `hushh-ria-intelligence-api` | one IAM edit hits two UAT services |
 | `621416509462-compute@developer.gserviceaccount.com` | dev frontend, `dev-kai-redirect`, Cloud Build | tightening it breaks the dev frontend |
 | `projects/hushh-pda/topics/one-email-kyc-uat` | UAT push sub **and** dev push sub — a topic in the **prod** project | One Email KYC in both UAT and dev |
@@ -492,7 +492,7 @@ investigating the diff — but a retry is a workaround, not the fix. The headroo
 gap is what makes the failure recur.
 
 **Rule.** Prod's tier must be greater than or equal to UAT's for every shared
-data store, and the connection ceiling must exceed worst-case pool demand
+information store, and the connection ceiling must exceed worst-case pool demand
 (`max_instances × (pool + overflow)`). Raising a tier or setting
 `max_connections` restarts the instance — that is user-facing downtime, so it is
 scheduled with the owner, never applied mid-task.
@@ -564,7 +564,7 @@ ten-digit US numbers, so the link dialed fine from a US-region device and
 misdialed from everywhere else — invisible to US testing, broken for the founder,
 who tests from India. The reported surface got an E.164 helper. The identical
 line, character for character, sat in the insurance-agency surface one file away —
-same page, same US-only data provenance (Nationwide), same failure — and the fix
+same page, same US-only information provenance (Nationwide), same failure — and the fix
 as scoped would have shipped the Connect page half-fixed for the exact person who
 reported it. Only an independent sweep for the idiom caught it before merge
 (PR #4894).
@@ -994,7 +994,7 @@ the runtime stage performs no dependency installation. The generated
 `requirements.txt` remains a packaging artifact and is not the Cloud Run image
 install path.
 
-### Main R25 — In replay mode, every migration must be replay-safe against *today's* data
+### Main R25 — In replay mode, every migration must be replay-safe against *today's* information
 
 **Incident (2026-09-07, unblocking UAT).** UAT runs
 `db/migrate.py --migration-mode replay`, which re-executes **every** migration
@@ -1006,7 +1006,7 @@ some row"*, and every deploy of every commit stopped there. The 03:18 run
 passed only because no such row existed yet.
 
 A migration is not a historical record here. It is code that runs again tonight,
-against data that did not exist when it was written.
+against information that did not exist when it was written.
 
 **Rule.** Any migration that narrows a constraint, adds a NOT NULL, or asserts
 a vocabulary must tolerate rows a later migration legitimises. Add the

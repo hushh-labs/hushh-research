@@ -57,8 +57,8 @@ Read this two ways:
 
 - **If you are a human developer** integrating a brand, a professional practice,
   or a product: the Gateway is a clean HTTP API. Your users hand you scoped,
-  time-boxed read access to their own data, and you subscribe to it. No scraping,
-  no data brokers, no cookie banner.
+  time-boxed read access to their own information, and you subscribe to it. No scraping,
+  no information brokers, no cookie banner.
 - **If you are an AI agent** acting on a consenting person's behalf: the Gateway
   is a handshake you can drive end to end. You discover what a subscriber is
   asking for, show your human exactly who wants what and why, and complete the
@@ -130,7 +130,7 @@ chain, including pinning the head to detect truncation. See
 writes a REVOKE receipt. The handle stays cryptographically well-formed but
 stops working immediately: the read path re-checks grant status inside the same
 per-owner lock as revoke, so a read either commits before the revoke or fails
-closed after it — no data leaks through the gap.
+closed after it — no information leaks through the gap.
 
 ---
 
@@ -484,7 +484,7 @@ server-side authority.
 | `privacy.marketing-sms` | `privacy.marketing-sms` | Permission to send marketing SMS. |
 | `privacy.analytics` | `privacy.analytics` | Permission for analytics storage. |
 | `privacy.personalization` | `privacy.personalization` | Permission for personalization storage. |
-| `privacy.ads` | `privacy.ads` | Permission for advertising storage, ad user data, and ad personalization. |
+| `privacy.ads` | `privacy.ads` | Permission for advertising storage, ad user information, and ad personalization. |
 | `privacy.data-sale` | `privacy.data-sale` | The person's permission to sell/share (CCPA/CPRA). Its inverse drives the GPC signal. |
 
 Each `privacy.*` scope authorizes exactly its own boolean preference — the
@@ -628,7 +628,7 @@ literal boolean `true` projects as denied / opted-out — never as granted.
 
 Limits are per principal (per authenticated user or subscriber). Owner reads are
 cheap and generous; subscriber reads and owner writes are bounded so no caller
-can drain data or flood the ledger.
+can drain information or flood the ledger.
 
 | Route | Limit | Bucket |
 |---|---|---|
@@ -732,5 +732,5 @@ signed receipt for every access and control always in the person's hands.
 ---
 
 _Preference Subscription Fabric — PCHP RFC-002. Consent-first. Built to NIST
-800-53 High controls; certifications in pursuit. Own your data; the world
+800-53 High controls; certifications in pursuit. Own your information; the world
 subscribes to you._

@@ -11,9 +11,9 @@ For `hussh` **One** accounts, the Zero-Knowledge Central Encrypted PKM Mirror st
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/confidential-sandbox-flow-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="../../assets/brand/confidential-sandbox-flow-light.svg" />
-    <img alt="hussh Confidential Sandbox on GKE Autopilot and Google ACE Alignment" src="../../assets/brand/confidential-sandbox-flow-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/confidential-sandbox-flow-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../../assets/brand/confidential-sandbox-flow-light.png" />
+    <img alt="hussh Confidential Sandbox on GKE Autopilot and Google ACE Alignment" src="../../assets/brand/confidential-sandbox-flow-light.png" width="100%" />
   </picture>
 </p>
 
@@ -35,9 +35,9 @@ stateDiagram-v2
 ## Owner journey
 
 1. **Choose deliberately across 3 placements:** New accounts select among **`hussh` Confidential Sandbox** (Google Cloud default across Dev and UAT), **Bring Your Own Cloud** (Google Cloud or Azure), and **Local Puppy**. Legacy `Shared` is retired on Dev and UAT cutover lanes, and `unknown`, `unplaced`, and `pending` states never collapse into Shared.
-2. **Switch without data loss:** Moving from BYOC or legacy placement into Confidential Sandbox exports and verifies the sealed commit log head (with clean-shutdown compacted recovery checkpoint flushes) and preserves a 3-day safety window on the prior cloud.
+2. **Switch without information loss:** Moving from BYOC or legacy placement into Confidential Sandbox exports and verifies the sealed commit log head (with clean-shutdown compacted recovery checkpoint flushes) and preserves a 3-day safety window on the prior cloud.
 3. **Wake quietly and read immediately:** One cloud-neutral Zero-Content Wake Coalescer wakes Confidential Sandbox (`ace`), `user_gcp`, and `user_azure` identically (~3s fast path for Circle/goal triggers; 15-minute quiet batching for routine connectors; bounded daily wake caps). Returning clients reuse 12-hour placement-bound sessions across wakes while rendering Chats, Files, and Personal Wiki in `0ms to 150ms` (`<100ms` target) from the device's encrypted IndexedDB replica.
-4. **Relay, upgrade, or remove transparently:** Puppy pairs through the Edge Gateway WebSocket relay across both Confidential Sandbox and BYOC placements; BYOC updates require owner approval for the exact release; removal reconciles only deployment-owned resources and warns before cloud-only data loss.
+4. **Relay, upgrade, or remove transparently:** Puppy pairs through the Edge Gateway WebSocket relay across both Confidential Sandbox and BYOC placements; BYOC updates require owner approval for the exact release; removal reconciles only deployment-owned resources and warns before cloud-only information loss.
 
 ## Trust boundary and limits
 

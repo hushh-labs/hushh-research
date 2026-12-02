@@ -22,7 +22,7 @@ flowchart TB
 
   subgraph access["Access plane"]
     share["Relationship share / advisor workflow"]
-    private["Private resources<br/>PKM-backed user data"]
+    private["Private resources<br/>PKM-backed user information"]
     public["Public resources<br/>marketplace and discovery"]
   end
 
@@ -44,7 +44,7 @@ Founder-language translation for this doc:
 - `Capability Tokens`: the current token model built from `VAULT_OWNER`, consent tokens, and delegated scoped tokens
 - `PCHP`: the public approval handshake that results in app-scoped consent and encrypted export access
 - `TrustLink / A2A delegation`: delegated-agent authority described in [Agent Delegation Boundary](./agent-delegation-boundary.md)
-- `Separation of Duties`: the split between actor identity, policy validation, private data access, and public discovery surfaces
+- `Separation of Duties`: the split between actor identity, policy validation, private information access, and public discovery surfaces
 
 ## Invariants
 
@@ -54,8 +54,8 @@ authority and do not depend on WorkOS organization onboarding. See
 [Independent Email Authentication](./independent-email-auth.md) for the domain,
 enrollment, sender, retention and rollout contracts.
 
-1. Cryptographic Primitives: no plaintext-at-rest for private user data.
-2. Capability Tokens + PCHP: private data access requires active consent-token scope and explicit approval.
+1. Cryptographic Primitives: no plaintext-at-rest for private user information.
+2. Capability Tokens + PCHP: private information access requires active consent-token scope and explicit approval.
 3. Separation of Duties: web, iOS, and Android must keep route/contract parity.
 4. Least privilege: scopes are domain/path-specific by default.
 
@@ -211,7 +211,7 @@ open, and live provider acceptance must be proved separately.
 
 ### Runtime mapping
 
-1. Agents: consume only consent-approved data slices.
+1. Agents: consume only consent-approved information slices.
 2. Operons: perform business logic only after scope check in calling path.
 3. MCP: external/tool access remains token-scoped and audit-backed.
 4. A2A: delegated actions inherit consent boundaries; no scope escalation. TrustLinks are signed delegation proofs, not standalone data-access grants.
@@ -220,8 +220,8 @@ open, and live provider acceptance must be proved separately.
 
 ## Public vs Private Boundary
 
-Public discovery data may be shown in marketplace cards.
-Private data is always consent-gated and scoped.
+Public discovery information may be shown in marketplace cards.
+Private information is always consent-gated and scoped.
 
 ### Contact-sync relationship boundary
 
@@ -334,7 +334,7 @@ code/invitation/origin/grant cleanup stays in the disconnect transaction.
    and owner-bound mounted target. A SQLite row is neither access authority nor
    revocation proof, and Hermes does not claim verified provider ACL recipients.
    Hermes additionally derives local Source Library encryption from the unlocked
-   vault key plus a device-only, local-user-presence Data Protection Keychain
+   vault key plus a device-only, local-user-presence Information Protection Keychain
    secret. This is Keychain protection, not a Secure Enclave key claim.
 
 ### Device-to-Device Capability Tokens
@@ -389,7 +389,7 @@ Temporary auth/ledger unavailability hides protected UI and pauses authority,
 without destroying the local unlock. Renewing the existing 24-hour self-owner
 capability requires the same verified Firebase UID plus signed prior owner
 evidence and an intact `internal_access_events` grant/revocation lineage.
-Expiry is waived only for renewal evidence, never data access. A prior grant
+Expiry is waived only for renewal evidence, never information access. A prior grant
 cannot renew after an intervening owner revocation or upgrade a device/scoped
 principal. Renewal and self-owner revocation serialize on one Postgres transaction
 lock; ledger failure is recoverable/fail-closed, not initial issuance. The ledger

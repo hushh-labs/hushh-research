@@ -125,7 +125,7 @@ enabled. This v1 deliberately uses a deterministic client-local draft instead.
 
 ## Compatibility
 
-`/one/kyc` and `one@hushh.ai` remain live during migration. Their data lives
+`/one/kyc` and `one@hushh.ai` remain live during migration. Their information lives
 in `one_email_*` tables and must not be read from or written to by the personal
 Gmail monitor. Receipt sync remains a purchase-memory feature and must not
 call the personal-monitoring inbox read method.

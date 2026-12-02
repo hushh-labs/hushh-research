@@ -1,4 +1,4 @@
-# Data Provenance Ledger
+# Information Provenance Ledger
 
 
 ## Visual Context
@@ -28,4 +28,4 @@ Mapping of user-visible KPI surfaces to source systems and freshness rules.
   - News: `Finnhub -> PMP/FMP -> NewsAPI -> Google RSS`
 - Offline benchmark scripts do not affect runtime UX latency.
 - Runtime UIs should expose provenance chips and confidence where practical.
-- Missing critical realtime data must terminate recommendation paths safely, except explicit degraded-mode analyze stream completion where degradation metadata is mandatory.
+- Missing critical realtime information must terminate recommendation paths safely, except explicit degraded-mode analyze stream completion where degradation metadata is mandatory.

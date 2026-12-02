@@ -35,7 +35,7 @@ simulation ignoring either would prove nothing:
 
 | Tier | What it is | Real or simulated |
 |---|---|---|
-| **A — pod data plane** | per-pod `PodPkmStore`: real `SqlitePkmWriteEngine` + real sealed, hash-chained `PodCommitLog` over a real object store | **real** |
+| **A — pod information plane** | per-pod `PodPkmStore`: real `SqlitePkmWriteEngine` + real sealed, hash-chained `PodCommitLog` over a real object store | **real** |
 | **B — pod runtime** | one **OS process per pod** running the real `pod_server` app, own port, own identity | **real** |
 | **C — control plane** | pod registry, scope catalogue, share ledger, metadata-only audit | in-process, **metadata-only by construction** |
 
@@ -165,7 +165,7 @@ to an earlier valid head; history truncates and the next append forks. The modul
 docstring claims replay "refuses a tampered or **truncated** log" — true for a broken
 hash, **false for a rollback**.
 
-Related, same file: the local CAS writes data then the generation sidecar
+Related, same file: the local CAS writes information then the generation sidecar
 non-atomically with no tmp+rename. A crash between them leaves content at N+1 and the
 generation at N, so the next CAS with `expected=N` succeeds and overwrites; a crash mid
 `write_bytes` leaves a truncated `head.json` and raises a raw `JSONDecodeError` rather
@@ -191,7 +191,7 @@ Combined with a shared `APP_SIGNING_KEY` this is a complete escalation chain.
 | 1.4 | A rebuild materialises only its owner's records | ⛔ **D3** |
 | 1.5 | Log key and storage prefix are pod-unique | ⚠️ refuses an unset key, but binds it to nothing |
 | 1.6 | The hub reaches a pod only at an address **the hub itself recorded** | ✅ enforced, `https://` only — the pull direction removes the identity question rather than answering it |
-| 1.7 | The hub never trusts a pod's self-asserted identity for a data read | ⚠️ flag-dependent; must stay **off** |
+| 1.7 | The hub never trusts a pod's self-asserted identity for an information read | ⚠️ flag-dependent; must stay **off** |
 
 **Edge cases to run:** mount a deliberately shared pod key across 20 pods and assert
 registrations 2..20 are refused (they will not be); poison `backend_metadata.url` with
@@ -243,7 +243,7 @@ asserted* either way rather than left undefined.
 
 | ID | Invariant | State |
 |---|---|---|
-| 4.1 | Every cross-pod read receipts in the same transaction that releases the data | ⚠️ the good model exists on the developer export path; the pod path must copy it |
+| 4.1 | Every cross-pod read receipts in the same transaction that releases the information | ⚠️ the good model exists on the developer export path; the pod path must copy it |
 | 4.2 | A denial is receipted too | ✅ including the `registry_unavailable` fail-closed path |
 | 4.3 | Ledger metadata is metadata, never content | ⚠️ `insert_event` accepts an **arbitrary** metadata dict with no schema and no content filter |
 | 4.4 | The ledger is not a bearer-credential store | ⛔ **D5** |

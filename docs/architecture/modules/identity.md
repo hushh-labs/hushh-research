@@ -33,7 +33,7 @@ sequenceDiagram
 ## Trust boundary and limits
 
 > [!CAUTION]
-> **Three-Plane Custody Boundary:** Authentication alone grants neither vault decryption nor data disclosure. Encryption at rest protects storage custody; whenever an owner explicitly approves model processing, provider disclosure must remain transparent and consented.
+> **Three-Plane Custody Boundary:** Authentication alone grants neither vault decryption nor information disclosure. Encryption at rest protects storage custody; whenever an owner explicitly approves model processing, provider disclosure must remain transparent and consented.
 
 - **Unified Agent-Custody + Sovereign BYOK Hierarchy:** One unified owner key hierarchy spans PKM, Personal Wiki ([#9370](https://github.com/hushh-labs/hushh-research/issues/9370)), Rolling Main Chat (`X-Hussh-Chat-Key` `hck1.` for interactive turns), Files, Connectors, and Goals ([#9517](https://github.com/hushh-labs/hushh-research/issues/9517)).
 - **Master Vault Key:** Strictly on the owner's unlocked device; never transmitted to `hussh` servers or cloud KMS.

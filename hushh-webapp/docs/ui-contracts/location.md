@@ -2478,7 +2478,7 @@ These are mounted Location/contact or shared Consent container literals absent f
 | Loading consent entries | [L1925](../../components/consent/consent-center-page.tsx#L1921) |
 | Refresh consent entries | [L3780](../../components/consent/consent-center-page.tsx#L3781) |
 | Showing saved consent information | [L3802](../../components/consent/consent-center-page.tsx#L3807) |
-| The latest refresh failed. You can keep reviewing cached data or refresh from the page header. | [L3803](../../components/consent/consent-center-page.tsx#L3808) |
+| The latest refresh failed. You can keep reviewing cached information or refresh from the page header. | [L3803](../../components/consent/consent-center-page.tsx#L3808) |
 | Consent service is unavailable | [L3811](../../components/consent/consent-center-page.tsx#L3816) |
 | Request direction | [L3852](../../components/consent/consent-center-page.tsx#L3857) |
 | Request status | [L4116](../../components/consent/consent-center-page.tsx#L4121) |
@@ -3565,7 +3565,7 @@ All web requests below use `ApiService.apiFetch`, not raw fetch. Normal mounted 
 | Commit: POST `/api/pkm/store-domain` | JSON+vault Bearer. Required/common body `{user_id,domain:'location',encrypted_blob:{ciphertext,iv,tag,algorithm:'aes-256-gcm',segments},summary,structure_decision,manifest,write_projections:[],mutation_plan,expected_data_version?,sync_checkpoint}`. Full schema remains service owner. Ordinary saved-place/note callers do not add location_finalize_authorization, kyc_reply_authorization or upgrade_claim; conditional upgrade/task-specific exceptions below. | On HTTP success service consumes `success` (anything except explicit false succeeds), `idempotent_replay,conflict,message,data_version,updated_at,manifest_revision,commit_id` plus optional task/upgrade receipts. Coordinator returns success/saveState/version/time/commit identity; row writers primarily consume `success` then return locally built list. No row relies on plaintext saved-place echo from server. |
 | Version conflict409 | Same commit request fails CAS; response `detail` object or top-level | `message,current_data_version,updated_at` → `{success:false,conflict:true,...}`. Coordinator reloads coherent base, rebuilds merge/plan/encryption, retries at most2times after initial attempt (50×2^attempt+0–100ms jitter). No plaintext destructive overwrite/retry from stale list. Other failed HTTP throws structured error normalized by coordinator. |
 
-Sources: [domain data:3887,3993](../../lib/services/personal-knowledge-model-service.ts#L3876), [metadata:1639,1870](../../lib/services/personal-knowledge-model-service.ts#L1641), [manifest:2633](../../lib/services/personal-knowledge-model-service.ts#L2618), [snapshot:4633,4770](../../lib/services/personal-knowledge-model-service.ts#L4626), [prepare context:394](../../lib/pkm/pkm-domain-resource.ts#L394), [POST body/ack:2245–2461](../../lib/services/personal-knowledge-model-service.ts#L2247).
+Sources: [domain information:3887,3993](../../lib/services/personal-knowledge-model-service.ts#L3876), [metadata:1639,1870](../../lib/services/personal-knowledge-model-service.ts#L1641), [manifest:2633](../../lib/services/personal-knowledge-model-service.ts#L2618), [snapshot:4633,4770](../../lib/services/personal-knowledge-model-service.ts#L4626), [prepare context:394](../../lib/pkm/pkm-domain-resource.ts#L394), [POST body/ack:2245–2461](../../lib/services/personal-knowledge-model-service.ts#L2247).
 
 #### Merge/encryption, acknowledgement, replay and cache
 

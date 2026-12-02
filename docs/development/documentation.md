@@ -48,7 +48,7 @@ Every root, pillar, and module entrypoint uses a **Hybrid Tiered** layout:
 
 ### 2. Full brand visual system and living diagrams
 
-- **Theme-aware hero assets on root and pillar doors:** Landing pages use GitHub-native `<picture>` dark/light SVG heroes stored under `docs/assets/brand/` so documentation renders cleanly in both dark and light GitHub themes.
+- **Theme-aware hero assets on root and pillar doors:** Landing pages use GitHub-native `<picture>` dark/light 2x Retina brand graphics stored under `docs/assets/brand/` so documentation renders cleanly in both dark and light GitHub themes.
 - **Three-tier living Mermaid standard:** Upgrade flat box charts into reviewable Mermaid-as-code diagrams covering:
   1. **Trust-boundary and topology subgraphs** separating Owner Device, Control Plane, Private Runtimes (Personal Sandbox / BYOC), and External Connectors.
   2. **End-to-end sequence flows** showing consent, encryption, wake, and refusal paths.

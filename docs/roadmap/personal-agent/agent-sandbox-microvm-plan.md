@@ -8,9 +8,9 @@ This plan tracks **`hussh` Confidential Sandbox** under [#9744 Stand up FedRAMP-
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/confidential-sandbox-flow-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="../../assets/brand/confidential-sandbox-flow-light.svg" />
-    <img alt="hussh Confidential Sandbox on GKE Autopilot and Google ACE Alignment" src="../../assets/brand/confidential-sandbox-flow-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/confidential-sandbox-flow-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../../assets/brand/confidential-sandbox-flow-light.png" />
+    <img alt="hussh Confidential Sandbox on GKE Autopilot and Google ACE Alignment" src="../../assets/brand/confidential-sandbox-flow-light.png" width="100%" />
   </picture>
 </p>
 

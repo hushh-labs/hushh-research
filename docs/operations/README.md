@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-operations-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-operations-light.svg" />
-    <img alt="Operations and Release Governance" src="../assets/brand/pillar-operations-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-operations-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-operations-light.png" />
+    <img alt="Operations and Release Governance" src="../assets/brand/pillar-operations-light.png" width="100%" />
   </picture>
 </p>
 

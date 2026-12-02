@@ -522,7 +522,7 @@ Use for:
 - UAT exact verification
 - production/integrated contract parity reporting
 
-### Data migration / seed utilities
+### Information migration / seed utilities
 
 - `consent-protocol/db/seeds/seed_investors.py`
 - `consent-protocol/scripts/reset_dev_user_data.py`
@@ -530,7 +530,7 @@ Use for:
 
 Use for:
 
-- disposable local/UAT data setup
+- disposable local/UAT information setup
 
 Do not use as:
 
@@ -583,7 +583,7 @@ When a new numbered migration lands:
 6. update [runtime-db-data-plane-contract.json](../../architecture/runtime-db-data-plane-contract.json) when the migration creates or renames tables
 7. run `./bin/hushh agents data-model-audit` before claiming the migration is production-ready
 
-Every new table must have a declared owner, data class, primary access path, expected row-growth posture, retention policy, deletion behavior, and plaintext/ciphertext posture. Prefer adding the table to an existing family. Create a new family only when the table cannot honestly fit an existing bounded context.
+Every new table must have a declared owner, information class, primary access path, expected row-growth posture, retention policy, deletion behavior, and plaintext/ciphertext posture. Prefer adding the table to an existing family. Create a new family only when the table cannot honestly fit an existing bounded context.
 
 ### Infrastructure integration lineage (2026-10-09)
 

@@ -2,7 +2,7 @@
 
 [Architecture](README.md)
 
-Canonical rules for Postgres schema changes in consent-protocol and any future shared tier. A schema change is the riskiest change we ship because data is the one thing a deploy rollback cannot restore. The failure mode is coupling a schema change to the code change that uses it: during the rollout window old and new code run simultaneously, and one of them queries a shape that no longer exists.
+Canonical rules for Postgres schema changes in consent-protocol and any future shared tier. A schema change is the riskiest change we ship because information is the one thing a deploy rollback cannot restore. The failure mode is coupling a schema change to the code change that uses it: during the rollout window old and new code run simultaneously, and one of them queries a shape that no longer exists.
 
 The rule: **never change a column in place.** Migrate in additive phases so old and new code are both valid at every step.
 

@@ -21,7 +21,7 @@ The route uses the shared Back, Profile and navigation owners. The active actor 
 
 ### Pre-edit page/state/action ledger
 
-The table distinguishes a component being mounted from its pane being visible or its data read being enabled. `SwipeViews` keeps all four panes mounted; `visitedSurfaces` gates lazy reads. Source locations are anchors, not evidence that a browser state was exercised.
+The table distinguishes a component being mounted from its pane being visible or its information read being enabled. `SwipeViews` keeps all four panes mounted; `visitedSurfaces` gates lazy reads. Source locations are anchors, not evidence that a browser state was exercised.
 
 | Route, host and state | Mounted owner and visible text or template | Control, local transition and authority | Loading, recovery, terminal and dismissal |
 | --- | --- | --- | --- |

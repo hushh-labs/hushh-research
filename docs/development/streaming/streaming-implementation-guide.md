@@ -237,7 +237,7 @@ mean every kind.
 
 Frames with `?v=2`:
 
-| Frame | Data | When |
+| Frame | Information | When |
 |---|---|---|
 | `hello` | `{"v":2,"heartbeat_ms":15000,"max_lifetime_ms":<ms>,"live":bool}` | first |
 | `feed_reset` | `{}` | on connect, after a LISTEN recovery or queue overflow |
@@ -296,7 +296,7 @@ The reset is the recovery path when a tab or backend instance missed NOTIFY:
 subscribe first, then tell the client to fetch the authenticated Feed and
 Consent Center snapshots, then drain queued changes. FCM and the visible
 Feed's periodic/focus refresh remain fallbacks. No filenames, request reason,
-amounts, provider identifiers, Stripe data, counterpart identity or secret
+amounts, provider identifiers, Stripe information, counterpart identity or secret
 material may enter the stream. Frames never authorize payment, consent, file
 access or a user-facing state label. The legacy consent SSE fallback switch
 does not govern these endpoints.
@@ -318,7 +318,7 @@ when the app goes to the background.
 `hushh-webapp/lib/feed/document-feed-stream-manager.ts` is the state machine.
 Each attempt has its own AbortController; the token lookup must settle within
 10 s and the response headers within 15 s, and a 45 s watchdog on received
-bytes (comments count) aborts a silent stream, rereads payout data once and
+bytes (comments count) aborts a silent stream, rereads payout information once and
 reconnects. A late response for an abandoned attempt is cancelled. Failures
 back off 1, 2, 4, 8, 16, then 30 s with 20% jitter, reset after 60 s of healthy
 streaming; after 8 failures the client polls and retries on network, focus or

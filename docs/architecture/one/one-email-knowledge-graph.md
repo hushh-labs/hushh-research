@@ -37,7 +37,7 @@ flowchart LR
   monitor --> draft
 ~~~
 
-The diagram shows capability flow. The node and edge ledger below states the authority, data, and outcome boundaries. A line in the diagram alone grants no access.
+The diagram shows capability flow. The node and edge ledger below states the authority, information, and outcome boundaries. A line in the diagram alone grants no access.
 
 ## Scope and evidence keys
 
@@ -105,7 +105,7 @@ Line references below are to these evidence paths in this audit. Recheck them wh
 | W2 | action store | gmail_owner_send_actions: reviewed envelope/idempotency HMAC and send outcome. |
 | W3 | action store | gmail_mailbox_action_proposals: exact-target review, claim and owner-confirmed executor. |
 | Y1 | sync, dormant | Legacy Gmail watch/webhook/history worker and receipt extraction, disabled by cutover. |
-| D1 | data store | Existing server-side Gmail-derived receipt rows in kai_gmail_receipts; new writes are blocked. |
+| D1 | information store | Existing server-side Gmail-derived receipt rows in kai_gmail_receipts; new writes are blocked. |
 | D2 | browser cache | Session-scoped receipt cache shown by the Receipts tab. |
 | D3 | workflow store | Opt-in personal-Gmail information-request preferences, requests and scan state. |
 | M1 | memory boundary | Owner-reviewed shopping-summary Save, separate from receipt ingestion. |

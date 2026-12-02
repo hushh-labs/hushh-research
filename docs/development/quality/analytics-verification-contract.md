@@ -91,7 +91,7 @@ cd hushh-webapp
 npm run verify:analytics:governed
 ```
 
-This command intentionally fails unless repo schema tests, sandbox transport audit, GA Admin API inspection, GA Data API event availability, BigQuery export/materialization, and docs verification pass.
+This command intentionally fails unless repo schema tests, sandbox transport audit, GA Admin API inspection, GA Information API event availability, BigQuery export/materialization, and docs verification pass.
 
 UAT smoke note:
 
@@ -152,7 +152,7 @@ If a required custom dimension is missing and the service account has edit acces
 python3 .agents/skills/analytics-observability-governance/scripts/inspect_analytics_surface.py ensure-custom-dimensions
 ```
 
-## 3. GA Data API Event Availability
+## 3. GA Information API Event Availability
 
 Use the health command:
 
@@ -286,7 +286,7 @@ Required modeled surfaces:
 5. platform mix
 6. feature engagement
 7. missing-param and instrumentation health
-8. data freshness
+8. information freshness
 
 Reporting rules:
 
@@ -307,13 +307,13 @@ Required dashboard tiles:
 5. platform mix
 6. feature engagement
 7. missing event/param health
-8. data freshness
+8. information freshness
 
 A zero conversion rate is accepted as real only when:
 
 1. activation events are configured as GA4 key events
 2. activation emitters are verified in repo and runtime
-3. BigQuery export contains current data
+3. BigQuery export contains current information
 4. modeled SQL shows zero activations after a completed test journey
 5. UAT validation traffic does not leak into production
 
@@ -337,7 +337,7 @@ Kai growth analytics is only considered production-grade when all of these are t
 1. repo verification passes
 2. DebugView confirms the canonical events and params
 3. production and UAT land in separate properties
-4. GA Data API shows current event availability after a fresh UAT web journey
+4. GA Information API shows current event availability after a fresh UAT web journey
 5. BigQuery export datasets and tables materialize
 6. production modeled queries run against production export only
 7. the growth dashboard is fed from modeled BigQuery results rather than raw GA cards
