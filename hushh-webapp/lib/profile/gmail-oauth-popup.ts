@@ -86,20 +86,32 @@ export function persistGmailOAuthPopupAttempt(
   target: Window | null | undefined,
   attempt: GmailOAuthPopupAttempt,
 ): boolean {
+  const serialized = JSON.stringify(attempt);
   const targetStorage = getStorage(target);
   const fallbackStorage = getFallbackStorage(target);
+  const openerFallbackStorage =
+    typeof window !== "undefined" && target !== window
+      ? getFallbackStorage(window)
+      : null;
   let persisted = false;
   try {
-    targetStorage?.setItem(STORAGE_KEY, JSON.stringify(attempt));
+    targetStorage?.setItem(STORAGE_KEY, serialized);
     persisted = Boolean(targetStorage);
   } catch {
     persisted = false;
   }
   try {
-    fallbackStorage?.setItem(FALLBACK_ATTEMPT_KEY, JSON.stringify(attempt));
+    fallbackStorage?.setItem(FALLBACK_ATTEMPT_KEY, serialized);
     persisted = persisted || Boolean(fallbackStorage);
   } catch {
-    // The fallback is best effort. Return whether the primary write succeeded.
+    // The popup fallback is best effort; persist on the opener below so desktop
+    // COOP resets or opaque about:blank storage cannot hide the attempt marker.
+  }
+  try {
+    openerFallbackStorage?.setItem(FALLBACK_ATTEMPT_KEY, serialized);
+    persisted = persisted || Boolean(openerFallbackStorage);
+  } catch {
+    // Opener fallback is best effort.
   }
   return persisted;
 }
