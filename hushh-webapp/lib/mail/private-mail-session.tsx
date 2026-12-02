@@ -18,7 +18,14 @@ export const MAX_MAIL_ACCOUNTS = 3;
 /** A failed mailbox check tries again by itself, then leaves the next try to the owner. */
 const INVENTORY_RETRY_MS = [2_000, 6_000, 15_000] as const;
 
-const BRIEF_FRESH_MS = 5 * 60_000;
+/** What One shows is checked again this long after the last check, on its own, while the screen is open. */
+const BRIEF_FRESH_MS = 2 * 60_000;
+/** How often an open screen asks whether a check is due. A check that is not due costs nothing. */
+const BRIEF_POLL_MS = 30_000;
+/** A scan that paused to save its place carries on at once. */
+const CONTINUE_SCAN_MS = 250;
+/** Pauses in a row that read nothing new before the owner is told the check is stuck. */
+const MAX_STALLED_PAUSES = 3;
 /** A scan that fails is run again by itself, quietly, before the owner is told anything. */
 const BRIEF_RETRY_MS = [2_500, 6_000, 14_000] as const;
 const RECHECK_COOLDOWN_MS = 15_000;
@@ -64,6 +71,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const lastRecheckAt = useRef(0);
   const autoRechecks = useRef(0);
   const checkedAt = useRef(new Map<string, number>());
+  const pausedAt = useRef(new Map<string, number>());
   // The owner's own retry starts the automatic ones over.
   const retryNow = useCallback(() => {
     failures.current = 0;
@@ -223,12 +231,16 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     }).catch(() => {});
     let pending = false;
     let failedScans = 0;
+    let stalls = 0;
     let retryTimer: number | undefined;
     const update = (force = false) => {
       if (pending || !current()) return;
       window.clearTimeout(retryTimer);
       if (!force && Date.now() - (checkedAt.current.get(briefScope) ?? 0) < BRIEF_FRESH_MS) {
-        setSummary({scope: briefScope, updating: false, error: false});
+        setSummary(previous =>
+          previous?.scope === briefScope && !previous.updating && !previous.error
+            ? previous
+            : {scope: briefScope, updating: false, error: false});
         return;
       }
       pending = true;
@@ -243,9 +255,9 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
             const preview = previous ? {
               ...brief,
               attention: [...brief.attention, ...previous.attention.filter(
-                item => !brief.attention.some(fresh => fresh.id === item.id))].slice(0, 8),
+                item => !brief.attention.some(fresh => fresh.id === item.id))],
               updates: [...brief.updates, ...previous.updates.filter(
-                item => !brief.updates.some(fresh => fresh.id === item.id))].slice(0, 5),
+                item => !brief.updates.some(fresh => fresh.id === item.id))],
             } : brief;
             return { ...old, [briefScope]: { ...old[briefScope], brief: preview } };
           });
@@ -254,10 +266,29 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
         void writeEncryptedOwnerUiRecord({ ...cache, value: wire }).catch(() => {});
       }).then(brief => {
         if (!current()) return;
-        liveResult = true;
         failedScans = 0;
         lastRecheckAt.current = 0;
         autoRechecks.current = 0;
+        if (brief.scanPaused) {
+          // The private agent used its time and saved its place. What it found stays on screen,
+          // the check is not finished, and the next request carries on from where it stopped.
+          const previous = pausedAt.current.get(briefScope);
+          const checked = (brief.scanProgress?.checked ?? 0) + brief.coverage.messages;
+          pausedAt.current.set(briefScope, checked);
+          setSaved(old => ({ ...old, [briefScope]: { ...old[briefScope], brief } }));
+          setSummary({scope: briefScope, updating: true, error: false});
+          // A pause that read nothing new twice running is a stall, not progress: say so.
+          stalls = previous !== undefined && checked <= previous ? stalls + 1 : 0;
+          if (stalls >= MAX_STALLED_PAUSES) {
+            setSummary({scope: briefScope, updating: false, error: true});
+            return;
+          }
+          retryTimer = window.setTimeout(() => update(true), CONTINUE_SCAN_MS);
+          return;
+        }
+        pausedAt.current.delete(briefScope);
+        stalls = 0;
+        liveResult = true;
         checkedAt.current.set(briefScope, Date.now());
         setSaved(old => ({ ...old, [briefScope]: { ...old[briefScope], brief } }));
         setSummary({scope: briefScope, updating: false, error: false});
@@ -279,9 +310,12 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     const wake = () => { if (document.visibilityState === "visible") update(); };
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
+    // New mail is picked up while the screen stays open, not only when it is opened again.
+    const poll = window.setInterval(wake, BRIEF_POLL_MS);
     return () => {
       abort.abort();
       window.clearTimeout(retryTimer);
+      window.clearInterval(poll);
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", wake);
     };

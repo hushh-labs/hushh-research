@@ -33,6 +33,11 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
       review: z.boolean().optional(),
     })
     .optional(),
+  /**
+   * A file arrived that could not be read here. The promise is not settled: it stays open, and the
+   * owner opens the file and confirms it is the right one. Only that confirmation completes it.
+   */
+  arrived: z.object({ source, filename: z.string().min(1).max(255) }).optional(),
   scheduleId: z
     .string()
     .regex(/^schedule_[a-f0-9]{32}$/)
@@ -125,7 +130,7 @@ export function mailboxTasks(
         ? "Done"
         : send?.kind === "sending" || send?.kind === "sent"
           ? "In Progress"
-          : item.draft || item.waiting_on === "owner"
+          : item.arrived || item.draft || item.waiting_on === "owner"
             ? "To Do"
             : "In Progress";
     return [{ task, item, column, send } as const];

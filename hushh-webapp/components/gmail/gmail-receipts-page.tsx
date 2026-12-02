@@ -58,6 +58,7 @@ import type { DraftRequest } from "@/components/gmail/mail-brief";
 import { MailFollowupsEntry } from "@/components/gmail/mail-followups-entry";
 import { MailFollowups } from "@/components/gmail/mail-followups";
 import { MailHeader } from "@/components/gmail/mail-header";
+import { MailPrivateAgentNotice } from "@/components/gmail/mail-private-agent-notice";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import briefStyles from "@/components/gmail/mail-brief.module.css";
 import { MailOverviewError, prepareMailReply } from "@/lib/mail/mail-overview-client";
@@ -2477,6 +2478,7 @@ function MailPageContent({
           ) : null}
           {journeyVariant === "workspace" && !standaloneKyc && !privateMail && isConnected ? (
             <MailHeader
+              placement="top-bar"
               email={gmail.status?.google_email ?? null}
               attentionCount={mailBrief.brief.data?.attention.length ?? 0}
               busy={gmailActionBusy !== null || loadingStatus}
@@ -2530,6 +2532,7 @@ function MailPageContent({
                     {isConnected ? (
                       <>
                         <MailBriefPanel {...briefProps} />
+                        <MailPrivateAgentNotice scope="overview" />
                         <section className={briefStyles.section} aria-label="Mail tools">
                           <div className={briefStyles.tools}>
                             <button
