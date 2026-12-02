@@ -93,9 +93,18 @@ class ReceiptTelemetryRecord:
 
 
 def emit_receipt_telemetry(record: ReceiptTelemetryRecord) -> dict[str, Any]:
-    """Emit one content-free ``receipt_pipeline.telemetry`` structured log entry."""
+    """Emit one content-free ``receipt_pipeline.telemetry`` structured log entry.
+
+    Tool names are logged in dotted form (e.g. ``read.same.thread.messages``) so
+    the production log redactor (which masks 24-128 char ``[A-Za-z0-9_-]`` tokens
+    as opaque identifiers) preserves them in observability logs.
+    """
     fields = record.to_safe_fields()
-    tools_csv = ",".join(fields["resolver_tools_used"]) if fields["resolver_tools_used"] else "none"
+    tools_csv = (
+        ",".join(tool.replace("_", ".") for tool in fields["resolver_tools_used"])
+        if fields["resolver_tools_used"]
+        else "none"
+    )
     _logger.info(
         "receipt_pipeline.telemetry stage=%s stage_ms=%d model_calls=%d "
         "prompt_tokens=%d output_tokens=%d thoughts_tokens=%d cached_tokens=%d "

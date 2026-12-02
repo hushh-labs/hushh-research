@@ -400,6 +400,8 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/connectors/gmail/accounts",
         "/api/one/pod/connectors/gmail/accounts/{account_id}",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/{operation}",
+        "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/resolve",
+        "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/state/{state}/{operation}",
         # Bounded To-do metadata; the routes still require an owner app session,
         # pkm.read and the current local Google grant (test_pod_todo_sources.py).

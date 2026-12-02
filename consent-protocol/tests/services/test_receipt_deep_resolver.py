@@ -290,7 +290,8 @@ async def test_deep_resolver_resolves_thread_total_and_telemetry_pii_canary():
     joined = "\n".join(captured)
     assert "receipt_pipeline.telemetry" in joined and "stage=deep_resolve" in joined
     assert "model_calls=2" in joined and "prompt_tokens=360" in joined
-    assert "resolver_tools_used=read_same_thread_messages" in joined
+    assert "resolver_tools_used=read.same.thread.messages" in joined
+    assert "[REDACTED]" not in joined
     for canary in _CANARIES:
         assert canary not in joined, f"PII canary leaked to telemetry logs: {canary}"
 
