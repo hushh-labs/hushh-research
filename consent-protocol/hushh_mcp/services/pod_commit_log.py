@@ -38,6 +38,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets
 import tempfile
 import threading
@@ -69,6 +70,7 @@ from hushh_mcp.services.pod_object_version import (
     decimal_version,
     run_write_to_completion,
 )
+from hushh_mcp.services.pod_storage_transport import run_pod_storage_io
 from hushh_mcp.services.pod_workload_identity import google_metadata_access_endpoint
 
 POD_LOG_KEY_ENV = "HUSSH_POD_LOG_KEY"
@@ -679,7 +681,7 @@ class GcsObjectStore:
         return data, decimal_version(generation)
 
     async def get_with_generation(self, key: str) -> tuple[Optional[bytes], ObjectVersion]:
-        return await asyncio.to_thread(self.get_with_generation_blocking, key)
+        return await run_pod_storage_io(self.get_with_generation_blocking, key)
 
     async def get_bounded_with_generation(
         self, key: str, *, max_bytes: int
@@ -687,7 +689,7 @@ class GcsObjectStore:
         from hushh_mcp.services.pod_bounded_object import read_gcs_bounded_version
 
         url = self._object_api_url(urllib.parse.quote(self._key(key), safe=""))
-        return await asyncio.to_thread(
+        return await run_pod_storage_io(
             read_gcs_bounded_version,
             self._session,
             self._authorized,
@@ -700,7 +702,7 @@ class GcsObjectStore:
         from hushh_mcp.services.pod_bounded_object import read_gcs_bounded
 
         url = self._object_api_url(urllib.parse.quote(self._key(key), safe=""))
-        return await asyncio.to_thread(
+        return await run_pod_storage_io(
             read_gcs_bounded, self._session, self._authorized, url, max_bytes
         )
 
@@ -787,7 +789,7 @@ class GcsObjectStore:
     async def delete(self, key: str) -> bool:
         quoted = urllib.parse.quote(self._key(key), safe="")
         url = self._object_api_url(quoted)
-        response = await asyncio.to_thread(
+        response = await run_pod_storage_io(
             self._authorized,
             lambda headers: self._session.delete(
                 url, headers=headers, timeout=60, allow_redirects=False
@@ -797,6 +799,51 @@ class GcsObjectStore:
         if status not in (204, 404):  # a refused delete (403) is never "already gone"
             raise RuntimeError("pod storage delete unconfirmed")
         return status == 204
+
+    async def list_page(
+        self, prefix: str, cursor: str = "", limit: int = 100
+    ) -> tuple[list[str], str]:
+        if not 1 <= limit <= 1000 or len(cursor) > 4096:
+            raise ValueError("invalid page request")
+        root = self._key(prefix) + "/"
+        params: dict[str, str] = {
+            "prefix": root,
+            "maxResults": str(limit),
+            "fields": "items(name),nextPageToken",
+        }
+        if cursor:
+            params["pageToken"] = cursor
+
+        def _list_blocking() -> tuple[list[str], str]:
+            response = self._object_get(
+                f"{self._storage_origin}/storage/v1/b/{self._bucket}/o",
+                params,
+                30,
+            )
+            try:
+                status = getattr(response, "status_code", 0)
+                if status == 404:
+                    return [], ""
+                if status != 200:
+                    raise RuntimeError("pod storage listing unavailable")
+                body = response.json()
+                if not isinstance(body, dict):
+                    raise RuntimeError("pod storage listing malformed")
+                names: list[str] = []
+                for entry in body.get("items") or []:
+                    name = str((entry or {}).get("name") or "")
+                    if not name.startswith(root) or len(names) >= limit:
+                        raise RuntimeError("pod storage listing escaped prefix or page bound")
+                    relative = name[len(self._prefix) + 1 :] if self._prefix else name
+                    object_key_segments(relative)
+                    names.append(relative)
+                return names, str(body.get("nextPageToken") or "")
+            finally:
+                close = getattr(response, "close", None)
+                if callable(close):
+                    close()
+
+        return await run_pod_storage_io(_list_blocking)
 
 
 # --- the log --------------------------------------------------------------------------
@@ -822,6 +869,11 @@ _REMOTE_STORE_TYPE_NAMES = frozenset(
 _REMOTE_OPEN_LEASE_SECONDS = 2.0
 _RECORD_BLOB_CACHE_MAX_ENTRIES = 512
 _RECORD_BLOB_CACHE_MAX_BYTES = 16 * 1024 * 1024
+_RECORD_KEY_SEQ_RE = re.compile(r"^records/([0-9]{12})-[0-9a-f]{4,64}\.bin$")
+_PREFETCH_MIN_GAP = 16
+_PREFETCH_CONCURRENCY = 24
+_PREFETCH_LOOKAHEAD = 128
+_PREFETCH_SKIPPED = object()
 
 
 def _is_remote_object_store(store: Any) -> bool:
@@ -1143,7 +1195,7 @@ class PodCommitLog:
         # captured history after observing the durable closure.
         if fetched_remote:
             await self.require_open(force=True)
-        for key, blob in newly_fetched:
+        for key, blob in reversed(newly_fetched):
             self._cache_sealed_blob(key, blob)
         return records
 
@@ -1175,7 +1227,7 @@ class PodCommitLog:
         )
         if fetched_remote:
             await self.require_open(force=True)
-        for key, blob in newly_fetched:
+        for key, blob in reversed(newly_fetched):
             self._cache_sealed_blob(key, blob)
         next_cursor = PodLogCursor(head["seq"], head["key"], head["sha"]) if head else None
         return records, next_cursor
@@ -1198,9 +1250,71 @@ class PodCommitLog:
         )
         if fetched_remote:
             await self.require_open(force=True)
-        for key, blob in newly_fetched:
+        for key, blob in reversed(newly_fetched):
             self._cache_sealed_blob(key, blob)
         return PodLogCursor(head["seq"], head["key"], head["sha"]) if head else None
+
+    async def _list_prefetch_record_keys(
+        self,
+        *,
+        anchor_seq: int,
+        head_seq: int,
+        cursor: PodLogCursor | None,
+    ) -> list[str]:
+        """List unambiguous record keys strictly inside (anchor_seq, head_seq), newest first.
+
+        Best-effort acceleration only: any listing failure returns ``[]`` so chain
+        verification falls back cleanly to direct ``store.get`` reads. Sequences
+        with multiple candidate objects (lost CAS orphans) are skipped so replay
+        fetches only the authenticated ``prev_key`` named by its successor.
+        """
+        if isinstance(self._store, LocalObjectStore):
+            return []
+        list_fn = getattr(self._store, "list_page", None)
+        if not callable(list_fn):
+            return []
+        initial_cursor = (
+            cursor.key
+            if (cursor is not None and type(self._store).__name__ == "PrefixTokenObjectStore")
+            else ""
+        )
+        page_cursor = initial_cursor
+        page_limit = min(1000, max(100, head_seq - anchor_seq + 32))
+        by_seq: dict[int, Optional[str]] = {}
+        max_pages = max((head_seq // 100) + 32, 64)
+        for _ in range(max_pages):
+            try:
+                items, next_cursor = await list_fn("records", page_cursor, page_limit)
+            except Exception:  # noqa: BLE001
+                if page_limit > 100 and not by_seq and page_cursor == initial_cursor:
+                    page_limit = 100
+                    try:
+                        items, next_cursor = await list_fn("records", page_cursor, page_limit)
+                    except Exception:  # noqa: BLE001
+                        return []
+                else:
+                    return []
+            reached_head = False
+            for rel in items:
+                if not isinstance(rel, str):
+                    continue
+                match = _RECORD_KEY_SEQ_RE.fullmatch(rel)
+                if match is None:
+                    continue
+                seq = int(match.group(1))
+                if seq >= head_seq:
+                    reached_head = True
+                    continue
+                if seq <= anchor_seq:
+                    continue
+                if seq in by_seq:
+                    by_seq[seq] = None
+                else:
+                    by_seq[seq] = rel
+            if reached_head or not next_cursor or next_cursor == page_cursor:
+                break
+            page_cursor = next_cursor
+        return [key for _, key in sorted(by_seq.items(), reverse=True) if key is not None]
 
     async def _replay_head_tracked(
         self,
@@ -1214,7 +1328,75 @@ class PodCommitLog:
     ) -> tuple[list[dict[str, Any]], bool, list[tuple[str, bytes]]]:
         fetched_remote = False
         newly_fetched: list[tuple[str, bytes]] = []
+        newly_fetched_bytes = 0
         allow_cache = use_cache and self._cache_immutable_records
+
+        anchor_seq = cursor.seq if cursor is not None else 0
+        gap = (int(head["seq"]) - anchor_seq) if head is not None else 0
+        prefetch_keys: list[str] = []
+        if (
+            head is not None
+            and gap >= _PREFETCH_MIN_GAP
+            and (max_records is None or gap <= max_records)
+            and not isinstance(self._store, LocalObjectStore)
+            and callable(getattr(self._store, "list_page", None))
+        ):
+            listed = await self._list_prefetch_record_keys(
+                anchor_seq=anchor_seq,
+                head_seq=int(head["seq"]),
+                cursor=cursor,
+            )
+            if listed:
+                seen_keys: set[str] = set()
+                for candidate in (head["key"], *listed):
+                    if candidate in seen_keys:
+                        continue
+                    seen_keys.add(candidate)
+                    if allow_cache and self._get_cached_blob(candidate) is not None:
+                        continue
+                    prefetch_keys.append(candidate)
+
+        in_flight: dict[str, asyncio.Task[Any]] = {}
+        prefetch_idx = 0
+        prefetched_bytes = 0
+        aborted = False
+        sem = asyncio.Semaphore(_PREFETCH_CONCURRENCY) if prefetch_keys else None
+
+        async def _fetch_speculative(target_key: str) -> Any:
+            nonlocal prefetched_bytes
+            if sem is None:
+                return _PREFETCH_SKIPPED
+            async with sem:
+                if aborted or (max_bytes is not None and prefetched_bytes > max_bytes):
+                    return _PREFETCH_SKIPPED
+                blob_data = await self._store.get(target_key)
+                if blob_data is not None:
+                    prefetched_bytes += len(blob_data)
+                return blob_data
+
+        def _schedule_prefetch() -> None:
+            nonlocal prefetch_idx
+            if sem is None or aborted:
+                return
+            while (
+                prefetch_idx < len(prefetch_keys)
+                and len(in_flight) < _PREFETCH_LOOKAHEAD
+                and (max_bytes is None or prefetched_bytes <= max_bytes)
+            ):
+                next_key = prefetch_keys[prefetch_idx]
+                prefetch_idx += 1
+                in_flight[next_key] = asyncio.create_task(_fetch_speculative(next_key))
+
+        def _remember_fetched(key: str, blob: bytes) -> None:
+            nonlocal newly_fetched_bytes
+            if not allow_cache:
+                return
+            if (
+                len(newly_fetched) < _RECORD_BLOB_CACHE_MAX_ENTRIES
+                and newly_fetched_bytes + len(blob) <= _RECORD_BLOB_CACHE_MAX_BYTES
+            ):
+                newly_fetched.append((key, blob))
+                newly_fetched_bytes += len(blob)
 
         async def _read_record(key: str) -> Optional[bytes]:
             nonlocal fetched_remote
@@ -1222,12 +1404,23 @@ class PodCommitLog:
                 cached = self._get_cached_blob(key)
                 if cached is not None:
                     return cached
+            task = in_flight.pop(key, None)
+            _schedule_prefetch()
+            if task is not None:
+                speculative = await task
+                if speculative is not _PREFETCH_SKIPPED:
+                    fetched_remote = True
+                    if isinstance(speculative, bytes):
+                        _remember_fetched(key, speculative)
+                        return speculative
+                    return None
             fetched_remote = True
             blob = await self._store.get(key)
-            if blob is not None and allow_cache:
-                newly_fetched.append((key, blob))
+            if blob is not None:
+                _remember_fetched(key, blob)
             return blob
 
+        _schedule_prefetch()
         try:
             records = await replay_chain(
                 head,
@@ -1242,6 +1435,14 @@ class PodCommitLog:
         except (PodLogTampered, PodLogFenced):
             self._invalidate_read_caches()
             raise
+        finally:
+            aborted = True
+            if in_flight:
+                pending = list(in_flight.values())
+                in_flight.clear()
+                for pending_task in pending:
+                    pending_task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
         return records, fetched_remote, newly_fetched
 
     async def _replay_head(
@@ -1260,6 +1461,6 @@ class PodCommitLog:
             max_bytes=max_bytes,
             use_cache=use_cache,
         )
-        for key, blob in newly_fetched:
+        for key, blob in reversed(newly_fetched):
             self._cache_sealed_blob(key, blob)
         return records

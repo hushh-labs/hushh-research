@@ -1190,11 +1190,19 @@ def _build_gcp_wire_handler(state: _GcpWireState) -> type[BaseHTTPRequestHandler
                     return
                 query = dict(urllib.parse.parse_qsl(parsed.query, keep_blank_values=True))
                 prefix_q = query.get("prefix") or ""
+                start_offset_q = query.get("startOffset") or ""
+                end_offset_q = query.get("endOffset") or ""
                 limit = max(1, int(query.get("maxResults") or "100"))
                 token_q = query.get("pageToken") or ""
                 with state.lock:
                     bmap = state.buckets.get(bucket, {})
-                    matching = sorted(k for k in bmap if k.startswith(prefix_q))
+                    matching = sorted(
+                        k
+                        for k in bmap
+                        if k.startswith(prefix_q)
+                        and (not start_offset_q or k >= start_offset_q)
+                        and (not end_offset_q or k < end_offset_q)
+                    )
                 start = int(token_q) if token_q.isdigit() else 0
                 sliced = matching[start : start + limit]
                 next_tok = str(start + limit) if (start + limit) < len(matching) else ""

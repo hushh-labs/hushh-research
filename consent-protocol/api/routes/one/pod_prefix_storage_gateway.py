@@ -10,7 +10,6 @@ the Hub's storage authority. Sandboxes hold zero cloud storage IAM roles.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import threading
 import time
@@ -40,7 +39,10 @@ from hushh_mcp.services.pod_commit_log import (
     object_prefix_segments,
 )
 from hushh_mcp.services.pod_object_version import ABSENT, ObjectVersion, is_object_version
-from hushh_mcp.services.pod_storage_transport import shared_pod_storage_transport
+from hushh_mcp.services.pod_storage_transport import (
+    run_pod_storage_io,
+    shared_pod_storage_transport,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -224,10 +226,19 @@ async def _list_prefix_items(
         def _gcs_list() -> tuple[list[str], str]:
             store_prefix = f"{store._prefix}/" if store._prefix else ""
             gcs_prefix = f"{store_prefix}{target_prefix.rstrip('/')}/"
+            start_offset = (
+                f"{store_prefix}{base_prefix_with_slash}{cursor.lstrip('/')}" if cursor else ""
+            )
             collected: list[str] = []
             page_token = ""
             while True:
-                params: dict[str, str] = {"prefix": gcs_prefix, "maxResults": "1000"}
+                params: dict[str, str] = {
+                    "prefix": gcs_prefix,
+                    "maxResults": "1000",
+                    "fields": "items(name),nextPageToken",
+                }
+                if start_offset:
+                    params["startOffset"] = start_offset
                 if page_token:
                     params["pageToken"] = page_token
                 resp = store._object_get(
@@ -262,7 +273,8 @@ async def _list_prefix_items(
             next_cursor = sliced[-1] if (len(collected) > limit or page_token) and sliced else ""
             return sliced, next_cursor
 
-        return await asyncio.to_thread(_gcs_list)
+        listed_items, listed_cursor = await run_pod_storage_io(_gcs_list)
+        return list(listed_items), str(listed_cursor)
 
     list_fn = getattr(store, "list_keys_under_prefix", None)
     if callable(list_fn):
@@ -289,7 +301,7 @@ async def gateway_get_or_list(
     authorization: str | None = Header(default=None),
     list_flag: str | None = Query(default=None, alias="list"),
     cursor: str = Query(default="", max_length=4096),
-    limit: int = Query(default=100, ge=1, le=100),
+    limit: int = Query(default=100, ge=1, le=1000),
 ) -> Response:
     auth_res = await _authorize_gateway_request(
         object_path=object_path,
