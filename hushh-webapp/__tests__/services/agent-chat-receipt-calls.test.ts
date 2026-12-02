@@ -138,17 +138,62 @@ describe("receipt calls on a device with no saved receipts", () => {
     expect(receiptCallRequest("receipt_spending", undefined, {}, "UTC", false)).toEqual({ kind: "refused" });
   });
 
-  it("refuses malformed action capabilities before posting a turn", async () => {
-    const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json({
-      identity: { type: "google-adk" }, transport: { streaming: true },
-      tools: { clientProvided: true }, receiptToolVersion: 1,
-      admittedActionIds: [null],
-    }));
-    await expect(sendChatTurn("https://pod-invalid-actions.example", {
-      method: "POST", body: JSON.stringify({ tools: (await import("@/lib/mail/receipt-analysis")).RECEIPT_TOOL_DECLARATIONS }),
-    }, fetch)).rejects.toThrow("POD_CHAT_CAPABILITIES_INVALID");
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(fetch.mock.calls[0]?.[0]).toContain("/capabilities");
+  it("isolates malformed action capabilities to gateway actions so core chat still dispatches", async () => {
+    const encode = (id: string) =>
+      `hussh_action_${btoa(id).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "")}`;
+    const posts: string[] = [];
+    const fetch = vi.fn(async (url: string, init: RequestInit) =>
+      url.endsWith("/capabilities")
+        ? Response.json({
+            identity: { type: "google-adk" },
+            transport: { streaming: true },
+            tools: { clientProvided: true },
+            receiptToolVersion: 1,
+            toolProtocols: { receipt: 3 },
+            admittedActionIds: [null],
+          })
+        : (posts.push(String(init.body)), Response.json({})),
+    );
+    const receiptDeclarations = (await import("@/lib/mail/receipt-analysis")).RECEIPT_TOOL_DECLARATIONS;
+    await sendChatTurn(
+      "https://pod-invalid-actions.example",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          tools: [
+            ...receiptDeclarations,
+            { name: encode("route.profile"), description: "Profile", parameters: {} },
+          ],
+        }),
+      },
+      fetch,
+    );
+    expect(posts).toHaveLength(1);
+    const sentNames = JSON.parse(posts[0]!).tools.map((t: { name: string }) => t.name);
+    expect(sentNames).not.toContain(encode("route.profile"));
+    expect(sentNames).toContain(receiptDeclarations[0]!.name);
+  });
+
+  it("prefers additive toolProtocols.receipt v3 while legacy receiptToolVersion stays pinned at 1", async () => {
+    const { receiptToolVersion } = await import("@/lib/services/pod-chat-receipt-capabilities");
+    expect(
+      receiptToolVersion({
+        identity: { type: "google-adk" },
+        transport: { streaming: true },
+        tools: { clientProvided: true },
+        receiptToolVersion: 1,
+        toolProtocols: { receipt: 3 },
+      }),
+    ).toBe(3);
+    expect(
+      receiptToolVersion({
+        identity: { type: "google-adk" },
+        transport: { streaming: true },
+        tools: { clientProvided: true },
+        receiptToolVersion: 1,
+        toolProtocols: { receipt: 9 },
+      }),
+    ).toBe(3);
   });
   it("filters newer frontend gateway action tools not yet present on an older owner pod", async () => {
     const encode = (id: string) =>

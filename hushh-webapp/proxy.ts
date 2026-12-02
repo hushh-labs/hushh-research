@@ -208,6 +208,10 @@ function routeRequest(request: NextRequest) {
 /** Indexing protection supplements, and never replaces, auth/vault checks. */
 export function proxy(request: NextRequest) {
   const response = routeRequest(request);
+  const deploySha = String(process.env.HUSHH_DEPLOY_SHA || "").trim();
+  if (/^[a-f0-9]{40}$/.test(deploySha)) {
+    response.headers.set("x-hushh-web-release", deploySha);
+  }
   if (!isProductionIndexing() || !isIndexablePath(request.nextUrl.pathname)) {
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
   } else {

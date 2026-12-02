@@ -65,10 +65,21 @@ def test_receipt_tools_have_an_explicit_authenticated_protocol_advertisement():
     client.app.dependency_overrides[pod_agent_chat.context] = lambda: _owner()
     response = client.get("/api/one/pod/agent-chat/capabilities")
     assert response.status_code == 200
-    assert response.json()["receiptToolVersion"] == 3
-    assert response.json()["podCommandCheckpointVersion"] == 1
-    assert "route.profile" in response.json()["admittedActionIds"]
-    assert "pkm.add" in response.json()["admittedActionIds"]
+    payload = response.json()
+    # Shipped Production App Store and TestFlight binaries strictly require
+    # legacy top-level pins inside v1; newer additive versions must be advertised
+    # in `toolProtocols` without bumping legacy fields.
+    assert payload["receiptToolVersion"] == 1
+    assert payload["plaidConnectorToolVersion"] in {0, 1}
+    assert payload["clientWikiRecallVersion"] in {0, 1}
+    assert payload["toolProtocols"] == {
+        "receipt": 3,
+        "plaid": 1,
+        "wiki": payload["clientWikiRecallVersion"],
+    }
+    assert payload["podCommandCheckpointVersion"] == 1
+    assert "route.profile" in payload["admittedActionIds"]
+    assert "pkm.add" in payload["admittedActionIds"]
 
 
 @pytest.mark.parametrize("missing_module", ["a2ui.inference_formats", "a2ui.processor"])
