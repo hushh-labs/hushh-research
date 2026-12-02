@@ -6,7 +6,9 @@ import { openSecureResourceDb, DURABLE_RESOURCE_STORE } from "@/lib/services/sec
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { loadReceiptSnapshot, receiptStoreVersion, runReceiptFunction, writeReceiptSnapshot } from "@/lib/mail/receipt-store";
 import { captureReceiptSnapshot, receiptSnapshotRows, validateReceiptSnapshot, RECEIPT_SNAPSHOT_PREFIX, RECEIPT_SNAPSHOT_V2_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX } from "@/lib/mail/receipt-snapshot";
-import { buildOwnerScanHints, loadReceiptPreferences, saveReceiptPreferences, upsertReceiptCategoryOverride } from "@/lib/mail/receipt-preferences";
+import { buildOwnerScanHints, loadReceiptPreferences, loadReceiptPreferencesWithRevision, saveReceiptPreferences, saveReceiptPreferencesWithRevision, upsertReceiptCategoryOverride } from "@/lib/mail/receipt-preferences";
+import { PrivateMailStateService } from "@/lib/services/private-mail-state-service";
+import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { analyzeReceipts } from "@/lib/mail/receipt-analysis";
 import { buildRecentReceiptRows } from "@/lib/profile/gmail-receipt-presentation";
 import { MailReceiptResourceService as Resource } from "@/lib/services/mail-receipt-resource-service";
@@ -631,5 +633,44 @@ describe("receipt continuity failure boundaries", () => {
     expect(hints.owner_merchant_overrides).toEqual([
       { merchant: "Cursor", category: "Dev Infrastructure", icon_hint: "cloud" },
     ]);
+
+    // Cross-device encrypted sync routes receipt_prefs through PrivateMailStateService with conflict merge + local read-through cache.
+    const mailbox = { accountId: "a".repeat(32), credentialId: "cred-1", email: "owner@example.com" };
+    let remoteRev = 0;
+    let remoteValue: unknown = null;
+    const readSpy = vi.spyOn(PrivateMailStateService, "read").mockImplementation(async (_s, _m, kind) => {
+      expect(kind).toBe("receipt_prefs");
+      return remoteValue ? { revision: remoteRev, value: remoteValue } : null;
+    });
+    const writeSpy = vi.spyOn(PrivateMailStateService, "write").mockImplementation(async (_s, _m, kind, val, expectedRev) => {
+      expect(kind).toBe("receipt_prefs");
+      if (expectedRev !== remoteRev) {
+        throw new DurableResourceError("stale_version", "commit", "conflict");
+      }
+      remoteRev += 1;
+      remoteValue = val;
+      return remoteRev;
+    });
+    // Legacy local prefs migrate once into PrivateMailStateService on first private-mailbox load.
+    const migrated = await loadReceiptPreferencesWithRevision(session, "account", { privateMailbox: mailbox });
+    expect(migrated.revision).toBe(1);
+    expect(migrated.prefs?.merchant_overrides.cursor?.category).toBe("Dev Infrastructure");
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+
+    // Concurrent edit on another device causes stale_version -> reconciles remote + incoming overrides cleanly.
+    const secondDevice = upsertReceiptCategoryOverride(migrated.prefs, {
+      scope: "merchant",
+      merchantName: "Apollo Clinic",
+      category: "Wellness",
+      iconHint: "health",
+    });
+    const saved = await saveReceiptPreferencesWithRevision(session, "account", secondDevice, {
+      privateMailbox: mailbox,
+      expectedRevision: 0, // intentionally stale to exercise conflict reconciliation
+    });
+    expect(saved.revision).toBe(2);
+    expect(saved.prefs.merchant_overrides.cursor?.category).toBe("Dev Infrastructure");
+    expect(saved.prefs.merchant_overrides["apollo clinic"]?.category).toBe("Wellness");
+    expect(readSpy).toHaveBeenCalled();
   });
 });

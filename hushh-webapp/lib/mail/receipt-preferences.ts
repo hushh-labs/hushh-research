@@ -1,6 +1,7 @@
 "use client";
 
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
+import type { PrivateReceiptMailbox } from "@/lib/services/gmail-receipts-service";
 import { SecureDurableResourceService } from "@/lib/services/secure-durable-resource-service";
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import {
@@ -51,6 +52,7 @@ export type ReceiptPrefsSession = {
   vaultKey: string;
   vaultOwnerToken: string;
   isCurrent?: () => boolean;
+  privateMailbox?: PrivateReceiptMailbox;
 };
 
 export function emptyReceiptPreferences(now = new Date().toISOString()): ReceiptPreferencesV1 {
@@ -325,16 +327,31 @@ export function buildOwnerScanHints(
   };
 }
 
-export async function loadReceiptPreferences(
+async function writeLocalReadThroughCache(
   session: ReceiptPrefsSession,
-  accountOrBinding: string,
-  options: { alreadyBound?: boolean } = {},
+  resourceKey: string,
+  validated: ReceiptPreferencesV1,
+): Promise<void> {
+  if (!session.vaultKey || !session.vaultOwnerToken) return;
+  try {
+    const expected = await SecureDurableResourceService.version(session.userId, resourceKey);
+    await SecureDurableResourceService.write({
+      ...session,
+      resourceKey,
+      value: validated,
+      expected,
+      isCurrent: session.isCurrent ?? (() => true),
+      validateReadback: validateReceiptPreferences,
+    });
+  } catch {
+    // Local cache mirror is best-effort when private-agent storage is authoritative.
+  }
+}
+
+async function readLocalPreferences(
+  session: ReceiptPrefsSession,
+  resourceKey: string,
 ): Promise<ReceiptPreferencesV1 | null> {
-  if (!session.vaultKey || !session.userId) return null;
-  const binding = options.alreadyBound
-    ? accountOrBinding
-    : await receiptAccountBinding(accountOrBinding);
-  const resourceKey = RECEIPT_PREFS_PREFIX + binding;
   try {
     const stored = await SecureDurableResourceService.read<ReceiptPreferencesV1>(
       session.userId,
@@ -342,19 +359,110 @@ export async function loadReceiptPreferences(
       session.vaultKey,
       session.isCurrent,
     );
-    if (!stored) return null;
-    return validateReceiptPreferences(stored.value);
+    return stored ? validateReceiptPreferences(stored.value) : null;
   } catch {
     return null;
   }
 }
 
-export async function saveReceiptPreferences(
+export interface LoadedReceiptPreferences {
+  prefs: ReceiptPreferencesV1 | null;
+  revision: number;
+}
+
+export async function readCachedReceiptPreferences(
+  session: ReceiptPrefsSession,
+  accountOrBinding: string,
+  options: { alreadyBound?: boolean; privateMailbox?: PrivateReceiptMailbox } = {},
+): Promise<LoadedReceiptPreferences | null> {
+  const mailbox = options.privateMailbox ?? session.privateMailbox;
+  if (!session.vaultKey || !session.userId) return null;
+  if (mailbox) {
+    try {
+      const { PrivateMailStateService } = await import("@/lib/services/private-mail-state-service");
+      const cached = await PrivateMailStateService.readCached(session, mailbox, "receipt_prefs");
+      if (cached) {
+        return { prefs: validateReceiptPreferences(cached.value), revision: cached.revision };
+      }
+    } catch {
+      // Fall through to local read-through cache.
+    }
+  }
+  const binding = options.alreadyBound
+    ? accountOrBinding
+    : await receiptAccountBinding(accountOrBinding);
+  const local = await readLocalPreferences(session, RECEIPT_PREFS_PREFIX + binding);
+  return local ? { prefs: local, revision: 0 } : null;
+}
+
+export async function loadReceiptPreferencesWithRevision(
+  session: ReceiptPrefsSession,
+  accountOrBinding: string,
+  options: { alreadyBound?: boolean; privateMailbox?: PrivateReceiptMailbox } = {},
+): Promise<LoadedReceiptPreferences> {
+  if (!session.vaultKey || !session.userId) return { prefs: null, revision: 0 };
+  const binding = options.alreadyBound
+    ? accountOrBinding
+    : await receiptAccountBinding(accountOrBinding);
+  const resourceKey = RECEIPT_PREFS_PREFIX + binding;
+  const mailbox = options.privateMailbox ?? session.privateMailbox;
+  if (mailbox) {
+    try {
+      const { PrivateMailStateService } = await import("@/lib/services/private-mail-state-service");
+      const remote = await PrivateMailStateService.read(session, mailbox, "receipt_prefs");
+      if (remote) {
+        const validated = validateReceiptPreferences(remote.value);
+        void writeLocalReadThroughCache(session, resourceKey, validated);
+        return { prefs: validated, revision: remote.revision };
+      }
+      const legacy = await readLocalPreferences(session, resourceKey);
+      if (!legacy) return { prefs: null, revision: 0 };
+      try {
+        const revision = await PrivateMailStateService.write(
+          session,
+          mailbox,
+          "receipt_prefs",
+          legacy,
+          0,
+        );
+        return { prefs: legacy, revision };
+      } catch (failure) {
+        if (!(failure instanceof DurableResourceError) || failure.code !== "stale_version") {
+          return { prefs: legacy, revision: 0 };
+        }
+        const committed = await PrivateMailStateService.read(session, mailbox, "receipt_prefs");
+        if (!committed) return { prefs: legacy, revision: 0 };
+        const validated = validateReceiptPreferences(committed.value);
+        void writeLocalReadThroughCache(session, resourceKey, validated);
+        return { prefs: validated, revision: committed.revision };
+      }
+    } catch {
+      const fallback = await readLocalPreferences(session, resourceKey);
+      return { prefs: fallback, revision: 0 };
+    }
+  }
+  return { prefs: await readLocalPreferences(session, resourceKey), revision: 0 };
+}
+
+export async function loadReceiptPreferences(
+  session: ReceiptPrefsSession,
+  accountOrBinding: string,
+  options: { alreadyBound?: boolean; privateMailbox?: PrivateReceiptMailbox } = {},
+): Promise<ReceiptPreferencesV1 | null> {
+  const loaded = await loadReceiptPreferencesWithRevision(session, accountOrBinding, options);
+  return loaded.prefs;
+}
+
+export async function saveReceiptPreferencesWithRevision(
   session: ReceiptPrefsSession,
   accountOrBinding: string,
   prefs: ReceiptPreferencesV1,
-  options: { alreadyBound?: boolean } = {},
-): Promise<ReceiptPreferencesV1> {
+  options: {
+    alreadyBound?: boolean;
+    privateMailbox?: PrivateReceiptMailbox;
+    expectedRevision?: number;
+  } = {},
+): Promise<{ prefs: ReceiptPreferencesV1; revision: number }> {
   if (!session.vaultKey || !session.vaultOwnerToken) {
     throw new DurableResourceError("key_unavailable", "authority", "Unlock your vault to save category changes.");
   }
@@ -363,6 +471,40 @@ export async function saveReceiptPreferences(
     ? accountOrBinding
     : await receiptAccountBinding(accountOrBinding);
   const resourceKey = RECEIPT_PREFS_PREFIX + binding;
+  const mailbox = options.privateMailbox ?? session.privateMailbox;
+  if (mailbox) {
+    const { PrivateMailStateService } = await import("@/lib/services/private-mail-state-service");
+    let expectedRevision = options.expectedRevision ?? 0;
+    try {
+      const revision = await PrivateMailStateService.write(
+        session,
+        mailbox,
+        "receipt_prefs",
+        validated,
+        expectedRevision,
+      );
+      await writeLocalReadThroughCache(session, resourceKey, validated);
+      return { prefs: validated, revision };
+    } catch (failure) {
+      if (!(failure instanceof DurableResourceError) || failure.code !== "stale_version") {
+        throw failure;
+      }
+      const latest = await PrivateMailStateService.read(session, mailbox, "receipt_prefs");
+      expectedRevision = latest?.revision ?? 0;
+      const merged = latest
+        ? mergeReceiptPreferences(validateReceiptPreferences(latest.value), validated)
+        : validated;
+      const revision = await PrivateMailStateService.write(
+        session,
+        mailbox,
+        "receipt_prefs",
+        merged,
+        expectedRevision,
+      );
+      await writeLocalReadThroughCache(session, resourceKey, merged);
+      return { prefs: merged, revision };
+    }
+  }
   const expected = await SecureDurableResourceService.version(session.userId, resourceKey);
   await SecureDurableResourceService.write({
     ...session,
@@ -372,5 +514,43 @@ export async function saveReceiptPreferences(
     isCurrent: session.isCurrent ?? (() => true),
     validateReadback: validateReceiptPreferences,
   });
-  return validated;
+  return { prefs: validated, revision: expected.revision + 1 };
+}
+
+export async function saveReceiptPreferences(
+  session: ReceiptPrefsSession,
+  accountOrBinding: string,
+  prefs: ReceiptPreferencesV1,
+  options: {
+    alreadyBound?: boolean;
+    privateMailbox?: PrivateReceiptMailbox;
+    expectedRevision?: number;
+  } = {},
+): Promise<ReceiptPreferencesV1> {
+  const saved = await saveReceiptPreferencesWithRevision(session, accountOrBinding, prefs, options);
+  return saved.prefs;
+}
+
+function mergeReceiptPreferences(
+  remote: ReceiptPreferencesV1,
+  incoming: ReceiptPreferencesV1,
+): ReceiptPreferencesV1 {
+  const merchant_overrides = { ...remote.merchant_overrides, ...incoming.merchant_overrides };
+  const receipt_overrides = { ...remote.receipt_overrides, ...incoming.receipt_overrides };
+  const seen = new Set<string>();
+  const custom_categories: ReceiptCustomCategory[] = [];
+  for (const entry of [...incoming.custom_categories, ...remote.custom_categories]) {
+    const key = entry.label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    custom_categories.push(entry);
+    if (custom_categories.length >= MAX_CUSTOM_CATEGORIES) break;
+  }
+  return validateReceiptPreferences({
+    schema: "mail_receipt_prefs.v1",
+    updated_at: incoming.updated_at,
+    merchant_overrides,
+    receipt_overrides,
+    custom_categories,
+  });
 }

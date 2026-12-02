@@ -243,7 +243,7 @@ class MailStateWrite(MailStateRead):
 @router.post("/{account_id}/state/{state}/{operation}")
 async def private_mail_state(
     account_id: str,
-    state: Literal["tracking", "topics"],
+    state: Literal["tracking", "topics", "receipt_prefs"],
     operation: Literal["read", "write"],
     request: Request,
     authorization: str | None = Header(default=None),

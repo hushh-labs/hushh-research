@@ -2196,7 +2196,12 @@ function MailPageContent({
               }
               prefsSession={
                 isVaultUnlocked && userId && vaultKey && vaultOwnerToken
-                  ? { userId, vaultKey, vaultOwnerToken }
+                  ? {
+                      userId,
+                      vaultKey,
+                      vaultOwnerToken,
+                      privateMailbox: privateMailbox ?? undefined,
+                    }
                   : null
               }
               loadReceiptDetail={loadReceiptDetail}

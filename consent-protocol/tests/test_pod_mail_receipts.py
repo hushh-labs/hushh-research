@@ -338,3 +338,82 @@ async def test_scan_refuses_llm_launch_when_admission_queue_ate_budget(mail, mon
     assert resp.status_code == 503
     assert json.loads(resp.body) == {"detail": {"code": "GMAIL_RECEIPT_SCAN_BUSY"}}
     assert scan_calls == 0
+
+
+def test_private_mail_state_receipt_prefs_ingress_and_roundtrip(mail, monkeypatch):
+    from api.middlewares.pod_ingress import is_app_surface
+    from hushh_mcp.services import pod_mail_private_state, pod_memory_service
+    from hushh_mcp.services.pod_commit_log import PodLogConflict
+
+    acct_id = public_account_id(mail.first)
+    assert is_app_surface(
+        f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/read"
+    )
+    assert is_app_surface(
+        f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/write"
+    )
+    assert not is_app_surface(
+        f"/api/one/pod/connectors/gmail/accounts/{acct_id}/state/unreviewed/write"
+    )
+
+    authority = SimpleNamespace(require_held=AsyncMock())
+    claims = {"user_id": "owner", "role": "app", "scopes": ["pkm.read", "pod.act"]}
+
+    def verified_both(auth, *, role, scope):
+        if auth != "Bearer owner" or role != "app" or scope not in {"pkm.read", "pod.act"}:
+            raise HTTPException(403, detail="owner session required")
+        return authority, claims
+
+    monkeypatch.setattr(route, "verified_session", verified_both)
+    monkeypatch.setattr(pod_memory_service, "_resolve_log", lambda: object())
+    saved_state: dict[str, dict] = {}
+
+    async def fake_save(_log, binding, expected_revision, sealed, current):
+        await current()
+        key = "|".join(binding)
+        existing = saved_state.get(key)
+        current_rev = existing["revision"] if existing else 0
+        if expected_revision != current_rev:
+            raise PodLogConflict("stale")
+        saved_state[key] = {"revision": current_rev + 1, "sealed": sealed}
+        return current_rev + 1
+
+    async def fake_latest(_log, binding):
+        return saved_state.get("|".join(binding)), None
+
+    monkeypatch.setattr(pod_mail_private_state, "save_mail_state", fake_save)
+    monkeypatch.setattr(pod_mail_private_state, "latest_mail_state", fake_latest)
+
+    app = FastAPI()
+    app.include_router(route.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer owner"}
+    sealed = {
+        "ciphertext": "QUJDREVGRw==",
+        "iv": "MTIzNDU2Nzg5MDEy",
+        "tag": "MTIzNDU2Nzg5MDEyMzQ1Ng==",
+    }
+
+    write_resp = client.post(
+        f"/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/write",
+        headers=headers,
+        json={"credential_id": mail.first.credential_id, "expected_revision": 0, "sealed": sealed},
+    )
+    assert write_resp.status_code == 200
+    assert write_resp.json() == {"revision": 1}
+
+    conflict_resp = client.post(
+        f"/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/write",
+        headers=headers,
+        json={"credential_id": mail.first.credential_id, "expected_revision": 0, "sealed": sealed},
+    )
+    assert conflict_resp.status_code == 409
+    assert conflict_resp.json()["detail"]["code"] == "MAIL_STATE_CONFLICT"
+
+    read_resp = client.post(
+        f"/connectors/gmail/accounts/{acct_id}/state/receipt_prefs/read",
+        headers=headers,
+        json={"credential_id": mail.first.credential_id},
+    )
+    assert read_resp.status_code == 200
+    assert read_resp.json() == {"revision": 1, "sealed": sealed}

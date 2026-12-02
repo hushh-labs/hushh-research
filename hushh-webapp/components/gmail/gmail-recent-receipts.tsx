@@ -39,8 +39,9 @@ import {
 } from "@/lib/mail/receipt-icon-system";
 import {
   applyReceiptPreferencesToRows,
-  loadReceiptPreferences,
-  saveReceiptPreferences,
+  loadReceiptPreferencesWithRevision,
+  readCachedReceiptPreferences,
+  saveReceiptPreferencesWithRevision,
   upsertReceiptCategoryOverride,
   type ReceiptPreferencesV1,
   type ReceiptPrefsSession,
@@ -379,25 +380,41 @@ export function GmailRecentReceipts({
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<ReceiptFilterSelection>(DEFAULT_FILTERS);
   const [preferences, setPreferences] = useState<ReceiptPreferencesV1 | null>(null);
+  const prefsRevisionRef = useRef(0);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   useEffect(() => setSelection(loadFilterSelection()), []);
   const prefsUserId = prefsSession?.userId ?? null;
   const prefsVaultKey = prefsSession?.vaultKey ?? null;
   const prefsOwnerToken = prefsSession?.vaultOwnerToken ?? null;
+  const prefsMailbox = prefsSession?.privateMailbox;
+  const prefsMailboxKey = prefsMailbox ? `${prefsMailbox.accountId}:${prefsMailbox.credentialId}` : "";
   useEffect(() => {
     let active = true;
     if (!prefsUserId || !prefsVaultKey || !prefsOwnerToken || !accountKey) {
       setPreferences(null);
+      prefsRevisionRef.current = 0;
       return () => { active = false; };
     }
-    void loadReceiptPreferences(
-      { userId: prefsUserId, vaultKey: prefsVaultKey, vaultOwnerToken: prefsOwnerToken },
-      accountKey,
-    ).then((loaded) => {
-      if (active) setPreferences(loaded);
+    const session: ReceiptPrefsSession = {
+      userId: prefsUserId,
+      vaultKey: prefsVaultKey,
+      vaultOwnerToken: prefsOwnerToken,
+      privateMailbox: prefsMailbox,
+    };
+    void readCachedReceiptPreferences(session, accountKey).then((cached) => {
+      if (active && cached?.prefs) {
+        setPreferences(cached.prefs);
+        prefsRevisionRef.current = cached.revision;
+      }
+    });
+    void loadReceiptPreferencesWithRevision(session, accountKey).then((loaded) => {
+      if (active) {
+        setPreferences(loaded.prefs);
+        prefsRevisionRef.current = loaded.revision;
+      }
     });
     return () => { active = false; };
-  }, [prefsUserId, prefsVaultKey, prefsOwnerToken, accountKey]);
+  }, [prefsUserId, prefsVaultKey, prefsOwnerToken, prefsMailboxKey, prefsMailbox, accountKey]);
   const [pageNavigation, setPageNavigation] = useState({ page: 1, revision: 0 });
   const displayPage = pageNavigation.page;
   const setDisplayPage = (page: number) => setPageNavigation(previous => ({ page, revision: previous.revision + 1 }));
@@ -466,8 +483,11 @@ export function GmailRecentReceipts({
         iconHint: choice.iconHint,
       });
       if (prefsSession && accountKey) {
-        const saved = await saveReceiptPreferences(prefsSession, accountKey, nextPrefs);
-        setPreferences(saved);
+        const saved = await saveReceiptPreferencesWithRevision(prefsSession, accountKey, nextPrefs, {
+          expectedRevision: prefsRevisionRef.current,
+        });
+        prefsRevisionRef.current = saved.revision;
+        setPreferences(saved.prefs);
       } else {
         setPreferences(nextPrefs);
       }

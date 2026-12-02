@@ -113,7 +113,9 @@ export class MailReceiptResourceService {
         // Reconcile any commit that landed just before a previous timeout.
         const absentExpected = await receiptStoreVersion(session.userId, account);
         const durable = await loadReceiptSnapshot(guarded, account);
-        const prefs = await loadReceiptPreferences(guarded, account);
+        const prefs = await loadReceiptPreferences(guarded, account, {
+          privateMailbox: options.privateMailbox,
+        });
         let previous = durable?.value ?? null;
         let expected = durable ?? absentExpected;
         const ownerHints = buildOwnerScanHints(previous, prefs);
