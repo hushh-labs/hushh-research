@@ -119,9 +119,38 @@ def test_welcome_email_message_renders_one_brand_mark_social_links_and_one_domai
     plain_body = parts["text/plain"]
     html_body = parts["text/html"]
 
-    assert "Welcome to Hussh One, Neelesh!" in plain_body
-    assert "Welcome to Hussh One, Neelesh." in html_body
-    assert "https://one.hussh.ai/brand/hushh-mark.png" in html_body
+    assert "We're glad you're here, Neelesh." in plain_body
+    assert "Welcome to One, your private Agent for everyday life." in plain_body
+    assert "We&rsquo;re glad" in html_body
+    assert "you&rsquo;re here." in html_body
+    assert "Welcome to One, your private Agent<br />for everyday life." in html_body
+    assert "Open One" in html_body
+    assert "A GOOD PLACE TO START" in html_body
+    assert "Join our Discord community" in html_body
+    for card_title, card_sub, card_path in (
+        ("Mail", "Draft a reply", "/one/email"),
+        ("Calendar", "Plan your week", "/one/calendar"),
+        ("Finance", "Review spending", "/one/kai"),
+        ("Location", "Share safely", "/one/location"),
+    ):
+        assert card_title in html_body
+        assert card_sub in html_body
+        assert f"https://one.hussh.ai{card_path}" in html_body
+    for asset_path in (
+        "/brand/hushh-mark.png",
+        "/brand/welcome/spark.png",
+        "/brand/welcome/hero.png",
+        "/brand/welcome/icon-mail.png",
+        "/brand/welcome/icon-calendar.png",
+        "/brand/welcome/icon-finance.png",
+        "/brand/welcome/icon-location.png",
+        "/brand/welcome/icon-discord.png",
+        "/brand/welcome/icon-x.png",
+        "/brand/welcome/icon-linkedin.png",
+        "/brand/welcome/icon-instagram.png",
+    ):
+        assert f"https://one.hussh.ai{asset_path}" in html_body
+    assert "https://one.hussh.ai/privacy" in html_body
     assert "metrics.hussh" not in html_body
     assert "metrics.hussh" not in plain_body
     assert "https://one.hussh.ai/one/profile/account#email-updates" in html_body
