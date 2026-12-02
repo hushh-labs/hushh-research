@@ -13,6 +13,38 @@
   "deprecations": [
     {
       "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:one.scheduled_tasks.open",
+      "from_revision": "30eb302d10003cd4",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:one.scheduled_tasks.open",
+      "from_revision": "d08f8e86eff7643e",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:one.scheduled_tasks.open",
+      "from_revision": "f3633843012f1860",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:one.scheduled_tasks.open",
+      "from_revision": "bab8cfa1aa259f7c",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:connect.explore_network",
       "from_revision": "6019c40d049d820e",
       "from_version": 1,

@@ -15769,7 +15769,7 @@
         "jobs",
         "goals"
       ],
-      "meaning": "Open owner scheduled tasks. Opening the panel grants no execution authority.",
+      "meaning": "Open scheduled runs in Tasks. Viewing runs grants no execution authority.",
       "speaker_persona": "one",
       "delegate_agent_id": null,
       "reachability": {
@@ -15800,8 +15800,8 @@
       "siri_vault_locked_fallback_action_id": null,
       "execution_target": {
         "status": "wired",
-        "path": "control",
-        "target": "one_scheduled_tasks"
+        "path": "route",
+        "target": "/one/tasks?scheduled=1"
       },
       "control_ids": [
         "one_scheduled_tasks"
@@ -15816,7 +15816,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one"
+          "current route becomes /one/tasks?scheduled=1"
         ],
         "backend_effects": []
       },
@@ -15839,7 +15839,11 @@
             "type": "action",
             "action_id": "one.scheduled_tasks.open",
             "label": "Scheduled tasks",
-            "failure_behavior": "stop"
+            "failure_behavior": "stop",
+            "settlement_target": {
+              "route": "/one/tasks?scheduled=1",
+              "screen": "one_agents"
+            }
           }
         ],
         "progress_contract": {

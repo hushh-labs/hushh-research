@@ -354,6 +354,7 @@ import { calendarInvitationInstruction, type CalendarInvitationHandoff } from "@
 import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calendar/calendar-account-status";
 import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
+import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { areGoalsAvailable } from "@/lib/goals/availability";
 import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
@@ -970,6 +971,7 @@ export function isEmptySettledAssistantMessage(
     !message.sources?.length && !message.structuredExperience && !message.structuredExperiences?.length &&
     !message.specialistDirective && !message.consentAccessEnded && !message.locationChatProposal &&
     !message.calendarMeeting && !message.memoryCapture && !message.compactActivityReceipts?.length &&
+    !message.planningActivity?.outcomes.length &&
     !(nativeVisual?.assistantMessageId === message.id && nativeVisual.surfaces.size > 0);
 }
 
@@ -1644,8 +1646,6 @@ export function AgentChatWorkspace({
   } | null>(null);
   const [goalEditorOpen, setGoalEditorOpen] = useState(false);
   const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
-  const [settledGoalReview, setSettledGoalReview] = useState<typeof goalPlanReview>(null);
-  const [settledScheduleReview, setSettledScheduleReview] = useState<typeof fileScheduleReview>(null);
   const [settledConnectorMessage, setSettledConnectorMessage] = useState<{ localId: string; serverId?: string } | null>(null);
   const planningCredentials = useMemo(() => applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
     ? { userId: applicationOwnerId, vaultKey, vaultOwnerToken } : null,
@@ -3146,8 +3146,6 @@ export function AgentChatWorkspace({
     setLeaveMailPrompt(false);
     setSettledConnectorMessage(null);
     setSettledLocationReview(null);
-    setSettledGoalReview(null);
-    setSettledScheduleReview(null);
     setGoalEditorOpen(false);
     setScheduleEditorOpen(false);
     setGmailKycReplyRequest(null);
@@ -3333,8 +3331,6 @@ export function AgentChatWorkspace({
     setLeaveMailPrompt(false);
     setSettledConnectorMessage(null);
     setSettledLocationReview(null);
-    setSettledGoalReview(null);
-    setSettledScheduleReview(null);
     setGoalEditorOpen(false);
     setScheduleEditorOpen(false);
     setGmailKycReplyRequest(null);
@@ -10259,10 +10255,12 @@ export function AgentChatWorkspace({
   const latestItems = latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : [];
   const showGoalReview = areGoalsAvailable() && goalPlanReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
-    messages.some(message => message.role === "assistant" && message.id === goalPlanReview.assistantId);
+    messages.some(message => message.role === "assistant" && message.id === goalPlanReview.assistantId &&
+      !message.receiptRedacted && !message.consentAccessEnded);
   const showScheduleReview = areScheduledTasksAvailable() && fileScheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     fileScheduleReview.ownerId === planningCredentials.userId && fileScheduleReview.epoch === vaultSessionEpoch &&
-    messages.some(message => message.id === fileScheduleReview.assistantId);
+    messages.some(message => message.role === "assistant" && message.id === fileScheduleReview.assistantId &&
+      !message.receiptRedacted && !message.consentAccessEnded);
   const activeLocationProposal = locationChatReviewEnabled
     ? visibleMessages.findLast(message => message.id === latestLocationProposalMessageId &&
         (!message.restoredFromHistory || locationSetupReturn?.outcome === "completed" &&
@@ -10280,8 +10278,8 @@ export function AgentChatWorkspace({
     : pendingSpecialistDirective ? "specialist"
     : pendingAppAction && !pendingAppActionDuplicatesAskCard ? "app"
     : locationNeedsReview ? "location"
-    : showGoalReview && settledGoalReview !== goalPlanReview ? "goal"
-    : showScheduleReview && settledScheduleReview !== fileScheduleReview ? "schedule"
+    : showGoalReview ? "goal"
+    : showScheduleReview ? "schedule"
     : null;
   const hasSpecificReply = Boolean(
     latestItems.some(({ experience }) => {
@@ -11616,6 +11614,17 @@ export function AgentChatWorkspace({
   ): ReactNode =>
     node === null ? null : anchored ? (host ? createPortal(node, host) : null) : node;
 
+  function recordPlanningOutcome(review: { assistantId: string; ownerId: string; epoch: number }, outcome: ChatPlanningOutcome) {
+    if (workspaceOwnerIdRef.current !== review.ownerId || !isVaultSessionEpochCurrent(review.epoch)) return;
+    updateMessage(review.assistantId, message => {
+      const previous = message.planningActivity;
+      const outcomes = previous?.ownerId === review.ownerId && previous.epoch === review.epoch
+        ? previous.outcomes.filter(item => item.kind !== outcome.kind)
+        : [];
+      return { ...message, planningActivity: { ownerId: review.ownerId, epoch: review.epoch, outcomes: [...outcomes, outcome] } };
+    });
+  }
+
   const canRenderGoalPlanReview = Boolean(
     showGoalReview && goalPlanReview && planningCredentials,
   );
@@ -11630,10 +11639,12 @@ export function AgentChatWorkspace({
         key={goalPlanReview.assistantId}
         proposal={goalPlanReview.proposal}
         hidden={pendingReview !== "goal"}
-        onSettled={() => setSettledGoalReview(goalPlanReview)}
+        onSettled={outcome => {
+          recordPlanningOutcome(goalPlanReview, outcome);
+          setGoalPlanReview(current => current === goalPlanReview ? null : current);
+        }}
         onEditorOpenChange={setGoalEditorOpen}
         credentials={planningCredentials}
-        onDismiss={() => setGoalPlanReview(null)}
       />
     ) : null;
 
@@ -11651,10 +11662,12 @@ export function AgentChatWorkspace({
         key={fileScheduleReview.assistantId}
         proposal={fileScheduleReview.proposal}
         hidden={pendingReview !== "schedule"}
-        onSettled={() => setSettledScheduleReview(fileScheduleReview)}
+        onSettled={outcome => {
+          recordPlanningOutcome(fileScheduleReview, outcome);
+          setFileScheduleReview(current => current === fileScheduleReview ? null : current);
+        }}
         onEditorOpenChange={setScheduleEditorOpen}
         credentials={planningCredentials}
-        onDismiss={() => setFileScheduleReview(null)}
       />
     ) : null;
 
@@ -12818,6 +12831,10 @@ export function AgentChatWorkspace({
                     .filter((widget) => widget.anchorMessageId === message.id)
                     .map(renderWalletWidgetCard)}
                   <BrowserTasksMessageSlot messageId={message.id} />
+                  {planningCredentials && message.planningActivity?.ownerId === planningCredentials.userId &&
+                    message.planningActivity.epoch === vaultSessionEpoch && !message.receiptRedacted && !message.consentAccessEnded
+                    ? message.planningActivity.outcomes.map(outcome => <ChatPlanningReceipt key={outcome.kind} outcome={outcome} />)
+                    : null}
                   {activeMcpReviewAnchored && activeMcpReview?.activityMessageId === message.id
                     ? renderMcpReviewCardItem(activeMcpReview)
                     : null}

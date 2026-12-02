@@ -1,5 +1,6 @@
 /** Durable owner goals. Saving a plan conveys no execution authority. */
 export type GoalStatus = "active" | "completed" | "archived" | "deleted";
+export const MAX_GOAL_STEPS = 8;
 
 export type Goal = {
   id: string;
@@ -59,7 +60,7 @@ export function goalInput(input: GoalInput): Pick<Goal, "title" | "outcome" | "c
 }
 
 export function goalStepTitles(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length > 8) throw new GoalContractError("invalid_goal");
+  if (!Array.isArray(value) || value.length > MAX_GOAL_STEPS) throw new GoalContractError("invalid_goal");
   return [...new Set(value.map(step => requiredText(step, 240).trim()))];
 }
 
