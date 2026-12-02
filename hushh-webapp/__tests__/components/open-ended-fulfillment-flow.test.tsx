@@ -32,10 +32,13 @@ vi.mock("@/lib/vault/vault-context", () => ({
 
 import {
   DocumentRequestA2uiBridgeCard,
+  OpenEndedArrivalStack,
   OpenEndedAskA2uiView,
   OpenEndedOwnerFulfillmentCard,
   buildCompactActivityReceiptRecord,
 } from "@/components/agent/open-ended-fulfillment-card";
+import { bindFilesConnection } from "@/lib/files/connection";
+import { FilesService, type FileEntry } from "@/lib/files/service";
 import { getActiveA2uiMorphySummary } from "@/lib/a2ui/active-bridge-registry";
 import { ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
 import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
@@ -51,7 +54,9 @@ import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import {
+  PRIVATE_FILES_ROOT_PARENT,
   encodeBytesToBase64,
+  inspectLocalVaultStatements,
   sha256Hex,
   verifyDecryptedVaultBlobPayload,
 } from "@/lib/vault/vault-blob-fulfillment";
@@ -629,6 +634,90 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       expect(view.getByRole("button", { name: "Fetch in Sandbox Browser" })).toBeTruthy();
     });
     expect(engageSpy).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("queries Private Files with parent='root' and excludes hushh-recovery-key.txt from auto-suggested candidates", async () => {
+    const releaseConnection = bindFilesConnection(
+      {
+        owner: "manish_uid",
+        vaultKey: "test-vault-key",
+        ownerToken: "test-vault-owner-token",
+        check: () => undefined,
+      },
+      false,
+    );
+    try {
+      const makeEntry = (overrides: Partial<FileEntry>): FileEntry => ({
+        id: "entry-1",
+        name: "statement.pdf",
+        originalName: "statement.pdf",
+        parent: "root",
+        kind: "file",
+        size: 13264,
+        received: 13264,
+        receivedHash: "a".repeat(64),
+        state: "ready",
+        revision: 1,
+        ...overrides,
+      });
+      const listSpy = vi.spyOn(FilesService, "list").mockResolvedValue({
+        entries: [
+          makeEntry({ id: "dir-1", name: "Personal wiki", originalName: "Personal wiki", kind: "folder", size: 0 }),
+          makeEntry({ id: "pdf-1", name: "statement.pdf", originalName: "statement.pdf", receivedHash: "1".repeat(64) }),
+          makeEntry({ id: "txt-1", name: "advisor-notes.txt", originalName: "advisor-notes.txt", size: 256, receivedHash: "2".repeat(64) }),
+          makeEntry({ id: "key-1", name: "hushh-recovery-key.txt", originalName: "hushh-recovery-key.txt", size: 128, receivedHash: "3".repeat(64) }),
+        ],
+        cursor: "",
+        chunkBytes: 4 * 1024 * 1024,
+      });
+
+      const inspection = await inspectLocalVaultStatements({
+        userId: "manish_uid",
+        vaultKey: "test-vault-key",
+        vaultOwnerToken: "test-vault-owner-token",
+        institution: "Brokerage",
+      });
+
+      expect(listSpy).toHaveBeenCalledWith(PRIVATE_FILES_ROOT_PARENT);
+      expect(PRIVATE_FILES_ROOT_PARENT).toBe("root");
+      expect(inspection.status).toBe("ready_in_vault");
+      expect(inspection.candidates.map((c) => c.fileName)).toEqual([
+        "statement.pdf",
+        "advisor-notes.txt",
+      ]);
+      expect(
+        inspection.candidates.some((c) => c.fileName.toLowerCase().includes("recovery-key")),
+      ).toBe(false);
+    } finally {
+      releaseConnection();
+    }
+  });
+
+  it("keeps engaged owner_deferred requests (awaiting_owner) visible in OpenEndedArrivalStack", async () => {
+    vi.spyOn(AnswerRequestService, "inbox").mockResolvedValue([
+      {
+        requestId: "66666666-6666-4666-8666-666666666666",
+        requesterUserId: "chris_engaged_uid",
+        requesterDisplayName: "Chris Mercer",
+        question: "For our advisory review",
+        status: "awaiting_owner",
+        engagementMode: "owner_deferred",
+        formatPreference: "pdf",
+        offeredAmountCents: 500,
+        remindMonthly: false,
+        periodStart: null,
+        periodEnd: null,
+        resolutionMode: null,
+        resolutionSkippedReason: null,
+        proposedScopes: [],
+      },
+    ]);
+
+    const view = render(<OpenEndedArrivalStack enabled />);
+    await waitFor(() => {
+      expect(view.getByText("Choose how to fulfill for Chris Mercer")).toBeTruthy();
+    });
     view.unmount();
   });
 });
