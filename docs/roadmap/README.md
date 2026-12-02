@@ -1,49 +1,33 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-roadmap-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-roadmap-light.png" />
-    <img alt="Roadmap and Active Designs" src="../assets/brand/pillar-roadmap-light.png" width="100%" />
-  </picture>
-</p>
-
 # Roadmap and active designs
 
-[Documentation](../README.md) · [Current capabilities](../product/capabilities.md) · **Intent:** Active unimplemented proposals
+[Documentation](../README.md) · [Current capabilities](../product/capabilities.md)
 
-> [!NOTE]
-> **Proposals Are Not Guarantees:** Everything under `docs/roadmap/` represents reviewed proposals, active research, or unfinished designs. Promote a claim into live Architecture or Product docs only after source contracts and required acceptance pass, then delete the superseded plan under our Zero-Archive policy.
+Design proposals, active architecture evolution, and forward-looking research tracks for **`hussh` One**. Once a design ships and stabilizes, its durable contracts move into [Architecture](../architecture/README.md) and the retired proposal is removed cleanly under our Zero-Archive policy.
 
 ## Visual Map
 
 ```mermaid
-flowchart LR
-  idea["1. Proposed outcome"]
-  design["2. Reviewed trust boundaries"]
-  source["3. Implemented contracts"]
-  acceptance["4. Qualified live acceptance"]
-  current["5. Promote to Module Docs & Delete Plan"]
+flowchart TB
+  idea["1. Design Proposal"]
+  design["2. Trust Boundary Review"]
+  source["3. Implemented Contracts"]
+  current["4. Promote to Architecture & Retire Plan"]
+
   idea --> design
   design --> source
-  source --> acceptance
-  acceptance --> current
+  source --> current
 ```
 
 ## Active workstreams
 
-| Workstream | Status | Focus |
-| --- | --- | --- |
-| [Private-agent remaining work](personal-agent/README.md) | `Active` | Production Confidential Sandbox public cutover (`0% -> 10% -> 100%`), Browser split-pane completion, and Google ACE / Kata microVM evolution. |
-| [Active implementation plans](implementation/README.md) | `Proposed` | Retained peer plans scheduled for Zero-Archive distillation. |
-| [On-device research](on-device/README.md) | `Proposed` | Prospective local-device capacity, quantized open-weight models, and packaging research. |
-| [Identity assurance](identity-assurance/README.md) | `Proposed` | Proposed identity verification and assurance tiers. |
-| [Infrastructure direction](hussh-one-infra/README.md) | `Proposed` | Future integration, isolation, and hosting designs. |
-| [Finance roadmap](kai/README.md) | `Proposed` | Proposed `Kai` specialist extensions. |
-
-Personal Wiki and encrypted PKM live across Dev and UAT (with dark Production staging active), while public Production holds on the verified encrypted Markdown memory baseline until explicit cutover sign-off. See [Memory and PKM](../architecture/modules/memory.md) and the [Personal Wiki Memory plan](personal-wiki-memory-plan.md).
-
-## Promotion and retirement rule
-
-Keep intended behavior, dependencies, and open decisions explicit in each proposal. Once work finishes, distill durable implementation facts into the owning Architecture module page and delete the completed narrative plan, relying on Git history for historical snapshots.
+| Workstream | Focus |
+| --- | --- |
+| [Private-agent runtime evolution](personal-agent/README.md) | Hardware microVM suspend/resume (Google ACE & Kata), standalone Browser workspace, and portable sandbox pools |
+| [Active implementation plans](implementation/README.md) | Retained peer plans scheduled for consolidation into Architecture modules |
+| [On-device research](on-device/README.md) | Local-device capacity, quantized open-weight models, and packaging research |
+| [Identity assurance](identity-assurance/README.md) | Identity verification and assurance tier designs |
+| [Infrastructure direction](hussh-one-infra/README.md) | Future integration, isolation, and sovereign hosting designs |
+| [Finance roadmap](kai/README.md) | `Kai` finance specialist extensions |
 
 ## Further reading
 
@@ -66,7 +50,7 @@ Keep intended behavior, dependencies, and open decisions explicit in each propos
 <details>
 <summary><strong>For coding agents: roadmap hygiene rules</strong></summary>
 
-- Never cite a `docs/roadmap/` file as proof that a feature is implemented or deployed.
-- When retiring a completed plan, update inbound links and run `./bin/hushh docs verify` and `python3 .agents/skills/docs-governance/scripts/doc_inventory.py stale-candidates`.
+- Treat `docs/roadmap/` as active design proposals rather than runtime guarantees.
+- When retiring a completed plan, distill durable contracts into the owning Architecture module, update inbound links, and run `./bin/hushh docs verify`.
 
 </details>

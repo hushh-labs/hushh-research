@@ -1,7 +1,6 @@
 # Memory and PKM
 
-[Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)  
-**Status:** `Live` (PKM & Markdown Memory on Production; Personal Wiki & Autonomous Curation live on Dev & UAT, dark-staged for Production) · **Intent:** Explanation & module reference
+[Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)
 
 `hussh` separates **sovereign personal capital** (structured encrypted PKM domains governed by consent scopes) from **owner-private agent memory** (working context and Personal Wiki pages that help **One** serve you without automatically exposing your life to external requesters).
 
@@ -9,40 +8,28 @@
 
 ```mermaid
 flowchart TB
-  subgraph Inputs["Context Sources"]
-    chat["Interactive owner chat"]
-    bg["Quarantined background prep<br/>(Dev & UAT Live · connector provenance)"]
-  end
+  chat["Owner Chat & Notes"]
+  bg["Quarantined Connector Prep<br/>Provenance Tagged"]
+  wiki["Owner-Private Memory & Personal Wiki<br/>Never Directly Shared"]
+  replica["Encrypted Device Read Replica<br/>Sub-150ms Chats & Wiki"]
+  pkm["Structured Encrypted PKM Domains<br/>Explicit Owner Confirmation"]
+  export["Consent-Scoped External Export<br/>attr.* Scopes"]
 
-  subgraph PrivateMemory["Owner-Private Agent Memory (Never Directly Shared)"]
-    md["Encrypted Markdown Memory<br/>one_memory (Prod Baseline)"]
-    wiki["Encrypted Personal Wiki<br/>one_wiki + hot.md (Dev & UAT Live · Prod Dark Stage)"]
-  end
-
-  subgraph SovereignPKM["Sovereign PKM Authority (Encrypted Domains)"]
-    pkm["Structured PKM Domains<br/>(Explicit Owner Confirmation)"]
-    export["Consent-Scoped External Export<br/>(attr.* scopes)"]
-  end
-
-  replica["Encrypted Browser Read Replica<br/>0ms to 150ms Chats & Wiki"]
-
-  chat --> md
   chat --> wiki
   chat --> replica
-  wiki -.->|Sealed snapshot| replica
-  bg -->|High-signal only · cannot override owner| wiki
-  bg -.->|Capital docs stage for unlock| pkm
-  md -->|Confirmed projection| pkm
-  wiki -->|Confirmed projection| pkm
-  pkm -->|Explicit consent token| export
+  wiki -.->|"Sealed snapshot"| replica
+  bg -->|"High-signal only"| wiki
+  bg -.->|"Staged for unlock"| pkm
+  wiki -->|"Confirmed projection"| pkm
+  pkm -->|"Explicit consent token"| export
 ```
 
 ## Owner journey
 
-1. **Remember naturally:** Share preferences, commitments, or notes with One, or review quiet connector takeaways tagged with explicit provenance (`from Mail`, `from Calendar`, `from Drive`). Rolling Main Chat and Personal Wiki ([#9370](https://github.com/hushh-labs/hushh-research/issues/9370)) render immediately (`0ms - 150ms`) from the device's encrypted IndexedDB replica (`hushh-owner-ui-cache`) across reload and idle lock without blocking behind a waking sandbox.
+1. **Remember naturally:** Share preferences, commitments, or notes with One, or review quiet connector takeaways tagged with explicit provenance (`from Mail`, `from Calendar`, `from Drive`). Rolling Main Chat and Personal Wiki render in `0ms to 150ms` from the device's encrypted IndexedDB replica across reload and idle lock without blocking behind a waking sandbox.
 2. **Stay protected from poisoning:** External connector text can never overwrite owner-stated preferences or consent rules, and low-signal noise (newsletters, promos, OTPs) is filtered out.
 3. **Control Vault capital:** Financial, tax, or identity records discovered in background prep never silently overwrite the Sovereign Vault; they stage as encrypted 1-tap proposals for your next unlock.
-4. **Forget cleanly:** Revoking a fact appends a durable tombstone and triggers provider-memory erasure/rebuild where consented.
+4. **Forget cleanly:** Revoking a fact appends a durable tombstone and propagates erasure across consented surfaces.
 
 ## Trust boundary and limits
 
@@ -50,14 +37,13 @@ flowchart TB
 > **Possessing Memory Is Not Permission to Share It:** Both `one_memory` and `one_wiki` are strictly owner-private (`shareable: "never"`). Only confirmed projections written into structured PKM domains participate in external `attr.*` consent scopes.
 
 - Operational metadata, provider caches, and discovery hints are never durable personal memory.
-- On the untouched Production baseline, chat memory is one canonical Markdown document in encrypted `one_memory` (`one.memory.md.v1`, 96,000-character limit). Across Dev and UAT `hussh` Confidential Sandbox (and dark-staged Production), the encrypted Personal Wiki (`<prefix>/wiki/v1/`, reserved `one_wiki` namespace, `hot.md <= 8,000` chars) and Rolling Main Chat share one encrypted per-owner namespace (`one_wiki` plus `OwnerRecoveryProjection`) without Hub plaintext, and clean sandbox shutdown flushes a compacted recovery checkpoint (`OwnerRecoveryProjection`).
+- Encrypted Personal Wiki (`<prefix>/wiki/v1/`, reserved `one_wiki` namespace, `hot.md <= 8,000` chars), Markdown memory (`one_memory`), and Rolling Main Chat share one encrypted per-owner namespace without Hub plaintext, flushing compacted recovery checkpoints on clean sandbox shutdown.
 
-## Implementation and operation
+## Related references
 
 - [PKM storage and contracts](../../../consent-protocol/docs/reference/personal-knowledge-model.md)
 - [Memory workspace](../memory-workspace.md)
-- [Personal Wiki Memory roadmap plan](../../roadmap/personal-wiki-memory-plan.md)
-- Tracking issues: [#9370](https://github.com/hushh-labs/hushh-research/issues/9370) · [#9744](https://github.com/hushh-labs/hushh-research/issues/9744) · [#9517](https://github.com/hushh-labs/hushh-research/issues/9517)
+- [Personal Wiki Memory design](../../roadmap/personal-wiki-memory-plan.md)
 
 <details>
 <summary><strong>For coding agents: memory custody & PKM invariants</strong></summary>
