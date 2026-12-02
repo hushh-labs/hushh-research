@@ -373,6 +373,22 @@ For browser tests that depend on an unlocked vault, decrypted information, or a 
 5. Test cold-session recovery separately by reauthenticating and re-unlocking; never persist a vault key merely to survive refresh.
 6. Route PKM preservation, rollback, scope, and exact-payload acceptance through workflow and skill `pkm-upgrade-rehearsal`. Exact decrypted evidence is allowed only when explicitly requested, only under ignored `tmp/`, and never as a default artifact.
 
+## Project-Wide Release Funnel, Feature Switching & Uniform Version Gate (HARD RULE)
+
+Every developer and coding agent follows one deterministic delivery funnel, one version number, and one release clock (`docs/operations/releases/release-control-and-versioning.md`):
+
+1. **One-Way Developer Funnel (`dev` intake -> Release Train -> `uat` -> `main`):**
+   - Branch ordinary feature, fix, UX, and dependency work from `origin/dev` and target `dev` (`gh pr create --base dev`).
+   - Direct feature or fix PRs into `uat` are blocked by `scripts/ci/verify-pr-base-policy.py` (enforced locally by `./bin/hushh agents pre-pr` and in CI `PR Base Policy`). Only converged Release Train cuts (`train/YY.M.N`, `release/*`, `ops/promote-dev-to-uat*`), Main parity syncs (`ops/sync-main-to-uat*`, `ops/backsync-*`), or explicit urgent UAT-only emergencies (`hotfix/uat-*`, carrying an immediate back-sync-to-`dev` obligation) may target `uat`.
+   - Protected CI, release-control, and governance changes branch from `origin/main` and target `main`, then sync downstream into `uat` and `dev`.
+2. **Multi-Step Feature Switching (Project 79):**
+   - When a capability spans multiple PRs, open one Product Plan on **Hussh Action Items (Project 79)** naming its runtime capability switch, enable the switch in `dev` for continuous integration testing, and keep it OFF in `uat` and `production` until all steps are complete. This guarantees `dev` stays releasable as a converged `train/YY.M.N` cut at any moment without blocking urgent fixes.
+3. **Single Source of Truth for Uniform `YY.M.N` Versioning (`config/release-version.json`):**
+   - Never hand-edit version numbers in `hushh-webapp/package.json`, `consent-protocol/pyproject.toml`, `deploy/pod-release.json`, `hushh-webapp/ios/App/App.xcodeproj/project.pbxproj`, or `hushh-webapp/android/app/build.gradle` independently.
+   - `config/release-version.json` owns the canonical `YY.M.N` version (strict three-integer SemVer with no leading zeros, e.g., `26.12.1`) and Android resubmit slot (`R = 0..9` in `YYMMNNNNR`). CI `Governance` (`release-version-parity`) and `./bin/hushh release verify-versions` fail closed on any surface drift. Advance releases only via `./bin/hushh release bump <YY.M.N|--next>` (or realign via `./bin/hushh release sync-versions`).
+4. **Standardized Release Clock (`UTC` Only):**
+   - **`UTC`** (`Etc/UTC`, ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`) is the sole canonical timezone for `YY.M.N` month rollovers (`00:00:00Z` on the 1st of the UTC month), release train cuts, deployment tags, Release Control Center timestamps, and release signoffs. Never compute release dates or month rollovers from a developer's local laptop timezone (PT, IST, etc.).
+
 ## Project-Wide Branch Discipline Gate (HARD RULE)
 
 This is a hard, non-negotiable rule for every coding-agent task in this repo. It exists because agents have repeatedly drifted: editing on stale root checkouts, spawning redundant ad hoc branches, leaving developers parked on stray branches, and leaving temporary worktrees uncleaned. Do not repeat this.

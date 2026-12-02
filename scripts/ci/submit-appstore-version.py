@@ -669,9 +669,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=os.environ.get("IOS_PBXPROJ_PATH", DEFAULT_PBXPROJ),
     )
     parser.add_argument(
+        "--release-version-file",
+        default=os.environ.get("HUSSH_RELEASE_VERSION_FILE"),
+        help="Optional canonical config/release-version.json floor for automatic marketing version resolution.",
+    )
+    parser.add_argument(
         "--marketing-version",
         default=os.environ.get("IOS_MARKETING_VERSION"),
-        help="Marketing version train (default: read from pbxproj).",
+        help="Marketing version train (default: read from pbxproj / release-version.json).",
     )
     parser.add_argument(
         "--build-number",
@@ -814,7 +819,30 @@ def main(argv: list[str]) -> int:
         die(f"missing required argument(s): {', '.join(missing)}")
 
     pbx_current, pbx_marketing = read_pbxproj_values(args.pbxproj)
-    marketing_version = args.marketing_version or pbx_marketing
+    canonical_marketing = None
+    if args.release_version_file and os.path.isfile(args.release_version_file):
+        try:
+            canonical_payload = json.loads(
+                Path(args.release_version_file).read_text(encoding="utf-8")
+            )
+            raw_canonical = str(canonical_payload.get("version") or "").strip()
+            if raw_canonical:
+                canonical_marketing = raw_canonical
+        except (OSError, json.JSONDecodeError) as exc:
+            die(f"cannot read release version file {args.release_version_file}: {exc}")
+
+    if args.marketing_version:
+        marketing_version = args.marketing_version
+    elif canonical_marketing and pbx_marketing:
+        from ios_packaging_version import parts as _version_parts
+
+        marketing_version = (
+            canonical_marketing
+            if _version_parts(canonical_marketing, die) >= _version_parts(pbx_marketing, die)
+            else pbx_marketing
+        )
+    else:
+        marketing_version = canonical_marketing or pbx_marketing
     if not marketing_version:
         die("could not determine marketing version (pass --marketing-version)")
     if not args.build_number and not args.resolve_marketing_version:

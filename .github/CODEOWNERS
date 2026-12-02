@@ -23,6 +23,7 @@
 /config/protected-behaviors.json @hushh-labs/pipeline-editors
 /config/runtime-capacity.json @hushh-labs/pipeline-editors
 /config/release-cadence.json @hushh-labs/pipeline-editors
+/config/release-version.json @hushh-labs/pipeline-editors
 /.github/CODEOWNERS @hushh-labs/pipeline-editors
 /AGENTS.md @hushh-labs/pipeline-editors
 /.agents/instructions.md @hushh-labs/pipeline-editors

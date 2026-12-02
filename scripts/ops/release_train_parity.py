@@ -35,7 +35,13 @@ from typing import Any
 
 MIGRATIONS_PREFIX = "consent-protocol/db/migrations/"
 MIGRATION_RE = re.compile(r"^(\d+)_(.+)\.sql$")
-TRAIN_TAG_RE = re.compile(r"^train/(\d{4}\.\d{2})\.(\d+)$")
+TRAIN_TAG_RE = re.compile(r"^(?:v|train/)(?:20)?(\d{2})\.(0?[1-9]|1[0-2])\.(\d+)$")
+RELEASE_TIMEZONE = "UTC"
+
+_CI_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1] / "ci")
+if _CI_SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _CI_SCRIPTS_DIR)
+import release_version_control as _rvc  # noqa: E402
 
 TRACKED_CAPABILITY_KEYS: tuple[str, ...] = (
     "HUSSH_AGENT_SANDBOX_CUTOVER_ENABLED",
@@ -517,40 +523,78 @@ def compute_calendar_trains(
         else:
             latest_deployed[lane] = ""
 
-    now = now_utc or dt.datetime.now(dt.timezone.utc)
-    month_prefix = now.strftime("%Y.%m")
-    train_numbers_this_month: list[int] = []
+    now = (now_utc or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc)
     latest_train_tag = ""
     for tag in tags:
-        match = TRAIN_TAG_RE.match(tag)
-        if not match:
-            continue
-        if not latest_train_tag:
+        if _rvc.parse_release_tag(tag) is not None:
             latest_train_tag = tag
-        if match.group(1) == month_prefix:
-            train_numbers_this_month.append(int(match.group(2)))
+            break
 
     pod_versions = {
         "dev": _read_pod_release_version(repo_root, dev_ref),
         "uat": _read_pod_release_version(repo_root, uat_ref),
         "main": _read_pod_release_version(repo_root, main_ref),
     }
-    pod_seq_floor = 0
-    pod_re = re.compile(rf"^{re.escape(month_prefix)}-[a-z]+\.(\d+)$")
-    for version in pod_versions.values():
-        m = pod_re.match(version)
-        if m:
-            pod_seq_floor = max(pod_seq_floor, int(m.group(1)))
 
-    highest_seq = max(train_numbers_this_month + [pod_seq_floor], default=0)
-    next_train = f"{month_prefix}.{highest_seq + 1}"
+    # Combine git tags with any same-month legacy or canonical pod-release floor.
+    synthetic_tags = list(tags)
+    legacy_pod_re = re.compile(r"^20(\d{2})\.(0?[1-9]|1[0-2])-[a-z]+\.(\d+)$")
+    canonical_pod_re = re.compile(r"^([1-9][0-9]\.(?:[1-9]|1[0-2])\.[1-9][0-9]{0,3})(?:-dev\.[1-9][0-9]*)?$")
+    for version in pod_versions.values():
+        m_legacy = legacy_pod_re.match(version)
+        if m_legacy:
+            synthetic_tags.append(
+                f"train/{int(m_legacy.group(1))}.{int(m_legacy.group(2))}.{int(m_legacy.group(3))}"
+            )
+            continue
+        m_canon = canonical_pod_re.match(version)
+        if m_canon:
+            synthetic_tags.append(f"v{m_canon.group(1)}")
+
+    next_ver = _rvc.next_yymn_version(synthetic_tags, today=now.date())
+    next_train = str(next_ver)
 
     return {
+        "release_timezone": RELEASE_TIMEZONE,
         "latest_train_tag": latest_train_tag,
         "recommended_next_train": next_train,
-        "recommended_tag": f"train/{next_train}",
+        "recommended_tag": next_ver.train_tag,
+        "recommended_git_tag": next_ver.git_tag,
+        "recommended_android_version_code": _rvc.compute_android_version_code(next_ver),
         "latest_deployed_tags": latest_deployed,
         "pod_release_versions": pod_versions,
+    }
+
+
+def compute_version_parity(
+    repo_root: Path,
+    *,
+    dev_ref: str,
+    uat_ref: str,
+    main_ref: str,
+) -> dict[str, Any]:
+    """Audit uniform YY.M.N version parity across Web, Backend, Pod, iOS, and Android per lane."""
+    lanes: dict[str, Any] = {}
+    drift_errors: list[str] = []
+    for lane, ref in (("dev", dev_ref), ("uat", uat_ref), ("main", main_ref)):
+        report = _rvc.verify_version_parity_at_ref(repo_root, ref)
+        lanes[lane] = {
+            "canonical_present": report["canonical_present"],
+            "canonical_version": report["canonical_version"],
+            "release_timezone": report.get("release_timezone", ""),
+            "expected_android_version_code": report["expected_android_version_code"],
+            "ok": report["ok"],
+            "error_count": len(report["errors"]),
+            "errors": report["errors"],
+        }
+        # Only fail closed for internal surface drift on lanes that have adopted config/release-version.json.
+        if report["canonical_present"] and not report["ok"]:
+            for err in report["errors"]:
+                drift_errors.append(f"Version parity on {lane}: {err}")
+    return {
+        "release_timezone": RELEASE_TIMEZONE,
+        "lanes": lanes,
+        "drift_errors": drift_errors,
     }
 
 
@@ -875,8 +919,12 @@ def build_parity_report(
     trains = compute_calendar_trains(
         repo_root, dev_ref=dev_ref, uat_ref=uat_ref, main_ref=main_ref, now_utc=now_utc
     )
+    version_parity = compute_version_parity(
+        repo_root, dev_ref=dev_ref, uat_ref=uat_ref, main_ref=main_ref
+    )
 
     blockers: list[str] = []
+    blockers.extend(version_parity["drift_errors"])
     if merge_fidelity["violation_count"] > 0:
         for viol in merge_fidelity["violations"]:
             blockers.append(
@@ -936,6 +984,7 @@ def build_parity_report(
         "release_manifest": release_manifest,
         "schema_parity": schema_parity,
         "calendar_trains": trains,
+        "version_parity": version_parity,
         "live_cloud": live_cloud,
     }
 
@@ -975,10 +1024,12 @@ def format_text_report(report: dict[str, Any]) -> str:
 
     trains = report["calendar_trains"]
     lines.append("")
-    lines.append("3. Calendar Release Trains")
+    lines.append(f"3. Uniform Release Trains (YY.M.N · Clock: {trains.get('release_timezone', RELEASE_TIMEZONE)})")
     lines.append(f"   Latest train tag: {trains['latest_train_tag'] or '(none yet)'}")
     lines.append(
-        f"   Recommended next train: {trains['recommended_next_train']} ({trains['recommended_tag']})"
+        f"   Recommended next train: {trains['recommended_next_train']} "
+        f"({trains['recommended_tag']} / {trains.get('recommended_git_tag', 'v' + trains['recommended_next_train'])}, "
+        f"Android code {trains.get('recommended_android_version_code', 'n/a')})"
     )
     lines.append(
         "   Deployed tags: "
@@ -986,6 +1037,18 @@ def format_text_report(report: dict[str, Any]) -> str:
             f"{k}={v or 'none'}" for k, v in trains["latest_deployed_tags"].items()
         )
     )
+    vparity = report.get("version_parity") or {}
+    if vparity.get("lanes"):
+        lane_bits = []
+        for lane_name, vinfo in vparity["lanes"].items():
+            if not vinfo.get("canonical_present"):
+                lane_bits.append(f"{lane_name}=legacy(no config/release-version.json)")
+            else:
+                state = "ok" if vinfo.get("ok") else f"DRIFT({vinfo.get('error_count')})"
+                lane_bits.append(
+                    f"{lane_name}={vinfo.get('canonical_version')}[{vinfo.get('release_timezone')}:{state}]"
+                )
+        lines.append("   Uniform version parity: " + ", ".join(lane_bits))
 
     if report.get("live_cloud"):
         lines.append("")

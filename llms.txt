@@ -61,6 +61,7 @@
 - [docs/operations/environments.md](docs/operations/environments.md): Local, Dev, UAT, and Production environment profiles
 - [docs/operations/releases/ci.md](docs/operations/releases/ci.md): CI gates, Merge Queue, and deployment contracts
 - [docs/operations/releases/branch-governance.md](docs/operations/releases/branch-governance.md): Protected branch and release authority model
+- [docs/operations/releases/release-control-and-versioning.md](docs/operations/releases/release-control-and-versioning.md): Uniform YY.M.N versioning, UTC release clock, and one-way developer funnel
 - [docs/operations/acceptance/private-agents.md](docs/operations/acceptance/private-agents.md): Installed runtime acceptance verification
 - [docs/operations/brand-and-compatibility-contract.md](docs/operations/brand-and-compatibility-contract.md): Brand prose and compatibility identifier policy
 
