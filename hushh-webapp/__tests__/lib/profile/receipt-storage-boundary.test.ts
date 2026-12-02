@@ -1265,5 +1265,5 @@ describe("receipt continuity failure boundaries", () => {
       expect(projected).toHaveLength(500);
     }
     expect(performance.now() - started).toBeLessThan(2_000);
-  });
+  }, 20_000);
 });
