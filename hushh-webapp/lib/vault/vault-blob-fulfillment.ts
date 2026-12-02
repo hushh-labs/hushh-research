@@ -16,9 +16,16 @@ import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 
 export const MAX_VAULT_BLOB_BYTES = 12 * 1024 * 1024;
 export const MAX_VAULT_STATEMENT_PDF_BYTES = MAX_VAULT_BLOB_BYTES;
+export const PRIVATE_FILES_ROOT_PARENT = "root";
 const MAX_INLINE_PKM_STATEMENT_BLOBS = 3;
 const BASE64_CHUNK_BYTES = 8_192;
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // "%PDF-"
+const RECOVERY_KEY_FILE_RE = /^hushh[-_ ]?recovery[-_ ]?key(?:\.[^.]+)?$/i;
+
+function isSensitiveRecoveryKeyFile(fileName?: string | null): boolean {
+  const base = String(fileName ?? "").trim().split(/[\\/]/).pop() ?? "";
+  return RECOVERY_KEY_FILE_RE.test(base);
+}
 
 const EXTENSION_MIME_MAP: Record<string, string> = {
   ".pdf": "application/pdf",
@@ -321,7 +328,7 @@ export async function saveStatementToOwnerVault(params: {
         });
         const uploaded = await FilesService.upload(
           fileObj,
-          "",
+          PRIVATE_FILES_ROOT_PARENT,
           () => undefined,
           controller.signal,
         );
@@ -505,7 +512,7 @@ export async function inspectLocalVaultStatements(params: {
 
   const privatePage = await withPrivateFilesAccess(
     { userId, vaultKey, vaultOwnerToken },
-    () => FilesService.list(""),
+    () => FilesService.list(PRIVATE_FILES_ROOT_PARENT),
   );
   if (privatePage) {
     const privateCandidates: SavedVaultStatementCandidate[] = [];
@@ -514,7 +521,8 @@ export async function inspectLocalVaultStatements(params: {
         entry.kind !== "file" ||
         entry.state !== "ready" ||
         entry.size <= 0 ||
-        entry.size > MAX_VAULT_BLOB_BYTES
+        entry.size > MAX_VAULT_BLOB_BYTES ||
+        isSensitiveRecoveryKeyFile(entry.name || entry.originalName)
       ) {
         continue;
       }
@@ -571,7 +579,9 @@ export async function loadSavedStatementCandidatePdf(
   }
   if (candidate.fileEntry) {
     const entry = candidate.fileEntry;
-    const bytes = await withPrivateFilesAccess(auth, () => FilesService.readBytes(entry));
+    const bytes = await withPrivateFilesAccess(auth, () =>
+      FilesService.readBytes(entry, undefined, MAX_VAULT_BLOB_BYTES),
+    );
     if (!bytes) {
       throw new Error("Could not connect to Private Files to read this file.");
     }

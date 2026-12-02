@@ -1133,7 +1133,8 @@ export function OpenEndedArrivalStack({
         const incomingDeferred = items.filter(
           (item) =>
             item.engagementMode === "owner_deferred" &&
-            item.status === "awaiting_owner_engagement",
+            (item.status === "awaiting_owner_engagement" ||
+              item.status === "awaiting_owner"),
         );
         const byId = new Map(incomingDeferred.map((item) => [item.requestId, item]));
         // Keep cards that the owner has already engaged in-session mounted until settled!
