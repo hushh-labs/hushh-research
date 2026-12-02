@@ -7,6 +7,8 @@ export type CalendarExecution = {
   gmail_reply?: { status: "sent" | "not_sent" | "outcome_unknown"; message_id?: string };
   event: {
     id?: string | null;
+    /** A private agent's keyed name for the created event, matching the one its later day reads carry. */
+    event_ref?: string | null;
     title?: string | null;
     start?: { dateTime?: string; date?: string } | null;
     end?: { dateTime?: string; date?: string } | null;

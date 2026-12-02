@@ -405,7 +405,30 @@ async def run_action_confirm(
         logger.info("pod_actions.refused kind=%s code=%s", kind, refused.detail)
         raise refused from None
     logger.info("pod_actions.confirmed kind=%s", kind)
+    if kind == "calendar":
+        _name_created_event(owner, result, ports or {})
     return {"proposalId": proposal_id, "kind": kind, "result": result}
+
+
+def _name_created_event(owner: str, result: Any, ports: dict[str, Any]) -> None:
+    """Give a created event the same keyed ``event_ref`` the day reads carry for it.
+
+    The owner's session can then recognise its own booking on a later read, for example to
+    remember which task a Focus block was for, without the provider event id being keyed here.
+    A failure leaves the result as it was: the booking itself already happened.
+    """
+    event = result.get("event") if isinstance(result, dict) else None
+    if not isinstance(event, dict) or not isinstance(event.get("id"), str):
+        return
+    try:
+        from api.routes.one.pod_todo_sources import _key
+        from hushh_mcp.services.pod_google_connections import pod_calendar_service
+
+        calendar = ports.get("calendar") or pod_calendar_service()
+        held = calendar.connections.require_current()
+        event["event_ref"] = _key(owner, held.account_subject, f"event:{event['id']}")
+    except Exception:  # noqa: BLE001 - naming the event is a convenience, never a reason to fail
+        logger.info("pod_actions.event_ref_unavailable")
 
 
 class _EmailSendStatusPort(Protocol):

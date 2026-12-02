@@ -12,6 +12,7 @@ import {
   timeSensitiveMeetings, weekStart, occurrenceKey, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
 import type { BriefItem } from "@/lib/calendar/calendar-schedule-brief";
+import type { BriefState } from "./use-schedule-brief";
 import type { CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary, CalendarOpening, GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { CalendarMeetingIcon, calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
 import { declineLabel } from "@/lib/calendar/calendar-decline-label";
@@ -19,7 +20,8 @@ import { MonthGrid, WeekBoard, WeekStrip } from "./calendar-schedule-periods";
 import styles from "./calendar-schedule-view.module.css";
 
 export type SchedulePeriod = "day" | "week" | "month" | "free";
-export type ScheduleFileKinds = { notes: boolean; recording: boolean };
+export type { ScheduleFileKinds } from "./use-schedule-files";
+import type { ScheduleFileKinds } from "./use-schedule-files";
 const DURATIONS = [15, 30, 60] as const;
 
 function dateText(date: string, options: Intl.DateTimeFormatOptions) {
@@ -53,7 +55,7 @@ export type CalendarScheduleViewProps = {
   status: GoogleCalendarStatus; accounts: GoogleCalendarAccount[];
   board: CalendarBoardDay | null; loading: boolean; error: string | null; onRetry: () => void;
   range: CalendarBoardRange | null; rangeError: string | null;
-  brief: BriefItem[]; briefKey: string; onBriefAction: (item: BriefItem, trigger: HTMLButtonElement) => void; briefBusy: boolean;
+  brief: BriefState; briefKey: string; onBriefAction: (item: BriefItem, trigger: HTMLButtonElement) => void; briefBusy: boolean;
   fileKinds: (event: CalendarEventSummary) => ScheduleFileKinds | null;
   onOpenEvent: (event: CalendarEventSummary, trigger: HTMLButtonElement | null, file?: "notes" | "recording") => void;
   onOpenGroup: (events: CalendarEventSummary[], trigger: HTMLButtonElement) => void;
@@ -82,18 +84,33 @@ function ScopeMenu({ accounts, scope, onScope, manage, disabled, status }: Pick<
   </DropdownMenu>;
 }
 
-function BriefPanel({ items, selectedKey, onSelect, onAction, busy }: { items: BriefItem[]; selectedKey: string; onSelect: (key: string) => void; onAction: (item: BriefItem, trigger: HTMLButtonElement) => void; busy: boolean }) {
-  if (!items.length) return null;
+/** What the calendar simply shows, in the same row shape, so it can never be mistaken for something One chose. */
+function factRows(state: BriefState): BriefItem[] {
+  return state.facts.map(fact => ({ key: fact.key, topic: "Overlap", title: fact.title, detail: fact.detail, note: "", when: fact.when, actionLabel: "Review overlap",
+    action: { kind: "overlap" as const, events: fact.events, segment: fact.segment } }));
+}
+
+function BriefPanel({ state, selectedKey, onSelect, onAction, busy }: { state: BriefState; selectedKey: string; onSelect: (key: string) => void; onAction: (item: BriefItem, trigger: HTMLButtonElement) => void; busy: boolean }) {
+  if (state.status === "idle") return null;
+  if (state.status === "loading") return <section className={styles.brief} aria-label="From One" aria-busy="true">
+    <header className={styles.briefHead}><p className={styles.briefSign} aria-hidden="true"><span>From</span> <span>🤫</span> <span>One</span></p></header>
+    <p className={styles.briefQuiet} role="status">Reading your day…</p>
+  </section>;
+  const own = state.status === "ready";
+  const items = own ? state.items : factRows(state);
+  if (own && !items.length) return null;
+  if (!own && !items.length) return <section className={styles.brief} aria-label="From One"><p className={styles.briefQuiet} role="status">One’s suggestions aren’t available right now.</p></section>;
   const selected = items.find(item => item.key === selectedKey) ?? items[0]!;
-  return <section className={styles.brief} aria-labelledby="schedule-brief-sign">
+  return <section className={styles.brief} aria-labelledby="schedule-brief-sign" data-source={own ? "one" : "calendar"}>
     <header className={styles.briefHead}>
-      <h2 id="schedule-brief-sign" className={styles.briefSign} aria-label="From One"><span>From</span> <span aria-hidden="true">🤫</span> <span>One</span></h2>
+      {own ? <h2 id="schedule-brief-sign" className={styles.briefSign} aria-label="From One"><span>From</span> <span aria-hidden="true">🤫</span> <span>One</span></h2>
+        : <h2 id="schedule-brief-sign" className={styles.briefSign}><span>On your calendar</span></h2>}
       {items.length > 1 ? <div className={styles.topics} role="group" aria-label="Choose a finding">
         {items.map(item => <button key={item.key} type="button" aria-pressed={item.key === selected.key} aria-controls="schedule-brief-message" onClick={() => onSelect(item.key)}>{item.topic}</button>)}
       </div> : null}
     </header>
     <div id="schedule-brief-message" className={styles.briefMessage} aria-live="polite" aria-atomic="true">
-      <div><h3>{selected.title}</h3><p>{selected.detail}</p></div>
+      <div><h3>{selected.title}</h3><p>{selected.detail}</p>{selected.note ? <p className={styles.briefNote}>{selected.note}</p> : null}</div>
       <div className={styles.briefAction}><button type="button" disabled={busy} aria-haspopup="dialog" onClick={event => onAction(selected, event.currentTarget)}>{selected.actionLabel}</button></div>
     </div>
   </section>;
@@ -127,11 +144,11 @@ function MeetingCard({ event, events, account, now, zone, nextKey, multiAccount,
         <small className={styles.venue}>{provider ? <CalendarMeetingIcon provider={provider} /> : <VideoGlyph />}<span>{venue}</span></small>
       </span>
     </button>
-    {timing || clashText || status || files ? <div className={styles.cardFoot}>
+    {timing || clashText || status || (phase === "ended" && files) ? <div className={styles.cardFoot}>
       {timing ? <span className={`${styles.timing} ${phase === "live" ? styles.live : phase === "soon" ? styles.soon : ""}`}>{timing}</span> : null}
       {clashText ? <span className={styles.overlap} title={clashText}><Layers aria-hidden />{clashText}</span> : null}
       {status ? <span className={styles.notice}>{status}</span> : null}
-      {files && (files.notes || files.recording) ? <div className={styles.files} role="group" aria-label="Meeting files">
+      {phase === "ended" && files && (files.notes || files.recording) ? <div className={styles.files} role="group" aria-label="Meeting files">
         {files.notes ? <button type="button" className={styles.fileLink} aria-haspopup="dialog" aria-label={`Open notes for ${event.title}`} onClick={click => onOpen(event, click.currentTarget, "notes")}><FileText aria-hidden /><span>Notes</span></button> : null}
         {files.recording ? <button type="button" className={styles.fileLink} aria-haspopup="dialog" aria-label={`Play recording for ${event.title}`} onClick={click => onOpen(event, click.currentTarget, "recording")}><Play aria-hidden /><span>Recording</span></button> : null}
       </div> : null}
@@ -236,7 +253,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
           {error ? <div className={styles.state} data-tone="warn" role="alert"><p>Latest refresh failed. Times below were last checked {board.checked_at ? clockLabel(Date.parse(board.checked_at), zone) : "earlier"}.</p><button type="button" className={styles.fileLink} onClick={props.onRetry}>Retry</button></div> : null}
           {incomplete.map(account => <div key={account.account_id} className={styles.state} data-tone="warn" role="status"><p>{account.error || `${account.google_email} could not be checked.`} Its time is not confirmed.</p><button type="button" className={styles.fileLink} onClick={() => props.onRecover(account)}>{account.status === "needs_reauth" ? "Reconnect" : "Retry check"}</button></div>)}
           {scoped.some(account => account.unreadable_calendars.length) ? <div className={styles.state} role="status"><p>Event details are not shared for {scoped.flatMap(account => account.unreadable_calendars).map(calendar => calendar.name || calendar.id).join(", ")}. Their busy time is still checked.</p></div> : null}
-          {period === "free" ? null : <BriefPanel items={props.brief} selectedKey={selectedTopic} onSelect={key => setTopic({ key: props.briefKey, topic: key })} onAction={props.onBriefAction} busy={props.briefBusy || props.disabled} />}
+          {period === "free" ? null : <BriefPanel state={props.brief} selectedKey={selectedTopic} onSelect={key => setTopic({ key: props.briefKey, topic: key })} onAction={props.onBriefAction} busy={props.briefBusy || props.disabled} />}
           {period === "free" ? <FreeTime props={props} events={dayEvents} openings={openings} complete={complete} accountId={accountId} scoped={scoped} />
             : <section className={styles.agenda} aria-label="Selected day agenda">
               <header className={styles.agendaHead}><h2>Meetings</h2></header>

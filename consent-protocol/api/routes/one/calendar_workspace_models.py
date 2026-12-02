@@ -58,6 +58,29 @@ class CalendarMeetingRequiredSelection(CalendarMeetingSelection):
     time_zone: str = Field(min_length=1, max_length=128)
 
 
+class CalendarKnownObligation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=1, max_length=300)
+
+
+class CalendarEarlierOccurrence(CalendarMeetingSelection):
+    """An earlier occurrence of the same series: its own event, read live, never matched by title."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: str = Field(min_length=10, max_length=10)
+    time_zone: str = Field(min_length=1, max_length=128)
+
+
+class CalendarMeetingWorkspace(CalendarMeetingRequiredSelection):
+    """One exact occurrence, and at most two earlier occurrences of the same series."""
+
+    earlier: list[CalendarEarlierOccurrence] = Field(default_factory=list, max_length=2)
+    known: list[CalendarKnownObligation] = Field(default_factory=list, max_length=20)
+
+
 class CalendarMeetingStatusBatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

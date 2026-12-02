@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
 import { buildInviteToOneUrl } from "@/lib/connect/invite-to-one";
-import { bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { coalescedInsightsRead, insightsResourceKey } from "@/lib/calendar/calendar-insights-resource";
 import { markCalendarMeetingOAuthReturn, type CalendarMeetingReturnContext } from "@/lib/calendar/calendar-oauth-journey";
 import { eventInterval, occurrenceKey } from "@/lib/calendar/calendar-schedule-model";
+import { privateMeetingFileLink, readPrivateMeetingFiles } from "@/lib/calendar/calendar-schedule-reads";
+import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import {
   CalendarInsightsRequestError, CalendarInsightsService, type Meeting, type MeetingArtifact, type MeetingDetail, type MeetingLibrary, type MeetingRequestState, type VerifiedMeetingSelection,
 } from "@/lib/services/calendar-insights-service";
@@ -17,9 +18,9 @@ import { CalendarCompactAction } from "./calendar-compact-action";
 import { askedKinds, limitationText, requestStatusText, selectionOf } from "./calendar-insights-presentation";
 import { CalendarRequestSection } from "./calendar-request-section";
 import { useMeetingRequest } from "./use-meeting-request";
-import styles from "./calendar-schedule-view.module.css";
+import styles from "./calendar-meeting-workspace.module.css";
 
-type Occurrence = { event: CalendarEventSummary; date: string };
+const RECHECK_MS = [30_000, 60_000, 120_000, 240_000];
 
 /** The library row for one exact occurrence: same calendar and event id, never the same title. */
 export function meetingFor(library: MeetingLibrary | null, event: CalendarEventSummary): Meeting | null {
@@ -34,33 +35,25 @@ export function readLibrary(userId: string, accountId: string, date: string, zon
     { account_id: accountId, date, time_zone: zone, cursor: null, query: "", kind: "all" }, await getIdToken(), inner));
 }
 
-function dayChip(date: string) {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${date}T12:00:00Z`));
-}
-
 /**
- * Recordings and notes for the opened meeting, for the exact occurrence only. Other
- * occurrences of a recurring series are offered as dates; each resolves its own files.
- * Insights keeps the searchable collections.
+ * Recordings and notes for one exact occurrence, never matched by title. The shared hub resolves
+ * them through its Insights library and detail; a private agent resolves the same files on its own
+ * Google login and names the meeting by a keyed id. Either way a file is offered only when it is
+ * generated, available and readable by the selected account, and every other state says why.
+ * Choosing which occurrence of a recurring meeting to show belongs to the workspace around this.
  */
-export function CalendarMeetingFiles({ userId, account, event, occurrences, zone, initialKind, getIdToken, getVaultOwnerToken, onAllowMeetingFiles }: {
-  userId: string; account: GoogleCalendarAccount; event: CalendarEventSummary; occurrences: CalendarEventSummary[]; zone: string; initialKind: "notes" | "recording" | null;
+export function CalendarMeetingFiles({ userId, account, event, date, zone, kind, onFiles, getIdToken, getVaultOwnerToken, onAllowMeetingFiles }: {
+  userId: string; account: GoogleCalendarAccount; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording";
+  /** The states this occurrence's files are in, once known, so the workspace can word them. */
+  onFiles?: (files: { notes: string; recording: string; done: boolean }) => void;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null;
   onAllowMeetingFiles?: (accountId: string, context: CalendarMeetingReturnContext) => void;
 }) {
-  const [chosen, setChosen] = useState<string>(occurrenceKey(event));
-  const choices: Occurrence[] = useMemo(() => {
-    // The opened occurrence, then the ones before it: later occurrences have no files yet.
-    const opened = eventInterval(event)?.start ?? 0;
-    const earlier = occurrences
-      .filter(item => occurrenceKey(item) !== occurrenceKey(event) && item.account_id === event.account_id && (eventInterval(item)?.start ?? Infinity) < opened)
-      .sort((a, b) => eventInterval(b)!.start - eventInterval(a)!.start).slice(0, 7);
-    return [event, ...earlier].filter(item => eventInterval(item))
-      .map(item => ({ event: item, date: bookingLocalFields(new Date(eventInterval(item)!.start).toISOString(), zone).date }));
-  }, [event, occurrences, zone]);
-  const current = choices.find(item => occurrenceKey(item.event) === chosen) ?? choices[0]!;
+  const privateOwner = knownConnectorCustody(userId) === true;
+  const current = { event, date };
   const [state, setState] = useState<{ key: string; meeting: Meeting | null; detail: MeetingDetail | null; error: string; done: boolean }>({ key: "", meeting: null, detail: null, error: "", done: false });
   const [sent, setSent] = useState<MeetingRequestState[]>([]);
+  const [recheck, setRecheck] = useState(0);
   const key = `${userId}:${account.account_id}:${occurrenceKey(current.event)}:${current.date}:${zone}`;
   const live = useRef(key); live.current = key;
   const tokenGetter = useRef(getIdToken); tokenGetter.current = getIdToken;
@@ -72,6 +65,16 @@ export function CalendarMeetingFiles({ userId, account, event, occurrences, zone
     const valid = () => !controller.signal.aborted && live.current === key && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
     void (async () => {
       try {
+        if (privateOwner) {
+          if (!current.event.id) { setState({ key, meeting: null, detail: null, error: "Meeting files could not be checked.", done: true }); return; }
+          const files = await readPrivateMeetingFiles({ firebaseIdToken: await tokenGetter.current(), id: current.event.id, date: current.date, timeZone: zone, signal: controller.signal, isEffectCurrent: valid });
+          if (!valid()) return;
+          const detail = { event: current.event as Meeting, calendar_id: current.event.calendar_id ?? "", discovery: files.discovery ?? "unverified", complete: files.complete, availability: files.availability,
+            artifacts: files.artifacts.map(item => ({ file_id: item.artifact_ref, kind: item.kind, state: item.state, title: item.title, url: item.url ?? undefined, mime_type: item.mime_type,
+              can_download: item.can_download, download_reason: item.download_reason as MeetingArtifact["download_reason"], provenance: "calendar_linked" as const })) } satisfies MeetingDetail;
+          setState({ key, meeting: null, detail, error: "", done: true });
+          return;
+        }
         const library = await readLibrary(userId, account.account_id, current.date, zone, () => tokenGetter.current(), controller.signal);
         if (!valid()) return;
         const meeting = meetingFor(library, current.event);
@@ -99,15 +102,31 @@ export function CalendarMeetingFiles({ userId, account, event, occurrences, zone
       }
     })();
     return () => controller.abort();
-  }, [key, userId, account.account_id, current.date, current.event, zone]);
+  }, [key, userId, account.account_id, current.date, current.event, zone, privateOwner, recheck]);
 
   const here = state.key === key ? state : null;
   const meeting = here?.meeting ?? null, detail = here?.detail ?? null;
   const files = (detail?.artifacts ?? []).filter(item => item.state === "available" && (item.kind === "recording" || item.kind === "notes"));
   const verified = new Set<string>(files.map(item => item.kind));
-  const missing = (["recording", "notes"] as const).filter(kind => !verified.has(kind));
+  const stateOf = (which: "notes" | "recording"): string => verified.has(which) ? "available" : detail?.availability?.[which]
+    ?? detail?.artifacts.find(item => item.kind === which)?.state ?? (meeting?.availability?.[which] || meeting?.file_state) ?? "unavailable";
+  const onFilesRef = useRef(onFiles); onFilesRef.current = onFiles;
+  const notesState = stateOf("notes"), recordingState = stateOf("recording"), settled = Boolean(here?.done);
+  useEffect(() => { onFilesRef.current?.({ notes: notesState, recording: recordingState, done: settled }); }, [notesState, recordingState, settled]);
+  // Files Google is still preparing: look again a bounded number of times, with growing waits.
+  const preparing = settled && (notesState === "processing" || recordingState === "processing");
+  const checks = useRef({ key: "", count: 0 });
+  useEffect(() => {
+    if (!preparing) return;
+    if (checks.current.key !== key) checks.current = { key, count: 0 };
+    const wait = RECHECK_MS[checks.current.count];
+    if (wait === undefined) return;
+    const timer = setTimeout(() => { if (document.visibilityState === "visible") { checks.current.count += 1; setRecheck(value => value + 1); } }, wait);
+    return () => clearTimeout(timer);
+  }, [preparing, key, recheck]);
   const outcome = meeting ? { occurrence_id: meeting.occurrence_id, requests: sent, artifacts: [] } : undefined;
-  const offered = missing.filter(kind => !askedKinds(outcome).includes(kind));
+  const missing = (["recording", "notes"] as const).filter(item => !verified.has(item));
+  const offered = missing.filter(item => !askedKinds(outcome).includes(item));
   const ended = (eventInterval(current.event)?.end ?? Infinity) <= Date.now();
   const returnContext = (): CalendarMeetingReturnContext => ({ accountId: account.account_id, day: current.date, timeZone: zone, filter: "all", query: "", ...(meeting ? { occurrenceId: meeting.occurrence_id } : {}) });
   const request = useMeetingRequest({
@@ -115,46 +134,55 @@ export function CalendarMeetingFiles({ userId, account, event, occurrences, zone
     getIdToken: () => tokenGetter.current(), getVaultOwnerToken: () => vaultGetter.current?.() ?? null,
     onSent: (_occurrence, request) => setSent(previous => [...previous.filter(item => item.requestId !== request.requestId), request]),
   });
-  const open = useCallback((item: MeetingArtifact, kind: "open" | "download") => {
-    if (!meeting || (kind === "download" && !item.can_download)) return;
+  const open = useCallback((item: MeetingArtifact, action: "open" | "download") => {
+    if (action === "download" && !item.can_download) return;
+    if (!privateOwner && !meeting) return;
     const popup = window.open("about:blank", "_blank");
     if (!popup) return;
     popup.opener = null;
-    const selection = { ...selectionOf(meeting, account.account_id, current.date, zone), file_id: item.file_id };
     void (async () => {
       try {
         const token = await tokenGetter.current(), vaultToken = vaultGetter.current?.() ?? null;
-        const url = item.provenance === "approved_request" && vaultToken
-          ? await CalendarInsightsService.approvedFileAction(kind, selection, token, vaultToken)
-          : await CalendarInsightsService.fileAction(kind, selection, token);
+        let url: string;
+        if (privateOwner) url = await privateMeetingFileLink({ firebaseIdToken: token, id: current.event.id!, date: current.date, timeZone: zone, artifactRef: item.file_id, download: action === "download" });
+        else {
+          const selection = { ...selectionOf(meeting!, account.account_id, current.date, zone), file_id: item.file_id };
+          url = item.provenance === "approved_request" && vaultToken ? await CalendarInsightsService.approvedFileAction(action, selection, token, vaultToken) : await CalendarInsightsService.fileAction(action, selection, token);
+        }
         const target = new URL(url);
         if (account.google_email) target.searchParams.set("authuser", account.google_email);
         popup.location.replace(target.toString());
       } catch { popup.close(); setState(previous => ({ ...previous, error: "Google file access could not be checked." })); }
     })();
-  }, [meeting, account, current.date, zone]);
+  }, [meeting, account, current.date, current.event.id, zone, privateOwner]);
 
   const statusText = meeting ? requestStatusText(outcome, verified.size > 0, false) : null;
   const permissionNeeded = detail?.artifacts.some(item => item.state === "permission_required") || meeting?.file_state === "permission_required";
   const copyText = `Could you share the recording or notes for ${current.event.title} (${current.date}) with ${account.google_email || "my selected Google Calendar account"}?${buildInviteToOneUrl() ? ` If you'd like to review the request in One, join here: ${buildInviteToOneUrl()}` : ""}`;
-  return <div style={{ display: "grid", gap: ".75rem" }} data-meeting-files>
-    {choices.length > 1 ? <div role="group" aria-label="Meeting occurrences" style={{ display: "flex", flexWrap: "wrap", gap: ".4rem" }}>
-      {choices.map(item => <button key={occurrenceKey(item.event)} type="button" className={styles.slot} aria-pressed={occurrenceKey(item.event) === occurrenceKey(current.event)}
-        onClick={() => { setChosen(occurrenceKey(item.event)); setSent([]); }}>{dayChip(item.date)}</button>)}
-    </div> : null}
+  const mine = files.filter(item => item.kind === kind);
+  return <div className={styles.fileStack} data-meeting-files data-kind={kind}>
     {!here?.done ? <p role="status" className={styles.empty}>Checking meeting files…</p> : null}
     {here?.error ? <p role="alert" className={styles.empty}>{here.error}</p> : null}
-    {detail && !detail.complete ? <p role="status" className={styles.empty}>{limitationText[detail.discovery] || "Some files could not be checked. Refresh later."}</p> : null}
-    {here?.done && !meeting && !here.error ? <p className={styles.empty}>{ended ? "No recording or notes are linked to this meeting yet." : "Recording and notes appear after the meeting."}</p> : null}
-    {(initialKind === "recording" ? ["recording", "notes"] as const : ["notes", "recording"] as const).filter(kind => files.some(item => item.kind === kind)).map(kind =>
-      <SectionCard key={kind} title={kind === "recording" ? "Recordings" : "Meeting notes"}>
-        {files.filter(item => item.kind === kind).map(item => <Artifact key={item.file_id} item={item} onOpen={file => open(file, "open")} onDownload={file => open(file, "download")} />)}
-      </SectionCard>)}
+    {mine.map(item => <Artifact key={item.file_id} item={item} onOpen={file => open(file, "open")} onDownload={file => open(file, "download")} />)}
+    {here?.done && !here.error && !mine.length ? <p className={styles.empty} role="status" aria-label={`${kind} status`}>{fileStateCopy(kind, kind === "notes" ? notesState : recordingState, ended)}</p> : null}
+    {detail && !detail.complete && !mine.length && detail.discovery !== "checked" ? <p role="status" className={styles.empty}>{limitationText[detail.discovery] || "Some files could not be checked. Refresh later."}</p> : null}
     {permissionNeeded && onAllowMeetingFiles ? <SectionCard>
       <p className={styles.empty}>The selected Google account needs permission to check shared file names and metadata. File content stays in Google Drive.</p>
       <CalendarCompactAction onClick={() => { markCalendarMeetingOAuthReturn(userId, returnContext()); onAllowMeetingFiles(account.account_id, returnContext()); }}>Allow recording and notes access</CalendarCompactAction>
     </SectionCard> : null}
-    {meeting && ended && (offered.length > 0 || statusText) ? <CalendarRequestSection request={request} offered={offered} statusText={statusText} copyText={copyText}
+    {meeting && ended && !mine.length && offered.includes(kind) ? <CalendarRequestSection request={request} offered={offered} statusText={statusText} copyText={copyText}
       contextGuard={() => { const started = live.current; return () => live.current === started; }} onConnect={() => markCalendarMeetingOAuthReturn(userId, returnContext())} /> : null}
   </div>;
+}
+
+/** Why a file is not offered, in the words of what is actually known. Never a claim it does not exist when that is unknown. */
+export function fileStateCopy(kind: "notes" | "recording", state: string, ended: boolean): string {
+  const noun = kind === "recording" ? "recording" : "notes";
+  if (!ended) return `The ${noun} ${kind === "notes" ? "appear" : "appears"} after the meeting.`;
+  if (state === "processing") return `Preparing the ${noun}.`;
+  if (state === "access_required" || state === "resource_denied") return `The ${noun} ${kind === "notes" ? "haven't" : "hasn't"} been shared with you.`;
+  if (state === "permission_required") return `Allow recording and notes access to check for the ${noun}.`;
+  if (state === "not_generated") return kind === "recording" ? "This meeting was not recorded." : "No notes were generated for this meeting.";
+  if (state === "temporarily_unavailable" || state === "unknown" || state === "unverified" || state === "attendee_discovery_limited" || state === "meet_discovery_denied") return `The ${noun} could not be checked right now.`;
+  return kind === "recording" ? "No recording is available for this meeting." : "No notes are available for this meeting.";
 }
