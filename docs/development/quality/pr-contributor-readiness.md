@@ -131,7 +131,7 @@ Use concrete evidence, not broad intent:
   DCO-signed.
 - UI proof: screenshot, video, or browser route checked when behavior is visible.
 - Sensitive proof: auth/consent/error-path test, rollback path, and no secret or
-  private data exposure.
+  private information exposure.
 - Top-level/devex/generated changes: the existing workflow they attach to and
   the command that regenerated generated files.
 - Stack proof: predecessor PR link and what this PR depends on.

@@ -28,7 +28,7 @@ guide. The `on-device-future-plan/` subtree remains planning guidance.
 When implementation is completed and validated, each plan doc must be replaced or promoted to production-grade reference docs with:
 
 1. Final architecture and contract details from shipped code.
-2. Measured benchmark data (not estimates).
+2. Measured benchmark information (not estimates).
 3. Operational runbooks and ownership.
 
 ## Sections

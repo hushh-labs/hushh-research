@@ -35,12 +35,12 @@ Durable principles behind this contract live in the Project-Wide Agent Architect
 
 ## Runtime Authority Types
 
-| Authority | Current use | Data boundary |
+| Authority | Current use | Information boundary |
 | --- | --- | --- |
 | `VAULT_OWNER` token | First-party vault-owner routes after BYOK unlock | Owner-only, memory-carried, broad scope; must not be handed to external agents |
 | Scoped consent token | MCP tools, developer API, Agent One A2A, specialist A2A gates | Bounded by `scope`, `user_id`, expiry, revocation, and caller checks |
-| Encrypted scoped export | External connector or MCP agent data release | Ciphertext plus wrapped export-key metadata only; connector decrypts locally |
-| TrustLink | Signed A2A delegation proof for MCP/native delegated-agent flows | Proof of delegation; not a data export and not sufficient without scope validation |
+| Encrypted scoped export | External connector or MCP agent information release | Ciphertext plus wrapped export-key metadata only; connector decrypts locally |
+| TrustLink | Signed A2A delegation proof for MCP/native delegated-agent flows | Proof of delegation; not an information export and not sufficient without scope validation |
 | Device capability token | One Location device-to-device grants | Signed HCT capability scoped to the exact workflow, recipient, and expiry |
 
 ## TrustLink Contract
@@ -55,7 +55,7 @@ Current implementation:
 4. `is_trusted_for_scope` verifies both the requested scope and the TrustLink proof.
 5. The backend is the single signing authority: `POST /api/trust/create-link` (requires `VAULT_OWNER`; users sign only for themselves) and `POST /api/trust/verify-link` (pure verification). The Capacitor consent plugin delegates both operations to these routes on every platform; devices never sign locally because they never hold the signing key.
 
-A TrustLink is not a vault key, not a consent token, and not an encrypted export. It should be paired with the relevant scoped consent or export boundary before any private data leaves the current trust boundary.
+A TrustLink is not a vault key, not a consent token, and not an encrypted export. It should be paired with the relevant scoped consent or export boundary before any private information leaves the current trust boundary.
 
 One Voice adds a preceding, generated route-admission check for its own
 generated actions and A2A specialist turns. The route index can refuse a
@@ -74,7 +74,7 @@ External agents and connectors use the strict zero-knowledge export path:
 4. receive `encrypted_data`, `iv`, `tag`, and `wrapped_key_bundle`
 5. decrypt locally with the connector private key
 
-Hosted MCP code must not return plaintext user data or plaintext export keys to developer callers.
+Hosted MCP code must not return plaintext user information or plaintext export keys to developer callers.
 
 ## Internal A2A Boundary
 

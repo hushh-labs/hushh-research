@@ -344,7 +344,7 @@ Backend Kai market cache tiers (generalized modules):
 - L2 Postgres cache table: `kai_market_cache_entries`
 - L3 live provider fetch
 
-Runtime DB data classes:
+Runtime DB information classes:
 - `provider_cache` tables are refreshable operational state, not durable user memory.
 - `workflow_state` tables can hold active approval or status state, but terminal sensitive drafts/previews should be compacted or redacted by the family retention policy.
 - durable personal memory must be written through the encrypted PKM path, not by promoting provider cache rows into long-lived app DB truth.
@@ -463,7 +463,7 @@ Do:
   - only ciphertext may persist to encrypted IndexedDB
 - Treat performance as a cache-coherence contract, not an afterthought:
   - warm cache should reach usable UI without a blocking full-page loader
-  - stale safe data should remain visible while refresh runs
+  - stale safe information should remain visible while refresh runs
   - cold or unsafe states may show loaders, but must emit route-readiness metadata
   - route/cache performance events must use route IDs, resource classes, cache tiers, duration buckets, and result state only
   - never emit raw cache keys, user IDs, workflow IDs, PKM payloads, portfolio values, prompts, or decrypted values in analytics
@@ -471,17 +471,17 @@ Do:
 Don't:
 - Add ad-hoc `CacheService.getInstance().invalidate(...)` calls in mutation flows.
 - Mix component-level DB mutation and cache operations.
-- Reintroduce plaintext browser persistence for PKM-derived user data.
+- Reintroduce plaintext browser persistence for PKM-derived user information.
 
 ## Performance KPI Contract
 
 Every cacheable route should be able to explain its best available UX path from the generated screen manifest:
 
 1. fresh memory render when the resource is valid
-2. secure device stale render for encrypted user data when revision/TTL permits
+2. secure device stale render for encrypted user information when revision/TTL permits
 3. plain device stale render for non-sensitive app resources
 4. background refresh after a safe stale render
-5. cold loader only when the data is missing, locked, unsafe, or first-use
+5. cold loader only when the information is missing, locked, unsafe, or first-use
 
 The standard KPI set is:
 
@@ -734,13 +734,13 @@ their captured epoch and auth generation remain current. A confirmed no-charge
 Drive completion records the consent mutation before notifying/refetching Feed,
 so a pre-completion Pay projection cannot win an in-flight read.
 
-Feed return-position memory is separate from canonical list/count data and never
+Feed return-position memory is separate from canonical list/count information and never
 authorizes actions. Confirmed history mutations invalidate its revision so later
 cleanup cannot restore raw dismissed/cleared rows. Sign-out clears owner memory.
 
 Person profile uses cached public identity for display, independent lightweight
 relationship and owner-feature readiness reads, and the existing complete viewer
-payload for all catalog, grants and history data. Retained labels/drafts are
+payload for all catalog, grants and history information. Retained labels/drafts are
 separate from current permission authority. Revalidation keeps workflow owners
 mounted, gates new submits while uncertain and accepts already dispatched server
 receipts under the original session guard. No backend response fields are removed.

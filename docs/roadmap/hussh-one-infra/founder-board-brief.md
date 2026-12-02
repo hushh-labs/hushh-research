@@ -51,7 +51,7 @@ The architecture should scale into enterprise and private compute without losing
 | --- | --- | --- |
 | Make One the top relationship layer | Gives users one durable personal operating layer instead of fragmented assistants. | Do not erase Kai, Nav, or KYC specialist boundaries. |
 | Keep Hussh as trust infrastructure | Lets external tools request scoped outcomes without owning user trust. | Do not build another auth or consent plane. |
-| Use Salesforce as workflow endpoint | Opens an enterprise distribution channel for user-approved CRM workflows. | Do not mirror broad PKM or vault data into CRM. |
+| Use Salesforce as workflow endpoint | Opens an enterprise distribution channel for user-approved CRM workflows. | Do not mirror broad PKM or vault information into CRM. |
 | Use MuleSoft/Flex Gateway as enterprise routing | Fits enterprise integration expectations without weakening Hussh policy. | Gateway policy must not replace Hussh consent. |
 | Build local compute carefully | Gives privacy-sensitive users a path to private edge intelligence. | Local models cannot read locked or unscoped memory. |
 
@@ -86,7 +86,7 @@ Current status: `authenticated_salesforce_streamlining_complete` as of 2026-05-1
 
 - One can become the durable personal operating layer.
 - Kai, Nav, and KYC can stay sharper instead of becoming overloaded brands.
-- Enterprise partners can integrate through scoped consent rather than broad data copies.
+- Enterprise partners can integrate through scoped consent rather than broad information copies.
 - Local compute can become privacy-preserving rather than a shadow memory plane.
 - Founder language, product architecture, and engineering behavior can stay aligned.
 

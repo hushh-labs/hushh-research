@@ -148,7 +148,7 @@ pending. A stopped alert must not resume ordinary sharing that was already off.
    the typed conversation or One Live review. On an eligible recipient’s device,
    open the share and verify that a
    new published point reaches it. Check that a non-member and an ineligible
-   member cannot read the Location data. Rotate a recipient key or change Circle
+   member cannot read the Location information. Rotate a recipient key or change Circle
    membership between review and confirmation and verify the affected share asks
    for a fresh review.
 3. Change the live end time in Location, then confirm the original Chat card

@@ -163,7 +163,7 @@ Two rules stop it becoming a poll again:
 
 `post_heartbeat` reads `read_state` and deliberately does **not** call
 `auth_headers`, which refreshes the token and runs the revocation check, which
-can seal the device. Telemetry must never be able to destroy local data as a
+can seal the device. Telemetry must never be able to destroy local information as a
 side effect of being sent.
 
 ### The coupled constants

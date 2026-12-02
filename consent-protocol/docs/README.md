@@ -56,7 +56,7 @@ It does not own:
 | Build a new agent or operon | [reference/agent-development.md](./reference/agent-development.md) |
 | Unified Information Exchange & scope commerce | [reference/consumer-scope-commerce.md](./reference/consumer-scope-commerce.md) |
 | Publish against the developer API / MCP | [reference/developer-api.md](./reference/developer-api.md) |
-| Understand data encryption and storage | [reference/personal-knowledge-model.md](./reference/personal-knowledge-model.md) |
+| Understand information encryption and storage | [reference/personal-knowledge-model.md](./reference/personal-knowledge-model.md) |
 | Browse every backend reference doc | [reference/README.md](./reference/README.md) |
 | Configure app-review mode for a store submission | [app-review-mode-config.md](./app-review-mode-config.md) |
 | Learn the 3-agent debate system | [reference/kai-agents.md](./reference/kai-agents.md) |

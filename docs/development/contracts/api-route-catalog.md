@@ -342,7 +342,7 @@ While the same verified user remains locally unlocked in one app document,
 clients renew with the prior owner token. Renewal requires a signed, same-user,
 non-device `self` / `vault.owner` grant and its intact canonical
 `internal_access_events` lineage. Expired evidence may renew, but never authorizes
-a data request. Any later owner revocation permanently rejects that lineage,
+an information request. Any later owner revocation permanently rejects that lineage,
 including after a different explicit unlock. Renewal and owner revocation use
 one Postgres transaction lock; no new session store or key persistence is added.
 Invalid/revoked renewal returns `403 AUTH_VAULT_OWNER_INVALID`; ledger uncertainty
@@ -610,7 +610,7 @@ Portfolio).
 
 This is the single, canonical event a requester (and later the requester's pod
 agent) consumes: `(requester_user_id, bundle_id, outcome, at)`. The consent
-listener emits it to the requester over FCM data and the authenticated consent
+listener emits it to the requester over FCM information and the authenticated consent
 SSE stream for `CONSENT_GRANTED`, `CONSENT_DENIED`, `TIMEOUT`, `REVOKED` and
 `CANCELLED` rows of a person-to-person bundle, including each field of a
 partial answer. Payload (identifiers and words only, never a scope, label or
@@ -1212,7 +1212,7 @@ and press the final Send email control.
 The three routes require a Firebase Bearer token and
 `X-Hushh-Consent: Bearer <VAULT_OWNER>` for the same owner. They never accept a
 caller-supplied user ID, From address, OAuth token, or raw MIME message. Draft
-contents are transient request data: persistence contains only a short-lived
+contents are transient request information: persistence contains only a short-lived
 HMAC-bound action and safe delivery metadata. The client must show editable
 fields, call prepare, then make a separate final Send email click.
 
@@ -1759,7 +1759,7 @@ This narrow provider-read lane grants no vault, PKM, Mail, agent or mutation acc
 Create, reschedule, and cancel are always two-step: a short-lived proposal is
 reviewed by the client and then executed once. Plans are deleted after execution
 or failure and become unusable after ten minutes; a subsequent Calendar mutation
-purges expired plans. Event data is not persisted as PKM or a Calendar cache in
+purges expired plans. Event information is not persisted as PKM or a Calendar cache in
 this first release. After the owner confirms a successful Calendar create, the
 unlocked client may write a safe task presentation snapshot to the encrypted
 `one_todos` PKM domain. The Calendar event remains authoritative; the To-do
@@ -2320,7 +2320,7 @@ must not expose internal routing targets. It has two paths:
    and does not return a consent token.
 
 `cap.one.invoke` can only create or resume the relationship. Downstream private
-data and actions require exact attenuated authority and otherwise return an
+information and actions require exact attenuated authority and otherwise return an
 auth-required response.
 
 | Method | Path                   | Auth                                                                  | Description                                                                                            |
@@ -2350,7 +2350,7 @@ auth-required response.
 | ------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | GET    | `/api/ria/clients`                                         | Advisor-facing list limited to investors with an active explicit RIA capability                                                                                                                        |
 | GET    | `/api/ria/clients/{investor_user_id}`                      | Advisor-facing relationship detail, including explicit scoped grants                                                                                                                                   |
-| GET    | `/api/ria/workspace/{investor_user_id}`                    | Advisor workspace over investor-consented data plus relationship-share status                                                                                                                          |
+| GET    | `/api/ria/workspace/{investor_user_id}`                    | Advisor workspace over investor-consented information plus relationship-share status                                                                                                                          |
 | GET    | `/api/ria/picks`                                           | Read the signed-in advisor's encrypted-PKM-backed Picks bootstrap; legacy uploads are intentionally unavailable                                                                                        |
 | POST   | `/api/ria/picks`                                           | Sync the owner PKM-derived `ria.advisor_package`, including its bounded investor debate thesis, to currently authorized explicit Picks share artifacts; the thesis is available only to a selected investor source during a live debate run |
 | GET    | `/api/kai/market/insights/{user_id}`                       | Investor market home payload with rights-gated `pick_sources[]` and RIA feed share metadata                                                                                                            |
@@ -2407,9 +2407,9 @@ RIA relationship bundle note:
 
 | Method | Path                                                                     | Description                                                                                                                                           |
 | ------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| POST   | `/api/pkm/store-domain`                                                  | Store encrypted PKM domain data + update index; accepts optional non-sensitive `write_projections[]` for derived read models such as decision history. For the reserved `wallet` domain the write is additionally gated on `ONE_WALLET_ENABLED` and its plaintext summary envelope (brand, last4, expiry, normalized issuing region, region-locked-scheme check, no secret-shaped keys) is validated server-side. Card artwork uses the separate owner-authenticated Wallet metadata endpoints documented above. |
+| POST   | `/api/pkm/store-domain`                                                  | Store encrypted PKM domain information + update index; accepts optional non-sensitive `write_projections[]` for derived read models such as decision history. For the reserved `wallet` domain the write is additionally gated on `ONE_WALLET_ENABLED` and its plaintext summary envelope (brand, last4, expiry, normalized issuing region, region-locked-scheme check, no secret-shaped keys) is validated server-side. Card artwork uses the separate owner-authenticated Wallet metadata endpoints documented above. |
 | GET    | `/api/pkm/data/{user_id}`                                                | Get full encrypted PKM payload                                                                                                                        |
-| GET    | `/api/pkm/domain-data/{user_id}/{domain}`                                | Get encrypted PKM domain data                                                                                                                         |
+| GET    | `/api/pkm/domain-data/{user_id}/{domain}`                                | Get encrypted PKM domain information                                                                                                                         |
 | DELETE | `/api/pkm/domain-data/{user_id}/{domain}`                                | Compatibility deletion path for existing first-party callers                                                                                          |
 | POST   | `/api/pkm/delete-domain`                                                 | Delete a PKM domain with an owner-confirmed `PkmMutationPlanV2`, current sharing-impact check, and expected content revision                          |
 | GET    | `/api/pkm/device-sync/{user_id}`                                         | List metadata-only upsert/delete events after a monotonic cursor; trusted devices fetch ciphertext through the domain snapshot contract               |
@@ -2622,7 +2622,7 @@ within 24 hours and need explicit Resume after restart. See the
 
 The vault route performs Plaid provider calls for the owner's device. The backend transiently
 handles access tokens and readable provider responses but does not persist vault-route
-payloads. The device seals connection state in the owner's vault. Existing server-held data
+payloads. The device seals connection state in the owner's vault. Existing server-held information
 still requires the per-environment retirement procedure and migration evidence; source removal
 does not establish deployed cleanup. Contract: [../kai/plaid-vault-passthrough.md](../../architecture/finance/plaid-vault-passthrough.md).
 
@@ -2700,7 +2700,7 @@ statement timeout, and 60-second idle-transaction timeout. Blocking database wor
 can finish its bounded statement before cancellation cleanup. Saturation returns
 503 with `Retry-After: 30`; preparation failures return a sanitized 500.
 Disconnect, stalled sends, and header failures close the cursor and connection.
-No data rows or prompts enter export telemetry: only outcome, row/byte counts,
+No information rows or prompts enter export telemetry: only outcome, row/byte counts,
 chunk counts, maximum chunk size, elapsed time, database fetch/decoding time,
 document-production time, row normalization/encoding time and yield-to-resume
 wait time are recorded. Production time includes the fetch and encoding phases;
@@ -2878,7 +2878,7 @@ Security invariant:
   | POST | `/api/sync/batch` | Disabled in regulated cutover (`501`, `SYNC_DISABLED`) |
   | GET | `/api/sync/pull` | Disabled in regulated cutover (`501`, `SYNC_DISABLED`) |
 
-### Consent Token (MCP Data Access)
+### Consent Token (MCP Information Access)
 
 | Method | Path                | Description                                                                                                                                                                                                                                                                                                                                  |
 | ------ | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2997,7 +2997,7 @@ that user's oldest, and a full worker answers 503 `FEED_STREAM_BUSY` with
 `Retry-After: 60`. The Firebase token is re-verified every 30 s; once it no
 longer maps to the owner, the stream ends without another frame. Frames are
 reread hints: they carry no amounts, file names, provider IDs or counterpart
-data. Client behaviour is in the
+information. Client behaviour is in the
 [streaming implementation guide](../streaming/streaming-implementation-guide.md).
 
 ### Deprecated (410 Gone)
