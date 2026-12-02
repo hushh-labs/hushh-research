@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-label="hussh Confidential Sandbox on GKE and Google Agent Compute Engine Alignment">
+  <defs>
+    <linearGradient id="ace-dark-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A0908"/>
+      <stop offset="55%" stop-color="#15120E"/>
+      <stop offset="100%" stop-color="#050505"/>
+    </linearGradient>
+    <radialGradient id="ace-dark-glow" cx="80%" cy="42%" r="48%">
+      <stop offset="0%" stop-color="#C9A86A" stop-opacity="0.18"/>
+      <stop offset="65%" stop-color="#C9A86A" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#0A0908" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold-accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E5C687"/>
+      <stop offset="100%" stop-color="#A68243"/>
+    </linearGradient>
+    <pattern id="ace-dark-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#262018" stroke-width="0.7" stroke-opacity="0.5"/>
+    </pattern>
+    <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#C9A86A"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#6E6558"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="380" rx="18" fill="url(#ace-dark-bg)"/>
+  <rect width="1200" height="380" rx="18" fill="url(#ace-dark-grid)"/>
+  <rect width="1200" height="380" rx="18" fill="url(#ace-dark-glow)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="378.5" rx="17.25" fill="none" stroke="#2D261C" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="38" fill="#D3AF6E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.14em">HUSSH CONFIDENTIAL SANDBOX · GKE AUTOPILOT &amp; GOOGLE ACE ALIGNMENT</text>
+  <text x="1164" y="38" text-anchor="end" fill="#9A9183" font-family="'SFMono-Regular', Menlo, Monaco, Consolas, monospace" font-size="11">kubernetes-sigs/agent-sandbox · extensions.agents.x-k8s.io/v1beta1</text>
+  <line x1="36" y1="50" x2="1164" y2="50" stroke="#2D261C" stroke-width="1"/>
+
+  <!-- Step 1: Warm Pool Claim -->
+  <rect x="36" y="72" width="248" height="202" rx="12" fill="#110F0C" stroke="#2E271D" stroke-width="1.2"/>
+  <text x="54" y="96" fill="#D3AF6E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.1em">1 · VIRGIN WARM POOL</text>
+  <text x="54" y="118" fill="#FAF6EC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="600">Instant Claim (~3s Wake)</text>
+  <text x="54" y="142" fill="#9A9183" font-family="'SFMono-Regular', Menlo, Monaco, Consolas, monospace" font-size="10.5">SandboxTemplate</text>
+  <text x="54" y="160" fill="#9A9183" font-family="'SFMono-Regular', Menlo, Monaco, Consolas, monospace" font-size="10.5">SandboxWarmPool</text>
+  <text x="54" y="178" fill="#9A9183" font-family="'SFMono-Regular', Menlo, Monaco, Consolas, monospace" font-size="10.5">SandboxClaim (single-use)</text>
+  <line x1="54" y1="194" x2="266" y2="194" stroke="#2D261C" stroke-width="1"/>
+  <text x="54" y="214" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">Immutable @sha256 digest</text>
+  <text x="54" y="233" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">&lt;2s dead-standby self-heal</text>
+  <text x="54" y="252" fill="#E3C58A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11">DeleteForeground after 10m idle</text>
+
+  <line x1="284" y1="173" x2="318" y2="173" stroke="#C9A86A" stroke-width="1.7" marker-end="url(#arr-gold)"/>
+
+  <!-- Step 2: Single-Use Isolated Sandbox -->
+  <rect x="324" y="72" width="286" height="202" rx="12" fill="#1D1811" stroke="url(#gold-accent)" stroke-width="1.4"/>
+  <text x="342" y="96" fill="#D3AF6E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.1em">2 · ISOLATED AGENT POD</text>
+  <text x="342" y="118" fill="#FAF6EC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="600">gVisor / Kata MicroVM</text>
+  <text x="342" y="142" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">Single container · 2 vCPU / 4 GiB</text>
+  <text x="342" y="161" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">automountServiceAccountToken: false</text>
+  <text x="342" y="180" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">readOnlyRootFilesystem · UID 10001</text>
+  <line x1="342" y1="194" x2="592" y2="194" stroke="#2D261C" stroke-width="1"/>
+  <text x="342" y="214" fill="#E3C58A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">Key unwrapped in RAM only, tmpfs wiped</text>
+  <text x="342" y="233" fill="#9A9183" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11">Google ADK · Browser · Terminal · Live Voice</text>
+  <text x="342" y="252" fill="#9A9183" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11">Zero company secrets in pod namespace</text>
+
+  <line x1="610" y1="173" x2="644" y2="173" stroke="#C9A86A" stroke-width="1.7" marker-end="url(#arr-gold)"/>
+
+  <!-- Step 3: Sentinel Out-of-Sandbox Egress -->
+  <rect x="650" y="72" width="256" height="202" rx="12" fill="#110F0C" stroke="#C9A86A" stroke-width="1.2"/>
+  <text x="668" y="96" fill="#D3AF6E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.1em">3 · SENTINEL EGRESS GATE</text>
+  <text x="668" y="118" fill="#FAF6EC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="600">Stateless HA Proxy</text>
+  <text x="668" y="142" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">Default-deny GKE NetworkPolicy</text>
+  <text x="668" y="161" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">Zero-DNS-exfiltration hostAliases</text>
+  <text x="668" y="180" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">IP-bound short-lived HMAC leases</text>
+  <line x1="668" y1="194" x2="888" y2="194" stroke="#2D261C" stroke-width="1"/>
+  <text x="668" y="214" fill="#E3C58A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">Out-of-sandbox credential swap</text>
+  <text x="668" y="233" fill="#9A9183" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11">Fail-closed HMAC audit log chain</text>
+  <text x="668" y="252" fill="#9A9183" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11">Vertex AI · Google OAuth · Plaid</text>
+
+  <line x1="906" y1="173" x2="940" y2="173" stroke="#6E6558" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-muted)"/>
+
+  <!-- Step 4: Encrypted Persistence & Unit Economics -->
+  <rect x="946" y="72" width="218" height="202" rx="12" fill="#110F0C" stroke="#2E271D" stroke-width="1.2"/>
+  <text x="964" y="96" fill="#D3AF6E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.1em">4 · ENCRYPTED STATE</text>
+  <text x="964" y="118" fill="#FAF6EC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" font-weight="600">$0 Idle Economics</text>
+  <text x="964" y="142" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">4 MiB CAS encrypted chunks</text>
+  <text x="964" y="161" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">Compacted shutdown flush</text>
+  <text x="964" y="180" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">SP 800-88 crypto-erase</text>
+  <line x1="964" y1="194" x2="1146" y2="194" stroke="#2D261C" stroke-width="1"/>
+  <text x="964" y="214" fill="#E3C58A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5">$0/hr asleep · ~$0.018 / 10m</text>
+  <text x="964" y="233" fill="#9A9183" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11">~$0.003/user-mo dormant</text>
+  <text x="964" y="252" fill="#9A9183" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11">Zero standing block disks</text>
+
+  <!-- Bottom Environment Progression Strip -->
+  <rect x="36" y="296" width="1128" height="60" rx="10" fill="#14110D" stroke="#2D261C" stroke-width="1"/>
+  <text x="56" y="321" fill="#D3AF6E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.12em">LIVE GOOGLE CLOUD PROGRESSION (GKE AUTOPILOT 1.36.4 · US-CENTRAL1)</text>
+  <text x="56" y="342" fill="#CEC6B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12">Dev (Live)  ·  UAT (Live: Web + iOS TestFlight)  ·  Production (0% Dark Staging Active; 100% Public Traffic Held on Verified Baseline)</text>
+
+  <rect x="976" y="311" width="170" height="30" rx="7" fill="#1A150F" stroke="#6F5935" stroke-width="1"/>
+  <text x="1061" y="330" text-anchor="middle" fill="#E3C58A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="600">ACE &amp; Substrate Ready</text>
+</svg>
