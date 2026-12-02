@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   describeDirectiveForOwner,
+  formatStandardDurationHours,
+  formatStandardDurationSeconds,
   names,
   REQUEST_DURATION_OPTIONS,
   requestDurationLabel,
@@ -81,6 +83,22 @@ describe("requestDurationLabel", () => {
       expect(requestDurationLabel(option.hours)).toBe(option.label);
     }
     expect(REQUEST_DURATION_OPTIONS.map((option) => option.label)).not.toContain("1 week");
+  });
+});
+
+describe("formatStandardDurationHours and formatStandardDurationSeconds", () => {
+  it("breaks durations into standard days, hours, and minutes without raw large hour totals", () => {
+    expect(formatStandardDurationHours(24)).toBe("1 day");
+    expect(formatStandardDurationHours(72)).toBe("3 days");
+    expect(formatStandardDurationHours(168)).toBe("7 days");
+    expect(formatStandardDurationHours(720)).toBe("30 days");
+    expect(formatStandardDurationHours(36)).toBe("1 day 12 hours");
+    expect(formatStandardDurationHours(25)).toBe("1 day 1 hour");
+    expect(formatStandardDurationHours(12)).toBe("12 hours");
+    expect(formatStandardDurationHours(1)).toBe("1 hour");
+    expect(formatStandardDurationHours(0.5)).toBe("30 minutes");
+    expect(formatStandardDurationSeconds(604800)).toBe("7 days");
+    expect(formatStandardDurationSeconds(86400)).toBe("1 day");
   });
 });
 

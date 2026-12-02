@@ -529,7 +529,7 @@ describe("free sharing independent of payment setup", () => {
     }
     render(<Overview />);
     const button = screen.getByRole("button", { name: "Set sharing price for Food preferences" });
-    await waitFor(() => expect(button).toHaveTextContent("1 Hussh coin ($0.01) / 1h"));
+    await waitFor(() => expect(button).toHaveTextContent("1 Hussh coin ($0.01) / 1 hour"));
     expect(mocks.tariff).toHaveBeenCalledWith("owner-token", "exact_handle", "attr.food.preferences.*");
     fireEvent.click(button);
     await screen.findByRole("heading", { name: "Price for Food preferences" });

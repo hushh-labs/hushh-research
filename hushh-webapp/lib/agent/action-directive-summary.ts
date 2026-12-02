@@ -41,6 +41,37 @@ export function requestDurationLabel(hours: number): string {
 }
 
 /**
+ * Human-readable duration in standard units (days + remaining hours, or hours/minutes)
+ * so UI surfaces never display raw large hour totals such as "168 hours" or "168h".
+ */
+export function formatStandardDurationHours(hours: number): string {
+  if (!Number.isFinite(hours) || hours <= 0) return "";
+  const totalMinutes = Math.round(hours * 60);
+  if (totalMinutes < 60) {
+    const mins = Math.max(1, totalMinutes);
+    return `${mins} ${mins === 1 ? "minute" : "minutes"}`;
+  }
+  const roundedHours = Math.round(hours);
+  if (roundedHours % 24 === 0) {
+    const days = roundedHours / 24;
+    return `${days} ${days === 1 ? "day" : "days"}`;
+  }
+  if (roundedHours > 24) {
+    const days = Math.floor(roundedHours / 24);
+    const remHours = roundedHours % 24;
+    const dayPart = `${days} ${days === 1 ? "day" : "days"}`;
+    const hourPart = `${remHours} ${remHours === 1 ? "hour" : "hours"}`;
+    return `${dayPart} ${hourPart}`;
+  }
+  return `${roundedHours} ${roundedHours === 1 ? "hour" : "hours"}`;
+}
+
+export function formatStandardDurationSeconds(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  return formatStandardDurationHours(seconds / 3600);
+}
+
+/**
  * The durations a request can be made for, in the same order the profile page
  * offers them. Profile and inline Chat import this same typed list for their
  * shared review fields; neither maintains a second duration policy.
