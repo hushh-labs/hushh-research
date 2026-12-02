@@ -84,7 +84,7 @@ The repo now hard-fails when:
 - native microphone permission metadata is missing while One Voice/Kai compatibility uses `getUserMedia({ audio: true })`
 - native route inventory omits a `ROUTES` entry or leaves a legacy route unclassified
 - iOS or Android route reports are stale against the current native-required route inventory
-- an `ok: true` route report result lacks `ready=1`, `found=1`, expected marker, route match, auth match, or allowed data state
+- an `ok: true` route report result lacks `ready=1`, `found=1`, expected marker, route match, auth match, or allowed information state
 - TypeScript `registerPlugin` methods drift from iOS or Android native plugin methods
 - route-facing browser-only APIs bypass shared wrappers or explicit exemptions
 - docs drift from the current runtime/native contract

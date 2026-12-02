@@ -2,15 +2,15 @@
 
 [Architecture](README.md) · [Product principles](../product/principles/README.md) · [Documentation](../README.md)
 
-The clients provide one experience across Web, iOS, and Android on `one.hussh.si`. The zero-knowledge control plane coordinates identity, consent, placement, and releases without ever seeing plaintext personal data. **One** executes inside an isolated single-container sovereign runtime, calling bounded specialist tools rather than granting a model unrestricted access to accounts or storage.
+The clients provide one experience across Web, iOS, and Android on `one.hussh.si`. The zero-knowledge control plane coordinates identity, consent, placement, and releases without ever seeing plaintext personal information. **One** executes inside an isolated single-container sovereign runtime, calling bounded specialist tools rather than granting a model unrestricted access to accounts or storage.
 
 ## Visual Map
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/architecture-topology-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/architecture-topology-light.svg" />
-    <img alt="hussh One Three-Layer Sovereign Architecture Topology" src="../assets/brand/architecture-topology-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/architecture-topology-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/architecture-topology-light.png" />
+    <img alt="hussh One Three-Layer Sovereign Architecture Topology" src="../assets/brand/architecture-topology-light.png" width="100%" />
   </picture>
 </p>
 
@@ -48,7 +48,7 @@ flowchart TB
 | Zero-knowledge control plane | Identity (`id.hussh.si` / `id.hussh.ai`), placement, PCHP consent grants, zero-content wake doorbells, marketplace settlement, and releases | Permission to read any owner's plaintext |
 | Zero-Knowledge Central Encrypted PKM Mirror | Durable owner-encrypted ciphertext for `hussh` One accounts (`<50ms` cross-device sync, scoped MCP exports, and Scope Paid Sharing without waking sleeping pods; customer-bucket isolation reserved for BYOC) | Any `hussh`-held vault decryption key |
 | Single-container sovereign runtime | `One` and bounded specialists (`Kai`, `Nav`, Mail, Calendar, Drive, Files, Browser, Scheduled Tasks, Live Voice) inside a single `2 vCPU / 4 GiB` container (`$0/hr` asleep) across Confidential Sandbox, BYOC, and Local Puppy | New authority from a model's request or shared-hub fallback for sovereign pod state |
-| Stateless multi-replica Sentinel egress gate | Out-of-sandbox destination allowlisting, tamper-evident HMAC audit logs, and stateless injection of `hussh` operator secrets (Google Web OAuth, Plaid, market data, and model keys) outside user pods | Storage of user tokens or plaintext payloads |
+| Stateless multi-replica Sentinel egress gate | Out-of-sandbox destination allowlisting, tamper-evident HMAC audit logs, and stateless injection of `hussh` operator secrets (Google Web OAuth, Plaid, market information, and model keys) outside user pods | Storage of user tokens or plaintext payloads |
 | Delivery tooling | Exact-source validation, digest-verified TestFlight signing inputs, `YY.M.N` release control, and explicit environment promotion | Automatic deployment when source merges |
 
 ## A turn through the system

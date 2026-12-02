@@ -32,7 +32,7 @@ Salesforce and MuleSoft can become enterprise workflow channels for Hussh One, n
 
 1. CRM or Agentforce requests a narrow user-approved task.
 2. MuleSoft or Flex Gateway routes and governs the enterprise request.
-3. Hussh validates app, actor, user, consent scope, and data class.
+3. Hussh validates app, actor, user, consent scope, and information class.
 4. Hussh returns an encrypted scoped export or consent-status response through the approved connector lane.
 5. Hussh keeps the canonical trust, audit, PKM, and vault boundaries.
 
@@ -43,7 +43,7 @@ Start read-only:
 | Step | Contract |
 | --- | --- |
 | Request | Partner sends tenant, actor, app, user reference, requested workflow, and requested scope. |
-| Consent check | Hussh verifies user consent, data class, purpose, expiration, and revocation state. |
+| Consent check | Hussh verifies user consent, information class, purpose, expiration, and revocation state. |
 | Encrypted export | Hussh returns ciphertext and wrapped export-key metadata for the approved scope, not raw PKM. |
 | Connector handling | The partner connector decrypts client-side only after approval and materializes the minimum workflow value. |
 | Narrow response | Salesforce stores only the approved workflow field, consent status pointer, or audit reference. |
@@ -90,7 +90,7 @@ They must not become:
 - the canonical memory store
 - the vault boundary
 - the PCHP replacement
-- a broad plaintext data lake for user memory
+- a broad plaintext information lake for user memory
 
 ## Managed Omni Gateway Private Space Handoff
 
@@ -109,7 +109,7 @@ This handoff is network readiness, not consent authority. MuleSoft may route app
 | Flex Gateway | Future-state gateway option for traffic policy and partner-side operational controls. It does not replace PCHP. |
 | Connected App / OAuth | Partner-confirmation-needed app identity model for Salesforce-to-Hussh authentication before user consent. |
 | Org / user / app / actor claims | Partner-confirmation-needed identity claims that identify the Salesforce tenant, human user, connected app, and agentic actor. |
-| Data Cloud / Hyperforce | Out of scope until Salesforce confirms whether either surface is required; neither is a PKM, vault, key, or consent store. |
+| Information Cloud / Hyperforce | Out of scope until Salesforce confirms whether either surface is required; neither is a PKM, vault, key, or consent store. |
 | Partner connector | Partner-side component that receives encrypted scoped exports and handles client-side decryption after approval. |
 | System of record | Salesforce may be system-of-record for CRM workflow metadata only; Hussh remains system-of-record for consent, audit, PKM, and vault boundaries. |
 | Plaintext boundary | If connector-side plaintext enters CRM, that copy is outside Hussh zero-knowledge protection and needs retention, encryption or masking, access control, audit, and deletion ownership. |
@@ -143,7 +143,7 @@ Current status: `authenticated_salesforce_streamlining_complete` as of 2026-05-1
 | --- | --- |
 | OAuth and app identity | Which app identity, tenant model, and actor claims the partner can send. |
 | Consent UX | Whether Hussh or the partner presents the user-facing consent screen for each workflow. |
-| Data residency | Where approved workflow fields may be stored and for how long. |
+| Information residency | Where approved workflow fields may be stored and for how long. |
 | Audit handoff | Which audit IDs partner systems must store and display. |
 | Revocation | How partner systems receive revocation or expiration signals. |
 | Writeback | Which future write scopes are required, and which are prohibited. |

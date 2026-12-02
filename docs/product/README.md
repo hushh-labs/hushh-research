@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-product-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-product-light.svg" />
-    <img alt="Product and Principles" src="../assets/brand/pillar-product-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-product-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-product-light.png" />
+    <img alt="Product and Principles" src="../assets/brand/pillar-product-light.png" width="100%" />
   </picture>
 </p>
 

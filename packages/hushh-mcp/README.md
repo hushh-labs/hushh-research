@@ -251,7 +251,7 @@ Consent, payment and access have separate states. A paid request remains `pendin
 
 MCP results never echo the supplied identity, Firebase UID, consent token, developer token, connector private key, internal URL, backend payload, or exception text.
 
-`prepare-campaign-context` is a first-class public tool. It prepares only safe offer and lifecycle state for an external agent or frontend; it never returns internal agent names, developer identifiers, tokens, user identifiers, or raw backend data.
+`prepare-campaign-context` is a first-class public tool. It prepares only safe offer and lifecycle state for an external agent or frontend; it never returns internal agent names, developer identifiers, tokens, user identifiers, or raw backend information.
 
 ### Stdio versus hosted encryption
 
@@ -267,7 +267,7 @@ Version 0.4.1 publishes hyphenated tool names, the first-class `prepare-campaign
 
 If upgrading from npm 0.1.3 or the earlier UAT MCP server 0.2.0 catalog, remove every `?token=` URL. Authentication is bearer-header-only. Raw `/api/v1` HTTP clients remain compatible; this breaking change applies to MCP tools.
 
-The data flow is:
+The information flow is:
 
 - encrypted storage in Hussh
 - explicit user approval in the Hussh app
@@ -279,7 +279,7 @@ Storage boundary:
 - The MCP flow authorizes one scoped export, not broad partner persistence.
 - Store consent receipt ids, scope labels, status, expiry, and audit references as workflow metadata.
 - Store plaintext PII in a partner CRM only when the workflow has explicit purpose, consent, retention, encryption or masking, access control, deletion, and audit ownership.
-- Do not persist raw PKM, KYC documents, full email bodies, vault data, user keys, connector private keys, or broad personal profiles by default.
+- Do not persist raw PKM, KYC documents, full email bodies, vault information, user keys, connector private keys, or broad personal profiles by default.
 
 ## License
 

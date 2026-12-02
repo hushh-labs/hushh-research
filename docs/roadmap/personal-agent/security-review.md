@@ -133,7 +133,7 @@ prior token.
   `CONSENT_GRANTED` ledger entry but no registry row; each retry mints another.
   `upsert(on_conflict=user_id)` is row-idempotent, but the grant is not — repeated
   provisions leave N live standing reads with no registry linkage. Blast radius is
-  bounded (own agent, own data, Nav-visible, revocable) but it breaks the intended
+  bounded (own agent, own information, Nav-visible, revocable) but it breaks the intended
   clean lifecycle.
 - **Fix:** mint the grant only after a successful `upsert`; reuse/short-circuit
   when a provisioned row already exists; revoke-or-reuse the prior token on
@@ -266,7 +266,7 @@ cryptographic.
 
 `tombstone()` always inserts; a missing registry row still writes
 `{hushh_id: "", …}`, and concurrent/retried deprovisions produce multiple
-tombstones for one identity — audit noise, harmless to data safety.
+tombstones for one identity — audit noise, harmless to information safety.
 
 - **Fix:** upsert/dedupe on `hushh_id`, or skip when `hushh_id` is empty.
 

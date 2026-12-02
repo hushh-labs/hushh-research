@@ -111,7 +111,7 @@ The microphone now enters the Location command runtime. Ordinary typed Kai text 
    - PDF import,
    - Plaid connect / refresh,
    - portfolio optimize,
-   - debate over upgraded data,
+   - debate over upgraded information,
    - frontend portfolio/dashboard mapping,
    - RIA workspace sanity,
    - consent save + export refresh,

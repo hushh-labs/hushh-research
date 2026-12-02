@@ -80,7 +80,7 @@ Wallet cards (the `wallet` domain) are a reserved owner-managed PKM domain, not 
   id). CVV and PIN are no longer collected or persisted; consent exports omit
   legacy security codes, artwork and receipt fields. Branch names line up 1:1 with the two consent-requestable scopes
   (`attr.wallet.summary.*`, `attr.wallet.secrets.*`) and the
-  `secrets` key matches the client memory-context prune pattern, so card data
+  `secrets` key matches the client memory-context prune pattern, so card information
   can never ride into model context even if the domain-level guard regressed.
 - Encryption is client-side under the vault key (the `runtime_secrets`
   template, including the conflict-retry commit); the server stores ciphertext
@@ -95,7 +95,7 @@ Wallet cards (the `wallet` domain) are a reserved owner-managed PKM domain, not 
   paths, and public projection stay closed. This records the founder decision
   (2026-09-01) that superseded the earlier "never store CVV/PIN" stance with
   the consumer-vault model.
-- The Cards specialist (`agent_wallet`) has no server-side data authority; all
+- The Cards specialist (`agent_wallet`) has no server-side information authority; all
   card operations execute in the owner's browser through Action Gateway
   client handlers.
 
@@ -270,4 +270,4 @@ each event, or flushing the log every minute, would multiply that archive per
 active owner and give the server a plaintext timeline of when the owner acted.
 A device log with bounded consolidation keeps the stored timeline encrypted on
 the device and keeps PKM growth at durable facts only; the per-turn packet is
-request data, held in memory for that request like memory.md.
+request information, held in memory for that request like memory.md.

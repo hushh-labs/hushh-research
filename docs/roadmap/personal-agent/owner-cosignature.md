@@ -285,7 +285,7 @@ Every finding below was read in source on branch
 11. **Cloud authority differs by provider.**
     * Azure: Hussh's standing role is "read plus revision restart" and an ABAC-limited
       access-removal role (`byoc-azure.md`, *Trust matrix*). The agent's managed identity
-      holds five data roles and **no Reader**
+      holds five information roles and **no Reader**
       (`consent-protocol/hushh_mcp/services/azure_setup_roles.py`).
     * Google Cloud BYOC: the hub keeps `roles/iam.serviceAccountTokenCreator` on a
       bootstrap account holding `roles/run.admin`, `roles/cloudkms.admin`,
@@ -343,7 +343,7 @@ Every finding below was read in source on branch
     (`azure_container_app_renderer.py` line 168, `"type": "UserAssigned"`), also for the
     registry pull and the Key Vault secret reference. `_role_steps` (line 381) gives it
     Key Vault Crypto Service Encryption User on the key, Key Vault Secrets User on the
-    signing secret, Storage Blob Data Contributor on the container, AcrPull and, with a
+    signing secret, Storage Blob Information Contributor on the container, AcrPull and, with a
     model, Cognitive Services OpenAI User. Whoever can mint a token as this identity can
     unwrap the agent's key and read its storage without touching the agent. Azure lets a
     user-assigned identity trust another sign-in issuer (a federated credential) and be
@@ -487,7 +487,7 @@ container app, so a check that looks only for those misses all of them:
   Hussh controls, then mint tokens as the agent;
 * attach that identity to a container group, job or virtual machine in any resource group
   the owner can write, then mint tokens as the agent from there;
-* give a principal of its own a Key Vault or storage data role at the key, secret or
+* give a principal of its own a Key Vault or storage information role at the key, secret or
   container scope, below the resource group;
 * switch the vault to access policies, turn on shared-key access to storage, add an
   object replication policy, or send the agent environment's logs to a workspace it reads;
@@ -560,7 +560,7 @@ prevention.**
 | Crypto-erase or fence | Works (H3) | Refused | same | `erase` approval |
 | Claim with an id token from one of the hub's own sign-in flows, as built | n/a | Refused | same | different `aud`; write-action proof (4.3) |
 | Operator adds a redirect to the owner-lock app, or uses a window, and claims an unlocked agent with its own keys, then adds the owner's phone as an approver to hide | n/a | **Works** inside a window; the phone finds it because the genesis is not its own claim (4.9) | Refused `CLAIM_GENESIS_MISMATCH` (4.10); the attempt still needs a window (R8) | 4.9, 4.10 |
-| Install different code, or plant a back door (federated credential, identity attached elsewhere, data role below the group), during a window | Works (H6) | **Works, and keeps working after the window** until the next check finds it: signed-release check, template shape, inventory, log review (12.3) | Works only through R8; found the same way | 4.8, 12.3; L10; F10 removes two back doors |
+| Install different code, or plant a back door (federated credential, identity attached elsewhere, information role below the group), during a window | Works (H6) | **Works, and keeps working after the window** until the next check finds it: signed-release check, template shape, inventory, log review (12.3) | Works only through R8; found the same way | 4.8, 12.3; L10; F10 removes two back doors |
 | Rewrite Hussh's own custom role (for example Access Removal to `*`), then act through its standing app outside any window | Works (H6, then H3) | Works inside a window. While the real code runs, the agent's self-check (on wake and hourly while awake) sets `inventoryDrift`, and from then on the phone shows no reassurance, only "Check your agent now", until a phone check passes and the phone accepts the new state (4.8, 13). The phone check compares role content exactly and the log review flags every standing-app operation beyond restarts. Reads made before the check stay made | Only through R8; found the same way | 4.8 item 2, 4.8 self-check, 12.3, 13 |
 | Mint a consent token with the agent signing secret kept from setup | Works (H6) | Refused: every door that verifies such a token locally is closed to tokens on a locked agent (8.2), and the route inventory test fails if an approval-gated or owner-direct door accepts one | same | 8.2, 14.2, R13 |
 | Delete conversations, or switch on provider processing, from a browser or a recovered device | Works (any app session) | Refused for chat-ceiling sessions; withdrawal of provider processing stays open (7.6) | same | 7.6 per-route table |
@@ -992,7 +992,7 @@ the item in plain words.
    requires** `actions` exactly `OBSERVER_ACTIONS` or `REMOVAL_ACTIONS`, empty
    `notActions`, no `dataActions` or `notDataActions`, and `assignableScopes` exactly the
    group (finding 23). Built-in roles are compared by their well-known id. **Anything
-   else, including another user, any principal with a data role on the key, secret or
+   else, including another user, any principal with an information role on the key, secret or
    storage container, or a Hussh role whose content differs, fails**
    (`CLAIM_UNEXPECTED_ACCESS` at the claim, `ROLE_CONTENT_CHANGED` afterwards).
 3. **Identity trust.** The agent identity has no federated credentials
@@ -1715,7 +1715,7 @@ writes (finding 15). On a locked agent the window starts in the phone app (F12),
 pins the sign-in request (4.3) and journals the window. The custody report shows
 `windowPath: "hub_server"` and the app never says "Hussh can't read your agent" while it
 is so. Each window is followed by the two checks of 12.3. Teardown has no agent left to
-check; its second check confirms that nothing holding the agent's identity or data remains
+check; its second check confirms that nothing holding the agent's identity or information remains
 in the subscription (4.8 items 2 to 4 and 10 with the group gone).
 
 ### 12.2 Stage 2: every window on the phone
@@ -2101,7 +2101,7 @@ a different genesis raises `lockRegressed`, except a rollback the journal record
 completed cloud reset the phone did not start shows the reset wording.
 
 **Inventory and window review** (ARM, Resource Graph and Activity Log fakes at the HTTP
-seam): each 4.8 item fails on its own planted defect (a second user; a data role on the
+seam): each 4.8 item fails on its own planted defect (a second user; an information role on the
 key for another principal; **Access Removal's definition widened to `*` or to
 `federatedIdentityCredentials/write` with the assignment unchanged; Observer's
 `assignableScopes` widened**; a Lighthouse registration assignment covering the group; a

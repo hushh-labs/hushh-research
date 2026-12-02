@@ -80,7 +80,7 @@ Every run must prove all of the following before a live upload:
 6. Play is reachable with the existing release service account and supplies the authoritative version floor.
 7. The generated UAT runtime contract, Capacitor plugin routes, release signing, and AAB signature all verify.
 
-Play Console policy declarations, production availability, store listing, Data safety answers, and
+Play Console policy declarations, production availability, store listing, Information safety answers, and
 any Console-side blocking warnings remain human-owned preconditions. A green dry run does not prove
 those Console forms are complete.
 
@@ -141,7 +141,7 @@ flag. It watches and verifies the exact run ID returned by GitHub.
 2. Select **track** (`production` or `internal`), first run with **dry_run** enabled, and inspect every gate.
 3. For a live internal release, select **internal** and the exact green SHA with **dry_run** disabled. The runtime is UAT. Live production-track uploads are blocked.
 
-## Contacts: the Data safety declaration, and the April 2026 policy
+## Contacts: the Information safety declaration, and the April 2026 policy
 
 `READ_CONTACTS` is declared in `hushh-webapp/android/app/src/main/AndroidManifest.xml`
 and read by the first-party `HushhContacts` plugin, so this app is in scope for
@@ -164,7 +164,7 @@ contacts".
 
 What does **not** justify it: inviting or referring. That must use the system
 picker. Our invite path is picker-driven for exactly this reason — the share
-offered after a scan carries no contact data, only the sender's referral link.
+offered after a scan carries no contact information, only the sender's referral link.
 
 ### Timeline
 
@@ -174,7 +174,7 @@ offered after a scan carries no contact data, only the sender's referral link.
 | **September 2026** | Play Console prompts developers to submit declarations |
 | **January 2027** | Mandatory compliance; non-compliant apps are subject to removal |
 
-### The Data safety form must match the code
+### The Information safety form must match the code
 
 A mismatch between the declared behaviour and the actual behaviour is a primary
 removal trigger, so declare what is true:
@@ -221,9 +221,9 @@ Use `https://one.hushh.ai/privacy` for the Play privacy policy URL and
 `https://one.hushh.ai/terms` for terms. Both are public, static pages rendered
 from `hushh-webapp/lib/legal/legal-documents.ts`, the same text the sign-in
 sheet shows, and `__tests__/app/legal-pages.test.tsx` pins that they stay public
-and linked. Keep the Data safety answers consistent with that text.
+and linked. Keep the Information safety answers consistent with that text.
 
-## Account deletion (Data safety "Delete account URL")
+## Account deletion (Information safety "Delete account URL")
 
 Use `https://one.hushh.ai/delete-account`. The page is public and static: it
 gives the in-app steps (Profile → Delete account) and a request path by email to

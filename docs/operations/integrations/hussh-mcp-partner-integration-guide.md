@@ -216,7 +216,7 @@ plaintext = AES-256-GCM.decrypt(
 
 `canonical_json` is recursively key-sorted JSON with compact separators,
 encoded as UTF-8. Both AES-GCM operations authenticate their Additional
-Authenticated Data. The `aad_sha256` field is a diagnostic digest, not the AAD
+Authenticated Information. The `aad_sha256` field is a diagnostic digest, not the AAD
 value. Rotate an exposed or lost key pair and request a fresh export; never
 send a private key in a request, chat, log, ticket, or attachment.
 

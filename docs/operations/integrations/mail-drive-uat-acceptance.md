@@ -152,7 +152,7 @@ ingestion and native requirements do not gate the live request journey above.
   `read_message` / `read_thread` body reads, behind the default-off Mail flag,
   UAT rollout admission and owner/task/call-bound invocation authority. It reuses Gmail grants,
   skips body/ICS enrichment, preserves One's conversation and does not persist an Email turn.
-  The interpreter has no tools; One's tool gate closes before reading external data.
+  The interpreter has no tools; One's tool gate closes before reading external information.
   Disconnect/credential changes suppress late answers. Existing receipts and reviewed Send
   are outside this new lane. Authenticated Gmail consent/read acceptance is still outstanding.
 - Mail results render bounded source receipts and explicit connection recovery in the
@@ -217,7 +217,7 @@ ingestion and native requirements do not gate the live request journey above.
   worker sends only one of the six reviewed `document_share_*` event types plus opaque request,
   event and message IDs through the existing push adapter; its deterministic event-ID tag
   deduplicates client delivery. Web/native derives its fixed review target locally and ignores
-  dynamic links for these event types. It never decrypts request/review/permission data or calls
+  dynamic links for these event types. It never decrypts request/review/permission information or calls
   a provider under the request transaction. `delivered_at` and
   `notification_settled_at` mean the worker settled a dispatch attempt—not that a device showed
   it or a person read it. Unknown event types are terminally suppressed without dispatch. The
