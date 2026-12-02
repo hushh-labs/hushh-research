@@ -7056,24 +7056,44 @@ html.kb-open :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shel
 /* NativeDockPlacement follows UIKit's keyboard guide. Its DOM reservation
  * stays at the authored resting position; translating it would feed a second
  * keyboard offset back into the next native projection. */
-html:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot] {
+html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot] {
   /* A zero navigation reservation is not a keyboard event. */
   translate: 0 0;
   transition: translate var(--kb-motion-duration) var(--kb-motion-curve);
 }
-html.kb-open:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot] {
+html.native-keyboard-inset.kb-open:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot] {
   translate: 0 calc(max(0px, var(--kb-height, 0px) - var(--app-bottom-shell-keyboard-reservation, var(--app-bottom-shell-height, 0px)) + 0.5rem) * -1);
 }
+/* Mobile web collapses bottom navigation out of flow while typing (matching
+ * native parity across Android Chrome, Samsung Internet, and iOS Safari) and
+ * binds the composer directly to the live visual viewport with zero
+ * double-transition stutter or dead gap underneath. */
+html:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-navigation-slot] {
+  opacity: 1;
+  transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@starting-style {
+  html:not(.native-keyboard-inset):not(.kb-open) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-navigation-slot] {
+    opacity: 0;
+  }
+}
+html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]),
 html.kb-open.kb-resizes :is([data-agent-dock-chat], [data-messages-dock]) {
   padding-bottom: 0.5rem !important;
 }
+html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-navigation-slot],
 html.kb-open.kb-resizes :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-navigation-slot] {
   display: none;
+}
+html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot] {
+  translate: 0 calc(var(--kb-height, 0px) * -1);
+  will-change: translate;
 }
 @media (prefers-reduced-motion: reduce) {
   [data-agent-dock-composer]:not([hidden]),
   [data-agent-dock-voice]:not([hidden]) { animation: none; }
-  html:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-agent-slot] { transition: none; }
+  html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-agent-slot],
+  html:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messages-dock]) [data-bottom-shell-navigation-slot] { transition: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

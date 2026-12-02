@@ -10964,6 +10964,7 @@ export function AgentChatWorkspace({
     if (isCanonicalChatActive) {
       keyboardSlot?.addEventListener("transitionend", onDockTransition);
       window.visualViewport?.addEventListener("resize", scheduleLayout);
+      window.visualViewport?.addEventListener("scroll", scheduleLayout);
       window.addEventListener("resize", scheduleLayout);
     }
     return () => {
@@ -10971,6 +10972,7 @@ export function AgentChatWorkspace({
       unsubscribe?.();
       keyboardSlot?.removeEventListener("transitionend", onDockTransition);
       window.visualViewport?.removeEventListener("resize", scheduleLayout);
+      window.visualViewport?.removeEventListener("scroll", scheduleLayout);
       window.removeEventListener("resize", scheduleLayout);
       cancelAnimationFrame(layoutFrame);
     };
