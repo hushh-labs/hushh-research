@@ -1,29 +1,29 @@
 # hussh Private Agent One
 
-> Consent-first personal agent platform (`hussh.si`), combining a Zero-Knowledge Central Encrypted PKM Mirror (`<50ms` cross-device sync, Scope Paid Sharing, and MCP at `$0` wake cost), single-container sovereign `One` compute across `hussh` Confidential Sandboxes (GKE Autopilot live on Dev and UAT, `0%`-traffic dark staging on Production), Owner Cloud BYOC (Google Cloud and Microsoft Azure), and Local Puppy, plus multi-replica stateless Sentinel out-of-sandbox company-key mediation.
+> Consent-first Personal Information Agent platform (`hussh.si`), combining a Zero-Knowledge Central Encrypted PKM Mirror (`<50ms` cross-device sync, Scope Paid Sharing, and MCP at `$0` wake cost), isolated single-container `One` compute across `hussh` Confidential Sandboxes (GKE Autopilot), Owner Cloud BYOC (Google Cloud and Microsoft Azure), and Local Puppy, plus stateless multi-replica Sentinel out-of-sandbox credential mediation.
 
 ## Coding-Agent Entrypoints
 
 - [AGENTS.md](AGENTS.md): Root portable operating kernel and routing table for every coding agent
 - [.agents/instructions.md](.agents/instructions.md): Binding repository engineering contract, bacterial architecture gate, and resource lifecycle gates
 - [.agents/README.md](.agents/README.md): Skills, workflows, subagents, routing, and evaluation framework
-- [docs/development/documentation.md](docs/development/documentation.md): Dual-audience documentation standard (Hybrid Tiered, dark/light brand SVGs, living Mermaid diagrams, Zero-Archive policy)
+- [docs/development/documentation.md](docs/development/documentation.md): Dual-audience documentation standard (Hybrid Tiered, mobile-first hero graphics, living Mermaid diagrams, Zero-Archive policy)
 
 ## Product and Principles
 
-- [README.md](README.md): Human platform landing page, sovereign topology graphics, live maturity matrix, and quick start
-- [docs/README.md](docs/README.md): Five-pillar documentation atlas
+- [README.md](README.md): Platform overview, capabilities, sovereign architecture map, quick start, and community links
+- [docs/README.md](docs/README.md): Five-pillar documentation hub
 - [docs/product/README.md](docs/product/README.md): Product overview and user journeys
-- [docs/product/capabilities.md](docs/product/capabilities.md): Implemented capability boundaries
-- [docs/product/principles/agent-ontology.md](docs/product/principles/agent-ontology.md): Approved Personal Information Agent identity
-- [docs/product/principles/private-agent-requirements.md](docs/product/principles/private-agent-requirements.md): Private-agent custody, consent, recovery, and erasure north star
+- [docs/product/capabilities.md](docs/product/capabilities.md): Capability boundaries across hosting placements
+- [docs/product/principles/agent-ontology.md](docs/product/principles/agent-ontology.md): Personal Information Agent identity
+- [docs/product/principles/private-agent-requirements.md](docs/product/principles/private-agent-requirements.md): Custody, consent, recovery, and erasure north star
 
 ## Architecture Atlas and Twelve Modules
 
-- [docs/architecture/README.md](docs/architecture/README.md): Architecture hub, topology infographic, and 12-module index
-- [docs/architecture/system.md](docs/architecture/system.md): End-to-end three-layer sovereign system topology
+- [docs/architecture/README.md](docs/architecture/README.md): Architecture hub and 12-module directory
+- [docs/architecture/system.md](docs/architecture/system.md): End-to-end sovereign system architecture and trust boundaries
 - [docs/architecture/engineering-principles.md](docs/architecture/engineering-principles.md): Module boundaries and ownership rules
-- [docs/architecture/modules/README.md](docs/architecture/modules/README.md): Twelve-module visual directory
+- [docs/architecture/modules/README.md](docs/architecture/modules/README.md): Twelve-module directory
 - [docs/architecture/modules/clients.md](docs/architecture/modules/clients.md): Web, iOS, and Android client experience
 - [docs/architecture/modules/one.md](docs/architecture/modules/one.md): Root ADK agent and bounded specialists
 - [docs/architecture/modules/identity.md](docs/architecture/modules/identity.md): Identity, vault custody, and consent scopes
@@ -39,7 +39,7 @@
 
 ## Confidential Sandbox and Google ACE Alignment
 
-- [docs/roadmap/personal-agent/agent-sandbox-microvm-plan.md](docs/roadmap/personal-agent/agent-sandbox-microvm-plan.md): GKE Confidential Sandbox microVM pool, Sentinel egress proxy, unit economics, and Google ACE alignment
+- [docs/roadmap/personal-agent/agent-sandbox-microvm-plan.md](docs/roadmap/personal-agent/agent-sandbox-microvm-plan.md): Confidential Sandbox microVM pool, Sentinel egress proxy, unit economics, and Google ACE alignment
 - [deploy/agent-sandbox/README.md](deploy/agent-sandbox/README.md): Portable `kubernetes-sigs/agent-sandbox` manifests and reconciliation scripts
 
 ## Development and Technical Contracts
@@ -64,6 +64,6 @@
 - [docs/operations/acceptance/private-agents.md](docs/operations/acceptance/private-agents.md): Installed runtime acceptance verification
 - [docs/operations/brand-and-compatibility-contract.md](docs/operations/brand-and-compatibility-contract.md): Brand prose and compatibility identifier policy
 
-## Active Roadmap
+## Roadmap
 
-- [docs/roadmap/README.md](docs/roadmap/README.md): Active unimplemented proposals only (Zero-Archive policy)
+- [docs/roadmap/README.md](docs/roadmap/README.md): Active architecture proposals and research tracks
