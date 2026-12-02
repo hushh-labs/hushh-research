@@ -7,6 +7,7 @@ import EmailUnsubscribePageClient from "./page-client";
 export const metadata: Metadata = {
   title: "Email preferences | Hussh One",
   description: "Manage or pause emails from Hussh One in one click.",
+  referrer: "no-referrer",
   robots: {
     index: false,
     follow: false,

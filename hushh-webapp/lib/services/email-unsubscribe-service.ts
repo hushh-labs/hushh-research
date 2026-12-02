@@ -20,6 +20,10 @@ export type EmailUnsubscribeInspectResult =
       preview: boolean;
     }
   | {
+      state: "legacy";
+      manageHref: string;
+    }
+  | {
       state: "invalid";
     }
   | {
@@ -32,6 +36,10 @@ export type EmailUnsubscribeConfirmResult =
       category: EmailUnsubscribeCategory;
       manageHref: string;
       preview: boolean;
+    }
+  | {
+      state: "legacy";
+      manageHref: string;
     }
   | {
       state: "invalid";
@@ -52,7 +60,16 @@ const ACTIVITY_TOKEN_PATTERN =
 const LIFECYCLE_UPDATES_TOKEN_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\.[0-9a-f]{64}$/i;
 
-const WELCOME_TOKEN_PATTERN = /^welcome\.[0-9a-f]{64}\.[0-9a-f]{64}$/;
+const WELCOME_TOKEN_PATTERN =
+  /^welcome\.[0-9a-f]{64}\.[1-9][0-9]{0,9}\.[0-9a-f]{64}$/;
+
+export function isProductionEmailUnsubscribeEnv(): boolean {
+  return (
+    String(process.env.NEXT_PUBLIC_APP_ENV || "")
+      .trim()
+      .toLowerCase() === "production"
+  );
+}
 
 export function classifyEmailUnsubscribeToken(
   rawToken: string | null | undefined,
@@ -62,7 +79,7 @@ export function classifyEmailUnsubscribeToken(
     return null;
   }
   if (PREVIEW_TOKENS.has(token)) {
-    return "preview";
+    return isProductionEmailUnsubscribeEnv() ? null : "preview";
   }
   if (ACTIVITY_TOKEN_PATTERN.test(token)) {
     return "activity";
@@ -115,18 +132,25 @@ export class EmailUnsubscribeService {
         {
           method: "GET",
           cache: "no-store",
+          referrerPolicy: "no-referrer",
           headers: { Accept: "application/json" },
         },
       );
-      if (response.status === 400 || response.status === 404) {
+      if (response.status === 409) {
+        return {
+          state: "legacy",
+          manageHref: manageHrefForCategory(category),
+        };
+      }
+      if ([400, 404, 410].includes(response.status)) {
         return { state: "invalid" };
       }
       if (!response.ok) {
         return { state: "unavailable" };
       }
       const payload = asRecord(await response.json().catch(() => null));
-      if (payload?.canUnsubscribe !== true) {
-        return { state: "invalid" };
+      if (payload?.version !== 1 || payload?.canUnsubscribe !== true) {
+        return { state: "unavailable" };
       }
       const resolvedCategory =
         payload.category === "activity" ||
@@ -173,6 +197,7 @@ export class EmailUnsubscribeService {
         {
           method: "POST",
           cache: "no-store",
+          referrerPolicy: "no-referrer",
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
@@ -180,14 +205,20 @@ export class EmailUnsubscribeService {
           body: JSON.stringify({ action: "unsubscribe" }),
         },
       );
-      if (response.status === 400 || response.status === 404) {
+      if (response.status === 409) {
+        return {
+          state: "legacy",
+          manageHref: manageHrefForCategory(category),
+        };
+      }
+      if ([400, 404, 410].includes(response.status)) {
         return { state: "invalid" };
       }
       if (!response.ok) {
         return { state: "unavailable" };
       }
       const payload = asRecord(await response.json().catch(() => null));
-      if (payload?.unsubscribed !== true) {
+      if (payload?.version !== 1 || payload?.unsubscribed !== true) {
         return { state: "unavailable" };
       }
       const resolvedCategory =

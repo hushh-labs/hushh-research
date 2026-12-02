@@ -16,7 +16,14 @@ import {
   type EmailUnsubscribeCategory,
 } from "@/lib/services/email-unsubscribe-service";
 
-type PageStatus = "loading" | "ready" | "submitting" | "done" | "invalid" | "error";
+type PageStatus =
+  | "loading"
+  | "ready"
+  | "submitting"
+  | "done"
+  | "legacy"
+  | "invalid"
+  | "error";
 
 const CATEGORY_COPY: Record<
   EmailUnsubscribeCategory,
@@ -88,6 +95,11 @@ export default function EmailUnsubscribePageClient() {
       setStatus("loading");
       const inspected = await EmailUnsubscribeService.inspectToken(token);
       if (cancelled) return;
+      if (inspected.state === "legacy") {
+        setManageHref(inspected.manageHref);
+        setStatus("legacy");
+        return;
+      }
       if (inspected.state === "invalid") {
         setStatus("invalid");
         return;
@@ -113,6 +125,11 @@ export default function EmailUnsubscribePageClient() {
       setCategory(result.category);
       setManageHref(result.manageHref);
       setStatus("done");
+      return;
+    }
+    if (result.state === "legacy") {
+      setManageHref(result.manageHref);
+      setStatus("legacy");
       return;
     }
     if (result.state === "invalid") {
@@ -230,6 +247,30 @@ export default function EmailUnsubscribePageClient() {
                     className="min-h-11 w-full sm:w-auto"
                   >
                     <Link href="/one">Open Hussh One</Link>
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {status === "legacy" ? (
+              <div className="space-y-4 text-center">
+                <div
+                  className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
+                  aria-hidden="true"
+                >
+                  <Mail className="size-5" />
+                </div>
+                <h1 className="font-[family-name:var(--font-app-display)] text-2xl font-semibold tracking-tight">
+                  Manage email updates in your account
+                </h1>
+                <p className="text-sm leading-6 text-[color:var(--app-secondary-label)]">
+                  This older email link needs an account check. Sign in to review or turn off your current email updates.
+                </p>
+                <div className="pt-1">
+                  <Button asChild className="min-h-11 px-6">
+                    <Link href={manageHref}>
+                      Manage email preferences in Hussh One
+                    </Link>
                   </Button>
                 </div>
               </div>
