@@ -77,7 +77,7 @@ def test_welcome_unsubscribe_and_single_delivery_on_disposable_postgres(
             # Apply full prerequisite schema: 201, 370, 418, 419, 423, 427 + 437/438 settlement
             legacy.seed_legacy_history(setup_conn)
             legacy.apply(setup_conn, legacy.CANONICAL, legacy.UAT_OVERLAY)
-            assert legacy.settle(setup_conn, "kept-retained") is True
+            assert legacy.generation(setup_conn, "kept-retained")["cleanup_confirmed"] is True
             enrolled = legacy.enroll(
                 setup_conn,
                 "kept-retained",
