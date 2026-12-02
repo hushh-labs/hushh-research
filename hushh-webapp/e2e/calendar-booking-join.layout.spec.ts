@@ -1,13 +1,23 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { calendarBoardDayFixture } from "./fixtures/calendar-board-day";
 import { openFixture, qaNow, registerCalendarConnectedFixture, screenshotDirectory } from "./fixtures/calendar-connected-workspace-harness";
 
 registerCalendarConnectedFixture();
 
+/** Free time is a view of the Schedule; a slot is one opening to review a booking from. */
+async function chooseAccount(page: Page, email: string) {
+  await page.getByRole("button", { name: /^Show schedule for/ }).click();
+  await page.getByRole("menuitemradio", { name: new RegExp(email) }).click();
+}
+async function openFirstSlot(page: Page) {
+  await page.getByLabel("Calendar view").selectOption("free");
+  await page.getByRole("region", { name: "Available times" }).locator("button[data-opening]").first().click();
+}
+
 test("booking dropdown arrows have a consistent responsive inset", async ({ page }, testInfo) => {
   const { errors, unexpectedRequests } = await openFixture(page, 393, false, "busy", false, true);
-  await page.getByRole("button", { name: /^Schedule from shared free time/ }).click();
+  await openFirstSlot(page);
   const dialog = page.getByRole("dialog", { name: "Schedule meeting" });
   await expect(dialog).toHaveAttribute("data-connect-type-scale", "page");
   await expect(dialog.getByRole("heading", { name: "Schedule meeting" })).toHaveCSS("line-height", "28px");
@@ -52,17 +62,18 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
   expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
 });
 
-test("Board books account B in one click and refreshes its event and free time", async ({ page }) => {
+test("Schedule books account B in one click and refreshes its event and free time", async ({ page }) => {
   const { errors, unexpectedRequests } = await openFixture(page, 393, false, "busy", false, true);
   await page.getByTestId("calendar-fixture-authorize").dispatchEvent("click");
 
-  const work = page.getByRole("group", { name: "Calendar account qa-work@example.com" });
-  const joinTrigger = work.getByRole("link", { name: "Join meeting: QA Client Call 1" });
+  await page.getByRole("button", { name: /^QA Client Call 1/ }).click();
+  const joinTrigger = page.getByRole("dialog").getByRole("link", { name: "Join meeting", exact: true });
   const handoff = new URL((await joinTrigger.getAttribute("href"))!);
   expect(handoff.origin + handoff.pathname).toBe("https://accounts.google.com/AccountChooser");
   expect(handoff.searchParams.get("Email")).toBe("qa-work@example.com");
   expect(handoff.searchParams.get("continue")).toBe("https://meet.google.com/abc-defg-hij?authuser=qa-work%40example.com");
   await expect(joinTrigger).toHaveAttribute("target", "_blank");
+  await page.keyboard.press("Escape");
 
   let created: Record<string, unknown> | null = null;
   let reviewed: Record<string, unknown> | null = null;
@@ -103,14 +114,13 @@ test("Board books account B in one click and refreshes its event and free time",
     return route.fulfill({ json: { action: "create", event: { id: "created-bug-bash", title: "Bug Bash", conference_status: "pending" } } });
   });
 
-  await work.getByRole("tab", { name: "Free time" }).click();
-  const opening = work.getByRole("button", { name: /Schedule from free time.*qa-work@example.com/ });
-  await opening.click();
+  await chooseAccount(page, "qa-work@example.com");
+  await openFirstSlot(page);
   const dialog = page.getByRole("dialog", { name: "Schedule meeting" });
   await expect(dialog.getByLabel("Calendar account and destination")).toHaveCount(0);
   await expect(dialog.getByRole("combobox", { name: "Time zone" })).toHaveCount(0);
   await expect.poll(() => dialog.locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
-  await expect(dialog.getByLabel("Duration")).toHaveValue("60");
+  await expect(dialog.getByLabel("Duration")).toHaveValue("30");
   // The full-width date sits above Start on mobile, and both remain inside the dialog.
   const dialogBox = (await dialog.boundingBox())!;
   const dateBox = (await dialog.getByLabel("Date", { exact: true }).boundingBox())!;
@@ -129,10 +139,10 @@ test("Board books account B in one click and refreshes its event and free time",
   expect(await schedule.evaluate(button => button.scrollWidth)).toBeLessThanOrEqual(await schedule.evaluate(button => button.clientWidth));
   await schedule.click();
   await expect(dialog).toHaveCount(0);
-  await expect(work.getByRole("button", { name: /Schedule from free time/ })).toHaveCount(0);
-  await expect(page.getByText("No shared opening on this day.")).toBeVisible();
-  await work.getByRole("tab", { name: /Events/ }).click();
-  await expect(work.getByRole("button", { name: /Open Bug Bash/ })).toBeVisible();
+  // Google confirmed the event, so the day reads again: the booked time is no longer an opening.
+  await expect(page.getByRole("region", { name: "Available times" }).locator("button[data-opening]")).toHaveCount(0);
+  await page.getByLabel("Calendar view").selectOption("day");
+  await expect(page.getByRole("button", { name: /^Bug Bash/ })).toBeVisible();
   expect(created).toMatchObject({ account_id: "work", checked_account_ids: ["default", "work", "projects"], title: "Bug Bash", meeting_type: "google_meet", attendees: ["guest@example.com"], send_updates: true });
   expect(unexpectedRequests).toEqual([]);
   expect(errors).toEqual([]);
@@ -142,9 +152,8 @@ for (const width of [320, 393]) {
   test(`booking fields and guest controls remain reachable in a short viewport at ${width}px`, async ({ page }) => {
     const { errors, unexpectedRequests } = await openFixture(page, width, false, "busy", false, true);
     await page.setViewportSize({ width, height: 620 });
-    const work = page.getByRole("group", { name: "Calendar account qa-work@example.com" });
-    await work.getByRole("tab", { name: "Free time" }).click();
-    await work.getByRole("button", { name: /Schedule from free time.*qa-work@example.com/ }).click();
+    await chooseAccount(page, "qa-work@example.com");
+    await openFirstSlot(page);
     const dialog = page.getByRole("dialog", { name: "Schedule meeting" });
     await expect.poll(() => dialog.evaluate(element => element.getAnimations().filter(animation => animation.playState === "running").length)).toBe(0);
     const guest = `${"calendar-guest-".repeat(4)}@a-long-guest-domain.example.test`;

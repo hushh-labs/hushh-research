@@ -363,6 +363,7 @@ OWNER_REACHABLE_PATHS = frozenset(
     {
         "/api/one/pod/answers/compose",
         "/api/one/pod/actions/gmail/proposals",
+        "/api/one/pod/actions/calendar/proposals",
         "/api/one/pod/actions/{proposal_id}/confirm",
         "/api/one/pod/actions/{proposal_id}/status",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/catalog",
@@ -406,6 +407,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/calendar/events",
         "/api/one/pod/calendar/schedule/today",
         "/api/one/pod/calendar/schedule/availability",
+        "/api/one/pod/calendar/schedule/event",
         "/api/one/pod/calendar/sync",
         "/api/one/pod/gmail/todos",
         "/api/one/pod/gmail/followups/brief",

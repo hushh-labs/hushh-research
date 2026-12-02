@@ -86,6 +86,12 @@ export type CalendarBoardDay = {
   accounts: CalendarBoardAccount[]; people?: CalendarInvitationsResponse["people"]; complete: boolean; conflicts_complete: boolean;
   conflicts: CalendarBoardConflict[]; shared_free_windows: CalendarOpening[]; checked_at: string;
 };
+/** Events on every connected account across inclusive civil dates; free time and conflicts stay with the day read. */
+export type CalendarBoardRangeAccount = {
+  account_id: string; google_email: string; connection_status: string; status: "complete" | "incomplete" | "needs_reauth";
+  events: CalendarEventSummary[]; unreadable_calendars: CalendarSource[]; error?: string; reason_code?: string;
+};
+export type CalendarBoardRange = { start_date: string; end_date: string; time_zone: string; accounts: CalendarBoardRangeAccount[]; complete: boolean; checked_at: string };
 export type CalendarEventRef = { account_id: string; calendar_id: string; event_id: string };
 export type CalendarConflictPreview = {
   kind: "keep" | "decline"; ref: CalendarEventRef; title: string;
@@ -141,7 +147,7 @@ async function privateCalendarStatus(): Promise<GoogleCalendarStatus> {
 }
 
 /** Bounded Schedule reads on the owner's admitted pod. Idempotent, so an idle sandbox may be woken and retried. */
-async function privateScheduleRead<T>(path: string, body: object, auth: { signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<T> {
+export async function privateScheduleRead<T>(path: string, body: object, auth: { signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<T> {
   if (auth.isEffectCurrent?.() === false) throw new DOMException("Superseded", "AbortError");
   const response = await readOwnerConnectorWithWake(() => ApiService.ownerPodRequest(path, {
     method: "POST", cache: "no-store", signal: auth.signal,

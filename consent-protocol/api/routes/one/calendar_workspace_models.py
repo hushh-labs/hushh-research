@@ -151,6 +151,14 @@ class CalendarBoardDay(CalendarDay):
     )
 
 
+class CalendarBoardRange(BaseModel):
+    """Inclusive civil dates for the Week and Month views (at most six weeks)."""
+
+    start_date: str = Field(min_length=10, max_length=10)
+    end_date: str = Field(min_length=10, max_length=10)
+    time_zone: str = Field(min_length=1, max_length=128)
+
+
 class CalendarEventRef(BaseModel):
     account_id: str = Field(min_length=1, max_length=128)
     calendar_id: str = Field(min_length=1, max_length=1024)

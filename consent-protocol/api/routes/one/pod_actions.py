@@ -60,6 +60,22 @@ class ActionConfirmation(BaseModel):
     review_contract: StrictInt | None = Field(default=None, ge=1, le=1)
 
 
+class CalendarCreateProposal(BaseModel):
+    """A new event the owner reviewed on Schedule: the exact terms, nothing implied."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    title: str = Field(min_length=1, max_length=512)
+    start_at: str = Field(min_length=20, max_length=40)
+    end_at: str = Field(min_length=20, max_length=40)
+    time_zone: str = Field(min_length=1, max_length=128)
+    attendees: list[str] = Field(default_factory=list, max_length=50)
+    description: str = Field(default="", max_length=8000)
+    location: str = Field(default="", max_length=512)
+    meeting_type: Literal["google_meet", "external_link", "in_person"] = "google_meet"
+    meeting_link: str = Field(default="", max_length=2048)
+
+
 class _GmailProposalPort(Protocol):
     async def propose_email(
         self,
@@ -168,6 +184,102 @@ async def pod_gmail_proposal_route(
     except ValidationError:
         raise _refused(422, "GMAIL_DELIVERY_INVALID") from None
     return await run_gmail_proposal(payload, **door)
+
+
+async def run_calendar_proposal(
+    payload: CalendarCreateProposal,
+    *,
+    consent_token: str,
+    verifier: Any = None,
+    session: Optional[dict] = None,
+    calendar: Any = None,
+) -> dict:
+    """Prepare one Calendar create for the owner to confirm. Preparation writes nothing.
+
+    The agent's own Google login rechecks every checked calendar for the exact interval and
+    returns the live overlaps, so a newly occupied slot is reported before the owner confirms
+    and again at confirmation. Confirmation is the existing one-time `gcal_` door.
+    """
+    from hushh_mcp.services.pod_owner_cloud import (
+        personal_sandbox_workspace_runtime,
+        pod_owner_user_id,
+    )
+
+    if not personal_sandbox_workspace_runtime():
+        raise HTTPException(404, detail="not found")
+    claims = await admit_owner_local(
+        consent_token, verifier=verifier, session=session, scope=SCOPE_POD_ACT
+    )
+    if not claims.get("user_id") or claims["user_id"] != pod_owner_user_id():
+        raise _refused(403, "OWNER_MISMATCH")
+    owner = str(claims["user_id"])
+    try:
+        if calendar is None:
+            from hushh_mcp.services.pod_google_connections import pod_calendar_service
+
+            calendar = pod_calendar_service()
+        if calendar is None:
+            raise _refused(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
+        proposal = await calendar.propose(
+            user_id=owner,
+            action="create",
+            payload={**payload.model_dump(), "send_updates": bool(payload.attendees)},
+        )
+        plan = proposal["plan"]
+        overlaps = [
+            {
+                "start_at": str((item.get("start") or {}).get("dateTime") or ""),
+                "end_at": str((item.get("end") or {}).get("dateTime") or ""),
+            }
+            for item in plan.get("conflicts") or []
+            if isinstance(item, dict)
+        ]
+        return {
+            "proposal_id": proposal["proposal_id"],
+            "expires_at": proposal["expires_at"],
+            "confirmation_required": True,
+            "plan": {
+                "account_id": plan.get("account_id") or "default",
+                "title": plan.get("title"),
+                "start_at": plan.get("start_at"),
+                "end_at": plan.get("end_at"),
+                "time_zone": plan.get("time_zone"),
+                "attendees": plan.get("attendees") or [],
+                "description": plan.get("description") or "",
+                "location": plan.get("location") or "",
+                "meeting_type": payload.meeting_type,
+                "meeting_link": payload.meeting_link,
+            },
+            "overlaps": overlaps,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - no provider content in failures
+        raise _explain(exc) from None
+
+
+@router.post("/actions/calendar/proposals")
+async def pod_calendar_proposal_route(
+    request: Request,
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    from hushh_mcp.services.pod_owner_cloud import personal_sandbox_workspace_runtime
+
+    if not personal_sandbox_workspace_runtime():
+        raise HTTPException(404, detail="not found")
+    door = await owner_local_door(x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True)
+    await admit_owner_local(**door, scope=SCOPE_POD_ACT)
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 64 * 1024:
+            raise _refused(413, "CALENDAR_PROPOSAL_TOO_LARGE")
+        raw.extend(chunk)
+    try:
+        payload = CalendarCreateProposal.model_validate_json(raw)
+    except ValidationError:
+        raise _refused(422, "CALENDAR_PROPOSAL_INVALID") from None
+    return await run_calendar_proposal(payload, **door)
 
 
 def _refused(status: int, code: str) -> HTTPException:

@@ -203,9 +203,22 @@ class CalendarScheduleService:
         return await asyncio.to_thread(self.db.execute_raw, sql, params)
 
     async def today(
-        self, *, user_id: str, date: str, time_zone: str, include_hidden_invitations: bool = False
+        self,
+        *,
+        user_id: str,
+        date: str,
+        time_zone: str,
+        include_hidden_invitations: bool = False,
+        through: str | None = None,
     ):
-        start, end = day_window(date, time_zone)
+        """One civil day, or the inclusive civil dates ``date`` through ``through``.
+
+        The range form feeds the Week and Month views with exactly the same
+        per-event contract as a single day, so a meeting never reads differently
+        in two views.
+        """
+        start = day_window(date, time_zone)[0]
+        end = day_window(through or date, time_zone)[1]
         binding = await self._read_binding(user_id)
         calendars = await self._included_calendars(user_id, binding=binding)
         unreadable = [
@@ -225,6 +238,7 @@ class CalendarScheduleService:
                     end=end,
                     binding=binding,
                     include_hidden_invitations=include_hidden_invitations,
+                    through=through,
                 )
 
         tasks = [
@@ -265,6 +279,7 @@ class CalendarScheduleService:
         return {
             "events": events,
             "date": date,
+            **({"through": through} if through else {}),
             "time_zone": time_zone,
             "calendars": calendars,
             "unreadable_calendars": unreadable,
@@ -272,7 +287,16 @@ class CalendarScheduleService:
         }
 
     async def _day_events(
-        self, *, user_id, calendar, date, start, end, binding, include_hidden_invitations=False
+        self,
+        *,
+        user_id,
+        calendar,
+        date,
+        start,
+        end,
+        binding,
+        include_hidden_invitations=False,
+        through=None,
     ):
         # Google matches all-day dates using the source calendar's zone. Fetch
         # around both civil days, then apply the selected day's exact contract.
@@ -280,7 +304,8 @@ class CalendarScheduleService:
         query_start, query_end = start - timedelta(days=2), end + timedelta(days=2)
         if calendar.get("time_zone"):
             try:
-                source_start, source_end = day_window(date, calendar["time_zone"])
+                source_start = day_window(date, calendar["time_zone"])[0]
+                source_end = day_window(through or date, calendar["time_zone"])[1]
                 query_start, query_end = min(start, source_start), max(end, source_end)
             except GoogleConnectionError:
                 # Some valid source zones skip/repeat midnight. Keep the broad
@@ -306,7 +331,7 @@ class CalendarScheduleService:
                     raise _error(
                         "The day's events could not be checked.", 502, "calendar_invalid_response"
                     )
-                if not self._event_in_day(event, date=date, start=start, end=end):
+                if not self._event_in_day(event, date=date, start=start, end=end, through=through):
                     continue
                 events[event["id"]] = {
                     **event,
@@ -335,7 +360,7 @@ class CalendarScheduleService:
         raise _error("Too many events to load this day. Open Google Calendar to see them all.")
 
     @staticmethod
-    def _event_in_day(event, *, date, start, end):
+    def _event_in_day(event, *, date, start, end, through=None):
         try:
             left, right = event["start"], event["end"]
             if left.get("date") and right.get("date"):
@@ -343,7 +368,10 @@ class CalendarScheduleService:
                 last = local_date.fromisoformat(right["date"])
                 if last <= first:
                     raise ValueError()
-                return first <= local_date.fromisoformat(date) < last
+                # An all-day event ends on an exclusive civil date.
+                return first <= local_date.fromisoformat(through or date) and last > (
+                    local_date.fromisoformat(date)
+                )
             first = datetime.fromisoformat(left["dateTime"].replace("Z", "+00:00"))
             last = datetime.fromisoformat(right["dateTime"].replace("Z", "+00:00"))
             if first.tzinfo is None or last.tzinfo is None or last <= first:
