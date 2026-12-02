@@ -144,7 +144,7 @@ Mirrors the Information Marketplace chat (`InformationChatService` +
   (messages, suggestion chips, composer). Rendered on the Gmail page when
   connected + vault unlocked.
 
-## Data flow
+## Information flow
 
 ```
 Gmail page (connected)

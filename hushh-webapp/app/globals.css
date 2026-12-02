@@ -6933,13 +6933,13 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   display: block;
   min-width: 0;
   overflow: visible;
-  border-radius: 1.5rem;
+  border-radius: 1.625rem;
 }
 
 [data-agent-dock-surface="voice"] {
   /* Same resting frame as the one-line composer: only content changes on
    * route navigation. Taller drafts still grow inside the bounded editor. */
-  border-radius: 1.5rem;
+  border-radius: 1.625rem;
   padding-block: 0.25rem;
 }
 
@@ -6947,7 +6947,8 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 [data-agent-dock-surface="voice"][data-native-dock-owned="true"] {
   padding-block: 0;
 }
-[data-agent-bar-retained] [data-agent-bar-extras]:not(:empty) {
+[data-agent-bar-retained] [data-agent-bar-extras]:not(:empty),
+[data-agent-bar-retained] [data-agent-bar-composer-extras]:not(:empty) {
   margin-bottom: 0.5rem;
 }
 [data-agent-dock-voice][hidden],
@@ -6976,10 +6977,12 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 }
 
 .agent-chat-composer-compact {
-  padding: 0.25rem 0.5rem 0.25rem 1rem;
+  min-height: 3.25rem;
+  border-radius: 9999px;
+  padding: 0.25rem 0.25rem 0.25rem 1rem;
 }
 .agent-chat-composer-compact:has([data-testid="agent-chat-attach-trigger"]) {
-  padding: 0.25rem 0.5rem;
+  padding: 0.25rem;
 }
 .agent-chat-composer-field {
   box-sizing: border-box;

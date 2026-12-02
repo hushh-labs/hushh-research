@@ -7,9 +7,11 @@ import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 
 import {
   classifyClientAttachmentLane,
+  humanizeAttachmentError,
   MAX_CHAT_ATTACHMENTS,
   normalizeClientMimeType,
   optimizeMobilePhotoIfNeeded,
+  promoteChatAttachmentToFiles,
   uploadStagedChatAttachment,
   validateIncomingChatFiles,
   type AgentMediaAttachment,
@@ -67,10 +69,21 @@ export function useChatAttachments(threadId: string | null) {
           threadId,
           source,
           signal: controller.signal,
+          onWaking: () => {
+            setPendingAttachments((current) =>
+              current.map((item) =>
+                item.localId === localId && item.status !== "ready"
+                  ? { ...item, status: "waking" }
+                  : item,
+              ),
+            );
+          },
           onProgress: (progress) => {
             setPendingAttachments((current) =>
               current.map((item) =>
-                item.localId === localId ? { ...item, progress } : item,
+                item.localId === localId
+                  ? { ...item, status: "uploading", progress }
+                  : item,
               ),
             );
           },
@@ -97,10 +110,7 @@ export function useChatAttachments(threadId: string | null) {
         );
       } catch (error) {
         if (controller.signal.aborted) return;
-        const message =
-          error instanceof Error && error.message
-            ? error.message
-            : "Encrypted upload failed.";
+        const message = humanizeAttachmentError(error);
         setPendingAttachments((current) =>
           current.map((item) =>
             item.localId === localId
@@ -243,8 +253,48 @@ export function useChatAttachments(threadId: string | null) {
     [pendingAttachments],
   );
 
+  const promoteAttachment = useCallback(
+    async (localId: string) => {
+      const target = attachmentsRef.current.find((item) => item.localId === localId);
+      if (!target?.fileId || target.promoted || target.promoting) return;
+      setPendingAttachments((current) =>
+        current.map((item) =>
+          item.localId === localId ? { ...item, promoting: true } : item,
+        ),
+      );
+      try {
+        await promoteChatAttachmentToFiles({
+          fileId: target.fileId,
+          threadId,
+        });
+        setPendingAttachments((current) =>
+          current.map((item) =>
+            item.localId === localId
+              ? { ...item, promoted: true, promoting: false }
+              : item,
+          ),
+        );
+        toast.success(`Saved "${target.name}" to One Files.`);
+      } catch (error) {
+        setPendingAttachments((current) =>
+          current.map((item) =>
+            item.localId === localId ? { ...item, promoting: false } : item,
+          ),
+        );
+        toast.error(humanizeAttachmentError(error));
+      }
+    },
+    [threadId],
+  );
+
   const hasUploadingAttachments = useMemo(
-    () => pendingAttachments.some((item) => item.status === "optimizing" || item.status === "uploading"),
+    () =>
+      pendingAttachments.some(
+        (item) =>
+          item.status === "optimizing" ||
+          item.status === "waking" ||
+          item.status === "uploading",
+      ),
     [pendingAttachments],
   );
 
@@ -277,6 +327,7 @@ export function useChatAttachments(threadId: string | null) {
     selectOneFile,
     removeAttachment,
     retryAttachment,
+    promoteAttachment,
     clearAttachments,
     restoreReadyAttachments,
   };

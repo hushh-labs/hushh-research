@@ -78,6 +78,13 @@ export type MailBrief = {
   account: string;
   generatedAt: string;
   scanInProgress?: boolean;
+  /**
+   * The private agent used its time and saved its place. Ask again to carry on: nothing is
+   * wrong, and nothing read so far needs reading again.
+   */
+  scanPaused?: boolean;
+  /** Conversations read so far, and about how many the mailbox holds when that is known. */
+  scanProgress?: { checked: number; total: number | null };
   coverage: { messages: number; windowDays: number; mayBePartial: boolean };
   attention: AttentionItem[];
   updates: UpdateItem[];
@@ -231,6 +238,12 @@ function unique<T extends { id: string }>(items: T[]): T[] {
   return items.filter((item) => (seen.has(item.id) ? false : (seen.add(item.id), true)));
 }
 
+function scanProgress(scan: Record<string, unknown> | null): { scanProgress?: MailBrief["scanProgress"] } {
+  if (!scan || scan.complete !== false || typeof scan.checked !== "number" || !Number.isFinite(scan.checked)) return {};
+  const total = typeof scan.total === "number" && Number.isFinite(scan.total) && scan.total >= scan.checked ? scan.total : null;
+  return { scanProgress: { checked: scan.checked, total } };
+}
+
 export function parseMailBrief(body: unknown): MailBrief {
   const root = record(body);
   const coverage = record(root?.coverage);
@@ -254,6 +267,8 @@ export function parseMailBrief(body: unknown): MailBrief {
     account,
     generatedAt,
     ...(record(root.scan)?.complete === false && {scanInProgress: true}),
+    ...(record(root.scan)?.paused === true && record(root.scan)?.complete === false && {scanPaused: true}),
+    ...scanProgress(record(root.scan)),
     coverage: {
       messages: coverage.messages,
       windowDays: coverage.window_days,

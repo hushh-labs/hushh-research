@@ -102,7 +102,7 @@ For any failure, capture:
 
 | Area | Result | Evidence |
 | --- | --- | --- |
-| setup and data path |  |  |
+| setup and information path |  |  |
 | permissions |  |  |
 | share happy path |  |  |
 | duplicate notification guard |  |  |

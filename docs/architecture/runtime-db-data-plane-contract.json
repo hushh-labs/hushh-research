@@ -624,6 +624,22 @@
       "expected_row_growth": "frozen_pending_device_owned_reader"
     },
     {
+      "id": "calendar_incremental_sync_state",
+      "owner": "backend-runtime-governance",
+      "data_class": "personal_metadata",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "calendar_event_index",
+        "calendar_sync_cursors"
+      ],
+      "primary_access_path": "Calendar sync service behind POST /api/one/calendar/sync and the existing 15-minute follow-up scheduler tick. Every read and write is scoped to the owner, the selected Google account and the calendar.",
+      "retention_policy": "One cursor per owner, account and calendar, created when the owner first syncs and refreshed by the scheduler only for cursors that already exist. A full resync writes a new generation and removes the old one only once the new one is complete. A cursor whose grant is gone, or whose calendar no longer exists, is forgotten.",
+      "deletion_behavior": "Disconnecting Calendar forgets the account's cursors and index. Owner deletion removes both tables through the actor_profiles cascade. A different Google login for the same owner never inherits the previous account's index.",
+      "trust_boundary": "Time facts and identifiers only: provider event id, etag, last-updated, status, start and end instants, all-day flag, time zone, recurring-series link, transparency and a digest of the iCalendar uid. No titles, descriptions, attendees, locations, links, addresses or credentials. Anything that needs content, and every mutation, reads the live provider again.",
+      "plaintext_posture": "owner_account_calendar_provider_ids_instants_status_and_opaque_sync_token_only",
+      "expected_row_growth": "one_cursor_per_synced_calendar_and_one_index_row_per_event_in_the_sync_window_until_disconnect_or_account_deletion"
+    },
+    {
       "id": "calendar_email_followup_operational_state",
       "owner": "backend-runtime-governance",
       "data_class": "personal_encrypted",

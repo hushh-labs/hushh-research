@@ -35,7 +35,7 @@ components; it blocks remote requests and does not contact UAT.
    for the requester, owner, investor and verified advisor as appropriate. Use
    account aliases (for example, `qa_buyer`) in the manifest. Use synthetic
    inbox messages, statements and files with a unique run label. Do not mutate
-   the shared reviewer's data or clear old activity on a real account.
+   the shared reviewer's information or clear old activity on a real account.
 3. Confirm Stripe **test mode** and Plaid **Sandbox** from the actual provider
    context before creating any payment or connection. Do not simulate a bank
    transfer by writing to Feed. The retired shared runtime has historical

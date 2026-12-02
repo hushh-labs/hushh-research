@@ -161,7 +161,7 @@ sequenceDiagram
 
 Import rule: statement parsing does not give Kai or the import agent broad access to the
 vault. Plaid calls transiently process provider tokens and readable responses on the backend;
-the device seals connection data before writing the encrypted domain. This diagram describes
+the device seals connection information before writing the encrypted domain. This diagram describes
 the vault route, not completion of legacy server-row cleanup in deployed environments.
 
 ## Dynamic View: One Email KYC

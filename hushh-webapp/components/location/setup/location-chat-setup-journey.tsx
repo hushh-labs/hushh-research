@@ -3,14 +3,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { useRouter } from "next/navigation";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
-import { LocationSetupFlow } from "@/components/location/setup/location-setup-flow";
 import {
-  advanceLocationChatSetup, getLocationChatSetupPhase, locationChatSetupReturnUrl, LOCATION_CHAT_SETUP_PARAM,
+  advanceLocationChatSetup, getLocationChatSetupPhase, locationChatSetupReturnUrl,
 } from "@/lib/agent/location-chat-setup-handoff";
 import { useAuth } from "@/lib/firebase/auth-context";
-import { getSetupProgress, LOCATION_SHARING_CONSENT_VERSION } from "@/lib/location/setup-progress";
-import { useBackLayer } from "@/lib/navigation/back-layers";
+import {
+  getLocationAccountSettings,
+  LocationAccountSettingsResource,
+  updateLocationAccountSettings,
+} from "@/lib/location/account-settings";
+import { LOCATION_SHARING_CONSENT_VERSION } from "@/lib/location/setup-progress";
 import { Button } from "@/lib/morphy-ux/button";
+import { bootstrapCurrentUserLocationRecipientKey } from "@/lib/one-location/key-bootstrap";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -32,13 +36,13 @@ export function LocationChatSetupJourney({ handoffId, Intro }: {
     current.current = scope;
     return () => { current.current = null; };
   }, [scope]);
-  const [loaded, setLoaded] = useState<{ scope: typeof scope; phase: "intro" | "consent" } | null>(null);
-  const [retry, setRetry] = useState<{ scope: typeof scope; phase: "intro" | "consent" } | null>(null);
+  const [loaded, setLoaded] = useState<typeof scope>(null);
+  const [retry, setRetry] = useState<typeof scope>(null);
   useEffect(() => {
     let mounted = true;
     if (scope) void getLocationChatSetupPhase(scope).then((phase) => {
       if (!mounted || current.current !== scope) return;
-      if (phase === "intro" || phase === "consent") setLoaded({ scope, phase });
+      if (phase === "intro") setLoaded(scope);
       else router.replace(phase ? locationChatSetupReturnUrl(handoffId) : ROUTES.HOME);
     });
     else if (!loading && !userId) router.replace(ROUTES.HOME);
@@ -51,44 +55,48 @@ export function LocationChatSetupJourney({ handoffId, Intro }: {
     if (current.current === scope) router.replace(saved ? locationChatSetupReturnUrl(handoffId) : ROUTES.HOME);
   }
   const cancel = () => finish("cancelled");
-  useBackLayer(ROUTES.ONE_LOCATION, loaded?.scope === scope && loaded?.phase === "consent" ? 1 : 0,
-    () => { void cancel(); return true; }, { [LOCATION_CHAT_SETUP_PARAM]: handoffId });
 
-  async function completedWithCurrentConsent() {
+  async function settleCanonicalOnboarding() {
     if (!scope || !vaultOwnerToken || current.current !== scope) return false;
-    const progress = await getSetupProgress(vaultOwnerToken);
-    return current.current === scope && (!progress.user_id || progress.user_id === scope.ownerId) &&
-      progress.completed && progress.consent_version === LOCATION_SHARING_CONSENT_VERSION && Boolean(progress.consent_accepted_at);
+    await bootstrapCurrentUserLocationRecipientKey({
+      userId: scope.ownerId,
+      vaultOwnerToken,
+      vaultKey: scope.vaultKey,
+    });
+    if (current.current !== scope) return false;
+    const existing = await getLocationAccountSettings(vaultOwnerToken);
+    if (current.current !== scope) return false;
+    if (existing.user_id && existing.user_id !== scope.ownerId) return false;
+    const settings = existing.sharing_state === "on" && existing.sharing_consent_version === LOCATION_SHARING_CONSENT_VERSION && existing.sharing_consent_accepted_at
+      ? existing
+      : (await updateLocationAccountSettings(vaultOwnerToken, {
+          sharingState: "on",
+          consentVersion: LOCATION_SHARING_CONSENT_VERSION,
+        })).settings;
+    if (current.current !== scope) return false;
+    if (settings.user_id && settings.user_id !== scope.ownerId) return false;
+    LocationAccountSettingsResource.write(scope.ownerId, settings);
+    return settings.sharing_state === "on" &&
+      settings.sharing_consent_version === LOCATION_SHARING_CONSENT_VERSION &&
+      Boolean(settings.sharing_consent_accepted_at);
   }
   async function finishIntro() {
     if (!scope || current.current !== scope) return;
     try {
-      if (await completedWithCurrentConsent()) return finish("completed");
-    } catch {
-      if (current.current === scope) setRetry({ scope, phase: "intro" });
-      return;
-    }
-    if (current.current !== scope) return;
-    if (await advanceLocationChatSetup(scope, "consent") && current.current === scope) setLoaded({ scope, phase: "consent" });
-    else if (current.current === scope) router.replace(ROUTES.HOME);
-  }
-  async function finishConsent() {
-    try {
-      if (await completedWithCurrentConsent()) return finish("completed");
-    } catch { /* Offer the same retry when the server cannot verify progress. */ }
-    if (current.current === scope) setRetry({ scope, phase: "consent" });
+      if (await settleCanonicalOnboarding()) return finish("completed");
+    } catch { /* Offer retry below when the server cannot verify sharing setup. */ }
+    if (current.current === scope) setRetry(scope);
   }
 
   if (!loading && !scope) return <div className="space-y-3 p-4">
     <p role="status">Unlock your vault to continue Location setup.</p>
     <Button onClick={() => router.replace(locationChatSetupReturnUrl(handoffId))}>Return to Chat</Button>
   </div>;
-  if (retry && retry.scope === scope) return <div className="space-y-3 p-4">
+  if (retry && retry === scope) return <div className="space-y-3 p-4">
     <p role="status">Location couldn’t verify your sharing setup.</p>
-    <Button onClick={() => { setRetry(null); void (retry.phase === "intro" ? finishIntro() : finishConsent()); }}>Try again</Button>
+    <Button onClick={() => { setRetry(null); void finishIntro(); }}>Try again</Button>
     <Button variant="plain" onClick={() => void cancel()}>Return to Chat</Button>
   </div>;
-  if (!scope || loaded?.scope !== scope) return <HushhLoader variant="page" label="Opening Location setup…" />;
-  if (loaded.phase === "intro") return <Intro complete={finishIntro} cancel={cancel} />;
-  return <LocationSetupFlow mode="setup" onSetupComplete={finishConsent} onSetupSkip={cancel} />;
+  if (!scope || loaded !== scope) return <HushhLoader variant="page" label="Opening Location setup…" />;
+  return <Intro complete={finishIntro} cancel={cancel} />;
 }

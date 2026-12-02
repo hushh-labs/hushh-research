@@ -90,7 +90,7 @@ rate limits `429` and unavailable dependencies `503`. No response before mailbox
 reveals account existence. Validation errors never echo input secrets. Successful
 login grants identity only; the vault and scoped consent retain their own gates.
 
-All data access is gated by consent tokens. Firebase auth is only used to bootstrap the initial VAULT_OWNER token.
+All information access is gated by consent tokens. Firebase auth is only used to bootstrap the initial VAULT_OWNER token.
 
 Founder-language note:
 
@@ -115,7 +115,7 @@ POST /api/consent/vault-owner-token  (Firebase Bearer)
 | Token Type         | Purpose                            | Duration | Auth Format                                    |
 | ------------------ | ---------------------------------- | -------- | ---------------------------------------------- |
 | Firebase ID Token  | Identity verification only         | 1 hour   | `Bearer <firebase-id-token>`                   |
-| VAULT_OWNER Token  | Consent + identity for all data    | 24 hours | `Bearer <vault-owner-token>`                   |
+| VAULT_OWNER Token  | Consent + identity for all information    | 24 hours | `Bearer <vault-owner-token>`                   |
 | Agent Scoped Token | Delegated MCP agent access         | 7 days   | `Bearer <consent-token>`                       |
 | Developer Token    | External API and remote MCP access | N/A      | `Authorization: Bearer <developer-token>` only |
 
@@ -459,7 +459,7 @@ or rejoining starts a new history window.
 | POST | `/api/one/circles/{circle}/chat/read` | Visible sequence watermark; atomically marks recipient messages and derived Feed rows read |
 | PUT | `/api/one/circles/{circle}/chat/preferences` | `muted` disables queued system pushes while preserving chat and Feed |
 | PUT / DELETE | `/api/one/circles/{circle}/chat/messages/{message}/reactions/{emoji}` | Add/remove the caller's exact emoji on a currently visible message; idempotent, multiple choices per caller; returns authoritative counts and viewer flags |
-| PUT | `/api/one/circles/{circle}/photo` | Current owner of an active ordinary circle saves/removes a normalized PNG/JPEG/WebP data URL; bounded private overview response |
+| PUT | `/api/one/circles/{circle}/photo` | Current owner of an active ordinary circle saves/removes a normalized PNG/JPEG/WebP information URL; bounded private overview response |
 
 Transcript pages deduplicate identity photos in `senders` and cap their combined
 UTF-8 size at 2 MB, falling back to initials without dropping messages. The
@@ -538,7 +538,7 @@ commands and their immutable command bindings.
 The new chat wire uses camelCase directly on all surfaces. Clients encrypt a
 fresh AES-256-GCM content key per message, wrap it to every recipient using the
 existing vault-synced P-256 recipient keys, and authenticate Circle, client
-message ID, sender, recipient and payload kind as additional data. Text, image
+message ID, sender, recipient and payload kind as additional information. Text, image
 bytes, filename and MIME metadata remain encrypted. Feed carries Circle identifiers
 and generic activity. System pushes may carry a sender-sealed bounded snippet
 and server-sealed canonical identity, both encrypted to independent installation
@@ -651,7 +651,7 @@ is involved; see the guide for privacy, cancellation and compatibility contracts
 
 
 - [Architecture](../../architecture/system.md) -- System overview and tri-flow
-- [Personal Knowledge Model](../../../consent-protocol/docs/reference/personal-knowledge-model.md) -- Data storage endpoints
+- [Personal Knowledge Model](../../../consent-protocol/docs/reference/personal-knowledge-model.md) -- Information storage endpoints
 - [Consent Protocol](../../../consent-protocol/docs/reference/consent-protocol.md) -- Token lifecycle
 
 ### Connect directory request budgets

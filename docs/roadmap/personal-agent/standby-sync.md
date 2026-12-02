@@ -50,7 +50,7 @@ Sync is a separate hub-mediated exchange, not a relay.
 Verified in code (2026-10-02): connector OAuth credentials are held by the hub,
 encrypted (`hushh_mcp/services/external_connector_credentials_service.py`), or in the
 person's vault for MCP connections (`hushh_mcp/one_adk/mcp_oauth_storage.py`). The agent
-reaches them through the hub's data door. So both placements already use the same
+reaches them through the hub's information door. So both placements already use the same
 connector logins, a switch needs no re-confirmation, and no live token is ever copied
 into a second cloud. "Carry connector logins" is satisfied by construction.
 
@@ -65,7 +65,7 @@ primary automatically at promotion.
   standby per person: target and cloud coordinates, address, pod public keys, the last
   synced sequence and head hash, and the last sync time. A placement epoch increments on
   every promotion.
-- **Role is data, not a flag, and it lives outside the log.** The hub tells an agent its
+- **Role is information, not a flag, and it lives outside the log.** The hub tells an agent its
   role in a signed hub proof; the agent stores it as a sealed `pod_role_v1` object in its
   own storage, beside its identity key, never as a log record (see E1). A standby refuses
   turns and every write except sync import.

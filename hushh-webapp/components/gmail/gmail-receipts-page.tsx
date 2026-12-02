@@ -7,7 +7,7 @@ import type { MailAccountIntent } from "@/lib/one/connector-credential-seal";
 import { disconnectPrivateMailAccount } from "@/lib/services/private-google-connections";
 import { PrivateMailOverview, type PrivateDraftRequest } from "./private-mail-overview";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
-import { ownerRequiresByocIsolation } from '@/lib/one/byoc-isolation';
+import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
@@ -58,6 +58,7 @@ import type { DraftRequest } from "@/components/gmail/mail-brief";
 import { MailFollowupsEntry } from "@/components/gmail/mail-followups-entry";
 import { MailFollowups } from "@/components/gmail/mail-followups";
 import { MailHeader } from "@/components/gmail/mail-header";
+import { MailPrivateAgentNotice } from "@/components/gmail/mail-private-agent-notice";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import briefStyles from "@/components/gmail/mail-brief.module.css";
 import { MailOverviewError, prepareMailReply } from "@/lib/mail/mail-overview-client";
@@ -1068,8 +1069,12 @@ function MailPageContent({
     const operationDeadline = Date.now() + GMAIL_OAUTH_POPUP_TIMEOUT_MS;
     if (!user || !userId || gmailActionBusy !== null) return Promise.resolve(false);
     const operationOwner = userId;
-    const privateConnect = async (): Promise<boolean | null> => {
-      const privateAgent = await ownerRequiresByocIsolation();
+    const privateConnect = async (forcePrivate = false): Promise<boolean | null> => {
+      const privateAgent =
+        forcePrivate ||
+        privateMail ||
+        gmail.status?.private_agent_required === true ||
+        (await ownerUsesPrivateConnectorCustody(operationOwner));
       if (gmailOwnerIdRef.current !== operationOwner) return false;
       if (!privateAgent) return null;
       if (!vaultKey || !vaultOwnerToken || !isVaultUnlocked) { toast.error('Unlock your vault to connect Google.'); return false; }
@@ -1079,18 +1084,51 @@ function MailPageContent({
         isCurrent: () => gmailOwnerIdRef.current === operationOwner,
       });
       if (gmailOwnerIdRef.current !== operationOwner) return false;
-      if (!outcome.ok) {
+      if (!outcome.ok && !(outcome.code === 'MAIL_ACCOUNT_ALREADY_CONNECTED' && outcome.accountId)) {
         if (outcome.code === 'PHONE_HANDOFF_REQUIRED') requestGoogleConnectorPhoneHandoff('gmail');
         else toast.error(connectRefusalMessage(outcome.code, 'Gmail'));
         return false;
       }
-      if (outcome.legacyCleanup === "unconfirmed") {
+      if (outcome.accountId) mailSession?.choose(outcome.accountId);
+      mailSession?.refresh();
+      void refreshGmailStatus({ force: true }).catch(() => undefined);
+      if (journeyVariant === "onboarding") {
+        const journey = await withDeadline(
+          PreVaultUserStateService.bootstrapState(operationOwner, { force: true }).catch(() => null),
+          operationDeadline,
+        );
+        if (
+          journey &&
+          !PreVaultUserStateService.isSetupResolved(journey) &&
+          journey.onboardingActiveCapability === "gmail"
+        ) {
+          await withDeadline(
+            PreVaultUserStateService.syncOnboardingJourney({
+              userId: operationOwner,
+              phase: "capability_setup",
+              activeCapability: "gmail",
+              callbackState: "succeeded",
+              expectedJourneyUpdatedAt: journey.onboardingJourneyUpdatedAt,
+            }).catch(() => undefined),
+            operationDeadline,
+          );
+        }
+      }
+      if (outcome.ok && outcome.legacyCleanup === "unconfirmed") {
         toast.info("Gmail connected. The previous Google connection still needs verification.");
       } else {
         toast.success("Gmail connected to your private agent.");
       }
       return true;
     };
+
+    const isPrivateRequiredRefusal = (error: unknown): boolean =>
+      Boolean(
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        (error as { code?: unknown }).code === "google_private_agent_required",
+      );
 
 
     if (Capacitor.isNativePlatform()) {
@@ -1167,6 +1205,10 @@ function MailPageContent({
           toast.success("Mail connected. You can read and send after reviewing each email.");
           return true;
         } catch (error) {
+          if (isPrivateRequiredRefusal(error)) {
+            rememberPrivateConnectorCustody(operationOwner);
+            return (await privateConnect(true)) ?? false;
+          }
           const message = sanitizeGmailUserMessage(error, {
             fallback:
               "We couldn't connect Mail right now. Please try again in a moment.",
@@ -1179,6 +1221,17 @@ function MailPageContent({
           return false;
         } finally {
           setGmailActionBusy(null);
+        }
+      })();
+    }
+
+    if (privateMail || gmail.status?.private_agent_required === true) {
+      setGmailActionBusy("connect");
+      return (async () => {
+        try {
+          return (await privateConnect(true)) ?? false;
+        } finally {
+          if (gmailOwnerIdRef.current === operationOwner) setGmailActionBusy(null);
         }
       })();
     }
@@ -1199,11 +1252,11 @@ function MailPageContent({
 
     return (async () => {
       try {
-        if (await ownerRequiresByocIsolation()) {
+        if (await ownerUsesPrivateConnectorCustody(operationOwner)) {
           popup?.close();
           gmailPopupRef.current = null; setGmailPopupAttempt(null);
           clearGmailOAuthPopupAttempt();
-          try { return (await privateConnect()) ?? false; } finally { setGmailActionBusy(null); }
+          try { return (await privateConnect(true)) ?? false; } finally { setGmailActionBusy(null); }
         }
         if (gmailOwnerIdRef.current !== operationOwner) { popup?.close(); setGmailActionBusy(null); return false; }
         const journey =
@@ -1285,6 +1338,14 @@ function MailPageContent({
         }
         gmailPopupRef.current = null;
         setGmailPopupAttempt(null);
+        if (isPrivateRequiredRefusal(error)) {
+          rememberPrivateConnectorCustody(operationOwner);
+          try {
+            return (await privateConnect(true)) ?? false;
+          } finally {
+            if (gmailOwnerIdRef.current === operationOwner) setGmailActionBusy(null);
+          }
+        }
         setGmailActionBusy(null);
         const message = sanitizeGmailUserMessage(error, {
           fallback:
@@ -1298,7 +1359,7 @@ function MailPageContent({
         return false;
       }
     })();
-  }, [confirmTransition, gmailActionBusy, journeyVariant, preserveGmailModify, refreshGmailStatus, standaloneKyc, user, userId, vaultKey, vaultOwnerToken, isVaultUnlocked]);
+  }, [confirmTransition, gmail.status?.private_agent_required, gmailActionBusy, journeyVariant, mailSession, preserveGmailModify, privateMail, refreshGmailStatus, standaloneKyc, user, userId, vaultKey, vaultOwnerToken, isVaultUnlocked]);
 
   const handleEnableGmailSend = useCallback(() => {
     return handleConnectGmail("send");
@@ -2422,6 +2483,7 @@ function MailPageContent({
           ) : null}
           {journeyVariant === "workspace" && !standaloneKyc && !privateMail && isConnected ? (
             <MailHeader
+              placement="top-bar"
               email={gmail.status?.google_email ?? null}
               attentionCount={mailBrief.brief.data?.attention.length ?? 0}
               busy={gmailActionBusy !== null || loadingStatus}
@@ -2475,6 +2537,7 @@ function MailPageContent({
                     {isConnected ? (
                       <>
                         <MailBriefPanel {...briefProps} />
+                        <MailPrivateAgentNotice scope="overview" />
                         <section className={briefStyles.section} aria-label="Mail tools">
                           <div className={briefStyles.tools}>
                             <button

@@ -1,4 +1,4 @@
-# The pod data door — how a keyless pod reads a DB-backed specialist
+# The pod information door — how a keyless pod reads a DB-backed specialist
 
 [Architecture](README.md)
 
@@ -43,7 +43,7 @@ flowchart TB
    transport (it PROPOSES; the browser EXECUTES). The one permitted side effect is
    INFRASTRUCTURE: an OAuth-backed reader may prompt the hub to refresh a near-expiry
    access token in its own cache — the hub keeping its own credential fresh, invisible
-   to the owner's data, granting the pod nothing.
+   to the owner's information, granting the pod nothing.
 2. **Fail-closed projection.** Every read is rebuilt through an ALLOW-LIST of fields to
    KEEP, never a deny-list. A field added upstream is dropped by omission. Raw
    addresses, opaque resource handles (Gmail thread/message ids), live join links,
@@ -137,7 +137,7 @@ Calendar is the first **in-process tool** behind a door. Location and email are 
 Connections and Finance retain their separately recorded adapter gaps; an open
 read broker does not grant action authority.
 
-**The finance split.** Finance data is three-way: (a) connection status — which
+**The finance split.** Finance information is three-way: (a) connection status — which
 brokerages are connected, account/holdings COUNTS, sync state — is server-readable
 with NO vault key and IS door-eligible (`cap.finance.connections.view`); (b) the
 portfolio itself (balances, holdings, decision cards) is zero-knowledge, vault-KEY

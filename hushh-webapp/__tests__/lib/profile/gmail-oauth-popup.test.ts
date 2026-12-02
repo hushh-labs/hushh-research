@@ -150,4 +150,23 @@ describe("gmail-oauth-popup", () => {
     ).toMatchObject(settlement);
     expect(consumeStoredGmailOAuthPopupSettlement(settlement.attemptId)).toBeNull();
   });
+
+  it("writes the fallback attempt marker to the opener window even when popup storage is isolated", () => {
+    const attempt = makeAttempt();
+    const popup = {
+      close: vi.fn(),
+      document: { title: "" },
+      focus: vi.fn(),
+      localStorage: makeStorage({ throwOnSet: true }),
+      sessionStorage: makeStorage({ throwOnSet: true }),
+    } as unknown as Window;
+    vi.spyOn(window, "open").mockReturnValue(popup);
+
+    expect(openGmailOAuthPopup(attempt)).toBe(popup);
+    expect(popup.close).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(FALLBACK_ATTEMPT_KEY)).toBe(
+      JSON.stringify(attempt),
+    );
+    expect(readGmailOAuthPopupAttempt()).toEqual(attempt);
+  });
 });

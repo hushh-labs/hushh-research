@@ -1,7 +1,7 @@
 {
   "contract_name": "prod_core_schema",
-  "expected_migration_version": 473,
-  "expected_schema_head": 473,
+  "expected_migration_version": 474,
+  "expected_schema_head": 474,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -784,6 +784,26 @@
       "assessment_version",
       "outcome"
     ],
+    "calendar_event_index": [
+      "account_id",
+      "all_day",
+      "calendar_id",
+      "change_seq",
+      "end_at",
+      "etag",
+      "event_id",
+      "generation",
+      "ical_uid_digest",
+      "is_recurring_master",
+      "original_start",
+      "provider_updated",
+      "recurring_event_id",
+      "start_at",
+      "status",
+      "time_zone",
+      "transparency",
+      "user_id"
+    ],
     "calendar_holds": [
       "account_id",
       "calendar_id",
@@ -801,6 +821,23 @@
       "start_at",
       "state",
       "state_reason",
+      "updated_at",
+      "user_id"
+    ],
+    "calendar_sync_cursors": [
+      "account_id",
+      "calendar_id",
+      "change_seq",
+      "created_at",
+      "failure_reason",
+      "generation",
+      "grant_digest",
+      "last_attempt_at",
+      "last_full_sync_at",
+      "last_success_at",
+      "lease_until",
+      "state",
+      "sync_token",
       "updated_at",
       "user_id"
     ],

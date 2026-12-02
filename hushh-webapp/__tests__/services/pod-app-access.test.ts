@@ -387,6 +387,20 @@ it("admits reviewed owner pod wiki file routes and refuses unreviewed wiki paths
   }
   expect(fetch).toHaveBeenCalledTimes(14);
   await expect(ownerPodRequest("files/wiki/unreviewed", { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+
+  fetch.mockClear();
+  for (const [route, method] of [
+    ["files/chat-staging/create", "POST"],
+    ["files/chat-staging/chunk?file_id=aabbcc&index=0", "PUT"],
+    ["files/chat-staging/complete", "POST"],
+    ["files/chat-staging/content?file_id=aabbcc&download=true", "GET"],
+    ["files/chat-staging/promote", "POST"],
+  ] as const) {
+    const response = await ownerPodRequest(route, { method }, ports);
+    expect(response.ok).toBe(true);
+  }
+  expect(fetch).toHaveBeenCalledTimes(5);
+  await expect(ownerPodRequest("files/chat-staging/unreviewed", { method: "POST" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
 });
 
 it("admits task-independent Browser Forget only with current app control authority and the exact POST route", async () => {

@@ -17,7 +17,7 @@ Define two-sided discovery and consent-initiation behavior between investors and
 ## Interaction Contract
 
 1. Discovery is allowed using public profile metadata only.
-2. Private data is inaccessible before consent approval.
+2. Private information is inaccessible before consent approval.
 3. In current runtime, consent request creation is RIA -> Investor.
 
 ## Public Profile Contract

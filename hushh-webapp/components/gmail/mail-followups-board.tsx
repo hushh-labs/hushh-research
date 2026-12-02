@@ -28,6 +28,8 @@ function nextAction(task: TodoItem, item: MailFollowup, send?: FollowupSend) {
       : item.received
         ? { label: "View reply", kind: "plan" as const }
         : { label: "View email", kind: "evidence" as const };
+  // A file arrived that could not be read here: the promise is still open, and the owner checks it.
+  if (item.arrived) return { label: "Review document", kind: "plan" as const };
   if (item.draft) return { label: "Review draft", kind: "draft" as const };
   if (item.waiting_on === "owner") return { label: "Draft reply", kind: "draft" as const };
   return { label: "Follow up", kind: "plan" as const };
@@ -111,7 +113,9 @@ export function MailFollowupsBoard({
                               ? "A file arrived. Check it is the right one."
                               : "The requested document arrived."
                             : "The expected reply arrived."
-                          : item.reason || item.fulfilment}
+                          : item.arrived
+                            ? "A file arrived. Check it is the right one."
+                            : item.reason || item.fulfilment}
                       </p>
                       {when && <small className={styles.meta}>{when}</small>}
                       <footer className={styles.actions}>

@@ -289,7 +289,7 @@ await PersonalKnowledgeModelService.storeDomainData({
 
 ### ❌ Pitfall 4: Spinner shows during extraction
 
-**Problem:** `isStreaming` is true during "extracting" stage, showing spinner when user expects to see data.
+**Problem:** `isStreaming` is true during "extracting" stage, showing spinner when user expects to see information.
 
 **Solution:** Only show spinner during initial stages:
 ```typescript
@@ -310,7 +310,7 @@ isStreaming={stage === "uploading" || stage === "indexing" || stage === "scannin
 - `scanning` - Statement submission/scanning kickoff
 
 **Hide spinner during:**
-- `extracting` - Data extraction is happening (show progress instead)
+- `extracting` - Information extraction is happening (show progress instead)
 - `normalizing` - Holdings are being consolidated
 - `validating` - Holdings quality checks are running
 - `complete` - Process finished

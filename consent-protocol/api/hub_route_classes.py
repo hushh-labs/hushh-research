@@ -90,6 +90,7 @@ POST /api/one/calendar/attendance/workspace/review
 POST /api/one/calendar/attendance/workspace/confirm
 POST /api/one/calendar/holds
 POST /api/one/calendar/holds/release
+POST /api/one/calendar/sync
 POST /api/one/files/analyze
 DELETE,GET,POST /api/one/world-model/jobs
 POST /api/one/world-model/complete
@@ -319,7 +320,7 @@ GET /api/one/finance/advisor-reviews/{request_id}
 GET,POST /api/one/finance/shares
 DELETE,GET,PUT /api/one/finance/shares/{grant_id}
 POST /api/one/pod/browser-approval/export
-DELETE,GET,PUT /api/one/pod/storage-gateway/{object_path:path}
+DELETE,GET,POST,PUT /api/one/pod/storage-gateway/{object_path:path}
 GET,PUT /api/one/hosted-memory/pilot/envelope
 GET /api/one/files/storage
 GET /api/one/files/objects/{namespace}

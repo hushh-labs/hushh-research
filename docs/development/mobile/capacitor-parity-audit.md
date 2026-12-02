@@ -57,7 +57,7 @@ handoff names its environment, device, entry and return in the route ledger.
 On the packaged iPhone, check the first tab tap after an ordinary vault unlock.
 Confirm the committed path and visible destination together. A tab can highlight
 while the old page is still visible. Warm packaged routes using their exported
-segments. Full server prefetch requires a server that serves route data.
+segments. Full server prefetch requires a server that serves route information.
 
 The visible app surface includes
 
@@ -208,7 +208,7 @@ Cold route parity is not complete until the native reports are fresh against the
 - `cd hushh-webapp && HUSHH_ALLOW_DESTRUCTIVE_NATIVE_AUDIT=true npm run android:voice:test`
 - `cd hushh-webapp && npm run verify:capacitor:reports`
 
-`verify:capacitor:reports` fails when either platform audits fewer native-required routes than the current inventory, or when an `ok: true` result lacks `ready=1`, `found=1`, the expected marker, route match, auth match, or allowed data state.
+`verify:capacitor:reports` fails when either platform audits fewer native-required routes than the current inventory, or when an `ok: true` result lacks `ready=1`, `found=1`, the expected marker, route match, auth match, or allowed information state.
 
 `ios:voice:test` and `android:voice:test` run the shared
 `native-one-voice-control-smoke` flow. The flow signs in with the native test

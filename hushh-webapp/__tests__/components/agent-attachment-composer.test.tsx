@@ -11,6 +11,7 @@ import {
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
 import {
   classifyClientAttachmentLane,
+  humanizeAttachmentError,
   MAX_CHAT_ATTACHMENT_BYTES,
   MAX_CHAT_ATTACHMENTS,
   parseDeliverableA2uiIntent,
@@ -69,10 +70,12 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
 
     screen.getByTestId("agent-chat-attach-trigger").focus();
     fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
-    expect(screen.getByTestId("attach-source-camera")).toBeInTheDocument();
+    // Desktop web hides Camera and exposes strictly Photos, Files, and One Files.
+    expect(screen.queryByTestId("attach-source-camera")).not.toBeInTheDocument();
     expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
-    expect(screen.getByTestId("attach-source-device")).toBeInTheDocument();
+    expect(screen.getByTestId("attach-source-device")).toHaveTextContent("Files");
     expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
+    expect(screen.queryByTestId("attach-source-browser")).not.toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();
 
     fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
@@ -82,8 +85,13 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
     await waitFor(() => expect(screen.getByTestId("agent-chat-attach-trigger")).toHaveFocus());
   });
 
-  it("renders draft tray progress chips and promotes sent media attachments via Save-to-Files tick", async () => {
+  it("humanizes raw gateway error codes and supports 1-tap Save-to-Files on both draft and sent chips", async () => {
+    expect(humanizeAttachmentError(new Error("POD_APP_ROUTE_REFUSED"))).not.toContain(
+      "POD_APP_ROUTE_REFUSED",
+    );
+
     const onRemove = vi.fn();
+    const onPromoteDraft = vi.fn();
     render(
       <AgentAttachmentDraftTray
         attachments={[
@@ -100,9 +108,12 @@ describe("Wave A multimodal Chat + attachment composer & staging contracts", () 
           },
         ]}
         onRemove={onRemove}
+        onPromote={onPromoteDraft}
       />,
     );
     expect(screen.getByTestId("agent-chat-draft-attachment")).toHaveTextContent("statement.pdf");
+    fireEvent.click(screen.getByTestId("agent-draft-attachment-save-to-files"));
+    expect(onPromoteDraft).toHaveBeenCalledWith("att-1");
 
     render(
       <AgentMessageAttachments

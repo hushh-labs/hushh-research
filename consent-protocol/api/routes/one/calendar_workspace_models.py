@@ -188,3 +188,13 @@ class CalendarHolds(BaseModel):
 
 class CalendarHoldRelease(CalendarHolds):
     hold_id: str = Field(min_length=20, max_length=64, pattern="^[a-v0-9]+$")
+
+
+class CalendarSync(BaseModel):
+    """Bring the account's index up to date, then name what changed after ``since_seq``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(default="default", min_length=1, max_length=128)
+    since_seq: int = Field(default=0, ge=0)
+    run: StrictBool = True

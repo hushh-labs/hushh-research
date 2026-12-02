@@ -302,7 +302,7 @@ PWM permits up to 40 distinct facts per topic and 269 across the whole report, w
 
 Advertising systems can combine account settings, activity, contextual signals, and inferred audience categories. Those are different evidence types. A “fewer ads” setting controls advertising; a search or click does not automatically establish a preference. PWM's prompt distinguishes owner declarations, public self-statements, platform actions, observed activity, platform inference, and PWM hypotheses. A saved research decision carries only the owner's wording, topic, decision time and basis `owner_declaration`; an independently supplied source fact carries reviewed text and its exact sources. Structured import/action provenance is a future schema extension, not an implemented private-account feed.
 
-References: [Google My Ad Center](https://support.google.com/My-Ad-Center/answer/12155764), [Google advertising data controls](https://safety.google/privacy/ads-and-data/), [Google Takeout](https://support.google.com/accounts/answer/3024190).
+References: [Google My Ad Center](https://support.google.com/My-Ad-Center/answer/12155764), [Google advertising information controls](https://safety.google/privacy/ads-and-data/), [Google Takeout](https://support.google.com/accounts/answer/3024190).
 
 ## API and execution
 
@@ -362,7 +362,7 @@ the owner’s encrypted Memory save remain unchanged.
 }
 ```
 
-Each list holds at most 269 statements of 1 to 600 characters. The server stores them in the sealed, chat-key-encrypted job state under `inputs`, carries them across resumes, and passes them to the specialist as data. The client separately hides any draft statement whose claim key is already decided; that is an exact-key match only.
+Each list holds at most 269 statements of 1 to 600 characters. The server stores them in the sealed, chat-key-encrypted job state under `inputs`, carries them across resumes, and passes them to the specialist as information. The client separately hides any draft statement whose claim key is already decided; that is an exact-key match only.
 
 A pending result uses HTTP 202. An offered result includes `draft_id`, `report`, `research.identity`, `research.checked_topics`, `research.gaps`, `research.searches_used`, and `pkm_written: false`. Missing configuration or failure before any successful search yields unavailable, not proof that no information exists. Pending, paused, and unavailable results may also carry `validated_facts`: provisional, cited, candidate-bound findings from the encrypted checkpoint. The owner-only SSE stream sends a cumulative `partial` frame when that list changes; an empty list revokes earlier provisional findings. These findings can be reviewed immediately. Accepting one records an owner declaration; it does not bypass final-report evidence validation or promote omitted findings back into the model report. The UI shows observed search/source counts instead of a synthetic completion percentage, and retains the latest checkpoint summary during a retry.
 

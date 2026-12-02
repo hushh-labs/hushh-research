@@ -138,8 +138,8 @@ The current Kai route map is intentional and stable unless route governance chan
 Current route invariants:
 
 - incomplete onboarding does not bypass into non-onboarding Kai routes
-- vault unlock is required only when protected data or mutations need it
-- market home remains cache-first while data is fresh
+- vault unlock is required only when protected information or mutations need it
+- market home remains cache-first while information is fresh
 - degraded provider states must be explicit, not silently hidden
 
 ## Runtime Architecture
@@ -155,7 +155,7 @@ The frontend runtime lives in `hushh-webapp` and owns:
 - the native path through Capacitor plugins
 - the live voice, search, and command execution experience
 
-The frontend is also the user-side trust boundary for unlocked encrypted data. Sensitive vault material and decrypted PKM stay memory-first rather than becoming general browser storage.
+The frontend is also the user-side trust boundary for unlocked encrypted information. Sensitive vault material and decrypted PKM stay memory-first rather than becoming general browser storage.
 
 ### Backend Runtime
 
@@ -170,28 +170,28 @@ The backend runtime lives in `consent-protocol` and owns:
 
 The backend persists workflow state, encrypted blobs, sanitized metadata, and provider-backed caches. It should not become a plaintext personal-memory store.
 
-### Data And Persistence Planes
+### Information And Persistence Planes
 
-Kai currently depends on three primary data planes:
+Kai currently depends on three primary information planes:
 
 ### 1. Encrypted personal financial context
 
-- encrypted `financial` domain data in PKM
+- encrypted `financial` domain information in PKM
 - onboarding/profile state aligned with encrypted profile fields
 - sanitized metadata and summary projections in `pkm_index`
 
-### 2. Market and analysis support data
+### 2. Market and analysis support information
 
 - backend market cache tiers for home and analysis context
 - external quote, news, and fundamentals providers with explicit fallback order
 - degraded-state signaling when realtime dependencies are partial
 
-### 3. Brokerage connectivity data
+### 3. Brokerage connectivity information
 
 The current vault path returns Plaid exchange and snapshot responses to the device, which
 seals the connection state in the owner's encrypted financial domain. The backend transiently
 handles access tokens and readable provider responses but does not persist those vault-route
-payloads. Portfolio source selection is stored with encrypted financial data.
+payloads. Portfolio source selection is stored with encrypted financial information.
 
 The current branch removes the former server-side item, refresh and OAuth-session services and
 includes the retirement script and migration 239. Existing server rows and Plaid Items remain a
@@ -235,13 +235,13 @@ Important current constraints:
 
 Kai currently supports two real portfolio acquisition paths plus one derived comparison view:
 
-- `Statement`: editable imported data
-- `Plaid`: read-only brokerage-backed data
+- `Statement`: editable imported information
+- `Plaid`: read-only brokerage-backed information
 - `Combined`: comparison-only summary, not a direct decision source
 
 Current brokerage model:
 
-- statement import writes validated portfolio data into encrypted financial PKM
+- statement import writes validated portfolio information into encrypted financial PKM
 - the Plaid vault route returns account and portfolio snapshots; the device seals them after
   owner unlock, then refreshes on unlock or explicit request
 - active source selection is part of encrypted financial state and drives portfolio and
@@ -262,15 +262,15 @@ The current checked-in Kai trust model is defined by repo-wide invariants rather
 Core current invariants:
 
 - Cryptographic Primitives: the user-controlled key boundary stays on the user side
-- Capability Tokens + PCHP: private data access requires valid scope and token checks
+- Capability Tokens + PCHP: private information access requires valid scope and token checks
 - ciphertext at rest: backend persists ciphertext and metadata, not plaintext private memory
-- minimal browser storage: sensitive credentials and decrypted data stay memory-only where required
+- minimal browser storage: sensitive credentials and decrypted information stay memory-only where required
 - Separation of Duties: web, iOS, and Android stay aligned through the service layer and route contracts
 
 Current enforcement layers:
 
 - route and persona guards in the frontend
-- `VAULT_OWNER` token guard for protected Kai data fetches
+- `VAULT_OWNER` token guard for protected Kai information fetches
 - backend consent and scope validation
 - vault-gated PKM access
 - explicit accuracy and degraded-state contracts for market and analysis behavior
@@ -279,7 +279,7 @@ Current enforcement layers:
 
 Kai already has explicit current-state verification surfaces:
 
-- [kai-accuracy-contract.md](./kai-accuracy-contract.md): decision-critical data and fail-closed expectations
+- [kai-accuracy-contract.md](./kai-accuracy-contract.md): decision-critical information and fail-closed expectations
 - [kai-runtime-smoke-checklist.md](./kai-runtime-smoke-checklist.md): runtime verification path
 - [kai-change-impact-matrix.md](./kai-change-impact-matrix.md): blast-radius and rollback guidance
 - [kai-route-audit-matrix.md](./kai-route-audit-matrix.md): route-level audit mapping

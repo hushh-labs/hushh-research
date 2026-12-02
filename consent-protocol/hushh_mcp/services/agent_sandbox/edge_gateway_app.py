@@ -1300,8 +1300,9 @@ def create_edge_gateway_from_env() -> FastAPI:
         sentinel_control=sentinel,
         warm_pool_name=warm_pool,
         idle_timeout_s=float(os.environ.get("HUSSH_SANDBOX_IDLE_TIMEOUT_SECONDS") or "600"),
-        health_poll_timeout_s=float(
-            os.environ.get("HUSSH_SANDBOX_HEALTH_POLL_TIMEOUT_SECONDS") or "25"
+        health_poll_timeout_s=max(
+            120.0,
+            float(os.environ.get("HUSSH_SANDBOX_HEALTH_POLL_TIMEOUT_SECONDS") or "120"),
         ),
         activation_header_value=os.environ.get("HUSSH_SANDBOX_ACTIVATION_TOKEN"),
         admin_header_value=os.environ.get("HUSSH_EDGE_ADMIN_TOKEN"),

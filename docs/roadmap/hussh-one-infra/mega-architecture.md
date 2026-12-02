@@ -58,7 +58,7 @@ The practical design goal is to let One coordinate user-approved outcomes while 
 | Layer | Responsibility | Current/Future Boundary |
 | --- | --- | --- |
 | Experience | One relationship, Kai finance workflows, Nav consent guidance, KYC identity tasks | Current runtime is transitional: One Voice is direct, while several action/planner contracts remain Kai-era compatibility surfaces. |
-| Trust and policy | PCHP, auth, consent scopes, audit logs, data access policy | Current authority; do not bypass. |
+| Trust and policy | PCHP, auth, consent scopes, audit logs, information access policy | Current authority; do not bypass. |
 | Memory | PKM, vault, scoped personal information, derived user context | Current canonical memory boundary. |
 | Access | Hussh API, MCP, generated contracts, encrypted scoped export | Current developer access pattern. |
 | Enterprise workflow | Salesforce, Agentforce, MuleSoft, Flex Gateway, CRM | Future partner endpoint, not trust authority. |
@@ -72,7 +72,7 @@ The practical design goal is to let One coordinate user-approved outcomes while 
 | 1 | User asks One for a high-trust task. | One owns relationship framing. |
 | 2 | One routes to Kai, Nav, KYC, or another specialist. | Specialists stay scoped to their domains. |
 | 3 | PCHP evaluates identity, consent, policy, and scope. | Trust decision remains inside Hussh. |
-| 4 | PKM or vault data is unlocked only through scoped consent. | No broad plaintext mirrors. |
+| 4 | PKM or vault information is unlocked only through scoped consent. | No broad plaintext mirrors. |
 | 5 | MCP/API returns a narrow encrypted or scoped response. | Partner systems receive the minimum required payload. |
 | 6 | Salesforce or MuleSoft may orchestrate approved workflow fields. | CRM stores workflow metadata, not durable user memory. |
 | 7 | Local MCP/OpenClaw may execute private edge tasks in the future. | Local compute receives only scoped vault projections or local envelopes after consent, not raw unlocked PKM. |
@@ -113,7 +113,7 @@ Mac Mini, OpenClaw, local MCP, App Intents, and MLX should become a private comp
 | Component | Future Role | Required Gate |
 | --- | --- | --- |
 | Mac Mini | local private compute node | owner, device, network, and update model |
-| OpenClaw | local connector and tool execution contract | scoped data binding and conformance tests |
+| OpenClaw | local connector and tool execution contract | scoped information binding and conformance tests |
 | local MCP | machine-local agent/tool bridge | no secret leakage; explicit capability list |
 | App Intents | Apple-native action surface | user-visible permission and action mapping |
 | MLX/on-device | local model inference | no access to locked/unscoped PKM |
@@ -136,7 +136,7 @@ Current status: `authenticated_salesforce_streamlining_complete` as of 2026-05-1
 - Do not build a Salesforce-specific auth plane.
 - Do not create a second trust plane beside PCHP, consent, API, and MCP.
 - Do not create a second canonical memory store beside PKM and vault.
-- Do not mirror broad PKM, KYC, vault, or email data into Salesforce, MuleSoft, analytics, logs, or partner tools.
+- Do not mirror broad PKM, KYC, vault, or email information into Salesforce, MuleSoft, analytics, logs, or partner tools.
 - Do not let local models read locked, unscoped, or undecrypted user memory.
 - Do not describe One, OpenClaw, BYOA, on-device inference, Salesforce, or MuleSoft as shipped without current repo proof.
 - Do not use Nav as a synonym for UI navigation.
@@ -147,7 +147,7 @@ This plan can move into execution only when:
 
 1. Founder Wiki validation completes in authenticated mode.
 2. The first execution PR has a named owner and code surfaces.
-3. Consent scopes and data classes are explicit.
+3. Consent scopes and information classes are explicit.
 4. Read and write boundaries are separated.
 5. Tests cover consent denial, revocation, replay protection, and narrow export behavior.
 6. Docs move from planning home to execution-owned homes.

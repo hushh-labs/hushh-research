@@ -1,14 +1,15 @@
 /**
- * When the promised file arrives but this agent cannot read it, the follow-up still completes and is
- * recorded for the owner to review; a file that was read and confirmed carries no such mark.
+ * When the promised file arrives but this agent cannot read it, the follow-up stays open and is
+ * recorded for the owner to review. Only the owner's confirmation completes it. A file that was
+ * read and confirmed completes it with no review to do.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailFollowupDocument } from "@/components/gmail/mail-followup-document";
 import { MailFollowupsBoard } from "@/components/gmail/mail-followups-board";
-import { checkMailFollowup } from "@/components/gmail/mail-followups-session-watch";
+import { checkMailFollowup, confirmArrivedMailFollowup } from "@/components/gmail/mail-followups-session-watch";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 
 const todos = vi.hoisted(() => ({ load: vi.fn(), updateMail: vi.fn() }));
@@ -40,13 +41,48 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("a promised file arrives", () => {
-  it("is recorded for review when it could not be read", async () => {
-    const client = { check: vi.fn(async () => ({ source: sid("reply"), filename: "Signed-Lease-Copy.pdf", review: true })) };
+  const arrived = { source: sid("reply"), filename: "Signed-Lease-Copy.pdf" };
+
+  it("stays open and is recorded for review when it could not be read", async () => {
+    const client = { check: vi.fn(async () => ({ source: null, filename: null, arrived })) };
     const done = await checkMailFollowup(session, task, box, scheduler, new AbortController().signal, client as never);
-    expect(done).toBe(true);
-    expect(todos.updateMail).toHaveBeenCalledWith(
-      session, task, { received: { source: sid("reply"), filename: "Signed-Lease-Copy.pdf", review: true } }, expect.anything(), expect.anything(),
-    );
+    expect(done).toBe(false);
+    expect(todos.updateMail).toHaveBeenCalledOnce();
+    expect(todos.updateMail).toHaveBeenCalledWith(session, task, { arrived }, expect.anything(), expect.anything());
+    expect(todos.updateMail.mock.calls[0]?.[2]).not.toHaveProperty("received");
+  });
+
+  it("is not read again while it waits for the owner", async () => {
+    const waiting = { ...(task as object), mailFollowup: { ...item, arrived } } as never;
+    const client = { check: vi.fn() };
+    expect(await checkMailFollowup(session, waiting, box, scheduler, new AbortController().signal, client as never)).toBe(false);
+    expect(client.check).not.toHaveBeenCalled();
+    expect(todos.updateMail).not.toHaveBeenCalled();
+  });
+
+  it("is noted only on a follow-up that is being watched", async () => {
+    const idle = { ...(task as object), mailFollowup: { ...item, watching: false } } as never;
+    const client = { check: vi.fn(async () => ({ source: null, filename: null, arrived })) };
+    expect(await checkMailFollowup(session, idle, box, scheduler, new AbortController().signal, client as never)).toBe(false);
+    expect(todos.updateMail).not.toHaveBeenCalled();
+  });
+
+  it("completes only when the owner confirms it is the right one, after cancelling its scheduled email", async () => {
+    const waiting = { ...(task as object), mailFollowup: { ...item, scheduleId: `schedule_${"a".repeat(32)}`, arrived } } as never;
+    todos.load.mockResolvedValue({ tasks: [waiting] });
+    const control = vi.fn(async () => ({ state: "cancelled" }));
+    const timer = {
+      status: vi.fn(async () => ({ tasks: [{ id: `schedule_${"a".repeat(32)}`, capability: "agent_email.send_followup.v1", state: "active" }] })),
+      control,
+    };
+    await confirmArrivedMailFollowup(session, waiting, box, timer as never, new AbortController().signal);
+    expect(control).toHaveBeenCalledOnce();
+    expect(todos.updateMail).toHaveBeenCalledWith(session, waiting, { confirmArrived: true }, expect.anything(), expect.anything());
+  });
+
+  it("cannot be confirmed when no file is waiting", async () => {
+    await expect(confirmArrivedMailFollowup(session, task, box, scheduler, new AbortController().signal)).rejects.toThrow();
+    expect(todos.updateMail).not.toHaveBeenCalled();
   });
 
   it("is recorded without a review mark when it was read and confirmed", async () => {
@@ -64,10 +100,18 @@ describe("how the owner sees it", () => {
     mailFollowup: { ...item, watching: false, received: { source: sid("reply"), filename: "Signed-Lease-Copy.pdf", ...(review ? { review: true } : {}) } },
   }) as never;
 
-  it("asks the owner to check a file it could not read", () => {
+  it("keeps a file it could not read in To Do, for the owner to check", () => {
+    const waiting = { ...(task as object), mailFollowup: { ...item, arrived: { source: sid("reply"), filename: "Signed-Lease-Copy.pdf" } } } as never;
+    render(<MailFollowupsBoard tasks={[waiting]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
+    const toDo = screen.getByRole("region", { name: "To Do" });
+    expect(within(toDo).getByText("A file arrived. Check it is the right one.")).toBeVisible();
+    expect(within(toDo).getByRole("button", { name: "Review document" })).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Done" })).queryByText("A file arrived. Check it is the right one.")).toBeNull();
+  });
+
+  it("still shows a file that was confirmed by the owner as done", () => {
     render(<MailFollowupsBoard tasks={[done(true)]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
-    expect(screen.getByText("A file arrived. Check it is the right one.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Review document" })).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Done" })).getByText("A file arrived. Check it is the right one.")).toBeVisible();
   });
 
   it("says the requested document arrived when it was confirmed", () => {
@@ -75,8 +119,8 @@ describe("how the owner sees it", () => {
     expect(screen.getByText("The requested document arrived.")).toBeVisible();
   });
 
-  it("explains it in the document dialog", () => {
-    const row = (done(true) as unknown as { mailFollowup: MailFollowup }).mailFollowup;
+  it("explains it in the document dialog, whether it waits or was confirmed", () => {
+    const row = { ...item, arrived: { source: sid("reply"), filename: "Signed-Lease-Copy.pdf" } } as MailFollowup;
     render(<MailFollowupDocument title={item.title} item={row} address={box.address} busy={false} opened={false}
       onOpen={vi.fn()} onReviewed={vi.fn()} onDraft={vi.fn()} onEmail={vi.fn()} />);
     expect(screen.getByText(/One could not read it, so check it is the right one/)).toBeVisible();

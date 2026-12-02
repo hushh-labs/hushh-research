@@ -145,6 +145,7 @@ export const DISALLOWED_PREFIXES = [
   // Public Wallet Profile pages are per-person contact details shared by link
   // and revocable at any time. Never indexed, never trained on.
   "/c",
+  "/email",
   "/oauth",
   "/connect",
   "/wallet",
