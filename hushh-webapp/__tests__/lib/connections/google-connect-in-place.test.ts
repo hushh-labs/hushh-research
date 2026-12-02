@@ -483,6 +483,41 @@ describe("connectCalendarInPlace", () => {
     });
   });
 
+  it.each([
+    ["only the Mail scope the owner lacks", ["send"], { mailScopes: ["send"] }],
+    ["only read when send is already held", ["read"], { mailScopes: ["read"] }],
+    ["the whole pair in a stable order", ["send", "read"], { mailScopes: ["read", "send"] }],
+    ["nothing the plugin does not know", ["modify", "compose", 7], {}],
+    ["the plain pair when an older backend names no scopes", undefined, {}],
+  ])("asks natively for %s", async (_label, scopes, expected) => {
+    mocks.native = true;
+    mocks.calendarStatus.mockReset().mockResolvedValue({ connected: false, status: "disconnected", accounts: [] });
+    mocks.calendarStartNative.mockResolvedValue({
+      server_client_id: "native-client", access_level: "manage", state: "narrow-state",
+      include_mail_access: true, ...(scopes === undefined ? {} : { mail_scopes: scopes }),
+    });
+    mocks.connectCalendar.mockResolvedValue({ serverAuthCode: "synthetic-auth-code" });
+    mocks.calendarCompleteNative.mockResolvedValue({ connected: true, status: "connected", access_level: "manage" });
+    const start = connectCalendarInPlace({ owner, accessLevel: "manage", includeMailAccess: true });
+    await expect(start.result).resolves.toBe("connected");
+    const options = mocks.connectCalendar.mock.calls[0][0];
+    expect(options.includeMailAccess).toBe(true);
+    expect(options.mailScopes).toEqual((expected as { mailScopes?: string[] }).mailScopes);
+  });
+
+  it("sends no Mail scope names when the backend asks for no Mail", async () => {
+    mocks.native = true;
+    mocks.calendarStatus.mockReset().mockResolvedValue({ connected: false, status: "disconnected", accounts: [] });
+    mocks.calendarStartNative.mockResolvedValue({ server_client_id: "native-client", access_level: "manage", state: "no-mail", mail_scopes: ["read", "send"] });
+    mocks.connectCalendar.mockResolvedValue({ serverAuthCode: "synthetic-auth-code" });
+    mocks.calendarCompleteNative.mockResolvedValue({ connected: true, status: "connected", access_level: "manage" });
+    const start = connectCalendarInPlace({ owner, accessLevel: "manage", includeMailAccess: true });
+    await expect(start.result).resolves.toBe("connected");
+    const options = mocks.connectCalendar.mock.calls[0][0];
+    expect(options).not.toHaveProperty("includeMailAccess");
+    expect(options).not.toHaveProperty("mailScopes");
+  });
+
   it("does not report connected after denied Calendar consent", async () => {
     const start = connectCalendarInPlace({ owner, accessLevel: "manage" });
     await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalled());

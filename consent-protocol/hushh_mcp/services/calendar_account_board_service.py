@@ -27,6 +27,8 @@ from hushh_mcp.services.google_connection_service import (
     get_google_connection_service,
 )
 
+_MAX_RANGE_DAYS = 41
+
 
 def account_schedule(
     account_id: str,
@@ -477,6 +479,96 @@ class CalendarAccountBoardService:
             "shared_free_windows": _shared_free_windows(accounts, duration_minutes)
             if complete
             else [],
+        }
+
+    async def events_between(
+        self, *, user_id: str, start_date: str, end_date: str, time_zone: str
+    ) -> dict[str, Any]:
+        """Events on every connected account across inclusive civil dates, for Week and Month.
+
+        Events only: free time, conflicts and portraits stay with the single-day read, so
+        a month of dots never costs a month of availability checks. An account that
+        cannot be read is reported, never treated as having no meetings.
+        """
+        zone = normalize_time_zone(time_zone, default="")
+        first, last = local_day_window(start_date, zone)[0], local_day_window(end_date, zone)[0]
+        if last < first or (last - first) > timedelta(days=_MAX_RANGE_DAYS):
+            raise GoogleConnectionError("Choose up to six weeks at a time", status_code=422)
+        status = await self.connections.calendar_accounts_status(user_id=user_id)
+        identities = status["accounts"]
+        if not identities:
+            raise GoogleConnectionError(
+                "Connect Calendar first", status_code=403, reason_code="calendar_not_connected"
+            )
+
+        async def load(identity: dict[str, Any]) -> dict[str, Any]:
+            base = {
+                "account_id": identity["account_id"],
+                "google_email": identity["google_email"],
+                "connection_status": identity["status"],
+            }
+            if not identity["connected"]:
+                return {
+                    **base,
+                    "status": "needs_reauth",
+                    "events": [],
+                    "unreadable_calendars": [],
+                    "error": "Reconnect this Calendar account.",
+                }
+            schedule = account_schedule(identity["account_id"], self.connections)
+            try:
+                binding = await schedule._read_binding(user_id)
+                result = await schedule.today(
+                    user_id=user_id,
+                    date=start_date,
+                    through=end_date,
+                    time_zone=zone,
+                    include_hidden_invitations=True,
+                )
+                if binding != await schedule._read_binding(user_id):
+                    raise GoogleConnectionError(
+                        "Calendar account changed during the check", status_code=409
+                    )
+                return {
+                    **base,
+                    "status": "complete",
+                    "events": [
+                        {
+                            **event,
+                            "account_id": identity["account_id"],
+                            "account_email": identity["google_email"],
+                        }
+                        for event in result["events"]
+                    ],
+                    "unreadable_calendars": result["unreadable_calendars"],
+                }
+            except GoogleConnectionError as exc:
+                return {
+                    **base,
+                    "status": "incomplete",
+                    "events": [],
+                    "unreadable_calendars": [],
+                    "error": str(exc),
+                    "reason_code": exc.reason_code,
+                }
+
+        accounts = await asyncio.gather(*(load(identity) for identity in identities))
+        _mark_declines(accounts)
+        latest = await self.connections.calendar_accounts_status(user_id=user_id)
+        if [
+            (item["account_id"], item["google_email"], item["status"])
+            for item in latest["accounts"]
+        ] != [(item["account_id"], item["google_email"], item["status"]) for item in identities]:
+            raise GoogleConnectionError(
+                "Calendar account list changed. Refresh the schedule.", status_code=409
+            )
+        return {
+            "start_date": start_date,
+            "end_date": end_date,
+            "time_zone": zone,
+            "accounts": accounts,
+            "complete": all(account["status"] == "complete" for account in accounts),
+            "checked_at": datetime.now(UTC).isoformat(),
         }
 
     async def day(

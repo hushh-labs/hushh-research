@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+from collections import OrderedDict
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Literal
@@ -27,13 +28,14 @@ from hushh_mcp.operons.mail.money_normalizer import (
     format_canonical_decimal,
     parse_model_amount_value,
 )
+from hushh_mcp.operons.mail.text_hygiene import normalize_clean_text
 
 _logger = logging.getLogger(__name__)
 
 MAX_LINE_ITEMS = 25
+_MAX_TRACKED_RUNS = 512
 _ARITHMETIC_TOLERANCE = Decimal("0.02")
 _LINK_OR_EMAIL_RE = re.compile(r"https?://|www\.|mailto:|@", re.IGNORECASE)
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 ExtractionTier = Literal["tier0_structured", "tier1_adk_fast", "tier2_adk_deep"]
 AmountProvenance = Literal[
@@ -61,9 +63,7 @@ class GroundedMoneyOutcome:
 
 
 def _norm_ws(value: Any) -> str:
-    if not isinstance(value, str):
-        return ""
-    return " ".join(_CONTROL_RE.sub(" ", value).split())
+    return normalize_clean_text(value)
 
 
 def _source_pools(evidence: dict[str, Any]) -> list[tuple[AmountProvenance, str]]:
@@ -71,9 +71,15 @@ def _source_pools(evidence: dict[str, Any]) -> list[tuple[AmountProvenance, str]
     jsonld_text = _norm_ws(evidence.get("structured_jsonld_text"))
     if jsonld_text:
         pools.append(("structured_jsonld", jsonld_text))
+    ocr_text = _norm_ws(evidence.get("attachment_ocr_text"))
+    if ocr_text:
+        pools.append(("attachment_ocr", ocr_text))
     pdf_text = _norm_ws(evidence.get("pdf_text"))
     if pdf_text:
         pools.append(("pdf_attachment", pdf_text))
+    thread_text = _norm_ws(evidence.get("thread_text"))
+    if thread_text:
+        pools.append(("thread", thread_text))
     email_body = _norm_ws(evidence.get("email_body") or evidence.get("body"))
     snippet = _norm_ws(evidence.get("snippet"))
     body_text = " ".join(part for part in (snippet, email_body) if part)
@@ -143,7 +149,13 @@ def validate_line_items(
     """Validate optional plain-text line_items grounded in the message's own evidence."""
     if not isinstance(raw_items, list):
         return ()
-    combined_lower = " ".join(text for _prov, text in _source_pools(evidence)).casefold()
+    combined_text = " ".join(text for _prov, text in _source_pools(evidence))
+    combined_lower = combined_text.casefold()
+    source_numbers: set[Decimal] = (
+        set(extract_numeric_candidates_from_quote(combined_text, currency=currency))
+        if combined_text
+        else set()
+    )
     validated: list[dict[str, Any]] = []
     for entry in raw_items:
         if len(validated) >= MAX_LINE_ITEMS or not isinstance(entry, dict):
@@ -165,7 +177,7 @@ def validate_line_items(
         amount_decimal: str | None = None
         if raw_amt is not None:
             parsed = parse_model_amount_value(raw_amt, currency=currency)
-            if parsed is not None:
+            if parsed is not None and parsed in source_numbers:
                 formatted = format_canonical_decimal(parsed, currency)
                 if formatted and DECIMAL_AMOUNT_RE.fullmatch(formatted):
                     amount_decimal = formatted
@@ -332,6 +344,36 @@ class ReceiptGroundingPlugin(BasePlugin):
 
     def __init__(self) -> None:
         super().__init__(name="hushh_receipt_grounding")
+        self._run_stats: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
+    @staticmethod
+    def _run_key(callback_context: Any, state: Any) -> str:
+        if state is not None:
+            for key in ("_batch_run_key", "_telemetry_run_key"):
+                val = state.get(key)
+                if isinstance(val, str) and val:
+                    return val
+        return str(getattr(callback_context, "invocation_id", "") or "default")
+
+    def stats_for(self, run_key: str) -> dict[str, Any]:
+        stats = self._run_stats.get(run_key)
+        if stats is None:
+            return {"checked": 0, "rejected": {}}
+        return {"checked": int(stats["checked"]), "rejected": dict(stats["rejected"])}
+
+    def clear(self, run_key: str) -> dict[str, Any] | None:
+        return self._run_stats.pop(run_key, None)
+
+    def _ensure_run_stats(self, run_key: str) -> dict[str, Any]:
+        stats = self._run_stats.get(run_key)
+        if stats is None:
+            while len(self._run_stats) >= _MAX_TRACKED_RUNS:
+                self._run_stats.popitem(last=False)
+            stats = {"checked": 0, "rejected": {}}
+            self._run_stats[run_key] = stats
+        else:
+            self._run_stats.move_to_end(run_key)
+        return stats
 
     async def after_model_callback(self, *, callback_context: Any, llm_response: Any):
         if not grounded_money_enabled():
@@ -356,9 +398,9 @@ class ReceiptGroundingPlugin(BasePlugin):
         entries = decoded.get("results") if isinstance(decoded, dict) else None
         if not isinstance(entries, list):
             return None
-        stats = dict(state.get("grounding_stats") or {})
-        checked = int(stats.get("checked", 0))
-        rejected = dict(stats.get("rejected") or {})
+        run_key = self._run_key(callback_context, state)
+        stats = self._ensure_run_stats(run_key)
+        rejected: dict[str, int] = stats["rejected"]
         for entry in entries:
             if not isinstance(entry, dict) or entry.get("is_receipt") is not True:
                 continue
@@ -366,13 +408,13 @@ class ReceiptGroundingPlugin(BasePlugin):
             evidence = evidences_by_ref.get(ref) if isinstance(ref, str) else None
             if not isinstance(evidence, dict):
                 continue
-            checked += 1
+            stats["checked"] = int(stats["checked"]) + 1
             outcome = verify_grounded_money(entry, evidence)
             if outcome.grounding_rejected_reason:
                 reason = outcome.grounding_rejected_reason
                 rejected[reason] = int(rejected.get(reason, 0)) + 1
                 _logger.info("receipt_grounding_plugin outcome=rejected reason=%s", reason)
-        state["grounding_stats"] = {"checked": checked, "rejected": rejected}
+        state["grounding_stats"] = {"checked": int(stats["checked"]), "rejected": dict(rejected)}
         return None
 
 

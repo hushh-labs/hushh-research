@@ -157,6 +157,9 @@ export async function openFixture(page: Page, width: number, locked = false, var
       contentType: "image/png", body: fs.readFileSync(path.join(process.cwd(), `public/one-calendar/providers/${provider}.png`)),
     }));
   }
+  await page.route("https://calendar-fixture.test/one-calendar/calendar-desk-blue.webp", route => route.fulfill({
+    contentType: "image/webp", body: fs.readFileSync(path.join(process.cwd(), "public/one-calendar/calendar-desk-blue.webp")),
+  }));
   await page.route("**/api/one/connections", route => route.fulfill({ json: { items: [
     { connectionId: "qa-manish", userId: "qa-manish", email: "manish@example.test", emailVerified: true, displayName: "Manish", photoUrl: fixturePortraits[2], createdAt: null },
     { connectionId: "qa-priya", userId: "qa-priya", email: "qa-organizer-0@example.test", emailVerified: true, displayName: "Priya Mehta", photoUrl: fixturePortraits[1], createdAt: null },
@@ -179,6 +182,16 @@ export async function openFixture(page: Page, width: number, locked = false, var
     const call = { path: routePath, body, authorization: request.headers().authorization } as typeof calls[number];
     calls.push(call);
     if (routePath.endsWith("/status/synthetic-calendar-owner")) return route.fulfill({ json: { connected: true, access_level: "manage", google_email: "qa-owner@example.com" } });
+    // The Schedule also lists which days are booked and which meetings have files; the plain fixture has neither.
+    if (boardMode && routePath.endsWith("/board/range")) {
+      const days: string[] = [];
+      for (let cursor = String(body.start_date); cursor <= String(body.end_date); cursor = new Date(Date.parse(`${cursor}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) days.push(cursor);
+      const perDay = days.map(day => calendarBoardDayFixture({ day, zone: String(body.time_zone), durationMinutes: 30, now: qaNow, busy: false, instant }));
+      return route.fulfill({ json: { start_date: body.start_date, end_date: body.end_date, time_zone: body.time_zone, complete: true, checked_at: new Date(qaNow).toISOString(),
+        accounts: perDay[0]!.accounts.map((account, index) => ({ account_id: account.account_id, google_email: account.google_email, connection_status: "connected", status: "complete", unreadable_calendars: [],
+          events: perDay.flatMap((day, offset) => day.accounts[index]!.events.map(event => ({ ...event, id: `${event.id}-${days[offset]}` }))) })) } });
+    }
+    if (boardMode && routePath.endsWith("/meetings")) return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, date: body.date, time_zone: body.time_zone, account_id: body.account_id, limitations: [], checked_events: 0, meetings: [], meeting_file_access: "ready" } });
     if (boardMode && routePath.endsWith("/board/day")) {
       return route.fulfill({ json: { ...calendarBoardDayFixture({
         day: String(body.date), zone: String(body.time_zone), durationMinutes: Number(body.duration_minutes),
@@ -284,8 +297,10 @@ export async function openFixture(page: Page, width: number, locked = false, var
   expect(page.url()).toBe(`https://calendar-fixture.test/calendar-connected-fixture${query}`);
   await expect(page).toHaveTitle("Connected Calendar QA");
   await awaitProductFont(page);
-  await expect(page.getByRole("heading", { name: "Calendar", exact: true, hidden: true }), `Calendar fixture render errors: ${errors.join("; ")}`).toHaveClass(/sr-only/);
-  if (!locked && variant !== "empty") await expect(page.getByRole("button", { name: boardMode ? /^Open QA Design Review/ : /^QA Product Sync/ }).first()).toBeVisible();
+  // The Schedule shows its own Calendar heading; the single-account fallback keeps the hidden one.
+  if (boardMode) await expect(page.getByRole("heading", { name: "Calendar", exact: true }), `Calendar fixture render errors: ${errors.join("; ")}`).toBeVisible();
+  else await expect(page.getByRole("heading", { name: "Calendar", exact: true, hidden: true }), `Calendar fixture render errors: ${errors.join("; ")}`).toHaveClass(/sr-only/);
+  if (!locked && variant !== "empty") await expect(page.getByRole("button", { name: boardMode ? /^QA Design Review/ : /^QA Product Sync/ }).first()).toBeVisible();
   return { errors, unexpectedRequests, calls, failMail: () => { mailFailure = true; }, failAvailability: (failed = true) => { failAvailability = failed; },
     holdSchedule: () => {
       if (scheduleGate) throw new Error("Schedule response already held");

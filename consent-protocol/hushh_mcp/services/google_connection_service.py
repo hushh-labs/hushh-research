@@ -16,6 +16,7 @@ import hmac
 import logging
 import os
 import secrets
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 from urllib.parse import urlencode
@@ -38,6 +39,8 @@ from hushh_mcp.services.google_calendar_additional_store import (
     upsert_additional_calendar_account,
 )
 from hushh_mcp.services.google_calendar_authorization import (
+    CALENDAR_MAIL_READ_SCOPE,
+    CALENDAR_MAIL_SEND_SCOPE,
     mail_grant,
     meeting_file_scopes_enabled,
 )
@@ -1379,16 +1382,15 @@ class GoogleConnectionService:
             raise GoogleConnectionError("Google OAuth is not configured", status_code=503)
         effective_meeting_files = bool(include_meeting_files and meeting_file_scopes_enabled())
         include_calendar_list = include_calendar_list or effective_meeting_files
-        # The native Google sign-in asks for the whole Mail pair, so it is all or nothing.
-        effective_mail_access = bool(
-            await self._calendar_mail_scopes(
-                user_id=user_id,
-                service=service,
-                calendar_additional=calendar_additional,
-                login_hint=None,
-                include_mail_access=bool(include_mail_access and service == "calendar"),
-            )
+        # Ask only for the Mail scopes this owner's Mail does not hold yet.
+        mail_scopes = await self._calendar_mail_scopes(
+            user_id=user_id,
+            service=service,
+            calendar_additional=calendar_additional,
+            login_hint=None,
+            include_mail_access=bool(include_mail_access and service == "calendar"),
         )
+        effective_mail_access = bool(mail_scopes)
         attempt = await self._create_oauth_attempt(
             user_id=user_id,
             service=service,
@@ -1399,6 +1401,7 @@ class GoogleConnectionService:
             calendar_account_id=calendar_account_id,
             include_meeting_files=effective_meeting_files,
             include_mail_access=effective_mail_access,
+            mail_scopes=mail_scopes if effective_mail_access else None,
             **(
                 {"include_calendar_list": True}
                 if include_calendar_list and service == "calendar"
@@ -1426,13 +1429,24 @@ class GoogleConnectionService:
                 if effective_meeting_files and service == "calendar"
                 else {}
             ),
-            **(
-                {"include_mail_access": True}
-                if "https://www.googleapis.com/auth/gmail.readonly" in attempt["scopes"]
-                and service == "calendar"
-                else {}
-            ),
+            **self._native_mail_request(attempt["scopes"], service),
         }
+
+    @staticmethod
+    def _native_mail_request(scopes: Iterable[str], service: GoogleService) -> dict[str, Any]:
+        """The Mail scopes the native sign-in must ask for, as short names it maps itself."""
+        if service != "calendar":
+            return {}
+        asked = set(scopes)
+        names = [
+            name
+            for name, scope in (
+                ("read", CALENDAR_MAIL_READ_SCOPE),
+                ("send", CALENDAR_MAIL_SEND_SCOPE),
+            )
+            if scope in asked
+        ]
+        return {"include_mail_access": True, "mail_scopes": names} if names else {}
 
     async def complete_native(
         self,

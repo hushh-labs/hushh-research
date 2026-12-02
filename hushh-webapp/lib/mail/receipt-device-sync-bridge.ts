@@ -8,7 +8,7 @@ import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { MailReceiptResourceService } from "@/lib/services/mail-receipt-resource-service";
 import { useVault } from "@/lib/vault/vault-context";
 
-import { registerReceiptSyncAuth, startBackgroundReceiptSync } from "./receipt-device-sync";
+import { lastMailSlot, registerReceiptSyncAuth, startBackgroundReceiptSync, warmHydrateReceiptsOnUnlock } from "./receipt-device-sync";
 
 /**
  * App-level: once unlocked with Gmail connected (including right after a new
@@ -25,12 +25,23 @@ export function ReceiptDeviceSyncBridge(): null {
   const mail = usePrivateMailSession();
   const selected = mail?.private ? mail.selected : null;
   const slot = selected?.receiptSyncAvailable ? selected.accountId : null;
+  const effectiveSlot = slot ?? (ownerId ? lastMailSlot(ownerId) : null);
   const grant = selected?.credentialId;
   const gmail = useGmailConnectorStatus({ userId: ownerId, enabled: unlocked && !mail?.private && !mail?.resolving, idTokenProvider: user ? idTokenProvider : null });
   const status = gmail.status;
   const account = mail?.resolving ? null : mail?.private ? slot : status?.connected === true && !status.revoked && status.needs_reauth !== true && status.receipt_sync_available !== false
     ? status.google_sub || status.google_email || null : null;
   useEffect(() => (ownerId && user ? registerReceiptSyncAuth(ownerId, idTokenProvider) : undefined), [ownerId, user, idTokenProvider]);
+  useEffect(() => {
+    if (!unlocked || !ownerId || !vaultKey || !vaultOwnerToken || !effectiveSlot) return;
+    let active = true;
+    // Hydrate local encrypted IndexedDB immediately on unlock, in parallel with mailbox inventory verification.
+    void warmHydrateReceiptsOnUnlock(
+      { userId: ownerId, vaultKey, vaultOwnerToken, isCurrent: () => active },
+      effectiveSlot,
+    ).catch(() => undefined);
+    return () => { active = false; };
+  }, [unlocked, ownerId, vaultKey, vaultOwnerToken, effectiveSlot]);
   useEffect(() => {
     if (!unlocked || !ownerId || !vaultKey || !vaultOwnerToken || !account) return;
     let active = true;

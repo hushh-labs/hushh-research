@@ -14,12 +14,13 @@ from hushh_mcp.operons.mail.currency import (
     VALID_ISO4217_CODES,
 )
 
-# Digits grouped as standard thousands (1,234,567), Indian lakhs (1,23,456),
-# European dot-thousands with comma decimal (1.234,56), Swiss apostrophes (1'234.56),
-# or plain numbers with 0-3 decimals (including KWD/BHD/OMR 12.500 and JPY 12,800).
+# Digits grouped as space-grouped (1 234,56), European dot-thousands with comma decimal
+# (1.234,56), Swiss apostrophes (1'234.56), standard thousands (1,234,567), Indian lakhs
+# (1,23,456), or plain numbers with 0-3 decimals (including KWD/BHD/OMR 12.500 and JPY 12,800).
 NUMBER = (
     r"(?:"
-    r"[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]{1,3}"
+    r"[0-9]{1,3}(?:[\u00a0\u202f ][0-9]{3})+(?:[.,][0-9]{1,3})?"
+    r"|[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]{1,3}"
     r"|[0-9]{1,3}(?:['\u2019][0-9]{3})+(?:[.,][0-9]{1,3})?"
     r"|[0-9]{1,3}(?:,[0-9]{3}){1,3}(?:\.[0-9]{1,3})?"
     r"|[0-9]{1,2}(?:,[0-9]{2}){1,4},[0-9]{3}(?:\.[0-9]{1,3})?"
@@ -28,9 +29,11 @@ NUMBER = (
 )
 _ISO_CODE = r"\b[A-Z]{3}\b"
 _SYMBOL = (
-    r"(?:US\$|USD\$|CA\$|CAN\$|C\$|AU\$|A\$|SG\$|S\$|HK\$|NZ\$|NT\$|MX\$|R\$|JP[¥￥]|CN[¥￥]"
-    r"|[₹€£$¥￥₩₫฿₪₦₱₴₸₺]|Rs\.?|Dhs?\.?|RM|Rp\.?|KD)"
+    r"(?:(?<![A-Za-z])(?:US\$|USD\$|CA\$|CAN\$|C\$|AU\$|A\$|SG\$|S\$|HK\$|NZ\$|NT\$|MX\$|R\$"
+    r"|JP[¥￥]|CN[¥￥]|Rs\.?|Dhs?\.?|RM|Rp\.?|KD|SFr\.?|zł)"
+    r"|[₹€£$¥￥₩₫฿₪₦₱₴₸₺])"
 )
+_TRAILING_CURRENCY = r"(?:" + _ISO_CODE + r"|[₹€£¥￥₩₫฿₪₦₱₴₸₺]|(?<![A-Za-z])zł(?![A-Za-z]))"
 _MONEY = r"(" + _SYMBOL + r")?[ \t]*(" + NUMBER + ")"
 TOTAL = re.compile(
     r"\b(grand\s+total|order\s+total|invoice\s+total|total\s+amount|"
@@ -40,7 +43,7 @@ TOTAL = re.compile(
     + r")[ \t]*)?"
     + _MONEY
     + r"(?![0-9])(?:[ \t]*("
-    + _ISO_CODE
+    + _TRAILING_CURRENCY
     + r"))?",
     re.I,
 )
@@ -50,7 +53,7 @@ SUFFIX_TOTAL = re.compile(
     + r")[ \t]*)?"
     + _MONEY
     + r"(?:[ \t]*("
-    + _ISO_CODE
+    + _TRAILING_CURRENCY
     + r"))?[ \t]+(Paid|Due)\b",
     re.I,
 )
@@ -67,21 +70,41 @@ TRANSACTION_TOTAL = re.compile(
 def receipt_currency(
     code_before: str | None, symbol: str | None, code_after: str | None
 ) -> str | None:
-    raw_explicit = (code_before or code_after or "").strip().upper()
-    explicit = raw_explicit if raw_explicit in VALID_ISO4217_CODES else ""
+    after_raw = (code_after or "").strip()
+    after_upper = after_raw.upper()
+    before_upper = (code_before or "").strip().upper()
+    explicit = (
+        before_upper
+        if before_upper in VALID_ISO4217_CODES
+        else (after_upper if after_upper in VALID_ISO4217_CODES else "")
+    )
+    after_symbol_currency = (
+        UNAMBIGUOUS_SYMBOL_CURRENCIES.get(after_raw)
+        or UNAMBIGUOUS_SYMBOL_CURRENCIES.get(after_upper)
+        or ""
+    )
     sym_raw = (symbol or "").strip()
     symbol_currency = (
         UNAMBIGUOUS_SYMBOL_CURRENCIES.get(sym_raw)
         or UNAMBIGUOUS_SYMBOL_CURRENCIES.get(sym_raw.upper())
+        or after_symbol_currency
         or ""
     )
-    if sym_raw == "$" and not explicit:
+    if sym_raw == "$" and not explicit and not after_symbol_currency:
         # Preserve the source symbol without guessing a dollar jurisdiction.
         return "$"
-    if sym_raw in {"¥", "￥"} and not explicit:
+    if (sym_raw in {"¥", "￥"} or after_raw in {"¥", "￥"}) and not explicit:
         return "JPY"
     if explicit and symbol_currency and explicit != symbol_currency:
         return None
+    if sym_raw and after_symbol_currency and symbol_currency and sym_raw != after_raw:
+        sym_only = (
+            UNAMBIGUOUS_SYMBOL_CURRENCIES.get(sym_raw)
+            or UNAMBIGUOUS_SYMBOL_CURRENCIES.get(sym_raw.upper())
+            or ""
+        )
+        if sym_only and sym_only != after_symbol_currency:
+            return None
     return explicit or symbol_currency or None
 
 

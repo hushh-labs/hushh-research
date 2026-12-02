@@ -11,7 +11,6 @@ import {
 import { MailFollowupsWorkspace } from "./mail-followups-workspace";
 
 import { MailActionButton } from "./mail-action-button";
-import { MailPrivateAgentNotice } from "./mail-private-agent-notice";
 
 export function MailFollowupsEntry(
   props: ComponentProps<typeof MailFollowupsWorkspace>,
@@ -48,11 +47,13 @@ export function MailFollowupsEntry(
   return (
     <>
       <MailActionButton onClick={onBack}>Back to Mail</MailActionButton>
-      {placement === "shared" ? (
-        <MailPrivateAgentNotice scope="followups" />
-      ) : (
-        <p role="status">{placement === "error" ? "Couldn’t reach Mail." : "Loading…"}</p>
-      )}
+      <p role="status">
+        {placement === "shared"
+          ? "Mail Follow-ups requires a connected private agent."
+          : placement === "error"
+            ? "Couldn’t reach Mail."
+            : "Loading…"}
+      </p>
       {placement === "error" && (
         <MailActionButton onClick={() => setAttempt((n) => n + 1)}>Try again</MailActionButton>
       )}

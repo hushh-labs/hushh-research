@@ -446,3 +446,58 @@ it("accepts ISO-4217 0/2/3-decimal currencies, line_items, and Tier-0 provenance
     });
   }
 });
+
+it("resolves a single receipt with owner hints and validates thread/attachment_ocr provenance and resolvable_signals", async () => {
+  apiFetchMock.mockResolvedValueOnce(
+    jsonResponse({
+      status: "resolved",
+      item: {
+        ...liveItem,
+        extraction_tier: "tier2_adk_deep",
+        amount_provenance: "attachment_ocr",
+        resolvable_signals: [],
+        enrichment_state: "resolved",
+      },
+      tools_used: ["attachment_ocr"],
+    }),
+  );
+
+  const result = await GmailReceiptsService.resolveReceipt({
+    idToken: "firebase-id-token",
+    vaultOwnerToken: "vault-owner-token",
+    userId: "owner-uid",
+    sourceId: liveItem.source_id,
+    ownerCategoryVocabulary: ["AI Tools"],
+    ownerMerchantOverrides: [{ merchant: "Cursor", category: "AI Tools", icon_hint: "software" }],
+  });
+
+  expect(result.status).toBe("resolved");
+  expect(result.item?.extraction_tier).toBe("tier2_adk_deep");
+  expect(result.item?.amount_provenance).toBe("attachment_ocr");
+  expect(result.tools_used).toEqual(["attachment_ocr"]);
+  const [path, options] = apiFetchMock.mock.calls.at(-1) ?? [];
+  expect(path).toBe(GMAIL_RECEIPTS_API_TEMPLATES.receiptResolve);
+  expect(JSON.parse(String(options?.body))).toEqual({
+    user_id: "owner-uid",
+    source_id: liveItem.source_id,
+    owner_category_vocabulary: ["AI Tools"],
+    owner_merchant_overrides: [{ merchant: "Cursor", category: "AI Tools", icon_hint: "software" }],
+  });
+
+  // Negative controls: bogus resolvable_signals or resolved without item rejected.
+  for (const badPayload of [
+    { status: "resolved", item: null },
+    { status: "bogus", item: null },
+    { status: "resolved", item: { ...liveItem, resolvable_signals: ["unknown_signal"] } },
+  ]) {
+    apiFetchMock.mockResolvedValueOnce(jsonResponse(badPayload));
+    await expect(
+      GmailReceiptsService.resolveReceipt({
+        idToken: "firebase-id-token",
+        vaultOwnerToken: "vault-owner-token",
+        userId: "owner-uid",
+        sourceId: liveItem.source_id,
+      }),
+    ).rejects.toMatchObject({ code: "GMAIL_RECEIPT_INVALID_RESPONSE" });
+  }
+});

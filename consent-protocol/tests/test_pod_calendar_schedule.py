@@ -14,6 +14,7 @@ from tests import pod_connector_harness as h
 
 TODAY = "/api/one/pod/calendar/schedule/today"
 FREE = "/api/one/pod/calendar/schedule/availability"
+EVENT = "/api/one/pod/calendar/schedule/event"
 LIST_SCOPE = h.G + "calendar.calendarlist.readonly"
 OWNER_CALENDAR = "owner@example.com"
 # A day well ahead of the clock: availability never offers a past minute, so a
@@ -200,7 +201,7 @@ def test_free_time_never_reports_free_when_a_calendar_cannot_be_read(owner_app):
     assert "windows" not in response.json()
 
 
-@pytest.mark.parametrize("path", [TODAY, FREE])
+@pytest.mark.parametrize("path", [TODAY, FREE, EVENT])
 @pytest.mark.parametrize(
     "headers", [{}, {"X-Consent-Token": "hub-token"}, {"Authorization": "Bearer foreign"}]
 )
@@ -210,7 +211,7 @@ def test_schedule_refuses_non_owner_before_reading_the_body_or_google(owner_app,
     assert owner_app.tokens.asks == [] and owner_app.google.requests == []
 
 
-@pytest.mark.parametrize("path", [TODAY, FREE])
+@pytest.mark.parametrize("path", [TODAY, FREE, EVENT])
 @pytest.mark.parametrize("kind", ["device", "status", "foreign", "fenced"])
 def test_schedule_refuses_wrong_role_scope_owner_or_incarnation(owner_app, path, kind):
     if kind == "device":
@@ -248,3 +249,73 @@ def test_schedule_rejects_an_oversized_body_before_parsing(owner_app):
     response = owner_app.client.post(TODAY, content=b"x" * 5000, headers=HEADERS)
     assert response.status_code == 413
     assert owner_app.google.requests == []
+
+
+def test_range_read_carries_identity_without_provider_ids_or_guest_addresses(owner_app):
+    recurring = {
+        **_event("occurrence-1"),
+        "recurringEventId": "series-1",
+        "attendees": [
+            {"email": "me@example.com", "self": True, "responseStatus": "declined"},
+            {"email": "private@example.com", "responseStatus": "accepted"},
+        ],
+    }
+    owner_app.google.on(
+        "GET", f"{h.CALENDAR}/calendars/primary/events", {"items": [recurring], "timeZone": "UTC"}
+    )
+    through = (datetime.fromisoformat(DAY) + timedelta(days=6)).date().isoformat()
+    response = _post(owner_app, TODAY, {"date": DAY, "through": through, "time_zone": "UTC"})
+    assert response.status_code == 200, response.text
+    (event,) = response.json()["events"]
+    assert response.json()["through"] == through
+    assert len(event["recurring_event_id"]) == 64 and event["self_response"] == "declined"
+    assert event["attendee_count"] == 2
+    for private in ["series-1", "occurrence-1", "private@example.com", "me@example.com"]:
+        assert private not in response.text
+
+
+@pytest.mark.parametrize("span", [-1, 42])
+def test_range_read_refuses_inverted_or_oversized_windows(owner_app, span):
+    through = (datetime.fromisoformat(DAY) + timedelta(days=span)).date().isoformat()
+    response = _post(owner_app, TODAY, {"date": DAY, "through": through, "time_zone": "UTC"})
+    assert response.status_code == 422 and owner_app.google.requests == []
+
+
+def _digest(owner_app):
+    owner_app.google.on(
+        "GET", f"{h.CALENDAR}/calendars/primary/events", {"items": [_event()], "timeZone": "UTC"}
+    )
+    return _post(owner_app, TODAY, {"date": DAY, "time_zone": "UTC"}).json()["events"][0]["id"]
+
+
+def test_event_detail_opens_only_a_meeting_the_day_read_named(owner_app):
+    digest = _digest(owner_app)
+    response = _post(owner_app, EVENT, {"id": digest, "date": DAY, "time_zone": "UTC"})
+    assert response.status_code == 200, response.text
+    detail = response.json()["detail"]
+    assert (
+        detail["description"] == "private meeting body"
+        and detail["organizer"]["email"] == "organizer@example.com"
+    )
+    assert [a["email"] for a in detail["attendees"]] == ["private@example.com"]
+    assert detail["html_link"].startswith("https://calendar.google.com/")
+    assert response.headers["cache-control"] == "private, no-store"
+    # A digest the day never showed, or a provider id, is not an address.
+    unknown = _post(owner_app, EVENT, {"id": "0" * 64, "date": DAY, "time_zone": "UTC"})
+    assert unknown.status_code == 404
+    assert (
+        _post(owner_app, EVENT, {"id": "event-1", "date": DAY, "time_zone": "UTC"}).status_code
+        == 422
+    )
+
+
+def test_event_detail_drops_unsafe_links(owner_app):
+    unsafe = {**_event(), "htmlLink": "http://calendar.google.com/x", "hangoutLink": None}
+    owner_app.google.on(
+        "GET", f"{h.CALENDAR}/calendars/primary/events", {"items": [unsafe], "timeZone": "UTC"}
+    )
+    digest = _post(owner_app, TODAY, {"date": DAY, "time_zone": "UTC"}).json()["events"][0]["id"]
+    detail = _post(owner_app, EVENT, {"id": digest, "date": DAY, "time_zone": "UTC"}).json()[
+        "detail"
+    ]
+    assert detail["html_link"] is None and detail["conference_url"] is None

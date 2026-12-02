@@ -70,8 +70,11 @@ flowchart TD
 ## Reading the contract
 
 When Calendar status returns an `accounts` collection, the connected tabs are
-**Board**, **Invitations**, and **Insights**. The board opens first and presents
-each account's Events/Free time alongside shared free time. The detailed
+**Schedule**, **Invitations**, and **Insights** (the former Board; the tab
+value and route are unchanged). Schedule opens first and presents the selected
+day, week, month or free time across the chosen account or every connected
+account. The tab bar is the app's own `TopShellTabs` at its existing height;
+Schedule never enlarges it. The detailed
 Schedule/Today sections below document the retained single-account fallback
 for servers that have not supplied `accounts`. Invitations adds response
 filters; Insights adds its own account selector and selected-day recording/notes library. Tab selection
@@ -93,6 +96,23 @@ is derived from current source and existing fixture assertions; it is not a
 measurement of a live signed-in route or a physical phone. Browser zoom changes
 the CSS viewport. A screenshot at 50% zoom cannot establish a second product
 breakpoint or be used to halve these CSS values.
+
+## Schedule
+
+One component set serves a shared owner and a private agent. `readScheduleDay`
+and `readScheduleRange` (`lib/calendar/calendar-schedule-reads.ts`) return the
+same shapes from either cloud, using the routing the status read already
+settled, so Schedule adds no hosting request before a read.
+
+| Region | Behavior |
+| --- | --- |
+| Header | Calendar heading and a calendar selector: one account, or all connected calendars (the account limit the runtime advertises). Add account, Refresh and Disconnect live in the selector's menu. |
+| Hero | The selected period, meeting count and booked time. Booked time is the union of busy meetings clipped to the civil day, so overlapping meetings never double-count; declined, free-time, cancelled and all-day items are excluded. The view menu is Day, Week, Month and Free time; Previous, Next and Today follow the period. |
+| Day strip, Week, Month | Week and Month read `POST /api/one/calendar/board/range` (private: `calendar/schedule/today` with `through`), at most six weeks, re-read only when the visible window, owner, account or sync revision changes. |
+| From One | Only grounded suggestions: Focus time (an owner's pending, dated task and a real opening free on every connected calendar; the block is the 30-minute booking unit, never an estimate of the work), Overlap (the next stretch where two or more busy meetings run together, named by title and time), Meeting prep (an earlier occurrence of the same recurring series whose notes the person's Google account can read; One reads those exact notes when asked). A topic with no support is absent. |
+| Meetings | Cards in time order, with Google Meet or location, Live now or Starting soon from the real clock, overlaps, who declined, and Notes or Recording when the meeting library has them. Occurrences present on two accounts appear once. |
+| Detail | The existing event dialog plus guests, same-account overlaps and the meeting's files. A recurring meeting lists its earlier occurrences; each resolves its own files by event id, never by title. Private owners get guests and notes from their agent's single-event door; recording and notes are shown as unavailable from a private agent. |
+| Booking | Free time slots and a Focus suggestion open the existing review dialog, which rechecks availability and confirms only after the person asks. A private agent prepares the same review on its own login (`POST /api/one/pod/actions/calendar/proposals`) and confirms on the existing one-time `gcal_` door. |
 
 ## Multi-account board in this checkout
 
@@ -959,7 +979,7 @@ any encrypted To-do information.
 | Missing conversation recovery | **Open the conversation containing your Calendar request to continue.** |
 | Optional generic clarification card | Question/options are dynamic. Default confirm **Yes**, selected-option commit **Confirm**, cancel **Cancel**; no built-in No button. Single option answers on tap; multi-select waits minimum selections/Confirm. Cancel clears directive and sends cancelled status. This is shared optional UI, not a guaranteed Calendar step. |
 
-Active ADK tools are `calendar_summary,calendar_invitations,open_calendar_invitation,calendar_calendars,calendar_events,calendar_event_detail,calendar_availability,calendar_free_slots,propose_calendar_event,propose_calendar_reschedule,propose_calendar_cancellation`.
+Active ADK tools are `calendar_summary,calendar_insights,calendar_changes,calendar_meeting_notes,calendar_evidence_check,calendar_invitations,open_calendar_invitation,calendar_calendars,calendar_events,calendar_event_detail,calendar_availability,calendar_free_slots,propose_calendar_event,propose_calendar_reschedule,propose_calendar_cancellation`.
 They call backend services directly, not the connected-tab HTTP read helpers.
 Exact tools/manifest own dynamic question policy and25-second read bound.
 Proposal tool malformed response: **Could not prepare that calendar change.

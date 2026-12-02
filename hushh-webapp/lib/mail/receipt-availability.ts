@@ -54,6 +54,33 @@ export function unavailableReceiptAnalysis(operation: ReceiptFunction, request: 
 
 const LEGACY_V1_CURRENCIES = new Set(["USD", "INR", "EUR", "GBP"]);
 const LEGACY_V1_DECIMAL = /^\d{1,18}(?:\.\d{1,2})?$/;
+const LEGACY_CATEGORIES = new Set([
+  "Shopping",
+  "Food",
+  "Travel",
+  "Transport",
+  "Software & Subscriptions",
+  "Cloud & Infra",
+  "Bills",
+  "Uncategorized",
+  "Subscription",
+  "Other",
+]);
+
+function coerceLegacyCategories(value: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(value.results)) return value;
+  let changed = false;
+  const results = value.results.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+    const row = entry as Record<string, unknown>;
+    if (typeof row.category === "string" && !LEGACY_CATEGORIES.has(row.category)) {
+      changed = true;
+      return { ...row, category: "Uncategorized" };
+    }
+    return entry;
+  });
+  return changed ? { ...value, results } : value;
+}
 
 function exceedsV1ReceiptBounds(value: Record<string, unknown>): boolean {
   const totals = Array.isArray(value.currency_totals) ? value.currency_totals : null;
@@ -84,13 +111,17 @@ function exceedsV1ReceiptBounds(value: Record<string, unknown>): boolean {
 }
 
 /**
- * Expand phase: an owner pod on receipt tools version 1 may run the older
- * validator, which admits only the generic unavailable result and the legacy
- * 4-currency / 2-decimal bounds. Version 2 pods accept full ISO-4217 and 3 decimals.
+ * Expand phase: version 1 pods admit only legacy 4-currency / 2-decimal bounds
+ * and generic unavailable codes; version 2 pods admit full ISO-4217 and 3
+ * decimals but still validate the closed 10-category list; version 3 pods admit
+ * dynamic categories directly.
  */
-export function legacyReceiptResult(result: unknown): unknown {
+export function legacyReceiptResult(result: unknown, version: 1 | 2 = 1): unknown {
   if (!result || typeof result !== "object" || Array.isArray(result)) return result;
   const value = result as Record<string, unknown>;
+  if (version === 2) {
+    return value.status === "ok" ? coerceLegacyCategories(value) : result;
+  }
   const code = value.status === "unavailable" ? value.code : null;
   if (
     typeof code === "string" &&
@@ -114,5 +145,5 @@ export function legacyReceiptResult(result: unknown): unknown {
       );
     }
   }
-  return result;
+  return value.status === "ok" ? coerceLegacyCategories(value) : result;
 }

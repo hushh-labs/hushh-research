@@ -10,7 +10,6 @@ import {
   privateLongLocation,
   assertActionsClearChrome,
 } from "./fixtures/calendar-connected-workspace-harness";
-import { assertCalendarAccountLabel, assertCalendarBoardGeometry, assertCalendarAccountScroll } from "./helpers/calendar-board-geometry";
 
 registerCalendarConnectedFixture();
 
@@ -77,63 +76,6 @@ test("Calendar product font and real action targets survive responsive boundarie
   expect(errors).toEqual([]);
 });
 
-test("three-account Board keeps its measure, heading roles and account actions across breakpoints", async ({ page }) => {
-  const { errors, unexpectedRequests } = await openFixture(page, 360, false, "standard", false, true);
-  for (const width of [320, 360, 393, 430, 768, 900, 901, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 950 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Board overflow at ${width}px`).toBe(true);
-    await expect(page.locator("[data-calendar-account-board]")).toHaveCSS("font-family", /Plus Jakarta Sans/);
-    const add = (await page.getByRole("button", { name: "Add account" }).boundingBox())!;
-    expect(add.height, `Add account target at ${width}px`).toBeGreaterThanOrEqual(44);
-    const counter = (await page.getByText("3 of 3 Google accounts added", { exact: true }).boundingBox())!;
-    const refresh = (await page.getByRole("button", { name: "Refresh Calendar", exact: true }).boundingBox())!;
-    expect(Math.abs(counter.y + counter.height / 2 - add.y - add.height / 2)).toBeLessThanOrEqual(1);
-    expect(Math.abs(refresh.y + refresh.height / 2 - add.y - add.height / 2)).toBeLessThanOrEqual(1);
-    expect(counter.x + counter.width).toBeLessThanOrEqual(add.x);
-    expect(add.x + add.width).toBeLessThanOrEqual(refresh.x);
-    expect(refresh.x + refresh.width).toBeLessThanOrEqual(width);
-    const overlap = (await page.getByRole("button", { name: /^Review 1 overlapping meeting for QA Design Review/ }).boundingBox())!;
-    expect(overlap.height, `overlap target at ${width}px`).toBeGreaterThanOrEqual(44);
-  }
-  const today = page.getByRole("button", { name: "Today", exact: true });
-  await expect(today).toHaveAttribute("aria-current", "date");
-  await page.getByRole("button", { name: "Previous day", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Today", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Back to today", exact: true })).not.toHaveAttribute("aria-current");
-  await page.getByRole("button", { name: "Back to today", exact: true }).click();
-  await expect(today).toHaveAttribute("aria-current", "date");
-  await page.getByRole("button", { name: "Next day", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Back to today", exact: true })).not.toHaveAttribute("aria-current");
-  await page.getByRole("button", { name: "Back to today", exact: true }).click();
-  const addPill = page.getByRole("button", { name: "Add account" });
-  const lightPill = await addPill.evaluate(element => getComputedStyle(element).backgroundColor);
-  await page.evaluate(() => document.documentElement.classList.add("dark"));
-  await expect(addPill).not.toHaveCSS("background-color", lightPill);
-  expect((await addPill.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, "calendar-board-dark-1440.png") });
-  await page.getByRole("button", { name: /^Open QA Design Review/ }).click();
-  const dialog = page.getByRole("dialog");
-  await expect.poll(() => dialog.evaluate(element => element.getAnimations().filter(animation => animation.playState === "running").length)).toBe(0);
-  const title = dialog.getByRole("heading", { name: "QA Design Review" });
-  await expect(title).toHaveCSS("font-size", "20px");
-  await expect(title).toHaveCSS("line-height", "28px");
-  expect(unexpectedRequests).toEqual([]);
-  expect(errors).toEqual([]);
-});
-
-test("@presentation a broken HUSSH portrait keeps the Calendar account initial and size", async ({ page }) => {
-  const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, "broken");
-  const account = page.getByRole("group", { name: "Calendar account qa-work@example.com" });
-  const avatar = account.locator("[data-photo-source=hussh]");
-  await expect(avatar.locator("[data-slot=avatar-fallback]")).toBeVisible();
-  await expect(avatar.locator("img")).toHaveCount(0);
-  const bounds = await avatar.boundingBox();
-  expect(bounds?.width).toBeGreaterThan(30);
-  expect(bounds?.height).toBeGreaterThan(30);
-  expect(unexpectedRequests).toEqual([]);
-  expect(errors).toEqual([]);
-});
-
 test("@presentation Calendar account pickers show verified portraits and readable initials for transparent photos", async ({ page }) => {
   const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, "transparent");
   for (const section of ["Insights", "Invitations"]) {
@@ -155,41 +97,22 @@ test("@presentation Calendar account pickers show verified portraits and readabl
   expect(errors).toEqual([]);
 });
 
-for (const width of [390, 1440]) {
-  test(`Calendar caps each account at three events and scrolls the rest inside at ${width}px`, async ({ page }) => {
-    const { errors, unexpectedRequests } = await openFixture(page, width, false, "busy", false, true);
-    await assertCalendarAccountScroll(page, width, path.join(screenshotDirectory, `calendar-three-event-scroll-${width}.png`));
-    expect(unexpectedRequests).toEqual([]);
-    expect(errors).toEqual([]);
-  });
+test("the three Calendar tabs keep the app's own 36px bar on every tab", async ({ page }) => {
+  await openFixture(page, 1100, false, "standard", false, true);
+  const bar = () => page.evaluate(() => Math.round(document.querySelector('[data-top-shell-tab-set="calendar"] [role="tablist"]')!.getBoundingClientRect().height));
+  expect(await bar()).toBe(36);
+  for (const tab of ["Invitations", "Insights"]) {
+    await page.getByRole("tab", { name: tab, exact: true }).click();
+    expect(await bar()).toBe(36);
+  }
+});
 
-  test(`three-account board and inline conflict review at ${width}px`, async ({ page }) => {
+for (const width of [390, 1440]) {
+  test(`cross-account overlap review resolves inline from the Schedule at ${width}px`, async ({ page }) => {
     const { errors, unexpectedRequests, calls } = await openFixture(page, width, false, "standard", false, true);
-    await assertCalendarBoardGeometry(page, width);
-    for (const email of ["qa-owner@example.com", "qa-work@example.com", "qa-projects@example.com"]) {
-      const label = page.getByRole("group", { name: `Calendar account ${email}` }).getByText(email, { exact: true });
-      await expect(label).toBeVisible();
-      await assertCalendarAccountLabel(label, width);
-    }
-    await expect(page.getByRole("group", { name: "Calendar account qa-owner@example.com" }).locator("[data-photo-source=hussh]")).toHaveCount(1);
-    await expect(page.getByRole("group", { name: "Calendar account qa-work@example.com" }).locator("[data-photo-source=hussh]")).toHaveCount(1);
-    await expect(page.getByRole("group", { name: "Calendar account qa-projects@example.com" }).locator("[data-photo-url]")).toHaveCount(0);
-    for (const email of ["qa-owner@example.com", "qa-work@example.com"]) {
-      await expect.poll(() => page.getByRole("group", { name: `Calendar account ${email}` }).locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
-    }
-    for (const event of ["QA Design Review", "QA Client Call", "QA Project Focus"]) await expect(page.getByRole("button", { name: new RegExp(`^Open ${event}`) })).toBeVisible();
-    await expect(page.getByText("1 cross-account overlap")).toBeVisible();
-    const sharedHeading = page.getByRole("heading", { name: "Free across all accounts" });
-    await expect(page.getByLabel("Calendar board date").locator("..").locator("span")).toHaveCSS("font-size", "14px");
-    await expect(sharedHeading).toHaveCSS("line-height", "22px");
-    await expect(sharedHeading).toHaveCSS("font-weight", "600");
-    const sharedOpening = page.getByRole("button", { name: /^Schedule from shared free time/ }).first();
-    await expect(sharedOpening).toHaveCSS("font-size", "14px");
-    await expect(sharedOpening.getByText("Schedule this time")).toHaveCSS("font-size", "12px");
-    await expect(sharedOpening.getByText("Schedule this time")).toHaveCSS("font-weight", "550");
+    for (const event of ["QA Design Review", "QA Client Call", "QA Project Focus"]) await expect(page.getByRole("button", { name: new RegExp(`^${event}`) })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `calendar-three-account-board-${width}.png`) });
-    await page.getByRole("button", { name: /^Review 1 overlapping meeting for QA Design Review/ }).click();
+    await page.getByRole("button", { name: /^QA Design Review/ }).click();
     await page.getByRole("button", { name: "Resolve these overlaps" }).click();
     await page.getByRole("button", { name: "Keep this instead" }).click();
     const dialog = page.getByRole("dialog");
@@ -851,8 +774,9 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
       board.accounts[1]!.events[0]!.title = title;
       await route.fulfill({ json: board });
     });
-    await page.getByRole("button", { name: "Refresh Calendar", exact: true }).click();
-    await page.getByRole("button", { name: `Open ${title} in qa-work@example.com` }).click();
+    await page.getByRole("button", { name: /^Show schedule for/ }).click();
+    await page.getByRole("menuitem", { name: "Refresh", exact: true }).click();
+    await page.getByRole("button", { name: new RegExp(`^${title}`) }).click();
     const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: title }) });
     await page.screenshot({ animations: "disabled" });
     const header = dialog.locator('[data-slot="dialog-header"]');
