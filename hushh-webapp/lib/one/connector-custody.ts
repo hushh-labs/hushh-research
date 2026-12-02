@@ -38,6 +38,15 @@ export function hasPrivateConnectorCustody(userId: string): boolean {
   return Boolean(userId && privateCustodyKeys.has(sessionScopeKey(userId)));
 }
 
+/**
+ * What this session already settled for an owner, with no request: true is the private agent,
+ * false is the shared hub, undefined means the status read has not decided it yet.
+ */
+export function knownConnectorCustody(userId: string): boolean | undefined {
+  if (!userId) return undefined;
+  return hasPrivateConnectorCustody(userId) ? true : settledRouting.get(sessionScopeKey(userId));
+}
+
 export function resetConnectorCustodyForTests(): void {
   privateCustodyKeys.clear();
   settledRouting.clear();

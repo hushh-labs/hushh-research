@@ -631,7 +631,7 @@ async def calendar_holds(
 ):
     """The owner's open holds, brought up to date first: expired holds are removed and an
     organizer's accepted invitation for exactly the held time clears its hold."""
-    from hushh_mcp.services.calendar_holds import hold_hours
+    from hushh_mcp.services.calendar_holds import hold_hours, holds_enabled
 
     try:
         response.headers["Cache-Control"] = "private, no-store"
@@ -642,6 +642,7 @@ async def calendar_holds(
         return {
             "holds": await holds.reconcile(user_id=firebase_uid, binding=binding),
             "hold_hours": hold_hours(),
+            "enabled": holds_enabled(),
         }
     except Exception as exc:
         raise _http(exc) from exc
