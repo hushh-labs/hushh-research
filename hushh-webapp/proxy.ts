@@ -155,6 +155,20 @@ function routeRequest(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
+  // RFC 8058 One-Click Unsubscribe sends `POST /email/unsubscribe/<token>` to the
+  // exact same One URL that browsers open via `GET /email/unsubscribe/<token>`.
+  // Rewrite POST requests directly to the server route handler while keeping GET
+  // on the App Router page.
+  if (
+    request.method === "POST" &&
+    (pathname === "/email/unsubscribe" ||
+      pathname.startsWith("/email/unsubscribe/"))
+  ) {
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = `/api${pathname}`;
+    return NextResponse.rewrite(rewriteUrl);
+  }
+
   // Allow all API routes (they handle their own auth)
   if (pathname.startsWith(API_PREFIX)) {
     return NextResponse.next();

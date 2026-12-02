@@ -1815,6 +1815,14 @@ class ActorIdentityService:
             and updated.get("phone_number") == firebase_phone_number
         ):
             await self._sync_referral_qualification_best_effort(user_id)
+        try:
+            from hushh_mcp.services.signup_welcome_email_service import (
+                schedule_signup_welcome_if_eligible,
+            )
+
+            schedule_signup_welcome_if_eligible(user_id, user_record)
+        except Exception:
+            logger.debug("actor_identity.welcome_schedule_skipped", exc_info=True)
         return updated
 
     async def finalize_verified_phone_from_firebase(

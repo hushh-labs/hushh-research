@@ -367,6 +367,7 @@ export function connectRefusalMessage(code: string, connectorName: string): stri
     case 'GOOGLE_TRANSITION_BUSY': return `Another Google connection change is still finishing. Try again shortly.`;
     case 'GOOGLE_TRANSITION_CONNECTION_CHANGED': return `Your Google connection changed. Review it again before continuing.`;
     case 'GOOGLE_TRANSITION_PRIVATE_POD_REQUIRED': return `Set up your private agent before connecting Google.`;
+    case 'CONTACTS_OWNER_CLOUD_ONLY': return `Google Contacts is available when your private agent runs in your own cloud.`;
     case 'DEVICE_UNSUPPORTED': return `This app cannot protect the Google connection on this device. Update the app and try again.`;
     case 'OWNER_SESSION_REQUIRED':
     case 'AGENT_KEY_MISMATCH': return `Your private agent's identity could not be verified. Refresh its connection and try again.`;

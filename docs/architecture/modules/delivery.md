@@ -3,7 +3,7 @@
 [Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)  
 **Status:** `Live` · **Intent:** Explanation & governance reference
 
-Hussh separates **code validation**, **merge admission**, and **environment deployment** into independent, auditable gates. Merging code never silently deploys any environment, and every rollout targets one exact, CI-verified commit.
+`hussh` separates **code validation**, **merge admission**, and **environment deployment** into independent, auditable gates. Merging code never silently deploys any environment, and every rollout targets one exact, CI-verified commit under uniform `YY.M.N` release control.
 
 ## Visual Map
 

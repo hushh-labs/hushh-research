@@ -10,7 +10,7 @@ This document defines production behavior for Kai analysis/import surfaces.
 Founder-language note: this contract is part of the platform's `Tamper-Evident History` and `Separation of Duties` story. It defines what the runtime must prove before Kai is allowed to speak decisively, and it should not be used to imply controls that are not actually implemented.
 
 ## Non-Negotiables
-- Real data only for portfolio decisions and recommendations.
+- Real information only for portfolio decisions and recommendations.
 - No mock fallback on decision-critical paths.
 - Fail closed when required realtime dependencies are missing on deterministic decision-critical paths.
 - Every dashboard KPI must map to explicit provenance.
@@ -21,7 +21,7 @@ Founder-language note: this contract is part of the platform's `Tamper-Evident H
 - Validate unsupported or weakly sourced claims at schema boundaries before UI render.
 - Use LLMs for explanation and synthesis after deterministic eligibility, concentration, exposure, and policy checks.
 - Preserve freshness metadata (`source`, `fetched_at`, `ttl_seconds`, `is_stale`) with provider-backed payloads.
-- Keep cache coherence deterministic: invalidate stale snapshots on mutation and never let cached provider data become durable private memory without an explicit encrypted PKM write.
+- Keep cache coherence deterministic: invalidate stale snapshots on mutation and never let cached provider information become durable private memory without an explicit encrypted PKM write.
 
 ## Realtime Provider Matrix
 - Quotes/market snapshot: `Finnhub` -> `PMP/FMP` -> `yfinance` -> Yahoo quote fallback.

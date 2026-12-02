@@ -317,7 +317,7 @@ owner/link metadata plus the attached public location snapshot.
   client can bootstrap only that visitor's One Location recipient key. Claiming
   creates the legacy metadata-only trusted edge; its compatibility client may
   separately materialize a mutual One Network connection. Claiming never
-  creates a live location grant, exposes private owner profile data, or requests
+  creates a live location grant, exposes private owner profile information, or requests
   location permission.
   The preview's primary action is **Accept invitation**, with short guidance
   when phone verification or vault unlock is needed. Token invitations retain

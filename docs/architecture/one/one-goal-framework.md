@@ -99,7 +99,7 @@ Flow:
 
 ## Privacy Boundary
 
-Goal planning may use redacted app state and generated contracts. It must not stream raw vault data, vault keys, decrypted PKM, private documents, raw cache keys, or transcript history into realtime provider context.
+Goal planning may use redacted app state and generated contracts. It must not stream raw vault information, vault keys, decrypted PKM, private documents, raw cache keys, or transcript history into realtime provider context.
 
 Backend `/api/one/goal/*` routes require `VAULT_OWNER` because they accept active app state and goal payloads. Those routes validate and compose product-level contract shapes; they do not become a second execution path.
 

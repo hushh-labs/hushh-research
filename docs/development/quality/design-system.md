@@ -120,7 +120,7 @@ Forbidden:
 
 1. `hushh-webapp/components/ui/chart.tsx` is the canonical chart primitive layer.
 2. Build chart screens with `ChartContainer`, `ChartTooltip`, `ChartTooltipContent`, `ChartLegend`, and `ChartLegendContent` from stock chart.
-3. Keep feature chart files focused on data mapping and presentation, not primitive duplication.
+3. Keep feature chart files focused on information mapping and presentation, not primitive duplication.
 4. Use semantic chart config keys and CSS chart tokens first; avoid ad-hoc per-chart hardcoded palettes.
 
 ## Visual Tokens

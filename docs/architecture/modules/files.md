@@ -3,7 +3,7 @@
 [Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)  
 **Status:** `Live` · **Intent:** Explanation & module reference
 
-Hussh Files gives people an encrypted personal document library and bounded document-processing workflows, keeping raw file storage custody strictly separate from optional AI inspection or external sharing.
+`hussh` Files gives people an encrypted personal document library and bounded document-processing workflows, keeping raw file storage custody strictly separate from optional AI inspection or external sharing.
 
 ## Visual Map
 
@@ -41,17 +41,17 @@ flowchart LR
 
 ## Owner journey
 
-1. **Upload & organize:** Choose a destination folder and upload exact encrypted bytes into your private library across Hussh Confidential Sandbox (Dev preview), BYOC, or Local Puppy (legacy Shared Files remains only on non-cutover UAT/Prod lanes). Folder views and Personal Wiki on `/one/files` render in `0ms - 150ms` (`<100ms` target) from the device's encrypted IndexedDB cache (`hushh-owner-ui-cache`) without blocking behind a waking sandbox.
+1. **Upload & organize:** Choose a destination folder and upload exact encrypted bytes into your private library across `hussh` Confidential Sandbox (live on Dev and UAT; dark-staged for Production), BYOC, or Local Puppy (legacy Shared Files remains only on the untouched Production baseline). Folder views and Personal Wiki on `/one/files` render in `0ms to 150ms` (`<100ms` target) from the device's encrypted IndexedDB cache (`hushh-owner-ui-cache`) without blocking behind a waking sandbox.
 2. **Authorize processing separately:** Storing a file never grants automatic model reading; document analysis or packet preparation runs only when explicitly approved.
 3. **Share with receipts:** Export or deliver protected documents through explicit consent grants rather than sharing raw storage buckets.
 
 ## Trust boundary and limits
 
 > [!NOTE]
-> **Separate Custody from Recovery Logs:** File chunks and folder catalogs are not commit-log recovery entries. Folder indexes are rebuildable hints. Legacy `Shared Files` versus Private Pod Files applies only to non-cutover UAT/Prod lanes; on Dev cutover lanes, Files runs inside the owner's single-owner namespace with `0ms - 150ms` (`<100ms` target) encrypted IndexedDB read-through caching (`hushh-webapp/lib/files/files-cache.ts`) and `4 MiB` incremental CAS workspace sync (`consent-protocol/hushh_mcp/services/pod_workspace/cas_sync_store.py`).
+> **Separate Custody from Recovery Logs:** File chunks and folder catalogs are not commit-log recovery entries. Folder indexes are rebuildable hints. Legacy `Shared Files` versus Private Pod Files applies only to the untouched Production baseline; across Dev and UAT Confidential Sandbox cutover lanes (and dark-staged Production), Files runs inside the owner's single-owner namespace with `0ms to 150ms` (`<100ms` target) encrypted IndexedDB read-through caching and `4 MiB` incremental CAS workspace sync.
 
 - An upload receipt proves exact byte storage, not future recovery without verified backup/restoration checks.
-- Private Files requires a supported private pod or Hussh Confidential Sandbox runtime.
+- Private Files requires a supported private pod or `hussh` Confidential Sandbox runtime.
 
 ## Implementation and operation
 

@@ -342,10 +342,7 @@ function OwnerVaultFlow({
     useState<GeneratedVaultKeyMode | null>(null);
   const [unlockWithPassphraseFallback, setUnlockWithPassphraseFallback] =
     useState(() => shouldSkipGeneratedVaultUnlockForAutomation());
-  // True while the quick method has not yet unlocked the vault on this device
-  // (native only): the gate opens on the passphrase form with the quick
-  // method one tap away instead of starting its ceremony.
-  const [quickUnlockUntrusted, setQuickUnlockUntrusted] = useState(false);
+  const passkeyEscapePointerHandledAtRef = useRef(0);
   const [pendingUnlockKey, setPendingUnlockKey] = useState<string | null>(null);
   const pendingUnlockOwnerRef = useRef<string | null>(null);
   const biometricEnrollmentMissingRef = useRef(false);
@@ -598,18 +595,14 @@ function OwnerVaultFlow({
   const hasGeneratedUnlockAlternative = Boolean(availableGeneratedMethod);
   const showVaultKeyAlternative =
     hasActiveGeneratedWrapper && !unlockWithPassphraseFallback;
-  const showPasskeyAlternative =
-    !hasActiveGeneratedWrapper &&
-    hasGeneratedUnlockAlternative &&
-    !unlockWithPassphraseFallback &&
-    !webPasskeyUnsupported;
-  // While the quick method is not yet trusted on this device, its button is
-  // the way in and stays visible past a wrong passphrase.
+  // Whenever the password form is shown and this device supports an enrolled
+  // passkey/biometric wrapper, keep the quick-unlock option uniformly in the
+  // quiet "Can't get in?" escape row (never replacing it with a separate error
+  // button or dropping it on wrong-password / passkey failure).
   const showPasskeyFallbackAlternative =
-    !webPasskeyUnsupported &&
-    (!error || quickUnlockUntrusted) &&
-    ((hasActiveGeneratedWrapper && unlockWithPassphraseFallback) ||
-      showPasskeyAlternative);
+    shouldShowPassphraseUnlock &&
+    hasGeneratedUnlockAlternative &&
+    !webPasskeyUnsupported;
   const showRecoveryAlternative = true;
   const hasUnlockFallback =
     showVaultKeyAlternative ||
@@ -751,7 +744,6 @@ function OwnerVaultFlow({
             isQuickUnlockTrustRequired() &&
             !!nextQuickMethod &&
             quickUnlockTrust?.method !== nextQuickMethod;
-          setQuickUnlockUntrusted(quickUnlockUntrusted);
           const primaryPrefersQuickMethod =
             vaultData.primaryMethod === "generated_default_native_biometric" ||
             vaultData.primaryMethod === "generated_default_web_prf" ||
@@ -1200,7 +1192,6 @@ function OwnerVaultFlow({
         // This device has now unlocked with the quick method: from the next
         // launch on the gate may start it by itself.
         void VaultQuickUnlockTrustLocalService.mark(ownerId, generatedMode);
-        setQuickUnlockUntrusted(false);
       } catch (err: any) {
         if (!isCurrentAttempt(attempt)) return;
         if (err?.code === "VAULT_DEVICE_WRAPPER_UNAVAILABLE") biometricEnrollmentMissingRef.current = true;
@@ -1604,6 +1595,38 @@ function OwnerVaultFlow({
   const hasUnlockRecoveryAlternative = Boolean(recoveryKeyEscapeAction);
   const showUnlockEscapeGroup =
     hasUnlockFallback || (onSignOut && showRecoveryAlternative);
+  const triggerPasskeyEscape = (fromRecovery: boolean) => {
+    switchUnlockMethod();
+    setPassphrase("");
+    if (fromRecovery) {
+      setStep("unlock");
+    }
+    if (availableGeneratedMethod) {
+      handleRetryGeneratedUnlock(availableGeneratedMethod);
+    }
+  };
+  const handlePasskeyEscapePointerUp = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    fromRecovery: boolean,
+  ) => {
+    event.preventDefault();
+    passkeyEscapePointerHandledAtRef.current = Date.now();
+    triggerPasskeyEscape(fromRecovery);
+  };
+  const handlePasskeyEscapeClick = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    fromRecovery: boolean,
+  ) => {
+    event.preventDefault();
+    if (
+      passkeyEscapePointerHandledAtRef.current > 0 &&
+      Date.now() - passkeyEscapePointerHandledAtRef.current < 400
+    ) {
+      passkeyEscapePointerHandledAtRef.current = 0;
+      return;
+    }
+    triggerPasskeyEscape(fromRecovery);
+  };
   const unlockSecondaryActions = showUnlockEscapeGroup ? (
     <div
       data-testid="vault-unlock-escape-group"
@@ -1652,18 +1675,8 @@ function OwnerVaultFlow({
                 showRipple={false}
                 className={VAULT_ESCAPE_LINK_CLASS}
                 data-testid="vault-use-passkey-escape"
-                onPointerUp={(event) => {
-                  event.preventDefault();
-                  switchUnlockMethod();
-                  setPassphrase("");
-                  if (availableGeneratedMethod) handleRetryGeneratedUnlock(availableGeneratedMethod);
-                }}
-                onClick={(event) => {
-                  event.preventDefault();
-                  switchUnlockMethod();
-                  setPassphrase("");
-                  if (availableGeneratedMethod) handleRetryGeneratedUnlock(availableGeneratedMethod);
-                }}
+                onPointerUp={(event) => handlePasskeyEscapePointerUp(event, false)}
+                onClick={(event) => handlePasskeyEscapeClick(event, false)}
                 disabled={isSigningOut}
               >
                 {compactGeneratedUnlockLabel}
@@ -1728,20 +1741,8 @@ function OwnerVaultFlow({
                   showRipple={false}
                   className={VAULT_ESCAPE_LINK_CLASS}
                   data-testid="vault-recovery-use-passkey"
-                  onPointerUp={(event) => {
-                    event.preventDefault();
-                    switchUnlockMethod();
-                    setPassphrase("");
-                    setStep("unlock");
-                    if (availableGeneratedMethod) handleRetryGeneratedUnlock(availableGeneratedMethod);
-                  }}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    switchUnlockMethod();
-                    setPassphrase("");
-                    setStep("unlock");
-                    if (availableGeneratedMethod) handleRetryGeneratedUnlock(availableGeneratedMethod);
-                  }}
+                  onPointerUp={(event) => handlePasskeyEscapePointerUp(event, true)}
+                  onClick={(event) => handlePasskeyEscapeClick(event, true)}
                   disabled={isSigningOut}
                 >
                   {compactGeneratedUnlockLabel}
@@ -1872,7 +1873,7 @@ function OwnerVaultFlow({
           setStep("unlock");
           if (availableGeneratedMethod) handleRetryGeneratedUnlock(availableGeneratedMethod);
         } else if (step === "unlock") {
-          handleRetryGeneratedUnlock();
+          handleRetryGeneratedUnlock(availableGeneratedMethod ?? vaultMode);
         }
         break;
       case "recovery":
@@ -2400,20 +2401,6 @@ function OwnerVaultFlow({
                     ) : (
                       `Unlock with ${generatedUnlockLabel}`
                     )}
-                  </Button>
-                )}
-
-                {hasActiveGeneratedWrapper && error && (
-                  <Button
-                    variant="none"
-                    effect="fade"
-                    size="default"
-                    fullWidth
-                    className="h-10 text-sm sm:h-11"
-                    onClick={() => handleRetryGeneratedUnlock()}
-                    disabled={isUnlocking}
-                  >
-                    Unlock with {generatedUnlockLabel}
                   </Button>
                 )}
 

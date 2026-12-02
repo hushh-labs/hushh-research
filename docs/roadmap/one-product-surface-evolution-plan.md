@@ -40,7 +40,7 @@ The repo already has the pieces needed for this transition:
 - encrypted PKM architecture, provenance docs, runtime DB boundaries, and cache-coherence rules
 - One Email KYC as a bounded identity workflow, not a broad autonomous email agent
 - PCHP implemented today through the Consent Protocol Developer API and MCP consent/export flow
-- partner CRM handoff must stay minimized: Salesforce-style systems may store CRM-native metadata and narrowly approved fields, but must not become mirrors of Hussh PKM, KYC documents, vault data, or broad personal memory
+- partner CRM handoff must stay minimized: Salesforce-style systems may store CRM-native metadata and narrowly approved fields, but must not become mirrors of Hussh PKM, KYC documents, vault information, or broad personal memory
 
 The gap is product-surface composition. Current implementation docs are strong by subsystem, but the product needs one evolution path that tells contributors how new surfaces become part of One instead of becoming standalone roots.
 

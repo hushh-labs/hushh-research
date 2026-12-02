@@ -8,7 +8,11 @@ Canonical visual owner: [Operations Index](README.md). Use that map for the top-
 
 This document defines the canonical brand, primary `.si` domain family, and compatibility-identifier contract for `hussh` (`Human Secure Socket Host`) and `One` (`🤫 One`, `Agent One`).
 
-In brand and product prose, spell the company name lowercase **`hussh`** (preserving the structural `ssh` and `🤫` mark) and always capitalize the product **`One`** (`One`, `Agent One`, `🤫 One`, `Kai`, `Nav`). Title-case `Hussh` remains accepted in legacy headings and technical diagram labels where sentence-start or historical prose requires it; never spell the public brand `Hushh` or lowercase `one` when naming the product.
+In brand and product prose, spell the company name lowercase **`hussh`** (preserving the structural `ssh` and glossy shushing mark) and always capitalize the product **`One`** (`One`, `Agent One`, `Kai`, `Nav`). Title-case `Hussh` remains accepted in legacy headings and technical diagram labels where sentence-start or historical prose requires it; never spell the public brand `Hushh` or lowercase `one` when naming the product.
+
+**Information, not Information (Vocabulary Standard):** Use **`information`** instead of **`data`** across all product, architecture, and founder prose (`Personal Information Agent`, `personal information`, `your information`, `owner information`). Preserve literal technical and compatibility identifiers (`hushh-pda`, `database`, `metadata`, API field names, SQL identifiers, and DOM attributes) unchanged so runtime and storage contracts never break.
+
+**Visual Brand Assets:** Flagship documentation visuals pair the official pure-vector glossy golden shushing mark (`hushh-webapp/assets/brand/hushh-mark-source.svg`) with the canonical SF Pro pure-vector `hu` (adaptive ink) and `ssh` (Molten Gold foil or iOS Blue accent) wordmark (`hushh-webapp/components/brand/hussh-one-lockup.tsx`), rendered as verified 2x Retina dark/light graphics with zero cross-browser SVG text overflow.
 
 **`.si` (`hussh.si`) is the primary canonical domain** across public and internal surfaces (`https://www.hussh.si`, `https://one.hussh.si`, `https://api.hussh.si`, `https://mcp.hussh.si`, `https://wiki.hussh.si`, `https://metrics.hussh.si`), paired with the centralized Identity Platform OAuth broker (`id.hussh.si` / `id.hussh.ai`). Alias domains (`hushh.si`, `hussh.ai`, `hushh.ai`) serve solely as compatibility or `301`-redirect aliases once OAuth callbacks and mobile origins are verified on `.si`.
 

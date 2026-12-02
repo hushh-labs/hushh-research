@@ -79,7 +79,7 @@ Use this section for production-grade rules and contracts that govern:
 IAM decisions in this directory must stay aligned with the repository core stack:
 
 1. Agents + Operons architecture (backend DNA model)
-2. MCP consent-gated data access
+2. MCP consent-gated information access
 3. A2A delegation boundaries
 4. ADK compliance checks
 5. BYOK, consent-first, tri-flow invariants

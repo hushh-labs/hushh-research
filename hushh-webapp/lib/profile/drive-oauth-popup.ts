@@ -198,6 +198,7 @@ export function waitForOAuthPopup(input: {
   cancelSignal?: AbortSignal;
   matches: (value: unknown) => boolean;
   storageValue: (event: StorageEvent) => unknown;
+  readStoredSettlement?: () => unknown;
   onFinish?: (reason: "settled" | "closed" | "expired" | "aborted") => void;
 }): Promise<void> {
   if (
@@ -219,6 +220,8 @@ export function waitForOAuthPopup(input: {
       window.clearTimeout(timer);
       window.removeEventListener("message", message);
       window.removeEventListener("storage", storage);
+      window.removeEventListener("focus", checkStoredSettlement);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       input.signal.removeEventListener("abort", abort);
       input.cancelSignal?.removeEventListener("abort", abort);
       try {
@@ -249,17 +252,53 @@ export function waitForOAuthPopup(input: {
       )
         finish("settled");
     };
+    const checkStoredSettlement = () => {
+      if (settled || !input.readStoredSettlement || Date.now() >= input.expiresAt)
+        return;
+      try {
+        if (input.matches(input.readStoredSettlement())) finish("settled");
+      } catch {
+        /* Storage read failures cannot break popup waiting. */
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") checkStoredSettlement();
+    };
     // Google's COOP can sever the popup's WindowProxy while authorization is
     // open: reading `popup.closed` can warn or appear true for a live popup.
-    // The callback's redacted message/storage event, explicit cancellation,
-    // owner-session abort, or bounded expiry are the only completion signals.
+    // The callback's redacted message/storage event (including same-origin
+    // stored settlement checked on return focus/visibility), explicit
+    // cancellation, owner-session abort, or bounded expiry are the only
+    // completion signals.
     const timer = window.setTimeout(() => finish("expired"), Math.max(0, input.expiresAt - Date.now()));
     window.addEventListener("message", message);
     window.addEventListener("storage", storage);
+    window.addEventListener("focus", checkStoredSettlement);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     input.signal.addEventListener("abort", abort, { once: true });
     input.cancelSignal?.addEventListener("abort", abort, { once: true });
     if (input.signal.aborted || input.cancelSignal?.aborted) abort();
+    else checkStoredSettlement();
   });
+}
+
+function consumeStoredDriveSettlement(attempt: DrivePopupAttempt): unknown {
+  try {
+    const raw = window.localStorage.getItem(SETTLEMENT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (
+      isDrivePopupSettlement(parsed) &&
+      parsed.attemptId === attempt.attemptId &&
+      parsed.expiresAt === attempt.expiresAt
+    ) {
+      window.localStorage.removeItem(SETTLEMENT_KEY);
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function waitForDrivePopup(
@@ -285,5 +324,6 @@ export function waitForDrivePopup(
         return null;
       }
     },
+    readStoredSettlement: () => consumeStoredDriveSettlement(attempt),
   });
 }

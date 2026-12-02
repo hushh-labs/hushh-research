@@ -635,6 +635,15 @@ async def resolve_personal_agent_status(
         row=row,
         registry_read_ok=registry_read_ok,
     )
+    from hushh_mcp.services.google_connector_transition_store import (  # noqa: PLC0415
+        legacy_publication_closed,
+    )
+
+    result["connectorCustody"] = (
+        "shared_hub"
+        if result["hostingMode"] == "shared" and not legacy_publication_closed(row)
+        else "private_agent"
+    )
     credential_mode = str((row or {}).get("model_credential_mode") or "").strip()
     if credential_mode:
         result["credentialMode"] = credential_mode

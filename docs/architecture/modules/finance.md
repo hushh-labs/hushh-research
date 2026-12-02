@@ -3,7 +3,7 @@
 [Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)  
 **Status:** `Live` · **Intent:** Explanation & module reference
 
-**Kai** is One's dedicated finance specialist. Under One's task and consent authority, Kai helps people import holdings, monitor markets, and generate multi-perspective portfolio analyses with explicit data provenance and transparent degraded states.
+**Kai** is One's dedicated finance specialist. Under One's task and consent authority, Kai helps people import holdings, monitor markets, and generate multi-perspective portfolio analyses with explicit information provenance and transparent degraded states.
 
 ## Visual Map
 

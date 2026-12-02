@@ -1,8 +1,8 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { FeedPushPromptView, useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { captureChatLocation, chatLocationPermissionIssue, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "./location-chat-permission";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
@@ -29,10 +29,6 @@ import { publishOneLocationMapPreferences } from "@/lib/one-location/use-one-loc
 import { useLocationChatMutation } from "./use-location-chat-mutation";
 import { locationChoiceFromReply, locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
-
-const LocationSetupFlow = dynamic(() => import("@/components/location/setup/location-setup-flow").then((module) => module.LocationSetupFlow), {
-  loading: () => <p role="status" className="text-sm">Preparing Location setup…</p>,
-});
 
 type SettingsView = {
   account: LocationAccountSettings | null;
@@ -73,7 +69,6 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
   const [loadError, setLoadError] = useState("");
   const [review, setReview] = useState<Review | null>(null);
   const [setupOffered, setSetupOffered] = useState(false);
-  const [setupOpen, setSetupOpen] = useState(false);
   const [scopeEditing, setScopeEditing] = useState(false);
   const [scope, setScope] = useState<AutoApproveScope | null>(null);
   const [directReviewDismissed, setDirectReviewDismissed] = useState(false);
@@ -120,10 +115,9 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
       onClose?.();
     }
   };
-  useBackLayer(ROUTES.HOME, review || directDisableReview || scopeEditing || setupOpen || busy ? 3 : 0, () => {
+  useBackLayer(ROUTES.HOME, review || directDisableReview || scopeEditing || busy ? 3 : 0, () => {
     if (busy) return true;
     if (review || directDisableReview) dismissReview();
-    else if (setupOpen) setSetupOpen(false);
     else if (scopeEditing) setScopeEditing(false);
     else return false;
     return true;
@@ -302,12 +296,6 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
       chooseScope={setScope}
       commit={(decision) => { void run(decision.run, "I couldn’t verify the change to automatic approval."); }} />;
   }
-  if (setupOpen) return <LocationSetupFlow mode="setup" onSetupSkip={() => setSetupOpen(false)} onSetupComplete={() => {
-    setSetupOffered(false);
-    setSetupOpen(false);
-    setReload((value) => value + 1);
-    onChanged?.();
-  }} />;
 
   const autoApproval = view?.state.autoApprovePreference;
   const autoOn = Boolean(autoApproval?.enabled && (!autoApproval.expiresAt || Date.parse(autoApproval.expiresAt) > Date.now()));
@@ -358,7 +346,7 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
           {view.account.sharingState === "on" ? (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => askTurnOff(false)}>Turn off sharing</Button>
           ) : setupOffered || !view.account.sharingConsentAcceptedAt ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => setSetupOpen(true)}>Review Location setup</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => requestInternalAppNavigation({ href: ROUTES.ONE_LOCATION, source: "tap" })}>Review Location setup</Button>
           ) : (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void run((signal) => patchAccount({ sharingState: "on" }, signal), "Could not verify that sharing turned on.")}>Turn on sharing</Button>
           )}

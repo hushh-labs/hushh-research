@@ -587,6 +587,34 @@ def _temporary_unavailable_message(operation: str) -> str:
 
 
 def _to_http_exception(exc: Exception, *, operation: str) -> HTTPException:
+    from hushh_mcp.services.google_connection_service import (  # noqa: PLC0415
+        GoogleConnectionError,
+    )
+    from hushh_mcp.services.google_connector_transition_store import (  # noqa: PLC0415
+        TransitionRefused,
+    )
+
+    if isinstance(exc, GoogleConnectionError):
+        code = exc.reason_code or "GMAIL_CONNECTOR_ERROR"
+        status_code = exc.status_code if exc.status_code >= 400 else status.HTTP_409_CONFLICT
+        return HTTPException(
+            status_code=status_code,
+            detail={
+                "code": code,
+                **({"reason_code": exc.reason_code} if exc.reason_code else {}),
+                "message": str(exc),
+                "retryable": False,
+            },
+        )
+    if isinstance(exc, TransitionRefused):
+        return HTTPException(
+            status_code=exc.status,
+            detail={
+                "code": exc.code,
+                "message": "Use your private agent to connect Google.",
+                "retryable": False,
+            },
+        )
     if isinstance(exc, GmailReceiptStorageCutoverError):
         return HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -666,7 +694,10 @@ async def gmail_native_connect_start(
     firebase_uid: str = Depends(require_firebase_auth),
 ):
     try:
-        return await _service().start_native_connect(purpose=payload.purpose if payload else "read")
+        return await _service().start_native_connect(
+            purpose=payload.purpose if payload else "read",
+            user_id=firebase_uid,
+        )
     except Exception as exc:
         logger.exception("kai.gmail.native_connect_start_failed user_id=%s", firebase_uid)
         raise _to_http_exception(exc, operation="connect_start") from exc

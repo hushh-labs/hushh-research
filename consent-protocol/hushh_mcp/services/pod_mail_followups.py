@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import logging
+from collections import OrderedDict
 from datetime import datetime, timezone
 from email.utils import getaddresses
 from functools import partial
@@ -228,6 +229,41 @@ async def verify_document(reader, identity, filename, request, owner, consent_to
     )
 
 
+# The replies to one promise that were already judged, with what that judgement was (nothing
+# settled, or a file that arrived and could not be read). The same replies are not sent to the model
+# again every time a watch looks. Memory only: a restart judges them once more, and a new reply, a
+# changed attachment or a different model choice is a different set.
+_CHECKED: OrderedDict[tuple[str, str], tuple[str, dict | None]] = OrderedDict()
+_CHECKED_MAX = 1024
+
+
+def _replies_digest(selection, eligible) -> str:
+    from hushh_mcp.services.pod_ai_selection import ai_selection_revision
+
+    replies = sorted(
+        (
+            identity,
+            hashlib.sha256(row["body"].encode("utf-8")).hexdigest(),
+            sorted(file["filename"] for file in row.get("attachment_details", [])),
+        )
+        for identity, row in eligible.values()
+    )
+    shape = [selection.quote, selection.fulfilment, selection.document, ai_selection_revision()]
+    return hashlib.sha256(json.dumps([shape, replies]).encode("utf-8")).hexdigest()
+
+
+def _judged(connection: str, key: str, digest: str) -> tuple[bool, dict | None]:
+    held = _CHECKED.get((connection, key))
+    return (True, held[1]) if held is not None and held[0] == digest else (False, None)
+
+
+def _remember_judged(connection: str, key: str, digest: str, arrived: dict | None = None) -> None:
+    _CHECKED[(connection, key)] = (digest, arrived)
+    _CHECKED.move_to_end((connection, key))
+    while len(_CHECKED) > _CHECKED_MAX:
+        _CHECKED.popitem(last=False)
+
+
 def obligation_key(connection, source, quote):
     return hashlib.sha256(json.dumps([connection, source, quote]).encode()).hexdigest()
 
@@ -272,6 +308,7 @@ async def run_mail(
         )
 
     if progressive and operation == "brief":
+        from hushh_mcp.services.pod_mail_sync_state import resolve_store
         from hushh_mcp.services.private_mail_brief_batches import brief_batches
 
         return brief_batches(
@@ -283,6 +320,8 @@ async def run_mail(
             await asyncio.to_thread(resolve_pod_log_key),
             consent_token,
             model_factory,
+            subject=held.account_subject,
+            store=resolve_store(owner),
         )
 
     return await assess_mail(
@@ -490,7 +529,11 @@ async def assess_mail(
             rows, ids, reader.offered_thread_ids(), source.message_id, selection.debtor
         )
         found = None
-        if eligible:
+        arrived = None
+        judged = obligation_key(credential_id, selection.source, selection.quote)
+        digest = _replies_digest(selection, eligible) if eligible else ""
+        already, arrived = _judged(credential_id, judged, digest) if eligible else (False, None)
+        if eligible and not already:
             answer = await run_email_gene(
                 gene_id="agent_email_followup_extractor",
                 prompt=json.dumps(
@@ -518,22 +561,30 @@ async def assess_mail(
             )
             match = Completion.model_validate(answer).match
             found = verified_match(match, eligible, selection.document)
+            if not found:
+                # These replies were read and do not settle the promise. They are not read again
+                # until another reply arrives.
+                _remember_judged(credential_id, judged, digest)
             if match and not found:
                 raise _refuse(422, "MAIL_MATCH_UNVERIFIED")
-        review = False
         if found and selection.document:
             verdict = await verify_document(
                 new_reader(), found, match.filename, selection, owner, consent_token, model_factory
             )
             if verdict == "mismatch":
                 found = None
-            # A document this agent cannot read still arrived: the owner is asked to check it.
-            review = verdict == "unreadable"
+                _remember_judged(credential_id, judged, digest)
+            elif verdict == "unreadable":
+                # A file this agent cannot read is not the promised document until the owner says
+                # it is. The promise is not settled: it is reported as arrived, to be reviewed.
+                arrived = {"source": source_ref(found), "filename": match.filename}
+                found = None
+                _remember_judged(credential_id, judged, digest, arrived)
         await reader.require_current()
         return {
             "source": source_ref(found) if found else None,
             "filename": match.filename if found else None,
-            **({"review": True} if found and review else {}),
+            **({"arrived": arrived} if arrived and not found else {}),
         }
     if ids != (source.message_id,):
         raise _refuse(409, "MAIL_SOURCE_CHANGED")

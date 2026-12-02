@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-roadmap-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-roadmap-light.svg" />
-    <img alt="Roadmap and Active Designs" src="../assets/brand/pillar-roadmap-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-roadmap-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-roadmap-light.png" />
+    <img alt="Roadmap and Active Designs" src="../assets/brand/pillar-roadmap-light.png" width="100%" />
   </picture>
 </p>
 
@@ -32,14 +32,14 @@ flowchart LR
 
 | Workstream | Status | Focus |
 | --- | --- | --- |
-| [Private-agent remaining work](personal-agent/README.md) | `Proposed` | Installed acceptance, custody proofs, and multi-cloud lifecycle milestones. |
-| [Active implementation plans](implementation/README.md) | `Proposed` | Retained peer plans scheduled for Wave 3 Zero-Archive distillation. |
-| [On-device research](on-device/README.md) | `Proposed` | Prospective local-device capacity and packaging research. |
+| [Private-agent remaining work](personal-agent/README.md) | `Active` | Production Confidential Sandbox public cutover (`0% -> 10% -> 100%`), Browser split-pane completion, and Google ACE / Kata microVM evolution. |
+| [Active implementation plans](implementation/README.md) | `Proposed` | Retained peer plans scheduled for Zero-Archive distillation. |
+| [On-device research](on-device/README.md) | `Proposed` | Prospective local-device capacity, quantized open-weight models, and packaging research. |
 | [Identity assurance](identity-assurance/README.md) | `Proposed` | Proposed identity verification and assurance tiers. |
 | [Infrastructure direction](hussh-one-infra/README.md) | `Proposed` | Future integration, isolation, and hosting designs. |
-| [Finance roadmap](kai/README.md) | `Proposed` | Proposed Kai specialist extensions. |
+| [Finance roadmap](kai/README.md) | `Proposed` | Proposed `Kai` specialist extensions. |
 
-Current shipped UAT and production memory remains encrypted Markdown inside PKM. See [Memory and PKM](../architecture/modules/memory.md) and the [Personal Wiki Memory plan](personal-wiki-memory-plan.md) for how Dev preview work graduates into general availability.
+Personal Wiki and encrypted PKM live across Dev and UAT (with dark Production staging active), while public Production holds on the verified encrypted Markdown memory baseline until explicit cutover sign-off. See [Memory and PKM](../architecture/modules/memory.md) and the [Personal Wiki Memory plan](personal-wiki-memory-plan.md).
 
 ## Promotion and retirement rule
 

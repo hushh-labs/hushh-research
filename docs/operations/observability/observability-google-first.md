@@ -37,7 +37,7 @@ These are the non-negotiable reporting rules for the current system:
   - frontend request instrumentation through `api_request_completed`
   - backend request correlation with `x-request-id`
   - structured backend request summaries
-- Data observability:
+- Information observability:
   - Cloud SQL health checks and structured aggregate-only summaries
 
 ## Environment and Property Topology
@@ -300,7 +300,7 @@ One feature-outcome policy:
 - SSE lifecycle logging:
   - `consent-protocol/api/routes/kai/stream.py`
   - `consent-protocol/api/routes/kai/portfolio.py`
-- data health checks:
+- information health checks:
   - `consent-protocol/scripts/observability/db_data_health.py`
 
 ## Reporting Policy
@@ -323,7 +323,7 @@ UAT queries may use `analytics_533362555`, but only for:
 3. export-materialization checks
 4. pre-production funnel sanity checks
 
-UAT data must not be treated as canonical business reporting.
+UAT information must not be treated as canonical business reporting.
 
 ## Verification Contract
 
@@ -349,7 +349,7 @@ cd hushh-webapp
 npm run verify:analytics:governed
 ```
 
-This bundle is expected to fail until GA Admin API config, GA Data API event availability, BigQuery export/materialization, and docs verification all agree. A zero activation rate is accepted as real only after a fresh UAT web journey emits `growth_funnel_step_completed` and `investor_activation_completed` with `journey`, `step`, `platform`, `entry_surface`, `app_version`, and `event_category`.
+This bundle is expected to fail until GA Admin API config, GA Information API event availability, BigQuery export/materialization, and docs verification all agree. A zero activation rate is accepted as real only after a fresh UAT web journey emits `growth_funnel_step_completed` and `investor_activation_completed` with `journey`, `step`, `platform`, `entry_surface`, `app_version`, and `event_category`.
 
 Route and smoke policy:
 
@@ -380,7 +380,7 @@ The query layer must cover:
 5. platform mix
 6. feature engagement
 7. missing-param and instrumentation health
-8. data freshness
+8. information freshness
 
 ## Operator-Owned Manual Surfaces
 

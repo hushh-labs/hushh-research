@@ -34,7 +34,7 @@ As verified on 2026-08-24:
 - People API: enabled
 - dedicated Web client: `Hussh Contacts Web - UAT`, with the UAT origin only
   and no redirect URI
-- Data Access: exact `contacts.readonly` scope added; review in progress
+- Information Access: exact `contacts.readonly` scope added; review in progress
 - Branding: verified; the existing consent-screen app name still does not
   match the homepage name, while the remaining verification checks are under
   review
@@ -82,7 +82,7 @@ Google Auth Platform -> Verification Center
 If a dedicated contacts client already exists, inspect its type and exact
 Authorized JavaScript origins. Do not edit an unrelated client to make it fit.
 
-On Data Access, look for the exact scope:
+On Information Access, look for the exact scope:
 
 ```text
 https://www.googleapis.com/auth/contacts.readonly
@@ -113,7 +113,7 @@ flow does not use a client secret or redirect handler. Never put a client secret
 in the frontend, repository, issue, chat, build arguments, or Secret Manager
 under this key.
 
-If the scope is absent, add it through Data Access -> Add or Remove Scopes only
+If the scope is absent, add it through Information Access -> Add or Remove Scopes only
 after the verification/testing decision above. The final consent screen must
 show only the contacts read scope for this client.
 

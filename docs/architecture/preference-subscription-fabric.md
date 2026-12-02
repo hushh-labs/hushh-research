@@ -129,5 +129,5 @@ than as a slogan:
 ## Related
 
 - [api-contracts.md](../development/contracts/api-contracts.md): the rest of the endpoint and token contracts.
-- [runtime-db-fact-sheet.md](./runtime-db-fact-sheet.md): table families and data classes.
+- [runtime-db-fact-sheet.md](./runtime-db-fact-sheet.md): table families and information classes.
 - [../iam/consent-scope-catalog.md](identity/consent-scope-catalog.md): the consent scope vocabulary.

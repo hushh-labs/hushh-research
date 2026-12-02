@@ -221,6 +221,26 @@ export function notifyCuratedPopup(
   }
 }
 
+function consumeStoredCuratedSettlement(attempt: CuratedPopupAttempt): unknown {
+  try {
+    const raw = window.localStorage.getItem(SETTLEMENT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (
+      isCuratedPopupSettlement(parsed) &&
+      parsed.connectorId === attempt.connectorId &&
+      parsed.attemptId === attempt.attemptId &&
+      parsed.expiresAt === attempt.expiresAt
+    ) {
+      window.localStorage.removeItem(SETTLEMENT_KEY);
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** Outcomes are advisory: the caller MUST refresh owner-authenticated status. */
 export function waitForCuratedPopup(
   popup: Window,
@@ -246,5 +266,6 @@ export function waitForCuratedPopup(
         return null;
       }
     },
+    readStoredSettlement: () => consumeStoredCuratedSettlement(attempt),
   });
 }

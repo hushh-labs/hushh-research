@@ -451,19 +451,19 @@ No consent needed. No side effects. Pure input-to-output.
 | `assess_fundamental_health`        | Composite health score (0-100)         |
 | `calculate_sentiment_score`        | Weighted news sentiment (-1 to +1)     |
 | `extract_catalysts_from_news`      | Extract key catalysts from articles    |
-| `calculate_valuation_metrics`      | P/E, P/B, EV/EBITDA from market data  |
+| `calculate_valuation_metrics`      | P/E, P/B, EV/EBITDA from market information  |
 | `calculate_annualized_return`      | Annualized return from price series    |
 | `calculate_annualized_volatility`  | Annualized vol from price series       |
 | `calculate_sharpe_ratio`           | Risk-adjusted return                   |
 | `calculate_return_and_risk_metrics`| Combined return, vol, Sharpe, max DD   |
 
-### fetchers.py -- External Data (5 functions, IMPURE)
+### fetchers.py -- External Information (5 functions, IMPURE)
 
 Each requires consent validation. No DB access.
 
 | Function              | Source                | Description                   |
 | --------------------- | --------------------- | ----------------------------- |
-| `fetch_sec_filings`   | SEC EDGAR (free)      | 10-K/10-Q financial data      |
+| `fetch_sec_filings`   | SEC EDGAR (free)      | 10-K/10-Q financial information      |
 | `fetch_market_news`   | Finnhub -> PMP/FMP -> NewsAPI -> Google News RSS | Recent financial news |
 | `fetch_market_data`   | Finnhub -> PMP/FMP -> yfinance -> Yahoo quote     | Price, volume, fundamentals |
 | `fetch_peer_data`     | Finnhub peers -> Yahoo Finance                          | Peer company comparisons |
@@ -473,9 +473,9 @@ Each requires consent validation. No DB access.
 
 | Function                 | Description                              |
 | ------------------------ | ---------------------------------------- |
-| `analyze_fundamentals`   | Full fundamental analysis from SEC data  |
+| `analyze_fundamentals`   | Full fundamental analysis from SEC information  |
 | `analyze_sentiment`      | Full sentiment analysis from news        |
-| `analyze_valuation`      | Full valuation analysis from market data |
+| `analyze_valuation`      | Full valuation analysis from market information |
 
 ### llm.py -- Gemini Integration (5 functions, IMPURE)
 
@@ -866,6 +866,6 @@ official A2A v1 support early.
 ## See Also
 
 - [Kai Agents](./kai-agents.md) -- Reference implementation
-- [Personal Knowledge Model](./personal-knowledge-model.md) -- Encrypted data architecture
+- [Personal Knowledge Model](./personal-knowledge-model.md) -- Encrypted information architecture
 - [Consent Protocol](./consent-protocol.md) -- Token lifecycle and validation
 - [Environment Variables](./env-vars.md) -- Backend configuration reference
