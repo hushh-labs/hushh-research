@@ -113,6 +113,8 @@ export class HushhAuthWeb implements HushhAuthPlugin {
     includeGuestPhotos?: boolean;
     includeMeetingFiles?: boolean;
     includeMailAccess?: boolean;
+    /** The Mail scopes to ask for: omit for the whole pair. Only read and send exist. */
+    mailScopes?: Array<"read" | "send">;
     loginHint?: string;
     forceSelectAccount?: boolean;
   }): Promise<{ serverAuthCode: string }> {
