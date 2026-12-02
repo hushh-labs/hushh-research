@@ -2,7 +2,7 @@
 
 The experience for One, your private agent: chat, specialists, connections and
 consented information. This package combines Next.js, React and Capacitor.
-Hussh’s [Personal Information Agent identity](../docs/product/principles/agent-ontology.md#personal-data-agent-founder-identity)
+Hussh’s [Personal Information Agent identity](../docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity)
 governs the experience; the [readiness decision](../docs/operations/acceptance/private-agents.md)
 distinguishes source implementation from installed acceptance.
 

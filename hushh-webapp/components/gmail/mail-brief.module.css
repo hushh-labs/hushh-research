@@ -393,10 +393,6 @@
   background: var(--app-accent-tint);
   color: var(--app-accent);
 }
-.rowDone {
-  background: color-mix(in srgb, #16a34a 14%, transparent);
-  color: #15803d;
-}
 .rowText { grid-area: text; min-width: 0; }
 .rowTitle {
   margin: 0;

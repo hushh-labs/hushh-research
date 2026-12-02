@@ -3,7 +3,7 @@
 import type { MailBrief } from "@/lib/mail/mail-brief-client";
 import { mailBriefFailureCopy } from "@/lib/mail/mail-overview-copy";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
-import { AttentionCard, type DraftRequest } from "./mail-brief";
+import { AttentionCard, scanLine, type DraftRequest } from "./mail-brief";
 import type { WhyTarget } from "./mail-brief-why";
 import styles from "./mail-brief.module.css";
 
@@ -83,7 +83,12 @@ export function MailFollowups({
             ))}
           </ul>
         ) : null}
-        {brief.data && !items.length ? (
+        {brief.data?.scanInProgress && !failure && !items.length ? (
+          <div className={styles.state} role="status">
+            <p>{scanLine(brief.data)}</p>
+          </div>
+        ) : null}
+        {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention") && !items.length ? (
           <div className={styles.state} role="status">
             <p>Nothing is waiting on you right now.</p>
           </div>

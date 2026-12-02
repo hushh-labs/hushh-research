@@ -1,0 +1,471 @@
+"""Durable Mail synchronization state for one owner's private agent.
+
+Two things are kept for each connected mailbox, in one sealed object beside the commit log:
+
+* the checkpoint: where the first scan stands, and the Gmail `historyId` the mailbox was last
+  settled at, so a later check reads only what changed;
+* the ledger: for every conversation already assessed, a signature of the exact messages in it
+  and what was found, so an unchanged conversation is never sent to the model again.
+
+This is operational state, not memory. It never holds a message body, a snippet, an attachment or
+a header. A finding keeps only what the owner already sees on a card: a short title and reason,
+a short verified quote and an opaque sealed source id. Nothing here is written to PKM, and a
+finding becomes a Task only when the owner acts on it.
+
+The object is a rebuildable cache. Losing it costs one assessment pass, never an item the owner
+saved. It is sealed with the pod's log key, bound to the owner and the mailbox, written with a
+compare-and-swap so a stale process cannot replace a newer one, and read back only after the log
+confirms it is open.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import logging
+import os
+import time
+from collections import OrderedDict
+from datetime import datetime, timezone
+from typing import Any
+
+from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
+
+LEDGER_KEY = "projections/mail-sync-v1.bin"
+SCHEMA = 1
+# The whole object, all of an owner's mailboxes together.
+MAX_OBJECT_BYTES = 24 * 1024 * 1024
+# What a conversation found for the owner stays until the conversation changes. A passing update is
+# short-lived context, so it is kept this long and then falls away; an action that is still open
+# never ages out.
+UPDATE_RETENTION_SECONDS = 14 * 86400
+# A conversation whose finding could not be verified is assessed again after this pause, not on
+# every check.
+UNVERIFIED_RETRY_SECONDS = 6 * 3600
+# Bump when the Overview instructions or what verification accepts change: every saved finding
+# was produced under the old rules, so it is assessed again.
+ASSESSMENT_VERSION = 1
+_MAX_MAILBOXES = 8
+
+_logger = logging.getLogger(__name__)
+
+
+def model_identity() -> str:
+    """Which model reads this owner's mail, in a form that survives a restart.
+
+    The pod's selection revision is a counter that starts over with every process, so it cannot be
+    saved. The provider, model and transport can: a different one assesses differently, a new key
+    for the same one does not.
+    """
+    from hushh_mcp.services.pod_ai_selection import current_ai_selection
+
+    selection = current_ai_selection()
+    if selection is None:
+        return "default"
+    shape = "|".join([selection.provider, selection.model or "", selection.transport or ""])
+    return hashlib.sha256(shape.encode("utf-8")).hexdigest()[:12]
+
+
+def fingerprint(identity: str) -> str:
+    """What a saved finding depends on: the rules it was made under and the model that made it."""
+    from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA
+
+    shape = json.dumps(EMAIL_OVERVIEW_BRIEF_SCHEMA, sort_keys=True, default=str)
+    digest = hashlib.sha256(shape.encode("utf-8")).hexdigest()[:12]
+    return f"{ASSESSMENT_VERSION}:{digest}:{identity}"
+
+
+def thread_signature(thread: str, message_ids: list[str]) -> str:
+    """The exact messages in a conversation. A reply, a deletion or a move changes it."""
+    body = thread + "|" + "|".join(sorted(message_ids))
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
+
+
+def _scan_state() -> dict[str, Any]:
+    return {
+        "state": "first",  # first: still reading the mailbox; ready: only changes are read
+        "page": None,  # Gmail's token for the next page of the listing
+        "before": None,  # the listing's upper date bound, when it continues by date
+        "after": None,  # the listing's lower date bound, when it recovers a gap
+        "oldest": None,  # the oldest message date reached, in epoch seconds
+        "baseline": None,  # the historyId read just before the listing began
+        "seen": 0,
+        "total": None,
+        "started": 0.0,
+    }
+
+
+def _history_state() -> dict[str, Any]:
+    return {"id": None, "at": 0.0, "start": None, "page": None, "target": None}
+
+
+class MailboxLedger:
+    """One mailbox's checkpoint and assessed conversations. Plain data; no I/O."""
+
+    def __init__(self, credential: str, subject: str, signature: str) -> None:
+        self.credential = credential
+        self.subject = subject
+        self.fingerprint = signature
+        self.scan = _scan_state()
+        self.history = _history_state()
+        # thread id -> [signature, assessed_at, attention, updates, unverified]
+        self.threads: dict[str, list[Any]] = {}
+        # When the rules or the model changed, what was found before is still shown, and every
+        # conversation assessed before this moment is looked at again. 0: nothing is pending.
+        self.invalidated_at = 0.0
+        self.dirty = False
+
+    # -- reading -------------------------------------------------------------------------------
+
+    def fresh(self, thread: str, signature: str, now: float) -> bool:
+        """True when this exact conversation was assessed and nothing asks to look again."""
+        entry = self.threads.get(thread)
+        if entry is None or entry[0] != signature or entry[1] < self.invalidated_at:
+            return False
+        retry = entry[4]
+        return not (retry and now >= retry["at"])
+
+    def view(self, now: float) -> tuple[list[dict], list[dict], set[str]]:
+        """Every open action, then the updates still current, and what could not be verified."""
+        attention: list[dict] = []
+        updates: list[dict] = []
+        unverified: set[str] = set()
+        for entry in self.threads.values():
+            attention.extend(entry[2])
+            updates.extend(item for item in entry[3] if _is_recent(item, entry[1], now))
+            if entry[4]:
+                unverified.update(entry[4]["sections"])
+
+        def order(item: dict) -> tuple:
+            return tuple(item.get("_sort") or ("9999-12-31", 0))
+
+        # Copies, so a caller can never change what is saved. The order key is not sent on.
+        return (
+            [_shown(item) for item in sorted(attention, key=order)],
+            [_shown(item) for item in sorted(updates, key=order)],
+            unverified,
+        )
+
+    def due_again(self, now: float) -> list[str]:
+        """Conversations whose finding could not be verified and whose pause is over."""
+        return [
+            thread for thread, entry in self.threads.items() if entry[4] and now >= entry[4]["at"]
+        ]
+
+    def shown_threads(self, now: float) -> list[str]:
+        """Conversations behind anything the owner can see: an open action, a current update, or a
+        finding waiting to be verified. A lost history position checks these first."""
+        return [
+            thread
+            for thread, entry in self.threads.items()
+            if entry[2] or entry[4] or any(_is_recent(item, entry[1], now) for item in entry[3])
+        ]
+
+    # -- writing -------------------------------------------------------------------------------
+
+    def put(
+        self,
+        thread: str,
+        signature: str,
+        now: float,
+        attention: list[dict],
+        updates: list[dict],
+        unverified: tuple[str, ...] = (),
+    ) -> None:
+        retry = {"at": now + UNVERIFIED_RETRY_SECONDS, "sections": list(unverified)}
+        self.threads[thread] = [
+            signature,
+            now,
+            [_stored(item) for item in attention],
+            [_stored(item) for item in updates],
+            retry if unverified else None,
+        ]
+        self.dirty = True
+
+    def drop(self, thread: str) -> None:
+        if self.threads.pop(thread, None) is not None:
+            self.dirty = True
+
+    def settle_scan(self, **changes: Any) -> None:
+        self.scan.update(changes)
+        self.dirty = True
+
+    def settle_history(self, **changes: Any) -> None:
+        self.history.update(changes)
+        self.dirty = True
+
+    def reset_scan(self, *, after: float | None = None) -> None:
+        """Read the mailbox again, from the newest message, keeping what is already known."""
+        fresh = _scan_state()
+        fresh["after"] = int(after) if after else None
+        self.scan = fresh
+        self.dirty = True
+
+    def invalidate(self, signature: str, now: float) -> None:
+        """The rules or the model changed. Nothing the owner can see is dropped: every saved
+        finding stays until its conversation is assessed again under the new ones."""
+        self.fingerprint = signature
+        self.invalidated_at = now
+        self.scan = _scan_state()
+        self.history = _history_state()
+        self.dirty = True
+
+    def finish_rescan(self) -> None:
+        """The whole mailbox was read again: what was not seen in it is gone, and nothing is pending."""
+        if not self.invalidated_at:
+            return
+        for thread in [t for t, entry in self.threads.items() if entry[1] < self.invalidated_at]:
+            del self.threads[thread]
+        self.invalidated_at = 0.0
+        self.dirty = True
+
+    def shrink(self, keep_fraction: float = 0.8) -> bool:
+        """Forget the oldest conversations with nothing open, so the object fits its bound.
+
+        An open action is never forgotten. A forgotten conversation is only assessed again if it
+        changes. Returns False when nothing more can be forgotten.
+        """
+        quiet = sorted(
+            (thread for thread, entry in self.threads.items() if not entry[2]),
+            key=lambda thread: self.threads[thread][1],
+        )
+        count = int(len(quiet) * (1 - keep_fraction)) or (1 if quiet else 0)
+        for thread in quiet[:count]:
+            del self.threads[thread]
+        if count:
+            self.dirty = True
+        return bool(count)
+
+    # -- storage -------------------------------------------------------------------------------
+
+    def dump(self) -> dict[str, Any]:
+        return {
+            "subject": self.subject,
+            "fingerprint": self.fingerprint,
+            "scan": self.scan,
+            "history": self.history,
+            "threads": self.threads,
+            "invalidatedAt": self.invalidated_at,
+        }
+
+    @classmethod
+    def restore(
+        cls, raw: Any, credential: str, subject: str, signature: str, now: float
+    ) -> MailboxLedger:
+        """What was saved. A ledger made for another Google account is not used at all. One made
+        under other rules or another model keeps its findings and is assessed again."""
+        ledger = cls(credential, subject, signature)
+        if (
+            not isinstance(raw, dict)
+            or raw.get("subject") != subject
+            or not isinstance(raw.get("scan"), dict)
+            or not isinstance(raw.get("history"), dict)
+            or not isinstance(raw.get("threads"), dict)
+        ):
+            return ledger
+        threads: dict[str, list[Any]] = {}
+        for thread, entry in raw["threads"].items():
+            if (
+                isinstance(thread, str)
+                and isinstance(entry, list)
+                and len(entry) == 5
+                and isinstance(entry[0], str)
+                and isinstance(entry[1], (int, float))
+                and isinstance(entry[2], list)
+                and isinstance(entry[3], list)
+                and (entry[4] is None or isinstance(entry[4], dict))
+            ):
+                threads[thread] = entry
+        ledger.scan = {
+            **_scan_state(),
+            **{k: v for k, v in raw["scan"].items() if k in _scan_state()},
+        }
+        ledger.history = {
+            **_history_state(),
+            **{k: v for k, v in raw["history"].items() if k in _history_state()},
+        }
+        ledger.threads = threads
+        pending = raw.get("invalidatedAt")
+        ledger.invalidated_at = float(pending) if isinstance(pending, (int, float)) else 0.0
+        if raw.get("fingerprint") != signature:
+            ledger.invalidate(signature, now)
+        return ledger
+
+
+def _is_recent(item: dict, assessed_at: float, now: float) -> bool:
+    """An update is short-lived context: it is shown while the message behind it is recent."""
+    try:
+        moment = datetime.fromisoformat(str(item["on"])).replace(tzinfo=timezone.utc).timestamp()
+    except (KeyError, ValueError):
+        moment = assessed_at
+    return now - moment <= UPDATE_RETENTION_SECONDS
+
+
+def _shown(item: dict) -> dict:
+    return {key: value for key, value in item.items() if key not in ("_sort", "_thread")}
+
+
+def _stored(item: dict) -> dict:
+    kept = {key: value for key, value in copy.deepcopy(item).items() if key != "_thread"}
+    if "_sort" in kept:
+        kept["_sort"] = list(kept["_sort"])
+    return kept
+
+
+class VolatileStore:
+    """The same port without a durable log: a pod with none keeps this runtime's memory only."""
+
+    def __init__(self) -> None:
+        self._ledgers: OrderedDict[tuple[str, str], MailboxLedger] = OrderedDict()
+
+    async def load(
+        self, credential: str, subject: str, signature: str, now: float
+    ) -> MailboxLedger:
+        held = self._ledgers.get((credential, subject))
+        if held is None:
+            held = MailboxLedger(credential, subject, signature)
+            self._ledgers[(credential, subject)] = held
+        elif held.fingerprint != signature:
+            held.invalidate(signature, now)
+        self._ledgers.move_to_end((credential, subject))
+        while len(self._ledgers) > _MAX_MAILBOXES:
+            self._ledgers.popitem(last=False)
+        return held
+
+    async def save(self, ledger: MailboxLedger) -> bool:
+        ledger.dirty = False
+        return True
+
+    async def forget(self, credential: str) -> None:
+        for key in [key for key in self._ledgers if key[0] == credential]:
+            del self._ledgers[key]
+
+
+class SealedStore:
+    """The ledger in the pod's own object store, sealed with the pod's log key."""
+
+    def __init__(self, log: Any, *, owner: str, hushh_id: str) -> None:
+        if not owner or not hushh_id or getattr(log, "_owner_id", None) != hushh_id:
+            raise ValueError("Mail sync storage needs the owner's own log")
+        self._log, self._owner, self._hushh_id = log, owner, hushh_id
+
+    async def _read(self) -> tuple[dict[str, Any], Any]:
+        await self._log.require_open()
+        try:
+            blob, generation = await self._log._store.get_bounded_with_generation(
+                LEDGER_KEY, max_bytes=MAX_OBJECT_BYTES + 1024 * 1024
+            )
+        except ObjectReadTooLarge:
+            # Never written by this code, so it is not ours to read or replace.
+            raise RuntimeError("MAIL_SYNC_OBJECT_TOO_LARGE") from None
+        if blob is None:
+            return {}, generation
+        try:
+            record = self._log._unseal(blob)
+        except Exception:
+            # A cache that cannot be read is rebuilt, never trusted.
+            _logger.warning("pod.mail_sync_unreadable")
+            return {}, generation
+        mailboxes = record.get("mailboxes")
+        if (
+            record.get("kind") != LEDGER_KEY
+            or record.get("schema") != SCHEMA
+            or record.get("owner") != self._owner
+            or record.get("hushhId") != self._hushh_id
+            or not isinstance(mailboxes, dict)
+        ):
+            return {}, generation
+        return mailboxes, generation
+
+    async def load(
+        self, credential: str, subject: str, signature: str, now: float
+    ) -> MailboxLedger:
+        mailboxes, _ = await self._read()
+        await self._log.require_open()
+        return MailboxLedger.restore(mailboxes.get(credential), credential, subject, signature, now)
+
+    async def save(self, ledger: MailboxLedger) -> bool:
+        """Write this mailbox, leaving every other one as it is. False when it was not stored."""
+        for _ in range(4):
+            mailboxes, generation = await self._read()
+            mailboxes[ledger.credential] = ledger.dump()
+            for stale in list(mailboxes)[:-_MAX_MAILBOXES]:
+                del mailboxes[stale]
+            blob = self._seal(mailboxes)
+            while len(blob) > MAX_OBJECT_BYTES:
+                if not ledger.shrink():
+                    return False
+                mailboxes[ledger.credential] = ledger.dump()
+                blob = self._seal(mailboxes)
+            try:
+                written = await self._log._store.put_if_generation(LEDGER_KEY, blob, generation)
+            except Exception:
+                _logger.warning("pod.mail_sync_write_unconfirmed")
+                return False
+            await self._log.require_open()
+            if written is not None:
+                ledger.dirty = False
+                return True
+        return False
+
+    def _seal(self, mailboxes: dict[str, Any]) -> bytes:
+        return self._log._seal(
+            {
+                "kind": LEDGER_KEY,
+                "schema": SCHEMA,
+                "owner": self._owner,
+                "hushhId": self._hushh_id,
+                "mailboxes": mailboxes,
+            }
+        )
+
+    async def forget(self, credential: str) -> None:
+        """Remove one mailbox's state when it is disconnected or its permission is revoked."""
+        for _ in range(4):
+            mailboxes, generation = await self._read()
+            if credential not in mailboxes:
+                return
+            del mailboxes[credential]
+            written = await self._log._store.put_if_generation(
+                LEDGER_KEY, self._seal(mailboxes), generation
+            )
+            if written is not None:
+                return
+
+
+def resolve_store(owner: str) -> VolatileStore | SealedStore:
+    """The owner's durable store when this pod has a log, else this runtime's memory."""
+    hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
+    if not hushh_id:
+        return _volatile
+    try:
+        from hushh_mcp.services.pod_memory_service import _resolve_log
+        from hushh_mcp.services.pod_session_authority import active_session_authority
+
+        authority = active_session_authority()
+        log = getattr(getattr(authority, "_store", None), "_log", None)
+        if log is None or getattr(log, "_owner_id", None) != hushh_id:
+            log = _resolve_log()
+        if log is None or getattr(log, "_owner_id", None) != hushh_id:
+            return _volatile
+        return SealedStore(log, owner=owner, hushh_id=hushh_id)
+    except Exception:
+        _logger.warning("pod.mail_sync_store_unavailable")
+        return _volatile
+
+
+async def forget_mailbox(owner: str, credential: str) -> None:
+    """Drop one mailbox's state. Never raises: a disconnect must not fail on a cache."""
+    try:
+        await resolve_store(owner).forget(credential)
+        await _volatile.forget(credential)
+    except Exception:
+        _logger.warning("pod.mail_sync_forget_failed")
+
+
+_volatile = VolatileStore()
+
+
+def now() -> float:
+    return time.time()
