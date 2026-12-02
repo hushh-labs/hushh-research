@@ -1966,6 +1966,53 @@ def _build_prefix_gateway_handler(state: _PrefixGatewayState) -> type[BaseHTTPRe
             data, etag = entry
             self._send_raw(200, data, headers={"ETag": etag})
 
+        def do_POST(self) -> None:  # noqa: N802
+            parsed_gw = urllib.parse.urlsplit(self.path)
+            gw_query = dict(urllib.parse.parse_qsl(parsed_gw.query, keep_blank_values=True))
+            if gw_query.get("batch") != "get":
+                self._send_raw(400, b"unsupported batch operation")
+                return
+            obj = self._authorize_object()
+            if obj is None:
+                return
+            content_len = int(self.headers.get("Content-Length") or "0")
+            body = self.rfile.read(content_len) if content_len > 0 else b""
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except (ValueError, UnicodeError):
+                self._send_raw(400, b"invalid batch payload")
+                return
+            keys = payload.get("keys") if isinstance(payload, dict) else None
+            if not isinstance(keys, list) or not 1 <= len(keys) <= 100:
+                self._send_raw(400, b"invalid batch keys")
+                return
+            segs = [s for s in obj.split("/") if s]
+            base_prefix = "/".join(segs[:2]) if len(segs) >= 2 and segs[0] == "pods" else ""
+            rel_prefix = (
+                obj[len(base_prefix) + 1 :]
+                if base_prefix and obj.startswith(base_prefix + "/")
+                else ""
+            )
+            rel_filter = (rel_prefix.rstrip("/") + "/") if rel_prefix.rstrip("/") else ""
+            items: dict[str, str] = {}
+            missing: list[str] = []
+            for raw_key in keys:
+                if not isinstance(raw_key, str) or not raw_key or ".." in raw_key.split("/"):
+                    self._send_raw(403, b"forbidden batch key")
+                    return
+                if rel_filter and not raw_key.startswith(rel_filter):
+                    self._send_raw(403, b"batch key escapes target prefix")
+                    return
+                full_key = f"{base_prefix}/{raw_key}" if base_prefix else raw_key
+                with state.lock:
+                    entry = state.objects.get(full_key)
+                if entry is None:
+                    missing.append(raw_key)
+                else:
+                    items[raw_key] = base64.b64encode(entry[0]).decode("ascii")
+            body_json = json.dumps({"items": items, "missing": missing}).encode("utf-8")
+            self._send_raw(200, body_json, headers={"Content-Type": "application/json"})
+
         def do_PUT(self) -> None:  # noqa: N802
             content_len = int(self.headers.get("Content-Length") or "0")
             body = self.rfile.read(content_len) if content_len > 0 else b""

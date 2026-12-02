@@ -13,12 +13,14 @@ pod crypto-erasure across:
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import re
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -46,7 +48,9 @@ _S3_BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 _ETAG_RE = re.compile(r'^"?[A-Za-z0-9._:-]{1,254}"?$')
 _CONNECT_TIMEOUT_SECONDS = 3.0
 _READ_TIMEOUT_SECONDS = 4.0
+_BATCH_READ_TIMEOUT_SECONDS = 15.0
 _PUT_READ_TIMEOUT_SECONDS = 10.0
+_MAX_BATCH_GET_KEYS = 100
 _TRANSIENT_RETRY_STATUSES = frozenset({502, 503, 504})
 _TRANSIENT_RETRY_BACKOFF_SECONDS = 0.15
 _FORBIDDEN_EMULATOR_ENVS = frozenset({"production", "prod", "uat", "staging"})
@@ -472,12 +476,24 @@ class PrefixTokenObjectStore:
         quoted = urllib.parse.quote(composed, safe="/")
         return f"{self._origin}/{quoted}"
 
-    def _request(self, method: str, url: str, extra: dict[str, str], **kwargs: Any) -> Any:
-        request_timeout = (
-            _CONNECT_TIMEOUT_SECONDS,
-            _PUT_READ_TIMEOUT_SECONDS if method == "put" else _READ_TIMEOUT_SECONDS,
+    def _request(
+        self,
+        method: str,
+        url: str,
+        extra: dict[str, str],
+        *,
+        read_timeout: Optional[float] = None,
+        retry_transient: Optional[bool] = None,
+        **kwargs: Any,
+    ) -> Any:
+        effective_read_timeout = (
+            read_timeout
+            if read_timeout is not None
+            else (_PUT_READ_TIMEOUT_SECONDS if method == "put" else _READ_TIMEOUT_SECONDS)
         )
-        max_attempts = 2 if method == "get" else 1
+        request_timeout = (_CONNECT_TIMEOUT_SECONDS, effective_read_timeout)
+        should_retry = (method == "get") if retry_transient is None else bool(retry_transient)
+        max_attempts = 2 if should_retry else 1
 
         def send_once() -> Any:
             for attempt in range(1, max_attempts + 1):
@@ -645,3 +661,64 @@ class PrefixTokenObjectStore:
         self, prefix: str, cursor: str = "", limit: int = 100
     ) -> tuple[list[str], str]:
         return await run_pod_storage_io(self.list_page_blocking, prefix, cursor, limit)
+
+    def get_many_blocking(
+        self, keys: Sequence[str], *, prefix: str = "records"
+    ) -> dict[str, Optional[bytes]]:
+        if not 1 <= len(keys) <= _MAX_BATCH_GET_KEYS:
+            raise ValueError("invalid batch get request")
+        root_rel = "/".join(object_key_segments(prefix)) + "/"
+        validated: list[str] = []
+        seen: set[str] = set()
+        for key in keys:
+            normalized = "/".join(object_key_segments(key))
+            if normalized != key or not normalized.startswith(root_rel):
+                raise ValueError("batch key escapes target prefix")
+            self._url(normalized)
+            if normalized not in seen:
+                seen.add(normalized)
+                validated.append(normalized)
+        response = self._request(
+            "post",
+            self._url(prefix),
+            {"Content-Type": "application/json"},
+            read_timeout=_BATCH_READ_TIMEOUT_SECONDS,
+            retry_transient=True,
+            params={"batch": "get"},
+            data=json.dumps({"keys": validated}).encode("utf-8"),
+        )
+        try:
+            status = getattr(response, "status_code", 0)
+            if status in {404, 405, 501}:
+                raise NotImplementedError("prefix storage gateway batch get unsupported")
+            if status != 200:
+                raise PodMultiCloudStorageError("prefix object store batch read failed")
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise PodMultiCloudStorageError("prefix object store batch read malformed")
+            raw_items = payload.get("items")
+            raw_missing = payload.get("missing") or []
+            if not isinstance(raw_items, dict) or not isinstance(raw_missing, list):
+                raise PodMultiCloudStorageError("prefix object store batch read malformed")
+            out: dict[str, Optional[bytes]] = {}
+            for rel, encoded in raw_items.items():
+                if not isinstance(rel, str) or rel not in seen or not isinstance(encoded, str):
+                    raise PodMultiCloudStorageError("prefix batch response returned unexpected key")
+                try:
+                    out[rel] = base64.b64decode(encoded, validate=True)
+                except Exception:  # noqa: BLE001
+                    raise PodMultiCloudStorageError(
+                        "prefix batch response payload invalid"
+                    ) from None
+            for rel in raw_missing:
+                if not isinstance(rel, str) or rel not in seen:
+                    raise PodMultiCloudStorageError("prefix batch missing list invalid")
+                out.setdefault(rel, None)
+            return out
+        finally:
+            response.close()
+
+    async def get_many(
+        self, keys: Sequence[str], *, prefix: str = "records"
+    ) -> dict[str, Optional[bytes]]:
+        return await run_pod_storage_io(self.get_many_blocking, keys, prefix=prefix)

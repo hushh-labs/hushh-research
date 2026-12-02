@@ -12,7 +12,7 @@ from http.cookiejar import DefaultCookiePolicy
 from typing import Any, TypeVar
 
 POD_STORAGE_POOL_CONNECTIONS = 16
-POD_STORAGE_POOL_MAXSIZE = 32
+POD_STORAGE_POOL_MAXSIZE = 48
 
 _T = TypeVar("_T")
 
