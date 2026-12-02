@@ -81,12 +81,12 @@ Use the canonical product boundary:
 | Nav | privacy, consent, and access guardian | Do not use Nav as ordinary route navigation. |
 | KYC | identity workflow specialist | Keep identity workflows scoped and auditable. |
 | PCHP | consent, policy, and trust boundary | Do not bypass with partner-specific auth planes. |
-| PKM and vault | canonical user memory and protected data boundary | Do not create broad mirrors or second canonical stores. |
+| PKM and vault | canonical user memory and protected information boundary | Do not create broad mirrors or second canonical stores. |
 
 ## Trust Boundary Rules
 
 - Consent scopes must be explicit, narrow, auditable, revocable, and purpose-bound.
-- PKM and vault data must not be copied broadly into partner systems.
+- PKM and vault information must not be copied broadly into partner systems.
 - Local compute and BYOA must remain subordinate to Hussh consent and vault state.
 - Salesforce, MuleSoft, Agentforce, Flex Gateway, CRM, analytics, and logs are not canonical trust or memory stores.
 - Writeback requires explicit scopes, replay protection, audit, and user-visible recovery behavior.
@@ -136,7 +136,7 @@ Avoid:
 - over-configuration
 - duplicate trust planes
 - duplicate memory stores
-- broad data mirrors
+- broad information mirrors
 - vague product claims
 
 ## Documentation Behavior

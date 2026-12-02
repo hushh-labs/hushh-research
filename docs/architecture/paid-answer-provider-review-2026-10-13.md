@@ -47,7 +47,7 @@ These reads returned no IAM permission denial. The outstanding evidence is contr
 
 ## Exact owner prerequisites and deployment mapping
 
-1. Obtain Google Support/account-team evidence for this project's `DURABLE` posture: exact data held, durable-storage TTL/deletion, residency, explicit-cache interaction and zero-retention applicability. Its durable-storage meaning is now verified. Alternatively, approve a separate project-wide switch to `EPHEMERAL` or disabled caching and verify its readback; that would affect all models/regions and is outside this preservation change.
+1. Obtain Google Support/account-team evidence for this project's `DURABLE` posture: exact information held, durable-storage TTL/deletion, residency, explicit-cache interaction and zero-retention applicability. Its durable-storage meaning is now verified. Alternatively, approve a separate project-wide switch to `EPHEMERAL` or disabled caching and verify its readback; that would affect all models/regions and is outside this preservation change.
 2. Establish applicable Cloud Master Agreement or approved abuse-monitoring exemption, for `gemini-3.6-flash` under the actual governing terms.
 3. Accept the owner disclosure against the verified backend/provider plaintext transit and retention posture. Each request still needs explicit model-processing consent; neither an inferred fact nor old KYC grants that consent.
 

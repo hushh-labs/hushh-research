@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-roadmap-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-roadmap-light.svg" />
-    <img alt="Roadmap and Active Designs" src="../assets/brand/pillar-roadmap-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-roadmap-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-roadmap-light.png" />
+    <img alt="Roadmap and Active Designs" src="../assets/brand/pillar-roadmap-light.png" width="100%" />
   </picture>
 </p>
 

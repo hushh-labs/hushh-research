@@ -36,11 +36,11 @@ owners. This source qualification does not establish live analysis acceptance.
 
 ## Three Specialists
 
-| Agent          | Focus                     | Data Sources                          | Key Operons                                |
+| Agent          | Focus                     | Information Sources                          | Key Operons                                |
 | -------------- | ------------------------- | ------------------------------------- | ------------------------------------------ |
 | **Fundamental**| Business health and moat  | SEC 10-K/10-Q filings, EDGAR         | `analyze_fundamentals`, `calculate_financial_ratios`, `assess_fundamental_health` |
 | **Sentiment**  | Market mood and momentum  | Financial news, analyst ratings       | `analyze_sentiment`, `calculate_sentiment_score`, `extract_catalysts_from_news` |
-| **Valuation**  | Fair value and multiples  | Market data (Finnhub -> PMP/FMP -> yfinance), peer comps | `analyze_valuation`, `calculate_financial_ratios` |
+| **Valuation**  | Fair value and multiples  | Market information (Finnhub -> PMP/FMP -> yfinance), peer comps | `analyze_valuation`, `calculate_financial_ratios` |
 
 Each agent is implemented as a sub-module under `hushh_mcp/agents/kai/`:
 
@@ -280,6 +280,6 @@ The SSE stream always terminates cleanly with either a terminal `decision` event
 ## See Also
 
 - [Agent Development](./agent-development.md) -- Building new agents
-- [Personal Knowledge Model](./personal-knowledge-model.md) -- Encrypted data architecture
+- [Personal Knowledge Model](./personal-knowledge-model.md) -- Encrypted information architecture
 - [Consent Protocol](./consent-protocol.md) -- Token lifecycle and validation
 - [Environment Variables](./env-vars.md) -- Backend configuration reference

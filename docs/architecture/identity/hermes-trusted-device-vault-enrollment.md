@@ -155,11 +155,11 @@ macOS Keychain stores:
 - the random local envelope-wrapping key.
 
 For the private Source Library plane, Hermes also uses a distinct random local
-custody secret in the macOS Data Protection Keychain. It is configured as
+custody secret in the macOS Information Protection Keychain. It is configured as
 `WhenUnlockedThisDeviceOnly`, non-synchronizable, and local-user-presence
 protected. Source Library AES-GCM keys derive from both that secret and the
 unlocked vault key, with profile, owner, device, purpose, and record identity
-bound as authenticated data. The secret is cached only while the bridge is
+bound as authenticated information. The secret is cached only while the bridge is
 unlocked, then zeroized on lock, profile change, revocation, or disconnect.
 
 This is device-bound Keychain + LocalAuthentication protection, **not** a
@@ -211,7 +211,7 @@ push to the device. It flips the row to `revoked`, cascades the device-bound
 closed. It does NOT touch the Firebase session: per-device Firebase revocation
 is impossible, so the device keeps a user-level Firebase refresh credential and
 can always learn its own fate. Security rests on the invariant that Firebase-uid
-auth alone never grants vault data or capability; every vault-touching endpoint
+auth alone never grants vault information or capability; every vault-touching endpoint
 still gates on the device-bound `vault.owner` token re-checked against
 `is_trusted_device_active`.
 
@@ -248,7 +248,7 @@ Verification requires:
 7. disconnect and remote revocation proof;
 8. confirmation that logs and artifacts contain no credentials or decrypted
    PKM information.
-9. signed macOS proof that Source Library custody is a Data Protection Keychain,
+9. signed macOS proof that Source Library custody is a Information Protection Keychain,
    device-only, local-user-presence item; cancellation and locked-device access
    fail closed.
 
@@ -302,7 +302,7 @@ account's sessions are reset.
 When the login dies the failure is silent by design. `post_heartbeat`
 deliberately reads the cached token and never refreshes it, because refreshing
 runs the revocation check, which can seal the device: telemetry must never be
-able to destroy local data as a side effect of being sent. So a dead login
+able to destroy local information as a side effect of being sent. So a dead login
 means no heartbeat, and this page shows the machine as gone while every surface
 on the machine reports healthy.
 

@@ -5,7 +5,7 @@
 
 Canonical visual owner: [Guides Index](README.md). Use that map for the top-down system view; this page is the narrower detail beneath it.
 
-Use this checklist for EVERY new feature that involves data operations.
+Use this checklist for EVERY new feature that involves information operations.
 
 ## Before You Start
 
@@ -103,7 +103,7 @@ If you add a new `.swift` file (e.g. a new plugin or helper) and need to edit `i
 - [ ] Test on web (`./bin/hushh web --mode local`)
 - [ ] Test on iOS simulator (if available)
 - [ ] Test on Android emulator
-- [ ] Verify data persists after refresh
+- [ ] Verify information persists after refresh
 - [ ] Check for console errors on all platforms
 
 ## Documentation
@@ -256,7 +256,7 @@ Keep the supported-platform statement and behavioral verification explicit.
 
 ## BYOK Security Checklist
 
-For features that handle vault data:
+For features that handle vault information:
 
 - [ ] Encryption keys are NEVER sent to the backend
 - [ ] Use `useVault().getVaultKey()` for key access (not localStorage/sessionStorage)

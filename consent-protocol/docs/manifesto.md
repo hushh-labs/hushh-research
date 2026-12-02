@@ -12,7 +12,7 @@ Canonical visual owner: [consent-protocol](README.md). Use that map for the top-
 
 ## 🧠 Why We Exist
 
-The Hussh Consent MCP surface was built to give **humans control over their data** in an AI-powered world.
+The Hussh Consent MCP surface was built to give **humans control over their information** in an AI-powered world.
 
 Most AI agents today are trained to maximize engagement, extract value, or serve the platform.  
 **We believe agents should serve the person** — and only when asked to.
@@ -38,10 +38,10 @@ We use **signed tokens** and **scoped access** — not vague “I agree” butto
 We enable **delegation of access** through verifiable TrustLinks, not hardcoded relationships.  
 One agent can trust another, but only within defined scopes and durations.
 
-### 3. **Data is Vaulted**
+### 3. **Information is Vaulted**
 
 All sensitive information is encrypted using AES-256-GCM.  
-Only agents with valid keys and tokens can see the data — and even then, only within scope.
+Only agents with valid keys and tokens can see the information — and even then, only within scope.
 
 ### 4. **Everything is Auditable**
 
@@ -58,7 +58,7 @@ Agents should be swappable. Behaviors should be composable.
 ## 🔍 What We Don’t Do
 
 - ❌ We don’t trust the platform by default  
-- ❌ We don’t store plaintext user data  
+- ❌ We don’t store plaintext user information  
 - ❌ We don’t assume “user signed in” = user gave consent  
 - ❌ We don’t allow agents to bypass protocol logic
 

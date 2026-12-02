@@ -134,7 +134,7 @@ and place-selection flow without waiting indefinitely for renderer acceptance.
   already-active private recipients.
 - Decryption happens only in foreground device memory. Closing the route
   destroys the renderer and clears marker state. Coordinates are not added to
-  storage, logs, route data, or map preference records.
+  storage, logs, route information, or map preference records.
 - While nearby presence is active, the people drawer also shows a distinct
   **Checked in nearby** roster for opted-in people within the server-selected
   500 m radius. These entries use only the rotating alias response, safe display

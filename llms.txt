@@ -15,7 +15,7 @@
 - [docs/README.md](docs/README.md): Five-pillar documentation atlas
 - [docs/product/README.md](docs/product/README.md): Product overview and user journeys
 - [docs/product/capabilities.md](docs/product/capabilities.md): Implemented capability boundaries
-- [docs/product/principles/agent-ontology.md](docs/product/principles/agent-ontology.md): Approved Personal Data Agent identity
+- [docs/product/principles/agent-ontology.md](docs/product/principles/agent-ontology.md): Approved Personal Information Agent identity
 - [docs/product/principles/private-agent-requirements.md](docs/product/principles/private-agent-requirements.md): Private-agent custody, consent, recovery, and erasure north star
 
 ## Architecture Atlas and Twelve Modules

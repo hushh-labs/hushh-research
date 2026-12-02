@@ -70,7 +70,7 @@ flowchart TB
 
 ## Overview
 
-The Hussh platform enforces a **consent-first architecture** where all data access is gated by consent tokens. This document is the authoritative reference for the consent protocol implementation.
+The Hussh platform enforces a **consent-first architecture** where all information access is gated by consent tokens. This document is the authoritative reference for the consent protocol implementation.
 
 Founder-language mapping:
 
@@ -79,7 +79,7 @@ Founder-language mapping:
 - `Cryptographic Primitives` are implemented through BYOK, local unlock, ciphertext storage, and wrapped export keys
 - `Tamper-Evident History` is implemented through audit tables and export revisions, not a Merkle-sealed ledger
 
-**Core Principle**: All data access requires a consent token. In founder language this is the current Capability Token model. Vault owners are NOT special - they use `VAULT_OWNER` tokens.
+**Core Principle**: All information access requires a consent token. In founder language this is the current Capability Token model. Vault owners are NOT special - they use `VAULT_OWNER` tokens.
 
 ```
 Traditional     ❌  if (userOwnsVault) { allow(); }
@@ -149,7 +149,7 @@ Hussh Approach  ✅  if (validateToken(VAULT_OWNER)) { allow(); }
 | Token Type             | Purpose                    | When Used                            | Duration |
 | ---------------------- | -------------------------- | ------------------------------------ | -------- |
 | **Firebase ID Token**  | Identity verification only | Bootstrap: issuing VAULT_OWNER token | 1 hour   |
-| **VAULT_OWNER Token**  | Consent + Identity         | ALL consent-gated data operations    | 24 hours |
+| **VAULT_OWNER Token**  | Consent + Identity         | ALL consent-gated information operations    | 24 hours |
 | **Agent Scoped Token** | Delegated access           | Third-party agent operations         | 7 days   |
 
 **Key Principle**: VAULT_OWNER token proves both identity AND consent. Firebase is ONLY used to bootstrap the VAULT_OWNER token issuance.
@@ -158,7 +158,7 @@ Hussh Approach  ✅  if (validateToken(VAULT_OWNER)) { allow(); }
 
 The consent protocol has multiple delegated-agent mechanisms. They are related, but not interchangeable:
 
-1. External MCP agents use scoped consent plus encrypted scoped exports. Hosted MCP returns ciphertext and wrapped key metadata, not plaintext user data.
+1. External MCP agents use scoped consent plus encrypted scoped exports. Hosted MCP returns ciphertext and wrapped key metadata, not plaintext user information.
 2. Agent One's contained invocation preview uses `X-Consent-Token` scoped `cap.one.invoke` and developer-principal checks before framing intent. It is not advertised as official A2A v1.
 3. Specialist A2A gates validate their own specialist scopes.
 4. TrustLinks are signed A2A delegation proofs. They do not replace consent tokens or encrypted exports; session-bound TrustLinks should be verified with the server-derived session id when replay protection is required.
@@ -215,7 +215,7 @@ approved, or denied.
 
 ### 4. Consent-Gated Routes (VAULT_OWNER Required)
 
-ALL data access routes require VAULT_OWNER token:
+ALL information access routes require VAULT_OWNER token:
 
 ```
 # Kai Chat
@@ -298,7 +298,7 @@ def validate_token(token_str, expected_scope=None):
 
 ### Frontend Credential Storage (Memory-Only for Secrets)
 
-**CRITICAL SECURITY MODEL**: Both vault key and VAULT_OWNER token are stored in React state (Zustand / memory only). Browser storage may still be used for selected non-sensitive UI/cache data.
+**CRITICAL SECURITY MODEL**: Both vault key and VAULT_OWNER token are stored in React state (Zustand / memory only). Browser storage may still be used for selected non-sensitive UI/cache information.
 
 ```typescript
 // hushh-webapp/lib/vault/vault-context.tsx
@@ -407,7 +407,7 @@ fun chat(call: PluginCall) {
 | Category | Scope | Description |
 | -------- | ----- | ----------- |
 | **Master** | `vault.owner` | Master scope - satisfies ALL other scopes |
-| **Portfolio** | `portfolio.import` | Import portfolio data |
+| **Portfolio** | `portfolio.import` | Import portfolio information |
 | | `portfolio.analyze` | Analyze portfolio holdings |
 | | `portfolio.read` | Read portfolio summaries |
 | **Chat** | `chat.history.read` | Read chat conversation history |
@@ -417,17 +417,17 @@ fun chat(call: PluginCall) {
 | **PKM** | `pkm.read` | Read PKM attributes |
 | | `pkm.write` | Write PKM attributes |
 | | `pkm.metadata` | Access PKM metadata |
-| **Agent One** | `cap.one.invoke` | Create or resume a task only; downstream data and actions require exact attenuated authority |
+| **Agent One** | `cap.one.invoke` | Create or resume a task only; downstream information and actions require exact attenuated authority |
 | **Agent Kai** | `agent.kai.analyze` | Run Kai analysis pipelines |
 | | `agent.kai.debate` | Run Kai debate/reasoning |
 | | `agent.kai.infer` | Run Kai inference |
 | | `agent.kai.chat` | Kai chat interactions |
 | **Agent Nav** | `agent.nav.review` | Review consent, privacy, vault, and scope decisions |
 | **Agent KYC** | `agent.kyc.process` | Process identity workflow requirements inside the granted scope |
-| **External** | `external.sec.filings` | Access SEC filing data |
-| | `external.news.api` | Access news API data |
-| | `external.market.data` | Access market data feeds |
-| | `external.renaissance.data` | Access Renaissance data |
+| **External** | `external.sec.filings` | Access SEC filing information |
+| | `external.news.api` | Access news API information |
+| | `external.market.data` | Access market information feeds |
+| | `external.renaissance.data` | Access Renaissance information |
 
 ### Dynamic Scopes
 
@@ -548,7 +548,7 @@ CREATE INDEX idx_consent_audit_pending ON consent_audit(user_id) WHERE action = 
 
 ### 1. Consent-First
 
-- No data access without valid VAULT_OWNER token
+- No information access without valid VAULT_OWNER token
 - Token proves user has unlocked their vault (consented)
 - All routes enforce token validation at middleware level
 - Async MCP tool auth paths and async ADK tools use DB-backed validation (`validate_token_with_db`) to reject revoked tokens consistently across Cloud Run instances. Sync-decorated tools remain memory-only until they migrate to async execution.
@@ -561,7 +561,7 @@ CREATE INDEX idx_consent_audit_pending ON consent_audit(user_id) WHERE action = 
 
 ### 3. Zero-Knowledge
 
-- Server cannot decrypt user data
+- Server cannot decrypt user information
 - Token validation is cryptographic (HMAC signature)
 - Cross-instance revocation via database check
 
@@ -637,7 +637,7 @@ What reaches the model:
 | ---------------- | ----------------------------------------- |
 | Right to Know    | Export `consent_audit` table              |
 | Right to Delete  | Token revocation + vault deletion         |
-| Right to Opt-Out | No data sharing without consent tokens    |
+| Right to Opt-Out | No information sharing without consent tokens    |
 | Proof of Consent | Cryptographic tokens = verifiable consent |
 
 ### GDPR
@@ -646,7 +646,7 @@ What reaches the model:
 | ------------------ | ------------------------------------- |
 | Lawful Basis       | Consent tokens = explicit consent     |
 | Consent Management | Token expiry, revocation, audit trail |
-| Data Minimization  | Scoped tokens limit agent access      |
+| Information Minimization  | Scoped tokens limit agent access      |
 | Right to Erasure   | Vault deletion + token revocation     |
 
 ---

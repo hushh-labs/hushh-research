@@ -234,7 +234,7 @@ substituted for one another:
   run only with `HUSHH_ALLOW_DESTRUCTIVE_NATIVE_AUDIT=true` and always
   terminate their test process in `finally` and on `SIGINT`/`SIGTERM`.
 - Continuity rehearsal launches the already-installed normal app and leaves
-  its route, in-memory vault, and user data alone. It is the only valid
+  its route, in-memory vault, and user information alone. It is the only valid
   evidence for background/resume and rapid interaction behavior.
 - Physical-device tests use a separately authorised test session and terminate
   their launched app even when an XCTest assertion fails.
