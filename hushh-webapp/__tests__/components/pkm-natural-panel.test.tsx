@@ -557,7 +557,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Set sharing price for Financial · Profile" }),
-      ).toHaveTextContent("1 Hussh coin ($0.01) / 1h"),
+      ).toHaveTextContent("1 Hussh coin ($0.01) / 1 hour"),
     );
     expect(ScopeCommerceService.tariff).toHaveBeenCalledWith("id-token", "financial.profile", "attr.financial.profile.*");
     expect(screen.getByRole("switch", { name: "Make private Profile" })).toBeTruthy();

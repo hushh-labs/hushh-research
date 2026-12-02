@@ -2785,7 +2785,7 @@ function OwnerConnectorsPanel({
     ...(!financial.loading && !financial.error
       ? {
           connect: detailAction(
-            plaidConnections.length > 0 ? "Add bank" : "Connect a bank",
+            plaidConnections.length > 0 ? "Add bank" : "Connect Plaid",
             plaidBusy,
             () => { void connectPlaidFromChat(); },
           ),
@@ -3713,7 +3713,7 @@ function OwnerConnectorsPanel({
                   )}
                   {!financial.loading && !financial.error && (
                     <Button className={touch} size="compact" variant="outline" disabled={plaidBusy} onClick={() => { void connectPlaidFromChat(); }}>
-                      {plaidConnections.length > 0 ? "Add bank" : "Connect a bank"}
+                      {plaidConnections.length > 0 ? "Add bank" : "Connect Plaid"}
                     </Button>
                   )}
                 </div>
