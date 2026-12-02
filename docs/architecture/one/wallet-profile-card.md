@@ -126,7 +126,7 @@ Unknown keys are rejected, never silently dropped. URL fields require `https://`
 - All frontend network calls route through `hushh-webapp/lib/services/wallet-card-service.ts` (never raw `fetch()` in `app/**` or `components/**`).
 - `/c/[token]` is registered in `isPublicRoute()` with `mode: "hidden"` chrome, bypassing `OneAuthGate`/`VaultLockGuard`.
 - Add-to-Wallet hands off to Safari via `openExternalUrl()` because WKWebView cannot import `.pkpass` files; non-iOS clients show share-link actions.
-- Profile settings row uses one vault-unlock-free string (**"Apple Wallet"** / "Share your profile with a scan."). Prohibited copy: "Share everything", "Your complete identity", "All your data in one scan", "Unlimited profile access", "Your entire PKM".
+- Profile settings row uses one vault-unlock-free string (**"Apple Wallet"** / "Share your profile with a scan."). Prohibited copy: "Share everything", "Your complete identity", "All your information in one scan", "Unlimited profile access", "Your entire PKM".
 
 ### Hard Prohibitions
 

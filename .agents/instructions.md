@@ -204,7 +204,7 @@ These rules apply to parent sessions, subagents, verification workers and local 
 
 **Hussh is your personal agent for the digital world—trusted by design,
 consent-first by default, and accountable only to you.** The complete approved
-[Personal Data Agent framing](../docs/product/principles/agent-ontology.md#personal-data-agent-founder-identity)
+[Personal Information Agent framing](../docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity)
 governs product decisions, agent instructions, GTM and policy: duty of care,
 discretion, restraint and the person's information as their private capital.
 Hussh names the platform; One is the person's private agent. Serve the owner,

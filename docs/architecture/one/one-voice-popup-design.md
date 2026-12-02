@@ -172,7 +172,7 @@ Semantic colour comes from the `--destructive` token, never a literal hex.
    half-formed.
 2. Render it in `voice-action-card.tsx`. Reuse `SubjectRow`; do not invent a
    second row treatment.
-3. Have the handler return it under its data key. The handler decides — nothing
+3. Have the handler return it under its information key. The handler decides — nothing
    is inferred from contract metadata, because the one field that looked like it
    would work (`risk_level`) means something else.
 4. Test the parse boundary and the refusal path, not only the happy one.

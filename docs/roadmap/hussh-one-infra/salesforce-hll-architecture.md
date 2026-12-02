@@ -12,7 +12,7 @@ The intended reader is a Salesforce technical architect who needs to understand:
 
 - which system owns consent and trust decisions
 - what Salesforce, Agentforce, MuleSoft, or Flex Gateway may request
-- what data can return to Salesforce after explicit approval
+- what information can return to Salesforce after explicit approval
 - what must stay inside Hussh
 - which integration gaps require partner confirmation before implementation
 
@@ -95,7 +95,7 @@ sequenceDiagram
 
 Important boundary: Hussh returns an encrypted scoped export bundle. Any connector-side plaintext handling is outside the Hussh zero-knowledge boundary and must be explicitly scoped, minimized, retained, encrypted or masked, access-controlled, auditable, and deletable.
 
-## HLL Data Boundary View
+## HLL Information Boundary View
 
 ```mermaid
 flowchart TB
@@ -157,25 +157,25 @@ MuleSoft or Flex Gateway may help with routing, normalization, rate limits, ente
 
 | Term | Plain meaning for Salesforce architects |
 | --- | --- |
-| HLL | High-Level Logical Architecture: the system-level view of actors, boundaries, data classes, and responsibilities. |
+| HLL | High-Level Logical Architecture: the system-level view of actors, boundaries, information classes, and responsibilities. |
 | Agentforce | Future-state Salesforce delegated action caller. It may request a scoped Hussh workflow, not direct memory access. |
 | MuleSoft Anypoint | Future-state Salesforce integration layer for API orchestration, routing, and enterprise controls. It does not own consent. |
 | Flex Gateway | Future-state gateway option for traffic policy and partner-side operational controls. It does not replace PCHP. |
 | Connected App / OAuth | Partner-confirmation-needed app identity model for authenticating Salesforce to Hussh before any user consent request. |
 | Org / user / app / actor claims | Identity claims that must distinguish the Salesforce org, human user, connected app, and delegated agentic actor. |
-| Data Cloud / Hyperforce | Out of scope until partner design requires them; neither is a PKM, vault, key, consent, or durable memory store. |
+| Information Cloud / Hyperforce | Out of scope until partner design requires them; neither is a PKM, vault, key, consent, or durable memory store. |
 | MCP | Model Context Protocol. In Hussh, the hosted MCP exposes consent tools for external apps and agents. |
 | Developer API | Hussh `/api/v1` public developer lane for scope discovery, consent, status, and encrypted scoped export. |
 | PCHP | Hussh's ask, approve, audit handshake, implemented today through Consent Protocol, Developer API, and MCP consent/export flow. |
 | PKM | Personal Knowledge Model: Hussh's canonical encrypted user memory and structured personal context. |
-| Vault | User-private trust boundary for encrypted data, local unlock, and key-boundary behavior. |
-| Scope | The exact data or operation class a user is asked to approve. |
+| Vault | User-private trust boundary for encrypted information, local unlock, and key-boundary behavior. |
+| Scope | The exact information or operation class a user is asked to approve. |
 | Scoped export | A bounded export for one approved scope, not a broad dump of user memory. |
 | Consent token | Capability token proving a specific approval, scope, expiry, and user/app relationship. |
 | Developer token | Token that authenticates the external app or developer lane. It is not user consent by itself. |
 | VAULT_OWNER | Current owner capability token used after local vault unlock; it does not bypass consent rules. |
 | Wrapped export key | The export key encrypted to the connector public key so Hussh does not manage the connector private key. |
-| Ciphertext | Encrypted data. Hussh can return ciphertext without exposing plaintext to the server or partner by default. |
+| Ciphertext | Encrypted information. Hussh can return ciphertext without exposing plaintext to the server or partner by default. |
 | Connector | Partner-side integration component that receives approved encrypted exports and handles client-side decryption. |
 | Partner connector | Same as connector in this HLL: the Salesforce-side component responsible for approved client-side decryption and minimized writeback. |
 | System of record | Salesforce may be system-of-record for CRM workflow metadata only; Hussh remains system-of-record for consent, audit, PKM, and vault boundaries. |
@@ -194,8 +194,8 @@ These questions should be resolved before turning the HLL into implementation wo
 | Tenant and actor identity | Which Salesforce org, user, app, and Agentforce actor claims can be sent on every request? |
 | App authentication | Which OAuth or connected-app model identifies Salesforce to Hussh before any user consent is requested? |
 | Consent UX | Should the user approve inside Hussh only, or should Salesforce surface a Hussh-hosted approval handoff? |
-| Data residency | Which approved CRM-native fields may Salesforce store, in which region, and for how long? |
-| Plaintext handling | If a connector decrypts data for Salesforce, which component owns encryption or masking, retention, access control, and deletion? |
+| Information residency | Which approved CRM-native fields may Salesforce store, in which region, and for how long? |
+| Plaintext handling | If a connector decrypts information for Salesforce, which component owns encryption or masking, retention, access control, and deletion? |
 | Audit handoff | Which Hussh audit reference must Salesforce store so both sides can explain the decision later? |
 | Revocation and expiry | How will Salesforce receive and enforce revocation or expiration changes? |
 | Writeback | Which future write scopes are required, and which Salesforce writebacks are explicitly prohibited? |
@@ -204,7 +204,7 @@ These questions should be resolved before turning the HLL into implementation wo
 
 Before this HLL is shared externally or converted into slides/PDF:
 
-1. Every diagram arrow must identify the actor, data class, or trust boundary being crossed.
+1. Every diagram arrow must identify the actor, information class, or trust boundary being crossed.
 2. Salesforce, MuleSoft, Agentforce, and Flex Gateway must remain labeled as future-state or partner-confirmation-needed.
 3. No diagram may imply that raw PKM, vault contents, vault keys, connector private keys, or durable One memory are stored in Salesforce.
 4. Partner CRM storage must be limited to CRM-native metadata and narrow approved workflow outputs.

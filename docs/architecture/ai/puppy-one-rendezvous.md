@@ -281,7 +281,7 @@ model of the actual situation. An asleep Mac is the common case, not an error,
 and a queue is what a message to an asleep machine IS. A tunnel design has to
 bolt a queue on anyway to handle the normal case; this design starts from it.
 
-### 3.3 Candidate C: WebRTC data channel, browser to Mac directly
+### 3.3 Candidate C: WebRTC information channel, browser to Mac directly
 
 **How it works.** The backend is signaling only. The browser and the Mac
 exchange SDP through it, then ICE finds a path, and the conversation flows
@@ -757,7 +757,7 @@ negative control that would have failed:
 
 The gap exists because a 401 or 403 on the owner-token path calls `self.lock()`,
 not `self.seal()` (`bridge.py:acquire_vault_owner_token`). Locking is correct
-there: an ambiguous auth failure must never destroy user data, and only an
+there: an ambiguous auth failure must never destroy user information, and only an
 explicit `revoked` from the device-status endpoint may
 (`bridge.py:1041`, "Only an explicit `revoked` destroys anything").
 

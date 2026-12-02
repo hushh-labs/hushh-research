@@ -39,7 +39,7 @@ recipient-key system. Only ciphertext crosses the Finance request endpoint.
 The pending recipient sees the sender and introduction, not the snapshot.
 Verified RIA acceptance activates the canonical connection, its legacy read
 mirrors and the reference-only message in the same transaction. It does not grant
-trading, model-processing, Circle membership or any other data scope. Decline or
+trading, model-processing, Circle membership or any other information scope. Decline or
 withdraw removes the ciphertext. Repeated requests reuse the exact immutable
 request id; one pending or accepted workspace per owner/advisor pair prevents
 duplicates. A definite refusal requires a fresh approval; uncertain responses

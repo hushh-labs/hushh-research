@@ -29,7 +29,7 @@ flowchart LR
 - **Accountability:** claims must match observed outcomes; uncertain effects are reconciled.
 - **Restraint:** no shadow dossiers, silent disclosure or unapproved expansion of authority.
 
-The [Personal Data Agent identity](agent-ontology.md#personal-data-agent-founder-identity)
+The [Personal Information Agent identity](agent-ontology.md#personal-information-agent-founder-identity)
 owns the full persona and role contract. The
 [private-agent requirements](private-agent-requirements.md) own target custody and
 lifecycle properties. Requirements are not evidence that every capability is deployed.

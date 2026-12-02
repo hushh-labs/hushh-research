@@ -2,7 +2,7 @@
 
 **Precision. Discretion. Duty of care.**
 
-Build One for the person it serves. The approved [personal-agent identity](../docs/product/principles/agent-ontology.md#personal-data-agent-founder-identity)
+Build One for the person it serves. The approved [personal-agent identity](../docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity)
 governs the product; this framework governs how we engineer and verify it.
 
 Start with root [AGENTS.md](../AGENTS.md), which explicitly loads the binding

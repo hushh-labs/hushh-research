@@ -47,7 +47,7 @@ snapshot, not a current serving or resource inventory:
 | APIs | full UAT parity (92 enabled; doctor-audited) |
 | **Deployed services** | `consent-protocol` + `hushh-webapp` live and healthy (first deploy 2026-07-10, `deploy-env=dev`, public invoker enabled — note: org-fresh projects drop the `--allow-unauthenticated` binding silently; re-add `allUsers` → `roles/run.invoker` if a new service 403s) |
 | Schedulers | full UAT parity: `one-email-kyc-retention-purge-dev` (daily 09:37 PT), `marketplace-investor-replenisher-every-8h`, `obs-Cloud SQL-data-health-every-30m` (+ their Cloud Run jobs and invoker SAs) |
-| Database | full UAT data replica (102 tables, parity-verified) |
+| Database | full UAT information replica (102 tables, parity-verified) |
 | Domain | `dev.one.hushh.ai` mapped to `hushh-webapp` + DNS CNAME live; origin flipped in secrets/workflow; TLS cert provisioning in flight |
 | Doctor status | 0 failures, 1 warning (TLS cert provisioning — self-resolving) |
 
@@ -228,7 +228,7 @@ OAuth client id changed — nothing to re-fetch on the server side.
      open a pending KYC workflow in UAT and dev. Sends stay user-approval-gated per
      environment, but approvers should expect duplicates and treat dev as the testing
      lane.
-2. Everything else (voice, Plaid, market data, Gmail receipts OAuth, Maps, reviewer
+2. Everything else (voice, Plaid, market information, Gmail receipts OAuth, Maps, reviewer
    smoke, phone test numbers) replicates UAT, using secret values copied into the dev
    project.
 3. **Dev managed Vertex uses the approved personal bridge.** At source revision
@@ -300,7 +300,7 @@ gcloud sql users create <dev-db-user> --instance=hushh-dev-pg --password=<genera
 
 Seed the schema, choosing one of:
 
-- **Recommended — data replica:** export the UAT database and import it into
+- **Recommended — information replica:** export the UAT database and import it into
   `hushh-dev-pg` (`gcloud sql export sql` from UAT → GCS → `gcloud sql import sql`).
   This carries the reviewer smoke identities and marketplace fixtures with it, so
   post-deploy semantic verification works on day one.

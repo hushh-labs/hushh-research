@@ -116,7 +116,7 @@ Consent-manager surface rules:
 2. `GET /api/marketplace/investors`
 3. `GET /api/marketplace/ria/{ria_id}`
 
-## IAM Data Tables
+## IAM Information Tables
 
 1. `actor_profiles`
 2. `ria_profiles`

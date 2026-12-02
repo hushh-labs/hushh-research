@@ -99,7 +99,7 @@ versions, and this pipeline does not set it):
   paste the values anywhere else.
 
 **iPhone device gate (release journeys).** The journeys section (`HUSHH_PERF_ATTACHED_SECTION=journeys`)
-runs on the session already in the app's data container and unlocks the vault with
+runs on the session already in the app's information container and unlocks the vault with
 `REVIEWER_VAULT_PASSPHRASE` from the process environment. Against production, read it from
 `hushh-pda`, and leave the session on the gate phone by signing in by hand (step 3).
 `hushh-webapp/scripts/perf/ios-reviewer-signin.sh` restores a session through the review-mode mint, so it
@@ -339,8 +339,8 @@ publish-safety checklist. External working notes may add evidence but cannot rep
 committed requirements. The non-negotiable items are:
 
 1. **`PrivacyInfo.xcprivacy` reconciliation.** `hushh-webapp/ios/App/App/PrivacyInfo.xcprivacy` in
-   this branch is a best-effort declaration (collected data types, tracking=false, required-reason
-   APIs). A human must reconcile it against the app's *actual* data flows **and** the ASC privacy
+   this branch is a best-effort declaration (collected information types, tracking=false, required-reason
+   APIs). A human must reconcile it against the app's *actual* information flows **and** the ASC privacy
    nutrition labels before submission. This is publish blocker #1.
 2. **Android analytics / `AD_ID`, ZK truth-in-advertising, and managed-Gemini / Gmail-sweep
    consent** items from the audit (these gate a truthful store listing).

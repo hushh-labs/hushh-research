@@ -50,7 +50,7 @@ flowchart TB
 ## Trust boundary and limits
 
 > [!IMPORTANT]
-> **No Privilege Escalation Through Delegation:** Calling a specialist never widens data access, consent scope, or model authority. The runtime product specialists are completely separate from the `.agents/` engineering fleet used to build this repository.
+> **No Privilege Escalation Through Delegation:** Calling a specialist never widens information access, consent scope, or model authority. The runtime product specialists are completely separate from the `.agents/` engineering fleet used to build this repository.
 
 - Pod-mode sessions expose Browser and stateful Terminal tools only when an admitted sandbox invocation binds their isolated runtime hands.
 - Background autonomous wakes (live on Dev and UAT; dark-staged for Production) run under a hard 6-surface tool quarantine that structurally strips outbound send, delete, share, payment, and Vault-write tools at the runtime boundary.

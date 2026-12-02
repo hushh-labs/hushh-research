@@ -7,7 +7,7 @@ Canonical visual owner: [IAM Reference](README.md). Use that map for the top-dow
 
 ## Purpose
 
-Define the hard-gate rules for regulated professional access before investor data, discovery, or client-linking workflows become available.
+Define the hard-gate rules for regulated professional access before investor information, discovery, or client-linking workflows become available.
 
 ## Official Registry Rules
 
@@ -33,7 +33,7 @@ Define the hard-gate rules for regulated professional access before investor dat
 4. Discoverability is not an admission-control shortcut; it can be enabled only after the advisory lane reaches a trusted state.
 5. Brokerage evidence gathered from public fallback must never unlock live brokerage capability.
 
-## Verification Data Contract
+## Verification Information Contract
 
 1. `individual_legal_name`
 2. `individual_crd`

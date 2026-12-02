@@ -300,9 +300,9 @@ account identity before the Feed uses the current `counterpart_image_url`.
 Removed photos and inactive or unresolvable profiles fall back to initials,
 not a stale request-time image; system and developer entries keep their domain icon.
 
-Feed photo sanitization preserves complete bounded PNG/JPEG/WebP data URLs
+Feed photo sanitization preserves complete bounded PNG/JPEG/WebP information URLs
 (up to 300 KiB decoded, matching the upload contract). It never truncates
-base64 to the general metadata text limit. Invalid/oversized data, SVG, and
+base64 to the general metadata text limit. Invalid/oversized information, SVG, and
 unsupported schemes are omitted; HTTP(S) URLs remain bounded to 1024
 characters. A failed identity read must not resurrect a stored photo snapshot.
 
@@ -487,7 +487,7 @@ client end-to-end encrypted chat. Neither preview key can open the vault/history
 
 The Android app replaces the vendor FCM service with one service that still
 forwards Capacitor foreground/token events. Preview-capable Android installations
-receive high-priority data messages and render native MessagingStyle notifications
+receive high-priority information messages and render native MessagingStyle notifications
 with sender name, avatar, conversation grouping, sound and a validated tap target.
 Legacy Android tokens retain automatic generic FCM alerts during rollout. Android
 uses a software P-256 preview key encrypted by a nonexportable Android Keystore

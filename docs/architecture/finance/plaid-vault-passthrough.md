@@ -91,7 +91,7 @@ bounded lengths, opaque-token character set).
 - **No persistent route storage:** the module has no database import and never calls
   `get_plaid_portfolio_service()`; a test patches `get_db` to raise and exercises every
   endpoint. This does not mean the backend never processes readable tokens or records, and it
-  does not describe pre-existing server-held data.
+  does not describe pre-existing server-held information.
 - **No body logging:** failure logs carry only the route name, Plaid `error_code`,
   `error_type` and HTTP status. The shared observability middleware logs route template,
   status and latency only. Error responses carry a code and a fixed safe message, never

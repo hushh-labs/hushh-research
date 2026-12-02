@@ -73,4 +73,4 @@ Refresh must be idempotent and must not duplicate rows.
 
 ## Coordinate-Free Guarantee
 
-Inspect UI rows and `/one/consent` network responses. Consent data must not expose latitude, longitude, address, or map payloads.
+Inspect UI rows and `/one/consent` network responses. Consent information must not expose latitude, longitude, address, or map payloads.

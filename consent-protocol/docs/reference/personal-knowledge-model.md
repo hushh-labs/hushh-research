@@ -414,7 +414,7 @@ content hashes.
 
 Hermes seals that local Source Library state with versioned AES-GCM keys derived
 from the unlocked vault key and a separate local-custody secret. The latter is a
-macOS Data Protection Keychain generic-password item configured for
+macOS Information Protection Keychain generic-password item configured for
 `WhenUnlockedThisDeviceOnly` and local user presence; it is cached only for the
 unlocked bridge session and is zeroized on lock, revocation, profile change, or
 disconnect. It is not an enclave-resident `SecKey`: the implementation must not
@@ -904,7 +904,7 @@ scheduled upgrade.
 
 **Rollback.** Set `"enforcement"` back to `"shadow"` in `contracts/pkm/reserved-branches.v1.json`
 and copy it to both mirrors (the parity tests require all three). Nothing refuses after
-the next backend and web deploy; the shadow log lines resume. No data changes: migrated
+the next backend and web deploy; the shadow log lines resume. No information changes: migrated
 entries stay in their siblings, which every reader already shows, and quarantined
 entries stay private and restorable from their source pointers. Because no domain
 contract version moved, reverting the whole release is also safe for every client: an
@@ -1030,7 +1030,7 @@ exact route on a wired route action whose screen is the path's own.
   Structured writers
   (for example, KYC verification fields, portfolio records, workflow state,
   and runtime settings) stay on their typed contracts and never send decrypted
-  domain data back through this semantic-ingestion path.
+  domain information back through this semantic-ingestion path.
 - A scope-exposure update is one atomic metadata commit: the manifest, scope
   registry, index projection, event, and encrypted blob manifest revision move
   together. Coherent reads fail closed rather than treating mismatched revisions
@@ -1048,10 +1048,10 @@ exact route on a wired route action whose screen is the path's own.
 - Public/runtime discovery must use scope handles and coarse metadata, not raw internal PKM paths.
 - Sharing posture is a two-state encrypted-consent contract:
   - `private`: not discoverable or exportable to external connectors.
-  - `consent_required`: discoverable safe label only; data still requires consent and a strict-ZK encrypted export.
+  - `consent_required`: discoverable safe label only; information still requires consent and a strict-ZK encrypted export.
 - Public profile publishing is an independent owner-controlled projection. It
   does not downgrade vault encryption, expose `pkm.read`, or grant access to
-  non-consumer-visible data.
+  non-consumer-visible information.
 
 ### Private runtime-provider references
 
@@ -1080,7 +1080,7 @@ a mismatch, and the writer rechecks the exact serialized prior record whenever
 it reapplies a mutation after a domain conflict. Malformed non-null settings roots
 fail closed rather than becoming a new empty domain. Runtime-setting writes load
 one coherent domain snapshot and carry its content revision as both the mutation
-plan source revision and the server's expected data version. Conflict recovery
+plan source revision and the server's expected information version. Conflict recovery
 loads another snapshot; it never pairs older ciphertext with a separately fetched
 newer manifest. Only authoritative absence permits a revision-zero create.
 These client checks complement, rather than replace, the server's atomic commit
@@ -1107,7 +1107,7 @@ Managed background workflows continue to use Hussh workload identity.
 
 PKM is not a partner CRM mirror.
 
-Enterprise systems such as Salesforce may store CRM-native contact or workflow metadata, consent receipt ids, scope labels, audit references, and narrowly approved fields when a workflow has a clear business or legal purpose. They should not receive raw PKM, KYC documents, full email bodies, vault data, user keys, or broad personal profiles by default.
+Enterprise systems such as Salesforce may store CRM-native contact or workflow metadata, consent receipt ids, scope labels, audit references, and narrowly approved fields when a workflow has a clear business or legal purpose. They should not receive raw PKM, KYC documents, full email bodies, vault information, user keys, or broad personal profiles by default.
 
 If plaintext PII is handed to a partner system, that copy is outside the Hussh zero-knowledge boundary. The handoff must be explicit, scoped, auditable, minimized, and covered by retention, encryption or masking, access control, and deletion policy. The canonical personal memory remains encrypted PKM unless a consented encrypted PKM write records a derived fact back into Hussh.
 
@@ -1188,16 +1188,16 @@ sequenceDiagram
 
 All examples below are synthetic and use placeholder identifiers.
 
-| Layer | Example data shape | What can be plaintext there | What must not be plaintext there |
+| Layer | Example information shape | What can be plaintext there | What must not be plaintext there |
 | --- | --- | --- | --- |
-| Unlocked first-party client | `buildConsentExportForScope({ userId, scope, vaultKey, vaultOwnerToken })` | Scoped PKM data in memory while the vault is unlocked | Persisted vault key, connector private key, broad partner profile |
+| Unlocked first-party client | `buildConsentExportForScope({ userId, scope, vaultKey, vaultOwnerToken })` | Scoped PKM information in memory while the vault is unlocked | Persisted vault key, connector private key, broad partner profile |
 | PKM encrypted storage | `pkm_blobs(user-123, financial, portfolio)` | Non-secret row keys, revisions, ciphertext metadata | Decrypted portfolio, holdings, KYC documents, user keys |
 | PKM discovery | `pkm_index.available_domains`, `pkm_scope_registry.scope_handle` | Sanitized domains, handles, labels, posture | Raw PKM values or unrestricted internal JSON path exposure |
 | Consent request | `scope=attr.financial.profile.*`, `connector_public_key=<base64-x25519-public-key>` | App identity, reason, scope, connector public key | Connector private key, decrypted user payload |
 | Consent export storage | `consent_exports.encrypted_data`, `iv`, `tag`, `wrapped_key_bundle` | Ciphertext package, key id, revisions, refresh status | Plaintext export key or plaintext scoped export |
 | MCP response | `get_encrypted_scoped_export(...)` | Same ciphertext package plus grant metadata | Decrypted PKM or plaintext export key |
 | External connector | Connector-held private key unwraps the export key locally | Plaintext only after local connector decryption | Any claim that Hussh server retained plaintext after export |
-| Partner CRM or workflow app | Consent receipt id, expiry, narrow approved workflow fields | Only explicitly approved, purpose-bound fields | Raw PKM mirror, vault data, KYC documents, full broad profile |
+| Partner CRM or workflow app | Consent receipt id, expiry, narrow approved workflow fields | Only explicitly approved, purpose-bound fields | Raw PKM mirror, vault information, KYC documents, full broad profile |
 
 Connector request example:
 

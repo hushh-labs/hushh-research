@@ -70,7 +70,7 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
 
 1. Persona switch restores `last_active_persona`.
 2. Investor and RIA route trees enforce actor gates.
-3. Marketplace tabs render expected public-card data.
+3. Marketplace tabs render expected public-card information.
 4. Consent request/approve/deny/revoke flows complete end-to-end.
    For person-to-person requests, verify that only the stored bundle requester
    receives the metadata-only resolution update, and that a matching unlocked
@@ -94,7 +94,7 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
 1. Unverified RIA cannot request investor private scopes.
 2. Duration cap enforcement blocks values above `365d`.
 3. Scope validator blocks out-of-family scope requests.
-4. Revoked/expired relationships lose data access immediately.
+4. Revoked/expired relationships lose information access immediately.
 5. Every `attr.source_library.*` scope is rejected at discovery, request,
    approval, token validation, export, download, refresh, and public projection.
 6. One Location standing auto-approval revalidates the named contact or Circle
@@ -182,7 +182,7 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
   the backend attempt state and current owner authority. Compilation and source
   contract checks do not establish provider/native acceptance.
 
-1. No private data leakage in public surfaces.
+1. No private information leakage in public surfaces.
 2. Audit records include actor/scope/duration metadata.
 3. Telemetry remains metadata-only.
 4. No raw secrets or sensitive payloads in logs.
@@ -236,7 +236,7 @@ Provide the canonical verification gate for Investor + RIA IAM changes.
     profile change, and disconnect zeroize custody; disconnect also removes the
     local Source Library plane after confirmation.
 23. A completed V2 custody migration rejects replayed V1 envelopes. The Keychain
-    item is verified on signed macOS with Data Protection Keychain,
+    item is verified on signed macOS with Information Protection Keychain,
     `WhenUnlockedThisDeviceOnly`, non-synchronizable, and local-user-presence
     semantics. It is not described as Secure Enclave storage without a
     non-exportable `SecKey` implementation.

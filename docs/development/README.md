@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-development-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-development-light.svg" />
-    <img alt="Development and Contracts" src="../assets/brand/pillar-development-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-development-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-development-light.png" />
+    <img alt="Development and Contracts" src="../assets/brand/pillar-development-light.png" width="100%" />
   </picture>
 </p>
 

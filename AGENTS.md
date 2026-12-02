@@ -2,7 +2,7 @@
 
 **Precision. Discretion. Duty of care.**
 
-"An agent should work for the person whose life it touches." Build **One** around that [personal-agent identity](docs/product/principles/agent-ontology.md#personal-data-agent-founder-identity): owner loyalty, explicit consent, verified outcomes, and thoughtful restraint.
+"An agent should work for the person whose life it touches." Build **One** around that [personal-agent identity](docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity): owner loyalty, explicit consent, verified outcomes, and thoughtful restraint.
 
 > [!IMPORTANT]
 > **Binding Entrypoint:** Read [`.agents/instructions.md`](.agents/instructions.md) before routing, planning, delegating, or changing this repository. Its complete operating contract is binding for this repository and inherited by every development subagent. Package-local instructions refine it within their scope.

@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/docs-hub-hero-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/brand/docs-hub-hero-light.svg" />
-    <img alt="hussh Documentation Atlas" src="assets/brand/docs-hub-hero-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/docs-hub-hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/docs-hub-hero-light.png" />
+    <img alt="hussh Documentation Atlas" src="assets/brand/docs-hub-hero-light.png" width="100%" />
   </picture>
 </p>
 

@@ -572,7 +572,7 @@ are read-only and require the exact UAT project, runtime lane, collection/export
 flags and separate credential. UAT admits all registered owners without an
 account-ID tester list; anonymous identities cannot enter activity collection.
 The production all-registered flag remains off in UAT. The Matrix
-session supplies only its verified email hash; cached identity data selects a
+session supplies only its verified email hash; cached identity information selects a
 candidate through a bounded two-row hash lookup, but current Firebase verified identity and lifecycle/epoch checks
 authorize the result. Ambiguous candidates fail closed. Owner reads require no
 marketing subscription and carry `readAuthority=verified_owner` plus the hashed
@@ -615,7 +615,7 @@ snapshot is required for a returned outcome. Confirmed unavailable storage or
 invalid receipt binding can report failure. Missing snapshots, expired reads
 and retired owners or account/vault scopes supply no terminal outcome.
 Automatic hydration and the follow-up sync do not create another attempt.
-Only activity metadata is reported, with no receipt or account data.
+Only activity metadata is reported, with no receipt or account information.
 
 Manual Calendar connection and disconnection report against the original attempt.
 Terminal returns require an acknowledged connection or confirmed disconnection.

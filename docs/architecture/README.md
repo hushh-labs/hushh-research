@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-architecture-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-architecture-light.svg" />
-    <img alt="Architecture and Trust Boundaries" src="../assets/brand/pillar-architecture-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/pillar-architecture-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/pillar-architecture-light.png" />
+    <img alt="Architecture and Trust Boundaries" src="../assets/brand/pillar-architecture-light.png" width="100%" />
   </picture>
 </p>
 
@@ -19,9 +19,9 @@ Start with [how the system works](system.md), then jump directly to the module t
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/architecture-topology-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/architecture-topology-light.svg" />
-    <img alt="hussh One Three-Layer Sovereign Architecture Topology" src="../assets/brand/architecture-topology-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/architecture-topology-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/architecture-topology-light.png" />
+    <img alt="hussh One Three-Layer Sovereign Architecture Topology" src="../assets/brand/architecture-topology-light.png" width="100%" />
   </picture>
 </p>
 
@@ -98,8 +98,8 @@ flowchart TB
 - [The private agent in the person's own Azure subscription](byoc-azure.md)
 - [Cache Coherence Reference](../development/contracts/cache-coherence.md)
 - [CRD And Financial Verification API](crd-scraping-api.md)
-- [Data Model Governance](data-model-governance.md)
-- [Data Provenance Ledger](data-provenance-ledger.md)
+- [Information Model Governance](data-model-governance.md)
+- [Information Provenance Ledger](data-provenance-ledger.md)
 - [The deployment standard](deployment-standard.md)
 - [ADR: WorkOS Enterprise SSO Integration](enterprise-sso-workos-adr.md)
 - [hussh Kai Index](finance/README.md)
@@ -124,7 +124,7 @@ flowchart TB
 - [Personal Gmail Information Requests](personal-gmail-information-requests.md)
 - [PKM Cutover Runbook](pkm-cutover-runbook.md)
 - [ADR: PKM Storage and JSONB Boundaries](pkm-storage-adr.md)
-- [The pod data door: how a keyless pod reads a DB-backed specialist](pod-data-door.md)
+- [The pod information door: how a keyless pod reads a DB-backed specialist](pod-data-door.md)
 - [Moving a private agent between clouds](pod-migration.md)
 - [Personal World Model and the Preference Subscription Fabric](preference-subscription-fabric.md)
 - [Private Agent One: plan of record](private-agent-one-plan-of-record.md)

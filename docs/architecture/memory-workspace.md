@@ -186,7 +186,7 @@ chip-selected setup answers save when the person taps **Save to memory**. Both u
 typed structured write through `PkmWriteCoordinator.saveMergedDomain` to
 `identity.communication_preferences` (`preferred_name`, and the closed `tone`
 and `length` enums for the chosen reply style). It is not a natural-language
-proposal: structured writers never send decrypted domain data through a model.
+proposal: structured writers never send decrypted domain information through a model.
 
 The private agent's name label (chat header and profile sheet) does not wait
 for that confirmation: a name the person picked in the conversation shows at
