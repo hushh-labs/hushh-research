@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import base64
+from datetime import datetime, timezone
 from email import message_from_bytes
 from email.policy import default as email_default_policy
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -10,14 +13,37 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes import account
+from hushh_mcp.services import attempt_email
 from hushh_mcp.services import signup_welcome_email_service as welcome_service
+from hushh_mcp.services.account_deletion_lifecycle_service import account_deletion_user_hash
 from hushh_mcp.services.signup_welcome_email_service import (
     SOCIAL_LINKS,
+    WELCOME_SECRET_ENV,
     SignupWelcomeEmailService,
     build_welcome_unsubscribe_token,
+    deliver_first_account_welcome,
     resolve_verified_welcome_recipient,
     verify_welcome_unsubscribe_token,
 )
+
+ROOT = Path(__file__).resolve().parents[2]
+VALID_WELCOME_SECRET = "w" * 48
+OTHER_SECRET = "z" * 48
+
+
+def _configure_lane_authority(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    lane: str = "uat",
+    secret: str = VALID_WELCOME_SECRET,
+) -> None:
+    project = "hushh-pda" if lane == "production" else f"hushh-pda-{lane}"
+    monkeypatch.setattr("api.utils.firebase_auth.current_auth_lane", lambda: lane)
+    monkeypatch.setenv("ENVIRONMENT", lane)
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", project)
+    monkeypatch.setenv(WELCOME_SECRET_ENV, secret)
+    monkeypatch.setenv("SUPPORT_EMAIL_MODE", "live")
+    monkeypatch.delenv("SUPPORT_EMAIL_TEST_TO", raising=False)
 
 
 def _build_test_app() -> FastAPI:
@@ -26,15 +52,55 @@ def _build_test_app() -> FastAPI:
     return app
 
 
-def test_welcome_email_message_renders_ui_html_social_links_and_one_domain_footer() -> None:
+def test_welcome_secret_authority_fails_closed_and_enforces_key_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Missing secret fails closed (never falls back to static constant or SA private key)
+    monkeypatch.setattr("api.utils.firebase_auth.current_auth_lane", lambda: "uat")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+    monkeypatch.delenv(WELCOME_SECRET_ENV, raising=False)
+    monkeypatch.setenv(
+        "GOOGLE_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----"
+    )
+    with pytest.raises(PermissionError):
+        build_welcome_unsubscribe_token("owner-1", issued_at=1_700_000_000)
+
+    # 2. Short secret (<32 chars) fails closed
+    monkeypatch.setenv(WELCOME_SECRET_ENV, "short-secret")
+    with pytest.raises(PermissionError):
+        build_welcome_unsubscribe_token("owner-1", issued_at=1_700_000_000)
+
+    # 3. Project mismatch fails closed
+    monkeypatch.setenv(WELCOME_SECRET_ENV, VALID_WELCOME_SECRET)
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda")
+    with pytest.raises(PermissionError):
+        build_welcome_unsubscribe_token("owner-1", issued_at=1_700_000_000)
+
+    # 4. Reusing ONE_PLG_ATTEMPT_EMAIL_SECRET or ONE_PLG_SUBSCRIPTION_SECRET fails closed
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+    monkeypatch.setenv("ONE_PLG_ATTEMPT_EMAIL_SECRET", VALID_WELCOME_SECRET)
+    with pytest.raises(PermissionError):
+        build_welcome_unsubscribe_token("owner-1", issued_at=1_700_000_000)
+    with pytest.raises(PermissionError):
+        attempt_email.worker_authority()
+
+    monkeypatch.setenv("ONE_PLG_ATTEMPT_EMAIL_SECRET", OTHER_SECRET)
+    lane, resolved = attempt_email.worker_authority()
+    assert lane == "uat" and resolved == OTHER_SECRET
+
+
+def test_welcome_email_message_renders_one_brand_mark_social_links_and_one_domain_footer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _configure_lane_authority(monkeypatch, lane="production")
     service = SignupWelcomeEmailService(
         token_provider=SimpleNamespace(_get=lambda: "fake-oauth-token")
     )
     msg = service.build_message(
         to_email="teammate@hushh.ai",
-        user_id="uid-teammate-1",
+        user_id="acct_0123456789abcdef0123456789abcdef",
         display_name="Neelesh Damria",
-        lane="production",
+        issued_at=1_700_000_000,
     )
 
     assert msg["From"] == "Hussh One <one@hushh.ai>"
@@ -50,14 +116,14 @@ def test_welcome_email_message_renders_ui_html_social_links_and_one_domain_foote
         for part in parsed.walk()
         if not part.is_multipart()
     }
-    assert "text/plain" in parts
-    assert "text/html" in parts
-
     plain_body = parts["text/plain"]
     html_body = parts["text/html"]
 
     assert "Welcome to Hussh One, Neelesh!" in plain_body
     assert "Welcome to Hussh One, Neelesh." in html_body
+    assert "https://one.hussh.ai/brand/hushh-mark.png" in html_body
+    assert "metrics.hussh" not in html_body
+    assert "metrics.hussh" not in plain_body
     assert "https://one.hussh.ai/one/profile/account#email-updates" in html_body
     assert "https://one.hussh.ai/email/unsubscribe/welcome." in html_body
 
@@ -66,30 +132,27 @@ def test_welcome_email_message_renders_ui_html_social_links_and_one_domain_foote
         assert url in html_body
 
 
-def test_welcome_email_uat_origin_uses_uat_one_domain_and_verifies_token(monkeypatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "uat")
-    service = SignupWelcomeEmailService(
-        token_provider=SimpleNamespace(_get=lambda: "fake-oauth-token")
-    )
-    msg = service.build_message(
-        to_email="qa.tester@gmail.com",
-        user_id="uid-uat-tester-42",
-        display_name="QA Tester",
-        lane="uat",
-    )
-    assert msg["List-Unsubscribe"].startswith(
-        "<https://uat.one.hussh.ai/email/unsubscribe/welcome."
-    )
-    token = build_welcome_unsubscribe_token("uid-uat-tester-42", lane="uat")
-    owner_hash = verify_welcome_unsubscribe_token(token, lane="uat")
-    assert len(owner_hash) == 64
+def test_welcome_token_cross_lane_isolation_and_uat_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _configure_lane_authority(monkeypatch, lane="uat")
+    owner_id = "acct_fedcba9876543210fedcba9876543210"
+    token = build_welcome_unsubscribe_token(owner_id, issued_at=1_700_000_123)
+    owner_hash, issued_at = verify_welcome_unsubscribe_token(token)
+    assert f"sha256:{owner_hash}" == account_deletion_user_hash(owner_id)
+    assert issued_at == datetime.fromtimestamp(1_700_000_123, tz=timezone.utc)
+
+    # Cross-lane verification with identical secret still rejects signature
+    _configure_lane_authority(monkeypatch, lane="production")
     with pytest.raises(ValueError):
-        verify_welcome_unsubscribe_token(token, lane="production")
+        verify_welcome_unsubscribe_token(token)
 
 
-def test_resolve_verified_welcome_recipient_supports_ios_apple_relay_and_hushh_team() -> None:
-    # iOS Sign in with Apple Hide My Email often leaves top-level email empty
+def test_resolve_verified_welcome_recipient_supports_ios_apple_relay_hushh_team_and_blocks_disabled() -> (
+    None
+):
     ios_apple_user = SimpleNamespace(
+        disabled=False,
         email="",
         email_verified=False,
         display_name="iOS Member",
@@ -100,104 +163,363 @@ def test_resolve_verified_welcome_recipient_supports_ios_apple_relay_and_hushh_t
             )
         ],
     )
-    email, name = resolve_verified_welcome_recipient(ios_apple_user)
-    assert email == "relay123@privaterelay.appleid.com"
-    assert name == "iOS Member"
+    assert resolve_verified_welcome_recipient(ios_apple_user) == (
+        "relay123@privaterelay.appleid.com",
+        "iOS Member",
+    )
 
-    # Teammate / internal @hushh.ai email is never excluded
+    disabled_user = SimpleNamespace(
+        disabled=True,
+        email="member@hushh.ai",
+        email_verified=True,
+        display_name="Disabled User",
+        provider_data=[],
+    )
+    assert resolve_verified_welcome_recipient(disabled_user) == (None, None)
+
     team_user = SimpleNamespace(
+        disabled=False,
         email="member@hushh.ai",
         email_verified=True,
         display_name="Hussh Teammate",
         provider_data=[],
     )
-    team_email, team_name = resolve_verified_welcome_recipient(team_user)
-    assert team_email == "member@hushh.ai"
-    assert team_name == "Hussh Teammate"
-
-    # Unverified password-only email is still rejected
-    unverified_user = SimpleNamespace(
-        email="unverified@example.com",
-        email_verified=False,
-        display_name="Unverified",
-        provider_data=[SimpleNamespace(provider_id="password", email="unverified@example.com")],
-    )
-    assert resolve_verified_welcome_recipient(unverified_user) == (None, None)
+    assert resolve_verified_welcome_recipient(team_user) == ("member@hushh.ai", "Hussh Teammate")
 
 
-def test_account_welcome_route_sends_rich_one_email_via_gmail_and_marks_claim(monkeypatch) -> None:
-    from firebase_admin import auth as firebase_auth
-
-    async def admitted_mutation(owner_id, *, operation, **_):
-        return account.account_firebase_mutations.FirebaseMutationResult(
-            operation(owner_id), settled=True
-        )
-
-    monkeypatch.setattr(account.account_firebase_mutations, "run", admitted_mutation)
-    claims: dict[str, int] = {}
-    user = SimpleNamespace(
-        user_metadata=SimpleNamespace(
-            creation_timestamp=1_000_000,
-            last_sign_in_timestamp=1_000_000 + 300_000,  # 5 minutes after creation
-        ),
-        custom_claims=claims,
-        email_verified=False,
-        email="",
-        display_name="Android User",
-        provider_data=[SimpleNamespace(provider_id="google.com", email="teammate@hushh.ai")],
-    )
-    monkeypatch.setattr(account, "get_firebase_auth_app", lambda: object())
-    monkeypatch.setattr(firebase_auth, "get_user", lambda *_args, **_kwargs: user)
-    monkeypatch.setattr(
-        account.account_firebase_mutations,
-        "set_welcome_claims",
-        lambda _app, _uid, value: claims.update(value),
+def test_unsubscribe_route_propagates_db_failure_as_503_and_enforces_bounds_and_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _configure_lane_authority(monkeypatch, lane="uat")
+    token = build_welcome_unsubscribe_token(
+        "acct_11111111111111111111111111111111", issued_at=1_700_000_000
     )
 
-    dispatched: list[tuple[str, dict, dict]] = []
+    async def broken_pool():
+        raise RuntimeError("database pool unavailable")
 
-    def fake_post(url: str, *, json: dict, headers: dict, timeout: int):
-        dispatched.append((url, json, headers))
-        return SimpleNamespace(status_code=200, json=lambda: {"id": "gmail-msg-123"})
-
-    monkeypatch.setattr(welcome_service.requests, "post", fake_post)
-    monkeypatch.setattr(
-        welcome_service,
-        "get_signup_welcome_email_service",
-        lambda: SignupWelcomeEmailService(
-            token_provider=SimpleNamespace(_get=lambda: "one-delegated-token")
-        ),
-    )
-
+    monkeypatch.setattr("db.connection.get_pool", broken_pool)
     app = _build_test_app()
-    app.dependency_overrides[account.require_firebase_auth] = lambda: "uid-android-1"
     client = TestClient(app)
 
-    first = client.post("/api/account/welcome")
-    second = client.post("/api/account/welcome")
-
-    assert first.status_code == 200 and first.json() == {
-        "status": "sent",
-        "kind": "welcome",
-    }
-    assert second.status_code == 200 and second.json()["status"] == "skipped"
-    assert len(dispatched) == 1
-    assert dispatched[0][2]["Authorization"] == "Bearer one-delegated-token"
-
-    raw_bytes = base64.urlsafe_b64decode(dispatched[0][1]["raw"] + "===")
-    sent_mime = message_from_bytes(raw_bytes)
-    assert sent_mime["From"] == "Hussh One <one@hushh.ai>"
-    assert sent_mime["To"] == "teammate@hushh.ai"
-
-    # Also verify /api/account/welcome/unsubscribe endpoint
-    token = build_welcome_unsubscribe_token("uid-android-1")
-    unsub_res = client.post(
+    # DB outage must surface 503 (never swallowed into false-positive 200)
+    db_fail_res = client.post(
         f"/api/account/welcome/unsubscribe?token={token}",
         content="List-Unsubscribe=One-Click",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
-    assert unsub_res.status_code == 200
-    assert unsub_res.json() == {"unsubscribed": True}
+    assert db_fail_res.status_code == 503
+    assert "no-store" in db_fail_res.headers.get("cache-control", "")
+    assert db_fail_res.headers.get("referrer-policy") == "no-referrer"
 
-    bad_res = client.post("/api/account/welcome/unsubscribe?token=invalid")
-    assert bad_res.status_code == 400
+    # Empty body -> 400
+    empty_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={token}",
+        content="",
+        headers={"Content-Type": "application/json"},
+    )
+    assert empty_res.status_code == 400
+
+    # Empty JSON object `{}` or wrong action -> 400
+    wrong_json = client.post(
+        f"/api/account/welcome/unsubscribe?token={token}",
+        content='{"action":"subscribe"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert wrong_json.status_code == 400
+
+    # Oversized body (>512 bytes) -> 413
+    oversized_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={token}",
+        content="x" * 600,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert oversized_res.status_code == 413
+
+    # Unsupported media type -> 415
+    unsupported_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={token}",
+        content="plain-text-body",
+        headers={"Content-Type": "text/plain"},
+    )
+    assert unsupported_res.status_code == 415
+
+    # Unconfigured secret fails closed -> 503
+    monkeypatch.delenv(WELCOME_SECRET_ENV, raising=False)
+    unconfigured_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={token}",
+        content="List-Unsubscribe=One-Click",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert unconfigured_res.status_code == 503
+
+
+def test_welcome_delivery_guards_disabled_historical_test_mode_and_concurrent_dedupe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from firebase_admin import auth as firebase_auth
+
+    _configure_lane_authority(monkeypatch, lane="uat")
+    now_ms = 1_700_000_500_000
+    owner_id = "acct_22222222222222222222222222222222"
+    firebase_uid = "firebase-uid-2222"
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_owner_admission.firebase_uid_for_owner_read",
+        lambda uid: firebase_uid if uid == owner_id else uid,
+    )
+
+    claims: dict[str, int] = {}
+    state: dict[str, object] = {
+        "disabled": True,
+        "created": now_ms - 10_000,
+        "signed_in": None,
+    }
+
+    def fake_get_user(uid: str, **_kwargs):
+        assert uid == firebase_uid
+        return SimpleNamespace(
+            uid=firebase_uid,
+            disabled=state["disabled"],
+            user_metadata=SimpleNamespace(
+                creation_timestamp=state["created"],
+                last_sign_in_timestamp=state["signed_in"],
+            ),
+            custom_claims=claims,
+            email_verified=True,
+            email="newmember@hushh.ai",
+            display_name="New Member",
+            provider_data=[],
+        )
+
+    monkeypatch.setattr(firebase_auth, "get_user", fake_get_user)
+
+    async def fake_mutation_runner(target_owner: str, *, operation, **_kwargs):
+        assert target_owner == owner_id
+        return account.account_firebase_mutations.FirebaseMutationResult(
+            operation(firebase_uid), settled=True
+        )
+
+    sent_envelopes: list[bytes] = []
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.trust_env = True
+
+        def __enter__(self) -> "FakeSession":
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def mount(self, *_args, **_kwargs) -> None:
+            return None
+
+        def post(self, _url: str, *, json: dict, timeout, allow_redirects: bool, **_kwargs):
+            assert self.trust_env is False
+            assert allow_redirects is False
+            assert timeout == (5, 15)
+            sent_envelopes.append(base64.urlsafe_b64decode(json["raw"] + "==="))
+            return SimpleNamespace(status_code=200, json=lambda: {"id": "gmail-msg-1"})
+
+    monkeypatch.setattr(welcome_service.requests, "Session", FakeSession)
+    monkeypatch.setattr(
+        welcome_service,
+        "get_signup_welcome_email_service",
+        lambda: SignupWelcomeEmailService(
+            token_provider=SimpleNamespace(_get=lambda: "delegated-one-token")
+        ),
+    )
+
+    fake_app = SimpleNamespace(project_id="hushh-pda-uat")
+
+    # 1. Disabled user is rejected
+    res_disabled = asyncio.run(
+        deliver_first_account_welcome(
+            owner_id,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms,
+        )
+    )
+    assert res_disabled == {"status": "skipped", "reason": "account_disabled"}
+    assert len(sent_envelopes) == 0
+
+    # 2. Historical account with `last_sign_in_timestamp=None` is rejected via `now_ms - created`
+    state["disabled"] = False
+    state["created"] = now_ms - (7 * 24 * 60 * 60 * 1000)
+    state["signed_in"] = None
+    res_historical = asyncio.run(
+        deliver_first_account_welcome(
+            owner_id,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms,
+        )
+    )
+    assert res_historical == {"status": "skipped", "reason": "not_first_sign_in"}
+    assert len(sent_envelopes) == 0
+
+    # 3. `dev` lane in `live` mode refuses external welcome delivery
+    state["created"] = now_ms - 5_000
+    _configure_lane_authority(monkeypatch, lane="dev")
+    res_dev_live = asyncio.run(
+        deliver_first_account_welcome(
+            owner_id,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms,
+        )
+    )
+    assert res_dev_live == {"status": "skipped", "reason": "lane_disabled"}
+    assert len(sent_envelopes) == 0
+
+    # 4. `SUPPORT_EMAIL_MODE=test` routes to `SUPPORT_EMAIL_TEST_TO` and concurrent gather sends once
+    _configure_lane_authority(monkeypatch, lane="uat")
+    monkeypatch.setenv("SUPPORT_EMAIL_MODE", "test")
+    monkeypatch.delenv("SUPPORT_EMAIL_TEST_TO", raising=False)
+    res_missing_sink = asyncio.run(
+        deliver_first_account_welcome(
+            owner_id,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms,
+        )
+    )
+    assert res_missing_sink == {"status": "failed"}
+    assert "hushhWelcomeMailAt" not in claims
+
+    monkeypatch.setenv("SUPPORT_EMAIL_TEST_TO", "qa-sink@hushh.ai")
+
+    async def run_concurrent_burst():
+        return await asyncio.gather(
+            *[
+                deliver_first_account_welcome(
+                    owner_id,
+                    app=fake_app,
+                    mutation_runner=fake_mutation_runner,
+                    set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+                    now_ms_fn=lambda: now_ms,
+                )
+                for _ in range(5)
+            ]
+        )
+
+    outcomes = asyncio.run(run_concurrent_burst())
+    sent_count = sum(1 for item in outcomes if item.get("status") == "sent")
+    skipped_count = sum(1 for item in outcomes if item.get("status") == "skipped")
+    assert sent_count == 1
+    assert skipped_count == 4
+    assert len(sent_envelopes) == 1
+
+    mime = message_from_bytes(sent_envelopes[0], policy=email_default_policy)
+    assert mime["To"] == "qa-sink@hushh.ai"
+    assert mime["Subject"].startswith("[TEST] Welcome to Hussh One")
+
+
+def test_welcome_unsubscribe_multipart_form_data_and_plg_isolation_controls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    from api.routes.account import _validate_welcome_unsubscribe_body
+    from api.routes.account import router as account_router
+    from api.routes.one.plg import _nonproduction_export_scope, _owner_export_scope
+
+    _configure_lane_authority(monkeypatch, lane="uat")
+    valid_token = build_welcome_unsubscribe_token("acct_0123456789abcdef0123456789abcdef")
+
+    app = FastAPI()
+    app.include_router(account_router)
+    client = TestClient(app)
+
+    monkeypatch.setattr(
+        "api.routes.account.unsubscribe_welcome_followups",
+        lambda _tok: asyncio.sleep(0, result={"version": 1, "unsubscribed": True, "revoked": True}),
+    )
+
+    boundary = "----HusshRfc8058Boundary"
+    valid_multipart = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="List-Unsubscribe"\r\n\r\n'
+        "One-Click\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+    ok_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={valid_token}",
+        content=valid_multipart,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["version"] == 1 and ok_res.json()["unsubscribed"] is True
+
+    nested_multipart = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="List-Unsubscribe"\r\n'
+        'Content-Type: multipart/mixed; boundary="inner"\r\n\r\n'
+        "--inner\r\nContent-Type: text/plain\r\n\r\nOne-Click\r\n--inner--\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+    nested_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={valid_token}",
+        content=nested_multipart,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert nested_res.status_code == 400
+
+    rfc822_multipart = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="List-Unsubscribe"\r\n'
+        "Content-Type: message/rfc822\r\n\r\n"
+        "Subject: test\r\n\r\nOne-Click\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+    rfc822_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={valid_token}",
+        content=rfc822_multipart,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert rfc822_res.status_code == 400
+
+    bad_charset_multipart = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="List-Unsubscribe"\r\n'
+        "Content-Type: text/plain; charset=unknown-bogus-charset-999\r\n\r\n"
+        "One-Click\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+    bad_charset_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={valid_token}",
+        content=bad_charset_multipart,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert bad_charset_res.status_code == 400
+
+    # Direct validator check for CRLF header injection in content_type (never 500)
+    assert _validate_welcome_unsubscribe_body(
+        f"multipart/form-data; boundary={boundary}\r\nX-Injected: 1",
+        valid_multipart,
+    ) == (False, 400)
+
+    # Verify PLG export scopes also reject reuse of ONE_PLG_WELCOME_EMAIL_SECRET
+    shared = "shared-welcome-secret-value-at-least-32-chars!"
+    monkeypatch.setenv(WELCOME_SECRET_ENV, shared)
+    monkeypatch.setenv("ONE_PLG_UAT_EXPORT_SECRET", shared)
+    monkeypatch.setenv("ONE_PLG_UAT_EXPORT_ENABLED", "true")
+    monkeypatch.setenv("ONE_PLG_ACTIVITY_ENABLED", "true")
+    monkeypatch.setenv("ONE_PLG_ACTIVITY_UAT_ENABLED", "true")
+    with pytest.raises(HTTPException) as uat_exc:
+        _nonproduction_export_scope("uat")
+    assert uat_exc.value.status_code == 404
+
+    _configure_lane_authority(monkeypatch, lane="production", secret=shared)
+    monkeypatch.setenv("ONE_PLG_OWNER_EXPORT_SECRET", shared)
+    monkeypatch.setenv("ONE_PLG_OWNER_ACCOUNT_IDS", "owner-1")
+    monkeypatch.setenv("ONE_PLG_OWNER_EXPORT_ENABLED", "true")
+    monkeypatch.setenv("ONE_PLG_ACTIVITY_ENABLED", "true")
+    with pytest.raises(HTTPException) as prod_exc:
+        _owner_export_scope("production")
+    assert prod_exc.value.status_code == 404

@@ -15,25 +15,47 @@ export function resolveAnalyticsPageContext(
   try {
     const origin = new URL(location).origin;
     const protectedPath = "/one/documents/open";
+    const unsubscribePrefixes = [
+      "/email/unsubscribe",
+      "/api/email/unsubscribe",
+      "/api/plg-email/unsubscribe",
+    ];
+    const redactBearerPathname = (pathname: string): string | null => {
+      const normalized = pathname.replace(/\/+$/, "") || "/";
+      for (const prefix of unsubscribePrefixes) {
+        if (normalized === prefix || normalized.startsWith(`${prefix}/`)) {
+          return "/email/unsubscribe";
+        }
+      }
+      return null;
+    };
     const sanitize = (value: string, firstPartyOnly: boolean): string => {
       if (!value) return value;
       try {
         const url = new URL(value);
         if (firstPartyOnly && url.origin !== origin) return value;
+        const redactedUnsubscribe = redactBearerPathname(url.pathname);
+        if (redactedUnsubscribe) {
+          url.pathname = redactedUnsubscribe;
+          url.search = "";
+          url.hash = "";
+          return url.href;
+        }
         if (url.pathname.replace(/\/$/, "") === protectedPath) {
           url.search = "";
           url.hash = "";
           return url.href;
         }
-        // The signed-out document reader carries its locator through login.
-        // Remove only that resume parameter; keep unrelated campaign values.
+        // The signed-out document reader and bearer unsubscribe routes must
+        // never leak tokens through login `redirect` parameters.
         let changed = false;
         for (const redirect of url.searchParams.getAll("redirect")) {
           try {
             const target = new URL(redirect, origin);
             if (
               target.origin === origin &&
-              target.pathname.replace(/\/$/, "") === protectedPath
+              (target.pathname.replace(/\/$/, "") === protectedPath ||
+                redactBearerPathname(target.pathname) !== null)
             ) {
               url.searchParams.delete("redirect");
               changed = true;

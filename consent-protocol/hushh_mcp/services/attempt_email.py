@@ -42,6 +42,7 @@ def worker_authority():
             "ONE_PLG_DEV_EXPORT_SECRET",
             "ONE_PLG_SUBSCRIPTION_SECRET",
             "ONE_PLG_OWNER_EXPORT_SECRET",
+            "ONE_PLG_WELCOME_EMAIL_SECRET",
         ),
     ):
         raise PermissionError("Attempt email worker unavailable")

@@ -9,6 +9,8 @@ tests/test_server_startup_guards.py
 tests/services/test_plg_evidence.py
 tests/services/test_plg_audience_index.py
 tests/services/test_product_activity_postgres.py
+tests/services/test_signup_welcome_email_service.py
+tests/services/test_signup_welcome_email_postgres.py
 tests/test_plg_deploy_bindings.py
 tests/test_plg_release_source.py
 tests/test_plg_frontend_source.py
