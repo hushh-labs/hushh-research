@@ -45,7 +45,7 @@ proposal.
 
 The owner selected a **hosted private runtime** as the direction for a future
 opt-in review. A normal Cloud Run worker with Cloud KMS decrypt permission
-would receive the decrypted data key in its process; Cloud KMS encryption at
+would receive the decrypted information key in its process; Cloud KMS encryption at
 rest alone would change the current zero-knowledge custody promise without
 isolating the runtime from the operator. This ADR proposes a narrower pilot on
 an isolated Google Confidential Space VM. It is a **change in key custody**:
@@ -67,7 +67,7 @@ not a certification of this application. [Security overview](https://docs.cloud.
    random AES-256 key for the reviewed owner, grant generation and provider.
    It produces an owner-wrapped recovery copy using the unlocked vault key and
    encrypts one allowlisted status with owner, source and revision in AES-GCM
-   additional authenticated data. No pilot key is uploaded or persisted by the
+   additional authenticated information. No pilot key is uploaded or persisted by the
    current backend. Future hosted release may wrap this scoped key to a
    verified ephemeral workload key or to a pinned Cloud KMS asymmetric key
    whose decrypt policy is restricted to an attested workload; the exact
@@ -84,7 +84,7 @@ not a certification of this application. [Security overview](https://docs.cloud.
    Space image, immutable workload digest and approved launch settings, and
    binds the evidence to the key-release channel before releasing any scoped
    key. Google documents custom audience/nonces, TLS channel binding and nonce
-   binding to other data for external relying parties. The isolated Python
+   binding to other information for external relying parties. The isolated Python
    synthetic verifier in this branch requires a direct TLS exporter. An
    ordinary browser `fetch` cannot provide that exporter through the standard
    [Web Crypto API](https://www.w3.org/TR/webcrypto/); a browser enrollment
@@ -125,7 +125,7 @@ not a certification of this application. [Security overview](https://docs.cloud.
    also remove encrypted checkpoints and derived projections under their
    retention contracts. Revocation cannot recall plaintext already present in
    a running VM's RAM, undo prior processing, or prove that a previously
-   compromised workload forgot copied data. The UI must disclose this limit
+   compromised workload forgot copied information. The UI must disclose this limit
    and show last successful source verification and worker health.
 
 Confidential Space uses attestation tokens and Workload Identity Federation to
@@ -143,7 +143,7 @@ changed ephemeral-key negative tests. The complete pilot must also prove KMS
 deny outside the attested identity, source/owner isolation, failed-read
 preservation, crash/replay and compare-and-swap conflict recovery, full-snapshot
 repair after the journal retention window, scoped rotation, and prompt shutdown on
-revocation. Audit **Data Access** logging for Cloud KMS must be explicitly
+revocation. Audit **Information Access** logging for Cloud KMS must be explicitly
 enabled and verified; it is not enough to assume Admin Activity logs show key
 reads. [Google audit configuration](https://docs.cloud.google.com/logging/docs/audit/configure-data-access).
 

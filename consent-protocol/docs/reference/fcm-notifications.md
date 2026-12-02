@@ -161,7 +161,7 @@ stale popup UI. Historical hydration and One Location state reconciliation are
 state-repair paths only and never presentation sources.
 
 Every shared push carries an explicit
-`notification_presentation=alert|silent` data field. A silent event (for
+`notification_presentation=alert|silent` information field. A silent event (for
 example `consent_opened` or `consent_resolved`) may invalidate client state and
 close the matching stale system card, but it must never synthesize a fallback
 title/body or call the operating-system presentation API.
@@ -210,7 +210,7 @@ a turn settles with something to open, the server sends one bare wake-up:
 | ----- | ----- |
 | Title / body | `Hussh One` / `One replied` (fixed; never answer or prompt text) |
 | `type` | `one_reply` |
-| Data | `conversation_id` (opaque) and `message_id` only; no `user_id` |
+| Information | `conversation_id` (opaque) and `message_id` only; no `user_id` |
 | Platforms | iOS and Android tokens only; a web token is skipped |
 | Body tap | `/?conversation=<id>`; the chat selects it after unlock through its owner-checked history load. `deep_link` is ignored |
 
@@ -232,7 +232,7 @@ the sealed store. The body tap therefore opens the conversation, not Feed.
 
 The owner's push names who is asking and nothing else: title `Consent request`,
 body `{Name} asked to see your information` (final reminder: `{Name}'s request
-is still waiting for you.`). Data carries identifiers, the requester's display
+is still waiting for you.`). Information carries identifiers, the requester's display
 name and photo URL, and timing fields only. Scope, scope description, purpose,
 existing grants and access summaries are never in the push, because the push
 provider and the lock screen see it before the vault is unlocked. The app loads
@@ -274,7 +274,7 @@ stores that message.
 | ----- | ----- |
 | Title / body | `Hussh One` / `One has something for you` (fixed; never the event, a name or a value) |
 | `type` | `one_feed_attention` |
-| Data | `feed_item_id` (the opaque `feed_events` id) and `message_id` only; no `user_id` |
+| Information | `feed_item_id` (the opaque `feed_events` id) and `message_id` only; no `user_id` |
 | Platforms | iOS and Android tokens only, like `one_reply` |
 | Body tap | `/?feedAttention=<id>`; after unlock a fresh chat opens and One speaks about that row. `deep_link` is ignored |
 

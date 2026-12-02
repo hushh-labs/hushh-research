@@ -24,7 +24,7 @@ Define decision gates before any on-device pack is promoted beyond internal test
 | Memory | Peak RAM under stress | No OOM on supported tiers | Required |
 | Thermal | Sustained run stability | No crash/lock under thermal throttle | Required |
 | Reliability | Download resume + checksum recovery | Deterministic recovery pass | Required |
-| Privacy | Telemetry payload scan | No sensitive data leakage | Required |
+| Privacy | Telemetry payload scan | No sensitive information leakage | Required |
 
 ## Scenarios
 

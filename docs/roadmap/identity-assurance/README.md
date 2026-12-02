@@ -49,7 +49,7 @@ respect it:
   services/auth-service.ts`, `lib/firebase/auth-context.tsx`). No biometric, passkey,
   or WebAuthn participates in authenticating to the account.
 - **Biometric / passkey** = optional "faster unlock" wrappers over the end‑to‑end‑
-  encrypted vault's Data Encryption Key (DEK). They wrap the *same* DEK a passphrase
+  encrypted vault's Information Encryption Key (DEK). They wrap the *same* DEK a passphrase
   wraps (`docs/development/contracts/api-contracts.md`: "Optional quick methods add
   wrappers for the same DEK").
 - **Passkeys are used as a PRF key‑derivation device, not an auth credential.** The
@@ -87,7 +87,7 @@ sensitive actions, on any device, using the credentials they already carry — p
 biometrics (FaceID/TouchID/Android biometric), synced passkeys, and **hardware security
 keys (Google Titan, YubiKey)** — mapped honestly to NIST 800‑63B assurance levels. This
 is the identity spine under the consent‑first / FedRAMP posture (the personal‑agent
-ARCHITECTURE §11 honesty ledger) and under "own your AI, own your data."
+ARCHITECTURE §11 honesty ledger) and under "own your AI, own your information."
 
 Standards we build to (state as **"in pursuit"** until a 3PAO/assessment says otherwise):
 - **W3C WebAuthn Level 2 / FIDO2 CTAP2** — real registration + assertion ceremonies,
@@ -115,7 +115,7 @@ To get from "PRF vault‑unlock" to "standards‑compliant authenticator assuran
    path where a verified assertion mints a Firebase **custom token** (or a first‑party
    session), so a passkey/hardware key is a *login* method, not only an unlock.
 4. **No MFA / step‑up / AAL2 machinery.** SMS OTP is not AAL2. Need step‑up: for
-   sensitive actions (VAULT_OWNER issuance, personal‑agent provisioning, data‑rights /
+   sensitive actions (VAULT_OWNER issuance, personal‑agent provisioning, information‑rights /
    correction requests, account deletion) require a fresh phishing‑resistant assertion,
    recorded as a PCHP receipt.
 5. **No hardware‑security‑key support.** Both current flows *require* the PRF/hmac‑secret
@@ -183,7 +183,7 @@ pursuit"** on any public surface (mirrors the personal‑agent honesty ledger).
 
 Step‑up authenticator assurance is the natural gate for the personal agent's most
 sensitive control‑plane actions — VAULT_OWNER token issuance, personal‑agent
-provision/deprovision, and outbound **data‑correction requests** — each already a
+provision/deprovision, and outbound **information‑correction requests** — each already a
 PCHP‑receipted action. Wiring WebAuthn step‑up in front of those raises the whole
 consent posture toward AAL2/AAL3 without changing the consent model. See M14 in the
 [ROADMAP](../personal-agent/roadmap.md).

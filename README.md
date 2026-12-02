@@ -1,40 +1,44 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/hussh-one-hero-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/hussh-one-hero-light.svg" />
-    <img alt="hussh Private Agent One" src="docs/assets/brand/hussh-one-hero-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/hussh-one-hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/hussh-one-hero-light.png" />
+    <img alt="hussh One: Your agents. Your information. Your agency." src="docs/assets/brand/hussh-one-hero-light.png" width="100%" />
   </picture>
 </p>
 
 <p align="center">
-  <a href="https://one.hussh.si/"><img src="https://img.shields.io/badge/Platform-one.hussh.si-171410?style=flat-square&labelColor=0A0908" alt="hussh One Platform"/></a>
-  <a href="https://github.com/hushh-labs/hushh-research/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-8A672B?style=flat-square&labelColor=0A0908" alt="Apache 2.0 License"/></a>
-  <a href="docs/architecture/system.md"><img src="https://img.shields.io/badge/Stack-Google_ADK_%C2%B7_GKE_%C2%B7_MCP_%C2%B7_A2A-2D261C?style=flat-square&labelColor=0A0908" alt="Google ADK, GKE, MCP, A2A"/></a>
-  <a href="https://discord.gg/fd38enfsH5"><img src="https://img.shields.io/badge/Community-Discord-171410?style=flat-square&labelColor=0A0908&logo=discord&logoColor=D3AF6E" alt="Discord Community"/></a>
-</p>
-
-<p align="center">
-  <a href="docs/product/README.md">Product</a> &middot;
-  <a href="docs/README.md">Documentation Atlas</a> &middot;
-  <a href="docs/architecture/system.md">System Architecture</a> &middot;
-  <a href="docs/architecture/modules/hosting.md">Confidential Sandbox</a> &middot;
-  <a href="#quick-start">Quick Start</a> &middot;
-  <a href="AGENTS.md">Coding Agents</a>
+  <a href="https://one.hussh.si/"><strong>one.hussh.si</strong></a> &nbsp;/&nbsp;
+  <a href="docs/product/README.md">Product</a> &nbsp;/&nbsp;
+  <a href="docs/README.md">Documentation Atlas</a> &nbsp;/&nbsp;
+  <a href="docs/architecture/system.md">System Architecture</a> &nbsp;/&nbsp;
+  <a href="docs/architecture/modules/hosting.md">Confidential Sandbox</a> &nbsp;/&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;/&nbsp;
+  <a href="AGENTS.md">Coding Agents</a> &nbsp;/&nbsp;
+  <a href="https://discord.gg/fd38enfsH5">Discord</a> &nbsp;/&nbsp;
+  <a href="LICENSE">Apache-2.0</a>
 </p>
 
 > [!IMPORTANT]
 > **hussh is your personal agent platform for the digital world: trusted by design, consent-first by default, and accountable only to you.**
-> `hussh` is the platform and trust infrastructure; **One** is your private agent. Every design decision follows the [Personal Data Agent identity](docs/product/principles/agent-ontology.md#personal-data-agent-founder-identity): duty of care, discretion, explicit consent, and your information as your private capital.
+> `hussh` is the platform and trust infrastructure; **One** is your private agent. Every design decision follows the [Personal Information Agent identity](docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity): duty of care, discretion, explicit consent, and your information as your private capital.
 
 **One** helps you remember, organize, and act across Web, iOS, and Android. Connect the services you choose, keep your sovereign Vault encrypted with owner-held keys on your own device, and choose where your agent runs: **`hussh` Confidential Sandbox** (isolated single-use GKE pods at `$0` idle compute), **Bring Your Own Cloud** (Google Cloud or Microsoft Azure), or **Local Puppy** on your own computer.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/one-capabilities-bento-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/one-capabilities-bento-light.png" />
+    <img alt="hussh One: Nine personal information surfaces under one private agent" src="docs/assets/brand/one-capabilities-bento-light.png" width="100%" />
+  </picture>
+</p>
 
 ## Visual Map
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/architecture-topology-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/architecture-topology-light.svg" />
-    <img alt="hussh One Three-Layer Sovereign Architecture Topology" src="docs/assets/brand/architecture-topology-light.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/architecture-topology-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/architecture-topology-light.png" />
+    <img alt="hussh One Three-Layer Sovereign Architecture Topology" src="docs/assets/brand/architecture-topology-light.png" width="100%" />
   </picture>
 </p>
 

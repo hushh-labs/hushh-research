@@ -147,10 +147,10 @@ if (!fs.existsSync(llmsPath)) {
 for (const heroDoc of ["README.md", "docs/README.md"]) {
   const src = read(heroDoc);
   const baseDir = path.dirname(path.join(repoRoot, heroDoc));
-  for (const match of src.matchAll(/(?:srcset|src)="([^"]+\.svg)"/g)) {
+  for (const match of src.matchAll(/(?:srcset|src)="([^"]+\.(?:svg|png|webp))"/g)) {
     const asset = match[1];
     if (!fs.existsSync(path.resolve(baseDir, asset))) {
-      failures.push(`${heroDoc} references missing brand SVG asset: ${asset}`);
+      failures.push(`${heroDoc} references missing brand asset: ${asset}`);
     }
   }
 }

@@ -75,7 +75,7 @@ The endpoint is implemented as metadata-only capability discovery:
 1. Method: `GET`
 2. Path: `/api/kai/local-runtime/capability`
 3. Response: `LocalRuntimeCapability`
-4. Data class: metadata-only, no sensitive user payload.
+4. Information class: metadata-only, no sensitive user payload.
 
 It fails closed to `cloud`/`hybrid` with no advertised packs when deployment
 configuration is absent or invalid. The browser reports local readiness only

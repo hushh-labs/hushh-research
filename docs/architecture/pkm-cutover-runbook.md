@@ -119,7 +119,7 @@ When a domain manifest exists, it is the authoritative source for:
 - `readable_projection_version`
 - `upgraded_at`
 
-Index summary versions remain useful as a fallback when no manifest exists, but stale summary data must not force a false rerun of the PKM upgrade.
+Index summary versions remain useful as a fallback when no manifest exists, but stale summary information must not force a false rerun of the PKM upgrade.
 
 ## Kai no-write rehearsal rule
 

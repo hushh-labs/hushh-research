@@ -36,7 +36,7 @@ tables (`one_location_share_grants`, `one_location_access_requests`,
 `one_location_referrals`) and sends its own metadata-only FCM pushes. (Network connections have been unified into the shared `trusted_connections` table; the legacy `one_location_network_connections` schema table is pending a separately preflighted forward-only retirement.) It only
 *reads* `consent_audit` as a recommendation signal.
 
-So location data does NOT appear in `/consents` yet. The frontend is ready
+So location information does NOT appear in `/consents` yet. The frontend is ready
 (`hushh-webapp/lib/consent/location-consent.ts` + `consent-center-page.tsx`
 wiring), but it needs the backend to emit location rows in the shared
 `ConsentCenterResponse` shape.
@@ -96,7 +96,7 @@ The `_grant_payload` / `_request_payload` / `_public_invite_payload` helpers are
 already coordinate-free (coordinates live only inside encrypted envelopes,
 returned by `view_latest_envelope`, never by `list_state`). The contributor
 therefore consumes `list_state` and maps DTOs → ConsentCenterEntry; it does NOT
-issue its own SQL. This avoids a second data path and inherits the existing
+issue its own SQL. This avoids a second information path and inherits the existing
 redaction posture.
 
 ## Implementation steps
@@ -160,7 +160,7 @@ shared consent surface is never destabilized.
 The location agent already records metadata-only FCM pushes. To make them appear
 in the consent notification bell, ensure the bell's pending-summary source
 (`/api/consent/center/summary`) now counts location pending requests (step 2).
-No coordinate data flows through notifications — keep `_send_metadata_notification`.
+No coordinate information flows through notifications — keep `_send_metadata_notification`.
 
 ### 4. Revoke cascade
 The frontend already clears the "Shared with me" map on revoke/expiry. Confirm
