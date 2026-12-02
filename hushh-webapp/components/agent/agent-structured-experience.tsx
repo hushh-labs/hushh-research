@@ -301,14 +301,15 @@ function DocumentRequestReviewView({ experience }: { experience: DocumentRequest
   return (
     <ExperienceShell
       experienceType={experience.type}
-      label="Drive question"
-      title={`Ask ${experience.personName} about their Drive`}
-      summary="Check the question, then send it."
+      label="File request"
+      title={`Request a file from ${experience.personName}`}
+      summary="Send an encrypted Vault file request directly to their One chat."
       icon={<FileCheck2 className="size-5" />}
     >
       <DocumentRequestButton
         personRef={experience.personRef}
         personName={experience.personName}
+        hideWhenUnavailable
         draft={{
           clientRequestId: experience.clientRequestId,
           purpose: experience.purpose,

@@ -223,28 +223,53 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     view.unmount();
   });
 
-  it("rejects non-PDF uploads fail-closed before staging", async () => {
+  it("rejects corrupted PDFs fail-closed while allowing generic non-PDF Vault Blobs (e.g. .txt) to seal and decrypt byte-for-byte", async () => {
     const reqId = "22222222-2222-4222-8222-000000000000";
+    const chrisKey = await ensureMarketplaceRecipientKey("chris_generic_blob_uid");
     vi.spyOn(AnswerRequestService, "engage").mockResolvedValue({
       accepted: true,
       requestId: reqId,
-      status: "pending_resolution",
+      status: "awaiting_owner",
       institutionName: "Charles Schwab",
+      recipientKey: chrisKey,
       fulfillmentSurface: FULFILLMENT_SURFACE,
     });
+    vi.spyOn(PkmWriteCoordinator, "saveMergedDomain").mockResolvedValue({
+      success: true,
+      conflict: false,
+      fullBlob: {},
+      dataVersion: 1,
+    } as never);
+
+    let capturedEnvelope: MarketplaceEncryptedEnvelope | null = null;
+    const releaseSpy = vi
+      .spyOn(AnswerRequestService, "releaseVaultBlob")
+      .mockImplementation(async (_token, _id, body) => {
+        capturedEnvelope = body.envelope as unknown as MarketplaceEncryptedEnvelope;
+        return {
+          requestId: reqId,
+          status: "approved",
+          amountCents: body.releasePriceCents,
+          termsDigest: "d".repeat(64),
+          vaultBlobRef: body.vaultBlobRef,
+          remindMonthly: Boolean(body.remindMonthly),
+          monthlyReminderPrompt: null,
+        };
+      });
 
     const view = render(
       <OpenEndedOwnerFulfillmentCard
         request={{
           requestId: reqId,
-          requesterUserId: "chris_e2e_uid",
+          requesterUserId: "chris_generic_blob_uid",
           requesterDisplayName: "Chris Mercer",
-          question: "Latest Charles Schwab brokerage statements",
+          question: "Share portfolio allocation notes",
           status: "awaiting_owner_engagement",
           engagementMode: "owner_deferred",
-          formatPreference: "pdf",
-          offeredAmountCents: 2500,
+          formatPreference: "either",
+          offeredAmountCents: 500,
           remindMonthly: false,
+          recipientKey: chrisKey,
           periodStart: null,
           periodEnd: null,
           resolutionMode: null,
@@ -259,12 +284,35 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       expect(view.getByText("Choose how to fulfill for Chris Mercer")).toBeTruthy(),
     );
 
-    const fileInput = view.getByLabelText("Upload brokerage statement PDF") as HTMLInputElement;
-    const badFile = new File(["not a pdf at all"], "notes.txt", { type: "text/plain" });
-    fireEvent.change(fileInput, { target: { files: [badFile] } });
-    await waitFor(() => {
-      expect(view.getByRole("alert").textContent).toContain("Only official PDF statements");
+    const fileInput = view.getByLabelText("Upload file from device") as HTMLInputElement;
+    // Corrupted .pdf still fails closed
+    const corruptedPdf = new File(["not a real pdf"], "corrupted.pdf", {
+      type: "application/pdf",
     });
+    fireEvent.change(fileInput, { target: { files: [corruptedPdf] } });
+    await waitFor(() => {
+      expect(view.getByRole("alert").textContent).toContain("invalid or corrupted");
+    });
+
+    // Generic non-PDF Vault Blob (.txt) succeeds end to end
+    const txtContent = "Quarterly advisory notes: 60% equities, 40% treasuries.";
+    const txtFile = new File([txtContent], "allocation-notes.txt", { type: "text/plain" });
+    fireEvent.change(fileInput, { target: { files: [txtFile] } });
+    await waitFor(() =>
+      expect(view.getByText("Ready to share with Chris Mercer")).toBeTruthy(),
+    );
+
+    fireEvent.click(view.getByRole("button", { name: "Confirm & release" }));
+    await waitFor(() => expect(releaseSpy).toHaveBeenCalledTimes(1));
+
+    const decrypted = await decryptMarketplaceEnvelope({
+      userId: "chris_generic_blob_uid",
+      envelope: capturedEnvelope!,
+    });
+    const verified = await verifyDecryptedVaultBlobPayload(decrypted);
+    expect(verified.fileName).toBe("allocation-notes.txt");
+    expect(verified.mimeType).toBe("text/plain");
+    expect(new TextDecoder().decode(verified.blobBytes)).toBe(txtContent);
     view.unmount();
   });
 
@@ -365,7 +413,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     );
     expect(engageSpy).toHaveBeenCalledTimes(1);
 
-    const fileInput = view.getByLabelText("Upload brokerage statement PDF") as HTMLInputElement;
+    const fileInput = view.getByLabelText("Upload file from device") as HTMLInputElement;
 
     // Real %PDF-1.7 Schwab statement bytes
     const rawPdfContent = "%PDF-1.7\n1 0 obj\n<< /Title (Charles Schwab Statement Nov 2026) >>\nendobj\n%%EOF\n";
@@ -547,6 +595,40 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       }),
     );
     await waitFor(() => expect(view.getByTestId("compact-activity-receipt")).toBeTruthy());
+    view.unmount();
+  });
+
+  it("opens directly in fulfillment stage with fallback actions when an owner_deferred request is already awaiting_owner", async () => {
+    const reqId = "55555555-5555-4555-8555-555555555555";
+    const engageSpy = vi.spyOn(AnswerRequestService, "engage");
+
+    const view = render(
+      <OpenEndedOwnerFulfillmentCard
+        request={{
+          requestId: reqId,
+          requesterUserId: "chris_engaged_uid",
+          requesterDisplayName: "Chris Mercer",
+          question: "For our advisory review",
+          status: "awaiting_owner",
+          engagementMode: "owner_deferred",
+          formatPreference: "pdf",
+          offeredAmountCents: 500,
+          remindMonthly: false,
+          periodStart: null,
+          periodEnd: null,
+          resolutionMode: null,
+          resolutionSkippedReason: null,
+          proposedScopes: [],
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(view.getByText("Choose how to fulfill for Chris Mercer")).toBeTruthy();
+      expect(view.getByRole("button", { name: "Upload file from device" })).toBeTruthy();
+      expect(view.getByRole("button", { name: "Fetch in Sandbox Browser" })).toBeTruthy();
+    });
+    expect(engageSpy).not.toHaveBeenCalled();
     view.unmount();
   });
 });

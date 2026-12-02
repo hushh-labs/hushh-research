@@ -22,6 +22,7 @@ export function DocumentRequestButton({
   availability,
   onAvailabilityRetry,
   showTrigger = true,
+  hideWhenUnavailable = false,
   returnFocusRef,
 }: {
   personRef: string;
@@ -32,6 +33,7 @@ export function DocumentRequestButton({
   availability?: PersonConnectorAvailability;
   onAvailabilityRetry?: () => unknown;
   showTrigger?: boolean;
+  hideWhenUnavailable?: boolean;
   returnFocusRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const { user, userId } = useAuth();
@@ -60,6 +62,7 @@ export function DocumentRequestButton({
       onAvailabilityRetry={onAvailabilityRetry}
       initialAction={intent}
       showTrigger={showTrigger}
+      hideWhenUnavailable={hideWhenUnavailable}
       returnFocusRef={returnFocusRef}
     />
   );
