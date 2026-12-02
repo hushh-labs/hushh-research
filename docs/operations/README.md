@@ -13,7 +13,7 @@
 > [!CAUTION]
 > **Operate What Is Actually Serving:** Verify live revision state and recorded operations before retrying updates, cleanup, or provider mutations. Merging code to any branch never deploys automatically.
 
-Trusted deployment workflows execute from `main` while application sources stay isolated on their protected environment branches (`dev`, `uat`, `main`). Live GitHub teams, exact-SHA validation, compatibility checks, and rollback gates remain authoritative.
+Trusted deployment workflows execute from `main` while application sources stay isolated on their protected environment branches (`dev`, `uat`, `main`). Live GitHub teams, exact-SHA validation, `YY.M.N` release-train tracking, zero-traffic dark Production staging gates, and rollback checks remain authoritative.
 
 ## Visual Map
 
@@ -40,7 +40,7 @@ flowchart LR
 
 | Operational task | Guide |
 | --- | --- |
-| Branches, teams, CI, and deployment flow | [CI and releases](releases/ci.md) · [Branch governance](releases/branch-governance.md) |
+| Branches, teams, CI, and deployment flow | [CI and releases](releases/ci.md) · [Branch governance](releases/branch-governance.md) · [YY.M.N release control](releases/release-control-and-versioning.md) |
 | Local and cloud environment profiles | [Environments](environments.md) · [Configuration and secrets](configuration/env-and-secrets.md) |
 | Install or update a private agent | [Private deployment runbook](hosting/dev-pod-first-light-runbook.md) |
 | Verify source truth versus live acceptance | [Private-agent acceptance](acceptance/private-agents.md) |
@@ -62,9 +62,9 @@ Follow the canonical [Admin release SOP](../../.agents/skills/repo-operations/re
 - [Integrations](integrations/README.md): Operate provider-specific connections and background workflows.
 - [Mobile](mobile/README.md): Build and distribute explicitly authorized native releases.
 - [Advanced Ops](advanced.md)
-- [Hussh Brand And Compatibility Contract](brand-and-compatibility-contract.md)
+- [hussh Brand And Compatibility Contract](brand-and-compatibility-contract.md)
 - [MCP Host Operations](coding-agent-mcp.md)
-- [Hussh Rebrand Classification](hussh-rebrand-classification.md)
+- [hussh Rebrand Classification](hussh-rebrand-classification.md)
 - [Historical operational lessons](safe-changes-history.md)
 - [Subtree Maintainers](subtree-maintainers.md)
 
@@ -72,6 +72,6 @@ Follow the canonical [Admin release SOP](../../.agents/skills/repo-operations/re
 <summary><strong>For coding agents: release safety invariants</strong></summary>
 
 - Always dispatch `deploy-dev.yml`, `deploy-uat.yml`, and `deploy-production.yml` with `--ref main` while passing the exact tested `sha` for the target branch.
-- Preserve UAT and Production runtimes untouched when working on Dev-scoped tasks; docs-only PRs do not trigger runtime deployments.
+- Preserve UAT and Production runtimes untouched when working on Dev-scoped tasks; docs-only PRs across `dev`, `uat`, and `main` never trigger runtime deployments.
 
 </details>
