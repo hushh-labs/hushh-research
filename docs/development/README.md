@@ -52,7 +52,7 @@ flowchart LR
 ## Further reading
 
 - [Guides Index](guides/README.md)
-- [Hussh Mobile Index](mobile/README.md)
+- [hussh Mobile Index](mobile/README.md)
 - [Quality and Design System Index](quality/README.md)
 - [Streaming Index](streaming/README.md)
 

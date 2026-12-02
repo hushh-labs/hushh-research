@@ -1,9 +1,9 @@
 # Connected services
 
 [Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)  
-**Status:** `Live` (Foreground & BYOC Connectors) · `Preview` (Quarantined Background Prep & Per-Connector Toggles on Dev) · **Intent:** Explanation & module reference
+**Status:** `Live` (Multi-Account OAuth, BYOC & Stateless Sentinel Mediation across Dev & UAT; Quarantined Background Prep live on Dev & UAT, dark-staged for Production) · **Intent:** Explanation & module reference
 
-Connected services let One work across Gmail, Google Calendar, Google Drive, Contacts, financial accounts, and custom MCP servers using least-privilege grants, without turning a connector into an unrestricted copy of your digital life.
+Connected services let **One** work across multi-account Gmail, Google Calendar, Google Drive, Contacts, financial accounts, and custom MCP servers using least-privilege grants, without turning a connector into an unrestricted copy of your digital life.
 
 ## Visual Map
 
@@ -11,19 +11,19 @@ Connected services let One work across Gmail, Google Calendar, Google Drive, Con
 flowchart TB
   subgraph OwnerControl["Owner Controls"]
     select["Connect account & grant scopes"]
-    toggles["Per-connector Background Prep<br/>& Session-Only Lockdown (Dev)"]
+    toggles["Per-connector Background Prep<br/>& Session-Only Lockdown (Dev & UAT)"]
   end
 
   subgraph GuardedRuntime["Private Agent / Connector Boundary"]
     cred["Sealed OAuth / MCP Credentials<br/>(Pod Commit Log or Device)"]
     quarantine["6-Surface Prompt-Injection Quarantine<br/>(Read + Stage Drafts Only)"]
-    sentinel["Sentinel Default-Deny Egress<br/>(Personal Sandbox Dev)"]
+    sentinel["Stateless Multi-Replica Sentinel Egress<br/>(Dev & UAT Live · Prod Dark Stage)"]
   end
 
   subgraph External["External Providers"]
     google["Google Workspace<br/>Mail · Calendar · Drive"]
     mcp["Curated & Custom MCP Servers"]
-    contacts["Browser-Local / BYOC Contacts<br/>(Never on Hussh Servers)"]
+    contacts["Browser-Local / BYOC Contacts<br/>(Never on hussh Servers)"]
   end
 
   select --> cred
@@ -37,8 +37,8 @@ flowchart TB
 
 ## Owner journey
 
-1. **Connect with clarity:** Link a service with explicit scope explanations (for example, read-only vs drafts/changes after confirmation).
-2. **Customize background help (Dev preview):** Linking a connector enables quiet background preparation by default; owners can toggle individual connectors in the detailed connector view or pause all offline wakes via **Session-only lockdown** in Hosting.
+1. **Connect with clarity:** Link one or more accounts per service with explicit scope explanations (for example, read-only vs drafts/changes after confirmation).
+2. **Customize background help:** Linking a connector enables quiet background preparation by default on Dev and UAT; owners can toggle individual connectors in the detailed connector view or pause all offline wakes via **Session-only lockdown** in Hosting.
 3. **Review every outbound action:** Even during automated background preparation, untrusted content from Mail, Calendar, Drive, Contacts, External MCPs, or Browser cannot trigger sends, deletes, or shares; drafts wait cleanly for your tap.
 4. **Repair or disconnect:** Expired grants or revoked credentials fail visibly with a clear reconnect path rather than silent stale answers.
 
