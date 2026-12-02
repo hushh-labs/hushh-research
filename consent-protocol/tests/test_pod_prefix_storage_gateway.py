@@ -80,6 +80,9 @@ class _TestClientRequestsAdapter:
     def get(self, url: str, **kwargs: Any) -> Any:
         return self._call("GET", url, **kwargs)
 
+    def post(self, url: str, **kwargs: Any) -> Any:
+        return self._call("POST", url, **kwargs)
+
     def put(self, url: str, **kwargs: Any) -> Any:
         return self._call("PUT", url, **kwargs)
 
@@ -557,5 +560,100 @@ async def test_prefix_gateway_gcs_start_offset_and_parallel_cold_projection_wire
                     "pod_config_v1",
                     "browser_task_v1",
                 ]
+
+                # Verify POST ?batch=get contract: returns existing blobs + missing list,
+                # and fails closed (403) on cross-prefix or path-traversal attempts.
+                batch_keys = [page1[0], page2[-1], "records/000000009999-missing1.bin"]
+                batch_map = await prefix_store.get_many(batch_keys, prefix="records")
+                assert isinstance(batch_map[page1[0]], bytes)
+                assert isinstance(batch_map[page2[-1]], bytes)
+                assert batch_map["records/000000009999-missing1.bin"] is None
+
+                headers = {"Authorization": f"Bearer {token}"}
+                escape_resp = client.post(
+                    "/api/one/pod/storage-gateway/pods/ha1_gw_gcs_01/records?batch=get",
+                    headers=headers,
+                    json={"keys": ["../ha1_other/head.json"]},
+                )
+                assert escape_resp.status_code == 403
+                cross_prefix_resp = client.post(
+                    "/api/one/pod/storage-gateway/pods/ha1_gw_gcs_01/records?batch=get",
+                    headers=headers,
+                    json={"keys": ["projections/owner-recovery-v2.bin"]},
+                )
+                assert cross_prefix_resp.status_code == 403
+                oversized_keys_resp = client.post(
+                    "/api/one/pod/storage-gateway/pods/ha1_gw_gcs_01/records?batch=get",
+                    headers=headers,
+                    json={"keys": [f"records/{i:012d}-aaaa1111.bin" for i in range(101)]},
+                )
+                assert oversized_keys_resp.status_code == 400
         finally:
             set_storage_gateway_overrides_for_tests()
+
+
+async def test_prefix_gateway_cold_replay_uses_batched_get_many_and_falls_back_on_405(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
+    from tests.floci_wire_harness import floci_prefix_gateway_environment
+
+    secret = b"prefix_batch_fallback_secret_material_32b"
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv(BROKER_SEAL_SECRET_ENV, secret.decode("utf-8"))
+    monkeypatch.setenv(PREFIX_ALLOW_LOOPBACK_HTTP_ENV, "1")
+
+    with floci_prefix_gateway_environment(secret=secret) as gw:
+        token, _ = mint_prefix_gateway_token(
+            owner_id="owner-batch-01",
+            hushh_id="ha1_batch_01",
+            placement_epoch=1,
+            ttl_seconds=600,
+            secret=secret,
+        )
+        prefix_url = f"{gw.endpoint_url}/pods/ha1_batch_01"
+        writer_store = PrefixTokenObjectStore(prefix_url, bearer_token=token)
+        writer = PodCommitLog(writer_store, b"B" * 32, owner_id="ha1_batch_01")
+        for idx in range(135):
+            kind = "pod_config_v1" if idx == 0 else "browser_task_v1" if idx == 100 else "note"
+            await writer.append(kind, {"idx": idx})
+
+        # Cold replay over real loopback Floci prefix gateway uses <= 2 batch POSTs
+        # instead of 135 individual GETs.
+        reader_store = PrefixTokenObjectStore(prefix_url, bearer_token=token)
+        post_calls: list[int] = []
+        record_get_calls: list[str] = []
+        orig_get_many = reader_store.get_many_blocking
+        orig_get = reader_store.get_with_generation_blocking
+
+        def spy_get_many(keys, *, prefix="records"):
+            post_calls.append(len(keys))
+            return orig_get_many(keys, prefix=prefix)
+
+        def spy_get(key):
+            if key.startswith("records/"):
+                record_get_calls.append(key)
+            return orig_get(key)
+
+        monkeypatch.setattr(reader_store, "get_many_blocking", spy_get_many)
+        monkeypatch.setattr(reader_store, "get_with_generation_blocking", spy_get)
+
+        reader_log = PodCommitLog(reader_store, b"B" * 32, owner_id="ha1_batch_01")
+        recovered = await OwnerRecoveryProjection(owner="ha1_batch_01").replay(reader_log)
+        assert [row["kind"] for row in recovered] == ["pod_config_v1", "browser_task_v1"]
+        assert len(post_calls) == 2
+        assert sum(post_calls) == 135
+        assert record_get_calls == []
+
+        # Rolling-upgrade fallback: if hub does not yet support batch=get (NotImplementedError),
+        # PodCommitLog falls back cleanly to single-record GETs without failing replay.
+        fallback_store = PrefixTokenObjectStore(prefix_url, bearer_token=token)
+        monkeypatch.setattr(
+            fallback_store,
+            "get_many_blocking",
+            lambda _keys, *, prefix="records": (_ for _ in ()).throw(
+                NotImplementedError("older hub")
+            ),
+        )
+        fallback_log = PodCommitLog(fallback_store, b"B" * 32, owner_id="ha1_batch_01")
+        assert len(await fallback_log.replay()) == 135
