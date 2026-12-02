@@ -561,3 +561,64 @@ export function closePersonPreviewHistory(entry: number): boolean {
   traverseOwnedHistory(-1);
   return true;
 }
+
+const EMAIL_ANCHOR_MAX_RAF_RETRIES = 16;
+
+/**
+ * Scroll `#email-updates` or `#activity-emails` into view once the target card
+ * is actually attached to the live document (handling both direct `/one/profile/account`
+ * loads and `ProfilePane`'s 2-rAF + `startTransition` `RetainedProfileActivityPortal`
+ * attachment, as well as reopening `Account` from `heldLocation`).
+ */
+export function attachEmailPreferenceAnchorScroll(
+  win: Window = window,
+  doc: Document = document,
+): () => void {
+  let rafId = 0;
+  let cancelled = false;
+
+  const cancelPendingFrames = () => {
+    if (rafId) {
+      win.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
+  const tryScroll = (remainingFrames: number) => {
+    if (cancelled) return;
+    const rawHash = win.location.hash.replace(/^#/, "");
+    if (rawHash !== "email-updates" && rawHash !== "activity-emails") {
+      return;
+    }
+    const element = doc.getElementById(rawHash);
+    if (
+      element &&
+      element.isConnected &&
+      typeof element.scrollIntoView === "function"
+    ) {
+      element.scrollIntoView({ block: "start" });
+      return;
+    }
+    if (remainingFrames > 0) {
+      rafId = win.requestAnimationFrame(() => {
+        rafId = 0;
+        tryScroll(remainingFrames - 1);
+      });
+    }
+  };
+
+  const trigger = () => {
+    cancelPendingFrames();
+    tryScroll(EMAIL_ANCHOR_MAX_RAF_RETRIES);
+  };
+
+  trigger();
+  win.addEventListener("hashchange", trigger);
+  win.addEventListener(PROFILE_PANE_SHOWN_EVENT, trigger);
+  return () => {
+    cancelled = true;
+    cancelPendingFrames();
+    win.removeEventListener("hashchange", trigger);
+    win.removeEventListener(PROFILE_PANE_SHOWN_EVENT, trigger);
+  };
+}

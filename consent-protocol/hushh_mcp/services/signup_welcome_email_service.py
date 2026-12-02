@@ -663,39 +663,6 @@ def _owner_lock(owner_id: str) -> asyncio.Lock:
     return lock
 
 
-def _has_prior_welcome_claim_in_db(owner_id: str) -> bool:
-    """Check durable Postgres `account_firebase_mutations` receipt under advisory lock."""
-    from sqlalchemy import text
-
-    from db.db_client import get_db_connection
-
-    owner_hash = account_deletion_user_hash(owner_id)
-    with get_db_connection() as conn:
-        conn.execute(text("SET LOCAL statement_timeout='3000ms'"))
-        conn.execute(text("SET LOCAL lock_timeout='2000ms'"))
-        installed = conn.execute(
-            text("SELECT to_regclass('public.account_firebase_mutations') IS NOT NULL")
-        ).scalar_one()
-        if installed is not True:
-            return False
-        conn.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:owner,449))"),
-            {"owner": owner_hash},
-        )
-        return bool(
-            conn.execute(
-                text(
-                    "SELECT EXISTS("
-                    "SELECT 1 FROM public.account_firebase_mutations "
-                    "WHERE owner_hash=:owner AND purpose='welcome_marker' "
-                    "AND state IN ('dispatched','succeeded','uncertain')"
-                    ")"
-                ),
-                {"owner": owner_hash},
-            ).scalar_one()
-        )
-
-
 def _eligibility_failure_reason(user: Any, *, now_ms: int, max_window_ms: int) -> str | None:
     if getattr(user, "disabled", False):
         return "account_disabled"
@@ -797,10 +764,6 @@ async def deliver_first_account_welcome(
             except (SupportEmailNotConfiguredError, SupportEmailSendError):
                 logger.error("account_welcome.prepare_failed")
                 return {"status": "failed"}
-
-        if uses_canonical_db_runner:
-            if await run_in_threadpool(_has_prior_welcome_claim_in_db, cleaned_owner):
-                return {"status": "skipped", "reason": "not_first_sign_in"}
 
         def claim_welcome(target_uid: str) -> None:
             current = firebase_auth.get_user(target_uid, app=app)

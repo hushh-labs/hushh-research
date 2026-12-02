@@ -230,18 +230,17 @@ def _validate_welcome_unsubscribe_body(content_type: str, raw_body: bytes) -> tu
     import json
     from urllib.parse import parse_qsl
 
+    if "\r" in content_type or "\n" in content_type:
+        return False, 400
     normalized_type = content_type.split(";", 1)[0].strip().lower()
     if not raw_body:
-        return False, 400
-    try:
-        text = raw_body.decode("utf-8")
-    except UnicodeDecodeError:
         return False, 400
 
     if normalized_type == "application/json":
         try:
+            text = raw_body.decode("utf-8")
             parsed = json.loads(text)
-        except ValueError:
+        except (UnicodeDecodeError, ValueError):
             return False, 400
         if (
             not isinstance(parsed, dict)
@@ -252,6 +251,10 @@ def _validate_welcome_unsubscribe_body(content_type: str, raw_body: bytes) -> tu
         return True, 200
 
     if normalized_type == "application/x-www-form-urlencoded":
+        try:
+            text = raw_body.decode("utf-8")
+        except UnicodeDecodeError:
+            return False, 400
         pairs = parse_qsl(text, keep_blank_values=True)
         if len(pairs) != 1:
             return False, 400
@@ -266,19 +269,25 @@ def _validate_welcome_unsubscribe_body(content_type: str, raw_body: bytes) -> tu
         from email.parser import BytesParser
         from email.policy import HTTP
 
-        msg = BytesParser(policy=HTTP).parsebytes(
-            f"Content-Type: {content_type}\r\n\r\n".encode("latin-1", errors="ignore") + raw_body
-        )
-        if not msg.is_multipart():
+        try:
+            header_bytes = f"Content-Type: {content_type}\r\n\r\n".encode("latin-1")
+            msg = BytesParser(policy=HTTP).parsebytes(header_bytes + raw_body)
+            if not msg.is_multipart():
+                return False, 400
+            parts = list(msg.iter_parts())
+            if len(parts) != 1:
+                return False, 400
+            part = parts[0]
+            if part.is_multipart() or part.get_content_maintype() != "text":
+                return False, 400
+            if part.get_param("name", header="content-disposition") != "List-Unsubscribe":
+                return False, 400
+            raw_value = part.get_content()
+            if not isinstance(raw_value, str):
+                return False, 400
+            return (True, 200) if raw_value.strip() == "One-Click" else (False, 400)
+        except Exception:
             return False, 400
-        parts = list(msg.iter_parts())
-        if len(parts) != 1:
-            return False, 400
-        part = parts[0]
-        if part.get_param("name", header="content-disposition") != "List-Unsubscribe":
-            return False, 400
-        value = (part.get_content() if hasattr(part, "get_content") else "").strip()
-        return (True, 200) if value == "One-Click" else (False, 400)
 
     return False, 415
 

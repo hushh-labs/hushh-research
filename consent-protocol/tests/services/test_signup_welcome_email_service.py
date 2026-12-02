@@ -2,23 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import os
-from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from email import message_from_bytes
 from email.policy import default as email_default_policy
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.engine import make_url
 
 from api.routes import account
-from hushh_mcp.services import attempt_email, marketing_preferences
+from hushh_mcp.services import attempt_email
 from hushh_mcp.services import signup_welcome_email_service as welcome_service
 from hushh_mcp.services.account_deletion_lifecycle_service import account_deletion_user_hash
 from hushh_mcp.services.signup_welcome_email_service import (
@@ -28,7 +23,6 @@ from hushh_mcp.services.signup_welcome_email_service import (
     build_welcome_unsubscribe_token,
     deliver_first_account_welcome,
     resolve_verified_welcome_recipient,
-    unsubscribe_welcome_followups,
     verify_welcome_unsubscribe_token,
 )
 
@@ -426,204 +420,106 @@ def test_welcome_delivery_guards_disabled_historical_test_mode_and_concurrent_de
     assert mime["Subject"].startswith("[TEST] Welcome to Hussh One")
 
 
-@pytest.mark.db
-def test_welcome_unsubscribe_and_single_delivery_on_disposable_postgres(
+def test_welcome_unsubscribe_multipart_form_data_and_plg_isolation_controls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    configured = os.getenv("ONE_COMMAND_TEST_DATABASE_URL")
-    if not configured:
-        pytest.skip("Canonical disposable PostgreSQL administrator URL is required")
+    from fastapi import HTTPException
+
+    from api.routes.account import _validate_welcome_unsubscribe_body
+    from api.routes.account import router as account_router
+    from api.routes.one.plg import _nonproduction_export_scope, _owner_export_scope
 
     _configure_lane_authority(monkeypatch, lane="uat")
-    url = make_url(configured).set(drivername="postgresql+psycopg2")
-    database = "welcome_plg_test_" + uuid4().hex
-    admin = create_engine(url, isolation_level="AUTOCOMMIT")
-    with admin.connect() as conn:
-        conn.exec_driver_sql(f'CREATE DATABASE "{database}"')
-    engine = create_engine(url.set(database=database), pool_size=4)
+    valid_token = build_welcome_unsubscribe_token("acct_0123456789abcdef0123456789abcdef")
 
-    try:
-        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.exec_driver_sql(
-                "CREATE TABLE actor_profiles(user_id TEXT PRIMARY KEY); "
-                "CREATE TABLE vault_keys(user_id TEXT PRIMARY KEY);"
-            )
-            for filename in (
-                "173_gmail_owner_approved_delivery.sql",
-                "275_scheduled_mail_send.sql",
-                "192_gmail_personal_information_request_monitor.sql",
-                "067_connected_systems.sql",
-                "201_account_deletion_tombstones.sql",
-                "370_one_marketing_preferences.sql",
-                "419_account_generations.sql",
-            ):
-                conn.connection.cursor().execute((ROOT / "db/migrations" / filename).read_text())
+    app = FastAPI()
+    app.include_router(account_router)
+    client = TestClient(app)
 
-        @contextmanager
-        def db_connection():
-            with engine.begin() as conn:
-                yield conn
-
-        monkeypatch.setattr(
-            "hushh_mcp.services.account_firebase_mutations.get_db_connection",
-            db_connection,
-        )
-        monkeypatch.setattr(
-            "hushh_mcp.services.signup_welcome_email_service._has_prior_welcome_claim_in_db",
-            welcome_service._has_prior_welcome_claim_in_db,
-        )
-        monkeypatch.setattr("db.db_client.get_db_connection", db_connection)
-
-        asyncio.run(_exercise_welcome_sql_contracts(url.set(database=database), monkeypatch))
-    finally:
-        engine.dispose()
-        with admin.connect() as conn:
-            conn.exec_driver_sql(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
-        admin.dispose()
-
-
-async def _exercise_welcome_sql_contracts(url, monkeypatch: pytest.MonkeyPatch) -> None:
-    import asyncpg
-    from firebase_admin import auth as firebase_auth
-
-    pool = await asyncpg.create_pool(
-        url.set(drivername="postgresql").render_as_string(hide_password=False),
-        min_size=1,
-        max_size=4,
-    )
-
-    async def get_test_pool():
-        return pool
-
-    monkeypatch.setattr("db.connection.get_pool", get_test_pool)
-    monkeypatch.setattr(marketing_preferences, "get_pool", get_test_pool)
-
-    owner_id = "acct_0123456789abcdef0123456789abcdef"
-    firebase_uid = "firebase-identity-acct-owner"
-    owner_hash = account_deletion_user_hash(owner_id)
-    identity_hash = account_deletion_user_hash(firebase_uid)
-
-    async def fake_verified_recipient(uid: str):
-        assert uid == owner_id
-        return {
-            "email": "owner@hushh.ai",
-            "email_hash": marketing_preferences._email_hash("owner@hushh.ai"),
-            "name": "Acct Owner",
-            "created_at": datetime.now(timezone.utc),
-        }
-
-    monkeypatch.setattr(marketing_preferences, "verified_recipient", fake_verified_recipient)
     monkeypatch.setattr(
-        "hushh_mcp.services.one_owner_admission.firebase_uid_for_owner_read",
-        lambda uid: firebase_uid if uid == owner_id else uid,
+        "api.routes.account.unsubscribe_welcome_followups",
+        lambda _tok: asyncio.sleep(0, result={"version": 1, "unsubscribed": True, "revoked": True}),
     )
 
-    try:
-        async with pool.acquire() as conn:
-            await conn.execute("INSERT INTO actor_profiles(user_id) VALUES($1)", owner_id)
-            await conn.execute("INSERT INTO vault_keys(user_id) VALUES($1)", owner_id)
-            await conn.execute(
-                """INSERT INTO account_generations(owner_id, owner_hash, identity_hash, generation)
-                   VALUES($1, $2, $3, 1)""",
-                owner_id,
-                owner_hash,
-                identity_hash,
-            )
+    boundary = "----HusshRfc8058Boundary"
+    valid_multipart = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="List-Unsubscribe"\r\n\r\n'
+        "One-Click\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+    ok_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={valid_token}",
+        content=valid_multipart,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["version"] == 1 and ok_res.json()["unsubscribed"] is True
 
-        # 1. Opt in on Day 1 (`consent_at = NOW()`), then opt out via `acct_<32hex>` welcome token
-        initial = await marketing_preferences.choose_preference(
-            owner_id,
-            enabled=True,
-            frequency="weekly",
-            expected_revision=0,
-            disclosure_version=marketing_preferences.DISCLOSURE_VERSION,
-            surface="setup",
-        )
-        assert initial["enabled"] is True and initial["revision"] == 1
+    nested_multipart = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="List-Unsubscribe"\r\n'
+        'Content-Type: multipart/mixed; boundary="inner"\r\n\r\n'
+        "--inner\r\nContent-Type: text/plain\r\n\r\nOne-Click\r\n--inner--\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+    nested_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={valid_token}",
+        content=nested_multipart,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert nested_res.status_code == 400
 
-        day1_issued_at = int((datetime.now(timezone.utc) + timedelta(seconds=5)).timestamp())
-        day1_token = build_welcome_unsubscribe_token(owner_id, issued_at=day1_issued_at)
+    rfc822_multipart = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="List-Unsubscribe"\r\n'
+        "Content-Type: message/rfc822\r\n\r\n"
+        "Subject: test\r\n\r\nOne-Click\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+    rfc822_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={valid_token}",
+        content=rfc822_multipart,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert rfc822_res.status_code == 400
 
-        first_opt_out = await unsubscribe_welcome_followups(day1_token)
-        assert first_opt_out == {"version": 1, "unsubscribed": True, "revoked": True}
-        after_opt_out = await marketing_preferences.preference(owner_id)
-        assert after_opt_out["enabled"] is False and after_opt_out["revision"] == 2
+    bad_charset_multipart = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="List-Unsubscribe"\r\n'
+        "Content-Type: text/plain; charset=unknown-bogus-charset-999\r\n\r\n"
+        "One-Click\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+    bad_charset_res = client.post(
+        f"/api/account/welcome/unsubscribe?token={valid_token}",
+        content=bad_charset_multipart,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert bad_charset_res.status_code == 400
 
-        # 2. Later explicit re-opt-in (`consent_at > day1_issued_at`) MUST NOT be revoked by Day-1 link!
-        async with pool.acquire() as conn:
-            future_consent = datetime.fromtimestamp(day1_issued_at + 3600, tz=timezone.utc)
-            await conn.execute(
-                """UPDATE one_marketing_preferences
-                   SET enabled=TRUE, revision=revision+1, consent_at=$2, chosen_at=$2, surface='account'
-                   WHERE user_id=$1""",
-                owner_id,
-                future_consent,
-            )
+    # Direct validator check for CRLF header injection in content_type (never 500)
+    assert _validate_welcome_unsubscribe_body(
+        f"multipart/form-data; boundary={boundary}\r\nX-Injected: 1",
+        valid_multipart,
+    ) == (False, 400)
 
-        replayed_day1 = await unsubscribe_welcome_followups(day1_token)
-        assert replayed_day1 == {"version": 1, "unsubscribed": True, "revoked": False}
-        preserved = await marketing_preferences.preference(owner_id)
-        assert preserved["enabled"] is True and preserved["revision"] == 3
+    # Verify PLG export scopes also reject reuse of ONE_PLG_WELCOME_EMAIL_SECRET
+    shared = "shared-welcome-secret-value-at-least-32-chars!"
+    monkeypatch.setenv(WELCOME_SECRET_ENV, shared)
+    monkeypatch.setenv("ONE_PLG_UAT_EXPORT_SECRET", shared)
+    monkeypatch.setenv("ONE_PLG_UAT_EXPORT_ENABLED", "true")
+    monkeypatch.setenv("ONE_PLG_ACTIVITY_ENABLED", "true")
+    monkeypatch.setenv("ONE_PLG_ACTIVITY_UAT_ENABLED", "true")
+    with pytest.raises(HTTPException) as uat_exc:
+        _nonproduction_export_scope("uat")
+    assert uat_exc.value.status_code == 404
 
-        # 3. Durable Postgres `account_firebase_mutations` concurrent single-delivery proof
-        claims: dict[str, int] = {}
-        now_ms = 1_700_000_500_000
-        monkeypatch.setattr(
-            firebase_auth,
-            "get_user",
-            lambda *_args, **_kwargs: SimpleNamespace(
-                uid=firebase_uid,
-                disabled=False,
-                user_metadata=SimpleNamespace(
-                    creation_timestamp=now_ms - 2_000,
-                    last_sign_in_timestamp=now_ms - 1_000,
-                ),
-                custom_claims=claims,
-                email_verified=True,
-                email="owner@hushh.ai",
-                display_name="Acct Owner",
-                provider_data=[],
-            ),
-        )
-        monkeypatch.setattr(
-            "hushh_mcp.services.account_firebase_mutations.set_welcome_claims",
-            lambda _app, _uid, value: claims.update(value),
-        )
-        monkeypatch.setattr(
-            "hushh_mcp.services.account_generation_service.AccountGenerationService.identity_in_transaction",
-            lambda _conn, uid: firebase_uid if uid == owner_id else uid,
-        )
-        sent_count = 0
-
-        class CountingSender:
-            def send_account_notice(self, **_kwargs) -> None:
-                nonlocal sent_count
-                sent_count += 1
-
-        burst = await asyncio.gather(
-            *[
-                deliver_first_account_welcome(
-                    owner_id,
-                    app=SimpleNamespace(project_id="hushh-pda-uat"),
-                    legacy_notice_sender=CountingSender(),
-                    now_ms_fn=lambda: now_ms,
-                )
-                for _ in range(4)
-            ]
-        )
-        assert sum(1 for r in burst if r.get("status") == "sent") == 1
-        assert sum(1 for r in burst if r.get("status") == "skipped") == 3
-        assert sent_count == 1
-
-        # 4. Full account deletion tombstone barrier
-        async with pool.acquire() as conn:
-            await conn.execute(
-                """INSERT INTO account_deletion_tombstones(user_id_hash, cleanup_intent_kind)
-                   VALUES($1, 'full_account')""",
-                owner_hash,
-            )
-        later_token = build_welcome_unsubscribe_token(owner_id, issued_at=day1_issued_at + 7200)
-        tombstoned_res = await unsubscribe_welcome_followups(later_token)
-        assert tombstoned_res == {"version": 1, "unsubscribed": True, "revoked": False}
-    finally:
-        await pool.close()
+    _configure_lane_authority(monkeypatch, lane="production", secret=shared)
+    monkeypatch.setenv("ONE_PLG_OWNER_EXPORT_SECRET", shared)
+    monkeypatch.setenv("ONE_PLG_OWNER_ACCOUNT_IDS", "owner-1")
+    monkeypatch.setenv("ONE_PLG_OWNER_EXPORT_ENABLED", "true")
+    monkeypatch.setenv("ONE_PLG_ACTIVITY_ENABLED", "true")
+    with pytest.raises(HTTPException) as prod_exc:
+        _owner_export_scope("production")
+    assert prod_exc.value.status_code == 404

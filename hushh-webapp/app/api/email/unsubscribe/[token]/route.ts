@@ -1,11 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { fetchPythonApi } from "@/app/api/_utils/backend";
+import { checkEmailUnsubscribeRateLimit } from "@/app/api/_utils/email-unsubscribe";
 import {
   classifyEmailUnsubscribeToken,
   isProductionEmailUnsubscribeEnv,
   manageHrefForCategory,
 } from "@/lib/services/email-unsubscribe-service";
+
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
 const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store, max-age=0",
@@ -25,54 +29,6 @@ const NON_PROD_ALLOWED_PLG_UPSTREAM_ORIGINS = new Set([
   "https://metrics.hussh.ai",
   "http://127.0.0.1:8080",
 ]);
-
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 30;
-const RATE_LIMIT_MAX_BUCKETS = 2048;
-const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
-
-export function resetEmailUnsubscribeRateLimitForTests(): void {
-  rateLimitBuckets.clear();
-}
-
-function clientIpKey(request: NextRequest): string {
-  const forwarded = request.headers.get("x-forwarded-for") || "";
-  const parts = forwarded
-    .split(",")
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (parts.length > 0) {
-    return parts[parts.length - 1]!.slice(0, 64);
-  }
-  return (request.headers.get("x-real-ip") || "anonymous").trim().slice(0, 64);
-}
-
-function checkRateLimit(request: NextRequest, method: "GET" | "POST"): boolean {
-  const now = Date.now();
-  const key = `${method}:${clientIpKey(request)}`;
-  const existing = rateLimitBuckets.get(key);
-  if (existing && existing.resetAt > now) {
-    if (existing.count >= RATE_LIMIT_MAX_REQUESTS) {
-      return false;
-    }
-    existing.count += 1;
-    return true;
-  }
-  if (rateLimitBuckets.size >= RATE_LIMIT_MAX_BUCKETS) {
-    for (const [k, entry] of rateLimitBuckets.entries()) {
-      if (entry.resetAt <= now) {
-        rateLimitBuckets.delete(k);
-      }
-      if (rateLimitBuckets.size < RATE_LIMIT_MAX_BUCKETS) break;
-    }
-    if (rateLimitBuckets.size >= RATE_LIMIT_MAX_BUCKETS) {
-      const oldestKey = rateLimitBuckets.keys().next().value;
-      if (oldestKey) rateLimitBuckets.delete(oldestKey);
-    }
-  }
-  rateLimitBuckets.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
-  return true;
-}
 
 function resolveCanonicalOneOrigin(): string {
   const appEnv = String(process.env.NEXT_PUBLIC_APP_ENV || "")
@@ -273,6 +229,7 @@ async function parseVerifiedUpstreamJson(
     response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ||
     "";
   if (contentType !== "application/json") {
+    void response.body?.cancel().catch(() => undefined);
     return false;
   }
   try {
@@ -288,11 +245,32 @@ async function parseVerifiedUpstreamJson(
   }
 }
 
+async function verifyActivityUpstreamConfirmation(
+  response: Response,
+): Promise<boolean> {
+  const contentType =
+    response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ||
+    "";
+  if (contentType === "application/json") {
+    return parseVerifiedUpstreamJson(response, "unsubscribed");
+  }
+  if (!contentType.startsWith("text/html")) {
+    void response.body?.cancel().catch(() => undefined);
+    return false;
+  }
+  try {
+    const html = await boundedUtf8Text(response.body, 2048);
+    return html.includes("Activity emails for this choice are off.");
+  } catch {
+    return false;
+  }
+}
+
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ token: string }> },
 ) {
-  if (!checkRateLimit(request, "GET")) {
+  if (!checkEmailUnsubscribeRateLimit(request, "GET")) {
     return NextResponse.json(
       { error: "Too many requests. Please try again shortly." },
       { status: 429, headers: { ...NO_STORE_HEADERS, "Retry-After": "60" } },
@@ -367,6 +345,7 @@ export async function GET(
       },
     );
     if (upstream.status === 409) {
+      void upstream.body?.cancel().catch(() => undefined);
       return NextResponse.json(
         {
           error: "Legacy email link requires account check",
@@ -377,6 +356,7 @@ export async function GET(
       );
     }
     if ([400, 404, 410].includes(upstream.status)) {
+      void upstream.body?.cancel().catch(() => undefined);
       return NextResponse.json(
         { error: "Invalid unsubscribe link" },
         { status: 404, headers: NO_STORE_HEADERS },
@@ -413,7 +393,7 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ token: string }> },
 ) {
-  if (!checkRateLimit(request, "POST")) {
+  if (!checkEmailUnsubscribeRateLimit(request, "POST")) {
     return NextResponse.json(
       { error: "Too many requests. Please try again shortly." },
       { status: 429, headers: { ...NO_STORE_HEADERS, "Retry-After": "60" } },
@@ -475,18 +455,16 @@ export async function POST(
         },
       );
       if ([400, 404, 410].includes(upstream.status)) {
+        void upstream.body?.cancel().catch(() => undefined);
         return NextResponse.json(
           { error: "Invalid unsubscribe link" },
           { status: 404, headers: NO_STORE_HEADERS },
         );
       }
-      const contentType =
-        upstream.headers
-          .get("content-type")
-          ?.split(";")[0]
-          ?.trim()
-          .toLowerCase() || "";
-      if (!upstream.ok || !contentType.startsWith("text/html")) {
+      if (
+        !upstream.ok ||
+        !(await verifyActivityUpstreamConfirmation(upstream))
+      ) {
         return NextResponse.json(
           { error: "Unsubscribe could not be confirmed" },
           { status: 503, headers: NO_STORE_HEADERS },
@@ -528,6 +506,7 @@ export async function POST(
         },
       );
       if ([400, 404, 410].includes(upstream.status)) {
+        void upstream.body?.cancel().catch(() => undefined);
         return NextResponse.json(
           { error: "Invalid unsubscribe link" },
           { status: 404, headers: NO_STORE_HEADERS },
@@ -587,6 +566,7 @@ export async function POST(
       },
     );
     if (upstream.status === 409) {
+      void upstream.body?.cancel().catch(() => undefined);
       return NextResponse.json(
         {
           error: "Legacy email link requires account check",
@@ -597,6 +577,7 @@ export async function POST(
       );
     }
     if ([400, 404, 410].includes(upstream.status)) {
+      void upstream.body?.cancel().catch(() => undefined);
       return NextResponse.json(
         { error: "Invalid unsubscribe link" },
         { status: 404, headers: NO_STORE_HEADERS },
