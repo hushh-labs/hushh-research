@@ -69,6 +69,7 @@ GET,POST /api/connectors/google_drive/sharing/packets/{packet_id}/preview
 POST /api/one/todos/suggestions
 POST /api/one/calendar/board/day
 POST /api/one/calendar/board/range
+POST /api/one/calendar/schedule/brief
 POST /api/one/calendar/conflicts/review
 POST /api/one/calendar/conflicts/confirm
 POST /api/one/calendar/conflicts/workspace/review
@@ -188,6 +189,7 @@ POST /api/one/calendar/meetings/approved-detail
 POST /api/one/calendar/meetings/approved-open
 POST /api/one/calendar/meetings/approved-download
 POST /api/one/calendar/meetings/detail
+POST /api/one/calendar/meetings/workspace
 POST /api/one/calendar/meetings/download
 POST /api/one/calendar/meetings/open
 POST /api/one/calendar/meetings/context

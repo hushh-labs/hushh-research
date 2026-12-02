@@ -291,4 +291,14 @@ async def run_single_turn(
         return _decode(text, schema)
 
 
-__all__ = ["bind_single_turn_request_labels", "build_single_turn_agent", "run_single_turn"]
+def decode_single_turn_output(text: str, schema: Any) -> Any:
+    """Decode and validate a gene's answer against its output schema."""
+    return _decode(text, schema)
+
+
+__all__ = [
+    "bind_single_turn_request_labels",
+    "build_single_turn_agent",
+    "decode_single_turn_output",
+    "run_single_turn",
+]

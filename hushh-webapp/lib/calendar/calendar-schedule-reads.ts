@@ -107,3 +107,115 @@ export async function readPrivateEventDetail(params: ReadAuth & { id: string; da
   if (!result?.event || !result.detail || !Array.isArray(result.detail.attendees) || result.event.id !== params.id) throw invalid("Meeting could not be opened.");
   return result;
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * One's Schedule brief, meeting files and the meeting workspace.
+ * The same shapes come back from the shared hub and from a private agent's pod.
+ * ------------------------------------------------------------------------------------------- */
+
+export type BriefMeetingFact = { ref: string; title: string; phase: "upcoming" | "live" };
+export type BriefSlotFact = { slot_ref: string; start_at: string; end_at: string };
+export type BriefTaskFact = { ref: string; title: string; due_date: string; due_time: string | null; slots: BriefSlotFact[] };
+/** An earlier occurrence whose notes might prepare the owner. The server reads them; the browser never does. */
+export type BriefPrepFact = { meeting_ref: string; source_date: string; source_id?: string; account_id?: string; calendar_id?: string; event_id?: string };
+export type BriefFacts = {
+  date: string; time_zone: string; meetings: BriefMeetingFact[]; overlaps: string[][]; tasks: BriefTaskFact[]; prep_sources: BriefPrepFact[];
+};
+export type BriefReply = {
+  model_ran: boolean;
+  items: {
+    kind: "focus" | "overlap" | "prep"; headline: string; detail: string;
+    task_ref?: string; slot?: { start_at: string; end_at: string }; meeting_refs?: string[]; quote?: string; passage_id?: string; source_date?: string;
+  }[];
+};
+
+export async function readScheduleBrief(params: ReadAuth & { facts: BriefFacts }): Promise<BriefReply> {
+  const result = await ((await sessionUsesPrivateConnectorCustody())
+    ? privateScheduleRead<BriefReply>("calendar/schedule/brief", params.facts, params)
+    : scheduleRead<BriefReply>("schedule/brief", params.facts, params));
+  if (!result || !Array.isArray(result.items) || result.items.length > 3 || result.items.some(item => !["focus", "overlap", "prep"].includes(item.kind) || typeof item.headline !== "string")) {
+    throw invalid("One's suggestions could not be checked.");
+  }
+  return result;
+}
+
+/** A finding One verified against the exact notes, with where in them it came from. */
+export type NotesSource = { occurrence_ref: string; artifact_ref: string; revision: string | null; passage_id: string; start: number; end: number; date: string };
+export type WorkspaceFollowup = { ref: string; known: boolean; text: string; quote: string; due_wording: string | null; owner_quote: string; source: NotesSource };
+export type WorkspaceChange = { text: string; quote: string; source: NotesSource; earlier: { quote: string; source: NotesSource } };
+export type WorkspaceDevelopments = {
+  lead: { text: string; quote: string; source: NotesSource } | null;
+  changes: WorkspaceChange[]; followups: WorkspaceFollowup[]; model_ran: boolean;
+};
+export type MeetingWorkspace = {
+  event: { title?: string; start?: unknown; end?: unknown; recurring_event_id?: string | null };
+  availability: Partial<Record<"recording" | "notes" | "transcript", string>> | null;
+  discovery: string | null; complete: boolean; has_notes: boolean; occurrence_ref: string | null; earlier_dates: string[];
+  original: { text: string } | null;
+  /** Null means One could not read the notes into findings; an empty result means it did and found none. */
+  developments: WorkspaceDevelopments | null;
+};
+export type WorkspaceOccurrence = {
+  /** The shared hub names a meeting by its exact calendar, event, occurrence and grant; a private agent by a keyed digest. */
+  event: CalendarEventSummary; date: string; timeZone: string; accountId: string;
+  /** Shared only: the library row's exact occurrence and grant identity. */
+  occurrenceId?: string; expectedGrant?: string;
+};
+
+export async function readMeetingWorkspace(params: ReadAuth & {
+  current: WorkspaceOccurrence; earlier: WorkspaceOccurrence[]; known: { ref: string; text: string }[];
+}): Promise<MeetingWorkspace> {
+  const { current } = params;
+  if (!current.event.id) throw invalid("Meeting could not be opened.");
+  let result: MeetingWorkspace;
+  if (await sessionUsesPrivateConnectorCustody()) {
+    result = await privateScheduleRead<MeetingWorkspace>("calendar/meetings/workspace", {
+      id: current.event.id, date: current.date, time_zone: current.timeZone,
+      earlier: params.earlier.flatMap(item => item.event.id ? [{ id: item.event.id, date: item.date }] : []).slice(0, 2), known: params.known.slice(0, 20),
+    }, params);
+  } else {
+    if (!current.occurrenceId || !current.expectedGrant || !current.event.calendar_id) throw invalid("Meeting could not be opened.");
+    const target = (item: WorkspaceOccurrence) => ({
+      account_id: item.accountId, calendar_id: item.event.calendar_id, event_id: item.event.id, date: item.date, time_zone: item.timeZone,
+      ...(item.occurrenceId ? { occurrence_id: item.occurrenceId } : {}), ...(item.expectedGrant ? { expected_grant: item.expectedGrant } : {}),
+    });
+    result = await scheduleRead<MeetingWorkspace>("meetings/workspace", {
+      ...target(current), earlier: params.earlier.filter(item => item.event.calendar_id && item.event.id).map(target).slice(0, 2), known: params.known.slice(0, 20),
+    }, params);
+  }
+  if (!result || typeof result.has_notes !== "boolean" || !Array.isArray(result.earlier_dates)) throw invalid("Meeting notes could not be checked.");
+  return result;
+}
+
+/* A private agent's meeting files: the same shapes the shared Insights library and detail return. */
+
+export type PrivateMeetingRow = {
+  id: string; ids: string[]; occurrence_id: string; file_state: string; artifact_kinds: ("recording" | "notes")[];
+  availability: Partial<Record<"recording" | "notes", string>>; discovery: string;
+};
+export type PrivateMeetingLibrary = { meetings: PrivateMeetingRow[]; complete: boolean; next_cursor: string | null; limitations: string[]; meeting_file_access: string; date: string; time_zone: string };
+export type PrivateMeetingArtifact = {
+  artifact_ref: string; kind: "recording" | "notes"; state: string; title?: string; url: string | null; mime_type?: string; can_download?: boolean; download_reason?: string;
+};
+export type PrivateMeetingFiles = { event: { id: string }; availability: Partial<Record<"recording" | "notes", string>>; discovery: string | null; complete: boolean; artifacts: PrivateMeetingArtifact[] };
+
+export async function readPrivateMeetingLibrary(params: ReadAuth & { date: string; timeZone: string }): Promise<PrivateMeetingLibrary> {
+  const result = await privateScheduleRead<PrivateMeetingLibrary>("calendar/meetings/library", { date: params.date, time_zone: params.timeZone }, params);
+  if (!result || result.date !== params.date || !Array.isArray(result.meetings)) throw invalid("Meeting files could not be checked.");
+  return result;
+}
+
+export async function readPrivateMeetingFiles(params: ReadAuth & { id: string; date: string; timeZone: string }): Promise<PrivateMeetingFiles> {
+  const result = await privateScheduleRead<PrivateMeetingFiles>("calendar/meetings/files", { id: params.id, date: params.date, time_zone: params.timeZone }, params);
+  if (!result || result.event?.id !== params.id || !Array.isArray(result.artifacts)) throw invalid("Meeting files could not be checked.");
+  return result;
+}
+
+/** The Google link for one file, checked against the account again at the moment it is opened. */
+export async function privateMeetingFileLink(params: ReadAuth & { id: string; date: string; timeZone: string; artifactRef: string; download: boolean }): Promise<string> {
+  const result = await privateScheduleRead<{ url?: string }>("calendar/meetings/file-link", {
+    id: params.id, date: params.date, time_zone: params.timeZone, artifact_ref: params.artifactRef, download: params.download,
+  }, params);
+  if (typeof result?.url !== "string") throw invalid("Google did not provide a link for this file.");
+  return result.url;
+}

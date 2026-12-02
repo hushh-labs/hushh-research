@@ -152,6 +152,8 @@
 .topics button[aria-pressed="true"] { color: var(--s-link); }
 .topics button[aria-pressed="true"]::before { content: ""; position: absolute; inset: .23rem 0; z-index: -1; border: 1px solid var(--s-brief-line); border-radius: 8px; background: var(--s-brief-active); }
 .briefMessage { margin-top: .15rem; }
+.briefNote { margin: .25rem 0 0; color: var(--s-brief-muted); }
+.briefQuiet { margin: .25rem 0 0; color: var(--s-brief-muted); font-size: .9375rem; }
 .briefMessage > div:first-child { min-width: 0; }
 .briefMessage h3 { --foundation-title2-size: clamp(1.06rem, 1.45vw, 1.22rem); --foundation-title2-line: 1.28; --foundation-title2-weight: 600; --foundation-title2-tracking: -.025em; --foundation-title3-size: clamp(1.06rem, 1.45vw, 1.22rem); --foundation-title3-line: 1.28; --foundation-title3-weight: 600; --foundation-title3-tracking: -.025em; --foundation-headline-size: clamp(1.06rem, 1.45vw, 1.22rem); --foundation-headline-line: 1.28; --foundation-headline-weight: 600; --foundation-headline-tracking: -.025em; margin: 0; color: var(--s-brief-ink); font-family: var(--font-app-body), Inter, sans-serif; overflow-wrap: anywhere; }
 .briefMessage p { margin: .2rem 0 0; color: var(--s-brief-muted); font-size: .9375rem; line-height: 1.33; overflow-wrap: anywhere; }
