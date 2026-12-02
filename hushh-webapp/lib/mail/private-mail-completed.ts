@@ -21,7 +21,8 @@ import type { TodoItem } from "@/lib/todos/todo-list-model";
 const DAY_MS = 86_400_000;
 /** The same look-back the shared Overview uses for confirmed sends. */
 export const COMPLETED_WINDOW_DAYS = 30;
-export const COMPLETED_LIMIT = 5;
+/** The Overview shows these as a stack that opens into all of them, so none is left out. */
+export const COMPLETED_LIMIT = 50;
 const SOURCE_ID = /^ms1\.[A-Za-z0-9_-]{16,2044}$/;
 
 function firstName(label: string): string {

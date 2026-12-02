@@ -91,7 +91,7 @@ const overviewPage = (kind: 'recent' | 'search', items: ReturnType<typeof overvi
 const overviewJson = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 // Synthetic Overview brief. The people, dates and amounts mirror the approved reference; they live in this
-// fixture only. Scenario per page with data-brief: reference (default), one, many, empty, failed, slow.
+// fixture only. Scenario per page with data-brief: reference (default), one, many, stack (five completed items), empty, failed, slow.
 const briefMail: Record<string, { subject: string; sender: string; at: number; body: string }> = {
  iit: { subject: 'Signed document', sender: 'Prof. Sen', at: 60 * 24 * 7, body: 'Hello,\n\nThank you for the call. I will send the signed document by 20 Nov. Regards, Prof. Sen' },
  maya: { subject: 'Brand assets', sender: 'Maya Rao', at: 60 * 24 * 5, body: 'Hi,\n\nI will send the final brand assets by 21 Nov. Thanks, Maya' },
@@ -143,6 +143,16 @@ const briefApi = async (path: string) => {
   });
  }
  if (scenario === 'empty') return overviewJson({ account, items: [] });
+ if (scenario === 'stack') {
+  const stamp = (days: number) => new Date(Date.UTC(2026, 10, 22, 4, 8) - days * 86_400_000).toISOString();
+  return overviewJson({ account, items: [
+   { id: 'done_pricing', title: 'Pricing sheet sent to Priya', line: 'Attached: pricing-sheet.pdf', sent_at: stamp(0), to: 'Priya Nair', source_id: overviewId('sent') },
+   { id: 'done_two', title: 'Follow-up sent to Sam', line: 'Confirm the venue booking.', sent_at: stamp(1), to: 'Sam Iyer', source_id: overviewId('sent') },
+   { id: 'done_three', title: 'Receive signed lease copy from Maya', line: 'Received Signed-Lease-Copy.pdf', sent_at: stamp(2), to: 'Maya Rao', source_id: overviewId('sent') },
+   { id: 'done_four', title: 'Thank Morgan for confirming the payment term of thirty days', line: null, sent_at: stamp(3), to: 'Morgan Lee', source_id: overviewId('sent') },
+   { id: 'done_five', title: 'Receive Cedar kit collection reference', line: 'The expected reply arrived.', sent_at: stamp(4), to: 'Prof. Sen', source_id: overviewId('sent') },
+  ] });
+ }
  return overviewJson({ account, items: [{ id: 'done_pricing', title: 'Pricing sheet sent to Priya', line: 'Attached: pricing-sheet.pdf', sent_at: '2026-11-22T04:08:00+00:00', to: 'Priya Nair', source_id: overviewId('sent') }] });
 };
 const overviewApi = async (path: string, options: { body?: string } = {}) => {

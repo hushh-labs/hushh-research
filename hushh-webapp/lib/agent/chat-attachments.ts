@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hussh
 "use client";
 
+import { sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
 import { ApiService } from "@/lib/services/api-service";
 
 export const MAX_CHAT_ATTACHMENTS = 10;
@@ -42,12 +43,13 @@ export interface PendingChatAttachment {
   byteSize: number;
   lane: ChatAttachmentLane;
   source: ChatAttachmentSource;
-  status: "optimizing" | "uploading" | "ready" | "error";
+  status: "optimizing" | "waking" | "uploading" | "ready" | "error";
   progress: number;
   error?: string;
   previewUrl?: string;
   expiresAt?: number | null;
   promoted?: boolean;
+  promoting?: boolean;
   file?: File;
 }
 
@@ -272,14 +274,59 @@ export function stripAttachmentPreviewUrls(
   return attachments.map(({ previewUrl: _preview, ...wire }) => wire);
 }
 
+function podStagingRequest(
+  path: string,
+  init: RequestInit,
+  onWaking?: () => void,
+): Promise<Response> {
+  return sendWhileAgentWakes(
+    () => ApiService.ownerPodRequest(path, init),
+    {
+      signal: init.signal,
+      isOwnerAgent: async () => !(init.signal?.aborted ?? false),
+      onWaking: () => onWaking?.(),
+    },
+  );
+}
+
+export function humanizeAttachmentError(error: unknown): string {
+  const raw =
+    error instanceof Error && typeof error.message === "string"
+      ? error.message.trim()
+      : "";
+  if (!raw) return "Couldn't attach right now. Tap Retry.";
+  if (raw === "POD_DEVICE_OFFLINE") {
+    return "You appear offline. Reconnect and tap Retry.";
+  }
+  if (
+    raw === "POD_WAKE_TIMEOUT" ||
+    raw === "POD_NOT_REACHED" ||
+    raw.startsWith("POD_CHALLENGE_REFUSED:") ||
+    raw.startsWith("POD_ADMISSION_REFUSED:")
+  ) {
+    return "One is still waking up. Tap Retry in a moment.";
+  }
+  if (raw === "PRIVATE_AGENT_SIGN_IN_REQUIRED" || raw === "POD_OWNER_CHANGED") {
+    return "Sign in again to attach files.";
+  }
+  if (raw === "POD_VAULT_SESSION_CHANGED") {
+    return "Unlock your Vault and tap Retry.";
+  }
+  if (/^[A-Z][A-Z0-9_:-]{3,}$/.test(raw)) {
+    return "Couldn't attach right now. Tap Retry.";
+  }
+  return raw;
+}
+
 export async function uploadStagedChatAttachment(input: {
   file: File;
   threadId?: string | null;
   source: ChatAttachmentSource;
   onProgress?: (percent: number) => void;
+  onWaking?: () => void;
   signal?: AbortSignal;
 }): Promise<AgentMediaAttachment> {
-  const { file, threadId, source, onProgress, signal } = input;
+  const { file, threadId, source, onProgress, onWaking, signal } = input;
   const mimeType = normalizeClientMimeType(file.type, file.name);
   const lane = classifyClientAttachmentLane(mimeType, file.name);
   if (!lane) {
@@ -288,24 +335,28 @@ export async function uploadStagedChatAttachment(input: {
   const requestId = `chat-att-${crypto.randomUUID()}`;
   onProgress?.(5);
 
-  const createResponse = await ApiService.ownerPodRequest("files/chat-staging/create", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: file.name,
-      mimeType,
-      size: file.size,
-      requestId,
-      threadId: threadId ?? "",
-      source,
-    }),
-    signal,
-  });
+  const createResponse = await podStagingRequest(
+    "files/chat-staging/create",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: file.name,
+        mimeType,
+        size: file.size,
+        requestId,
+        threadId: threadId ?? "",
+        source,
+      }),
+      signal,
+    },
+    onWaking,
+  );
   if (!createResponse.ok) {
     const err = (await createResponse.json().catch(() => null)) as {
       detail?: { code?: string };
     } | null;
-    throw new Error(err?.detail?.code ?? "Unable to start encrypted upload.");
+    throw new Error(humanizeAttachmentError(new Error(err?.detail?.code ?? "Unable to start encrypted upload.")));
   }
   const created = (await createResponse.json()) as {
     id: string;
@@ -321,7 +372,7 @@ export async function uploadStagedChatAttachment(input: {
     if (signal?.aborted) throw new DOMException("Upload cancelled", "AbortError");
     const start = index * chunkBytes;
     const slice = file.slice(start, Math.min(file.size, start + chunkBytes));
-    const chunkResponse = await ApiService.ownerPodRequest(
+    const chunkResponse = await podStagingRequest(
       `files/chat-staging/chunk?file_id=${encodeURIComponent(created.id)}&index=${index}`,
       {
         method: "PUT",
@@ -329,22 +380,27 @@ export async function uploadStagedChatAttachment(input: {
         body: slice,
         signal,
       },
+      onWaking,
     );
     if (!chunkResponse.ok) {
-      throw new Error("Encrypted chunk upload failed. Tap retry.");
+      throw new Error("Encrypted chunk upload failed. Tap Retry.");
     }
     const pct = Math.min(95, Math.round(10 + ((index + 1) / totalChunks) * 85));
     onProgress?.(pct);
   }
 
-  const completeResponse = await ApiService.ownerPodRequest("files/chat-staging/complete", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file_id: created.id }),
-    signal,
-  });
+  const completeResponse = await podStagingRequest(
+    "files/chat-staging/complete",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file_id: created.id }),
+      signal,
+    },
+    onWaking,
+  );
   if (!completeResponse.ok) {
-    throw new Error("Could not finalize encrypted attachment.");
+    throw new Error("Could not finalize encrypted attachment. Tap Retry.");
   }
   const completed = (await completeResponse.json()) as {
     id: string;
@@ -376,7 +432,7 @@ export async function promoteChatAttachmentToFiles(input: {
   threadId?: string | null;
   messageId?: string | null;
 }): Promise<{ fileId: string; promoted: boolean; alreadyPromoted: boolean }> {
-  const response = await ApiService.ownerPodRequest("files/chat-staging/promote", {
+  const response = await podStagingRequest("files/chat-staging/promote", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -406,7 +462,7 @@ export async function downloadChatAttachment(input: {
   fileName: string;
   download?: boolean;
 }): Promise<void> {
-  const response = await ApiService.ownerPodRequest(
+  const response = await podStagingRequest(
     `files/chat-staging/content?file_id=${encodeURIComponent(input.fileId)}&download=${input.download === false ? "false" : "true"}`,
     { method: "GET", cache: "no-store" },
   );

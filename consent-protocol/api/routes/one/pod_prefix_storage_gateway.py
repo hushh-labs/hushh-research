@@ -11,6 +11,8 @@ the Hub's storage authority. Sandboxes hold zero cloud storage IAM roles.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import threading
 import time
@@ -36,17 +38,25 @@ from hushh_mcp.services.pod_capability_broker import (
 from hushh_mcp.services.pod_commit_log import (
     GcsObjectStore,
     LocalObjectStore,
+    object_key_is_within,
     object_key_segments,
     object_prefix_segments,
 )
 from hushh_mcp.services.pod_object_version import ABSENT, ObjectVersion, is_object_version
-from hushh_mcp.services.pod_storage_transport import shared_pod_storage_transport
+from hushh_mcp.services.pod_storage_transport import (
+    run_pod_storage_io,
+    shared_pod_storage_transport,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/one/pod/storage-gateway", tags=["personal-agent"])
 
 _MAX_OBJECT_BYTES = 16 * 1024 * 1024
+_MAX_BATCH_GET_KEYS = 100
+_MAX_BATCH_REQUEST_BYTES = 64 * 1024
+_MAX_BATCH_RESPONSE_BYTES = 12 * 1024 * 1024
+_BATCH_GET_CONCURRENCY = 16
 _DEFAULT_STORE_FACTORY: Callable[[], Any] | None = None
 _DEFAULT_REGISTRY_FACTORY: Callable[[], Any] | None = None
 _STORE_CACHE_LOCK = threading.Lock()
@@ -224,10 +234,19 @@ async def _list_prefix_items(
         def _gcs_list() -> tuple[list[str], str]:
             store_prefix = f"{store._prefix}/" if store._prefix else ""
             gcs_prefix = f"{store_prefix}{target_prefix.rstrip('/')}/"
+            start_offset = (
+                f"{store_prefix}{base_prefix_with_slash}{cursor.lstrip('/')}" if cursor else ""
+            )
             collected: list[str] = []
             page_token = ""
             while True:
-                params: dict[str, str] = {"prefix": gcs_prefix, "maxResults": "1000"}
+                params: dict[str, str] = {
+                    "prefix": gcs_prefix,
+                    "maxResults": "1000",
+                    "fields": "items(name),nextPageToken",
+                }
+                if start_offset:
+                    params["startOffset"] = start_offset
                 if page_token:
                     params["pageToken"] = page_token
                 resp = store._object_get(
@@ -262,7 +281,8 @@ async def _list_prefix_items(
             next_cursor = sliced[-1] if (len(collected) > limit or page_token) and sliced else ""
             return sliced, next_cursor
 
-        return await asyncio.to_thread(_gcs_list)
+        listed_items, listed_cursor = await run_pod_storage_io(_gcs_list)
+        return list(listed_items), str(listed_cursor)
 
     list_fn = getattr(store, "list_keys_under_prefix", None)
     if callable(list_fn):
@@ -289,7 +309,7 @@ async def gateway_get_or_list(
     authorization: str | None = Header(default=None),
     list_flag: str | None = Query(default=None, alias="list"),
     cursor: str = Query(default="", max_length=4096),
-    limit: int = Query(default=100, ge=1, le=100),
+    limit: int = Query(default=100, ge=1, le=1000),
 ) -> Response:
     auth_res = await _authorize_gateway_request(
         object_path=object_path,
@@ -322,8 +342,6 @@ async def gateway_get_or_list(
                 type(exc).__name__,
             )
             return Response(status_code=503, content=b"storage gateway unavailable")
-        import json  # noqa: PLC0415
-
         return Response(
             content=json.dumps({"items": items, "cursor": next_cursor}).encode("utf-8"),
             status_code=200,
@@ -351,6 +369,110 @@ async def gateway_get_or_list(
         status_code=200,
         media_type="application/octet-stream",
         headers={"ETag": _format_etag(version)},
+    )
+
+
+@router.post("/{object_path:path}")
+async def gateway_post_batch(
+    object_path: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    batch: str | None = Query(default=None),
+) -> Response:
+    if batch != "get":
+        return Response(status_code=400, content=b"unsupported batch operation")
+    auth_res = await _authorize_gateway_request(
+        object_path=object_path,
+        authorization=authorization,
+        allow_cached_admission=True,
+    )
+    if isinstance(auth_res, Response):
+        return auth_res
+    clean_path, claims = auth_res
+    store = _resolve_store()
+    if store is None:
+        return Response(status_code=503, content=b"storage gateway unconfigured")
+
+    raw_body = await request.body()
+    if len(raw_body) > _MAX_BATCH_REQUEST_BYTES:
+        return Response(status_code=413, content=b"batch request too large")
+    try:
+        body = json.loads(raw_body)
+    except (ValueError, UnicodeError):
+        return Response(status_code=400, content=b"invalid batch payload")
+    raw_keys = body.get("keys") if isinstance(body, dict) else None
+    if not isinstance(raw_keys, list) or not 1 <= len(raw_keys) <= _MAX_BATCH_GET_KEYS:
+        return Response(status_code=400, content=b"invalid batch keys")
+
+    pod_prefix = validated_pod_prefix(claims["hushh_id"])
+    authorized_prefix = str(claims.get("prefix") or "").strip("/")
+    base_prefix_with_slash = pod_prefix.rstrip("/") + "/"
+    rel_prefix = (
+        clean_path[len(base_prefix_with_slash) :]
+        if clean_path.startswith(base_prefix_with_slash)
+        else ""
+    )
+    rel_filter_prefix = (rel_prefix.rstrip("/") + "/") if rel_prefix.rstrip("/") else ""
+
+    ordered_pairs: list[tuple[str, str]] = []
+    seen_rel: set[str] = set()
+    for raw_key in raw_keys:
+        if not isinstance(raw_key, str) or not raw_key or len(raw_key) > 1024:
+            return Response(status_code=400, content=b"invalid batch key")
+        try:
+            normalized_rel = "/".join(object_key_segments(raw_key))
+        except ValueError:
+            return Response(status_code=403, content=b"forbidden batch key")
+        if normalized_rel != raw_key or (
+            rel_filter_prefix and not normalized_rel.startswith(rel_filter_prefix)
+        ):
+            return Response(status_code=403, content=b"batch key escapes target prefix")
+        full_key = f"{pod_prefix}/{normalized_rel}"
+        if not object_key_is_within(authorized_prefix, full_key) or not object_key_is_within(
+            clean_path, full_key
+        ):
+            return Response(status_code=403, content=b"batch key escapes authorized prefix")
+        if normalized_rel in seen_rel:
+            continue
+        seen_rel.add(normalized_rel)
+        ordered_pairs.append((normalized_rel, full_key))
+
+    sem = asyncio.Semaphore(_BATCH_GET_CONCURRENCY)
+
+    async def _fetch_one(full_key: str) -> tuple[bytes | None, ObjectVersion]:
+        async with sem:
+            data, version = await store.get_with_generation(full_key)
+            return data, version
+
+    try:
+        fetched = await asyncio.gather(*(_fetch_one(full_key) for _, full_key in ordered_pairs))
+    except (RuntimeError, OSError) as exc:
+        logger.warning(
+            "pod_storage_gateway.store_error op=batch_get hushh_id=%s error=%s",
+            claims.get("hushh_id"),
+            type(exc).__name__,
+        )
+        return Response(status_code=503, content=b"storage gateway unavailable")
+
+    items: dict[str, str] = {}
+    missing: list[str] = []
+    total_bytes = 0
+    for (rel_key, _), (data, version) in zip(ordered_pairs, fetched, strict=True):
+        if data is None or version == ABSENT:
+            missing.append(rel_key)
+            continue
+        size = len(data)
+        if items and total_bytes + size > _MAX_BATCH_RESPONSE_BYTES:
+            continue
+        if size > _MAX_OBJECT_BYTES:
+            continue
+        items[rel_key] = base64.b64encode(data).decode("ascii")
+        total_bytes += size
+
+    return Response(
+        content=json.dumps({"items": items, "missing": missing}).encode("utf-8"),
+        status_code=200,
+        media_type="application/json",
     )
 
 

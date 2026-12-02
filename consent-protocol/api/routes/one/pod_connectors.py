@@ -296,12 +296,19 @@ async def run_connector_delete(
     log = log if log is not None else _log()
     if log is None:
         raise _no_store()
+    leaving = store.active_connector_credential(connector_id)
     try:
         revoked = await connect.disconnect(
             log, hushh_id=_hushh_id(), connector_id=connector_id, post=post
         )
     except (PodLogConflict, PodLogFenced):
         raise HTTPException(status_code=409, detail={"code": "CONNECTOR_NOT_RECORDED"}) from None
+    if connector_id == "gmail" and leaving is not None:
+        # A disconnected mailbox keeps no saved conversations or checkpoint.
+        from hushh_mcp.services.pod_mail_sync_state import forget_mailbox  # noqa: PLC0415
+        from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id  # noqa: PLC0415
+
+        await forget_mailbox(pod_owner_user_id(), leaving.credential_id)
     logger.info("pod_connectors.cleared connector=%s provider_revoked=%s", connector_id, revoked)
     # Provider revocation yielded: a concurrently approved new login must remain
     # visible rather than reporting the old disconnected credential as current.

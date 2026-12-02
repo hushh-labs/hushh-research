@@ -104,7 +104,8 @@ function mailFollowupsClient() {
             }
             if (frame.event !== "brief" || typeof wire.scan?.complete !== "boolean") throw new Error("Invalid mail scan.");
             const brief = accept(wire, !wire.scan.complete);
-            if (wire.scan.complete) return brief;
+            // A paused scan ends its stream on purpose, with its place saved: the caller asks again.
+            if (wire.scan.complete || wire.scan.paused === true) return brief;
           }
         }
       } finally {
@@ -141,6 +142,10 @@ function mailFollowupsClient() {
             .nullable(),
           filename: z.string().max(255).nullable(),
           review: z.boolean().optional(),
+          /** A file arrived that this agent could not read: the promise stays open for the owner to review. */
+          arrived: z
+            .object({ source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/), filename: z.string().min(1).max(255) })
+            .optional(),
         }),
         signal,
       ),

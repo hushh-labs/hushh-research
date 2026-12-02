@@ -75,7 +75,7 @@ No inspected official service establishes a generally accessible six/eight-digit
 prefix-only API that proves the exact physical design. No scraping, vendor
 endpoint guesses, issuer logos or generic network images populate this catalog.
 
-## Data flow and authority
+## Information flow and authority
 
 
 
@@ -165,7 +165,7 @@ that source incomplete. New selections from an incomplete source are rejected.
 Images are decoded and re-encoded in a worker thread, preserving proportions and
 pixels while stripping metadata. Only single-frame PNG/JPEG/WebP is accepted:
 source <=1 MiB, output <=512 KiB, <=2048 per side, <=2 million pixels,
-landscape/portrait long-to-short ratio 1.45–1.75. SVG, animation, corrupt data,
+landscape/portrait long-to-short ratio 1.45–1.75. SVG, animation, corrupt information,
 wrong MIME, oversized images and dirty published rasters fail closed. The
 independent source review and per-asset issuer blank-art attestation address
 personalized content; image decoding cannot prove absence of printed secrets.

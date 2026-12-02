@@ -316,14 +316,14 @@ Representative selected scopes:
 Each dynamic PKM scope has one visibility posture:
 
 1. `Private`: the section is hidden from external discovery.
-2. `Ask first`: the section is discoverable by label, but data still requires consent and a strict zero-knowledge encrypted export.
+2. `Ask first`: the section is discoverable by label, but information still requires consent and a strict zero-knowledge encrypted export.
 3. `Available by default`: the user has published a safe consumer-visible projection that authenticated connectors can read without creating a consent request.
 
 `Available by default` never means raw PKM, `pkm.read`, internal manifests, hashes, provenance, workflow artifacts, or broad encrypted blobs. It is a narrow projection path with audit events and revocation state.
 
 Denied selected scopes block external reply-all. Missing fields inside an
 approved export are described in the client-generated draft; the backend never
-decrypts or drafts from the scoped data.
+decrypts or drafts from the scoped information.
 
 ## Agent Coordination Scopes
 
@@ -334,7 +334,7 @@ replace specialist scopes or PKM/data scopes.
 | --- | --- |
 | `cap.one.invoke` | Create or resume an Agent One task; grants no private-data read or mutation authority |
 | `agent.kai.analyze` | Invoke Kai for finance, portfolio, market, and RIA/investor analysis |
-| `agent.wallet.manage` | Invoke the Cards specialist for storing, listing, and revealing wallet cards; control-plane only, never a `wallet` data read |
+| `agent.wallet.manage` | Invoke the Cards specialist for storing, listing, and revealing wallet cards; control-plane only, never a `wallet` information read |
 | `agent.nav.review` | Invoke Nav for privacy, consent, vault, deletion, and scope-review guidance |
 | `agent.kyc.process` | Invoke KYC for identity workflow state and approval-gated KYC processing |
 

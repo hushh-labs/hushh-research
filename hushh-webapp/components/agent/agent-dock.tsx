@@ -7,6 +7,8 @@ import { NativeDockPortProvider } from "./native-dock-port";
 type Dock = {
   host: HTMLDivElement | null;
   setHost: (host: HTMLDivElement | null) => void;
+  extrasHost: HTMLDivElement | null;
+  setExtrasHost: (host: HTMLDivElement | null) => void;
   composerVisible: boolean;
   suppressed: boolean;
   claim: (id: symbol, visible: boolean, suppressed: boolean) => void;
@@ -20,6 +22,7 @@ const VoiceSurfaceContext = createContext(false);
  * their existing feature authorities; nothing is copied into a shell store. */
 export function AgentDockProvider({ children }: { children: ReactNode }) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [extrasHost, setExtrasHost] = useState<HTMLDivElement | null>(null);
   const [composerVisible, setComposerVisible] = useState(false);
   const [suppressed, setSuppressed] = useState(false);
   const current = useRef<symbol | null>(null);
@@ -34,7 +37,10 @@ export function AgentDockProvider({ children }: { children: ReactNode }) {
       setComposerVisible(false);
       setSuppressed(false);
   }, []);
-  const value = useMemo<Dock>(() => ({ host, setHost, composerVisible, suppressed, claim, release }), [host, composerVisible, suppressed, claim, release]);
+  const value = useMemo<Dock>(
+    () => ({ host, setHost, extrasHost, setExtrasHost, composerVisible, suppressed, claim, release }),
+    [host, extrasHost, composerVisible, suppressed, claim, release],
+  );
   return <DockContext.Provider value={value}><NativeDockPortProvider>{children}</NativeDockPortProvider></DockContext.Provider>;
 }
 
@@ -77,6 +83,31 @@ export function AgentDockPortal({ enabled, active = true, routeActive = true, vi
     <div data-agent-dock-owner hidden={!effectiveActive} inert={!effectiveActive} className={effectiveActive ? "contents" : "hidden"}>
       {children}
     </div>, dock.host) : null;
+}
+
+/** Projects floating trays (staged attachments, queued prompts, review pills)
+ * directly above the single-purpose Agent Bar pill so the pill never stretches
+ * into a multi-row card while transcript clearance still measures the full stack. */
+export function AgentDockExtrasPortal({
+  enabled,
+  active = true,
+  routeActive = true,
+  visible = true,
+  children,
+}: {
+  enabled: boolean;
+  active?: boolean;
+  routeActive?: boolean;
+  visible?: boolean;
+  children: ReactNode;
+}) {
+  const effectiveActive = active && routeActive && visible;
+  const dock = useContext(DockContext);
+  if (!enabled) return children;
+  const target = dock?.extrasHost ?? dock?.host ?? null;
+  if (!target) return null;
+  if (!effectiveActive || dock?.suppressed) return null;
+  return createPortal(children, target);
 }
 
 export function useAgentDockHost() { return useContext(DockContext)?.host ?? null; }

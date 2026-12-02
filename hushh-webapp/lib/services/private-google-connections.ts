@@ -79,8 +79,8 @@ export class PrivateGoogleUnsupportedError extends Error {
 
 /** Old shared-client exchanges cannot handle a public native PKCE code. */
 export async function requireSharedGoogleExchange(): Promise<void> {
-  const { ownerRequiresByocIsolation } = await import('@/lib/one/byoc-isolation');
-  if (await ownerRequiresByocIsolation()) throw new PrivateGoogleUnsupportedError('This shared Google connection flow');
+  const { ownerUsesPrivateConnectorCustody } = await import('@/lib/one/connector-custody');
+  if (await ownerUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError('This shared Google connection flow');
 }
 
 export type PrivateGoogleStatus = {

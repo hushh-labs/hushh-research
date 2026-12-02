@@ -22,6 +22,7 @@ export function useRetainedAgentBarFrame(): boolean {
  * owners project only their controls here, and retain their own panels/actions. */
 export function RetainedAgentBar({ children }: { children: ReactNode }) {
   const [seat, setSeat] = useState<HTMLDivElement | null>(null);
+  const dock = useAgentDockSurface();
   const press = useRef<BarPress>(undefined);
   const registerPress = useCallback((handler: BarPress) => {
     press.current = handler;
@@ -29,8 +30,13 @@ export function RetainedAgentBar({ children }: { children: ReactNode }) {
   }, []);
   const voiceSeat = useMemo(() => ({ host: seat, registerPress }), [seat, registerPress]);
   return <VoiceSeatContext.Provider value={voiceSeat}>
-    <div data-agent-bar-shell data-agent-bar-retained className="flex w-full min-w-0 flex-col">
+    <div data-agent-bar-shell data-agent-bar-retained className="relative flex w-full min-w-0 flex-col">
       {children}
+      <div
+        ref={dock?.setExtrasHost}
+        data-agent-bar-composer-extras
+        className={cn("pointer-events-auto min-w-0 empty:hidden", BOTTOM_CHROME_COLUMN_CLASSNAME)}
+      />
       <AgentBarSurface retained data-testid="one-voice-agent-bar" data-agent-dock="one-agent-dock" role="group" aria-label="Agent One"
         onPointerDown={event => press.current?.(event)}>
         <div ref={setSeat} className="flex w-full min-w-0 items-center" />

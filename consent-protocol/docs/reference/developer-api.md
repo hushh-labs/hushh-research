@@ -333,7 +333,7 @@ The response contains envelope metadata and ciphertext directly in the authentic
 }
 ```
 
-Hussh does not return plaintext user data to developer callers. The external connector receives ciphertext in the authenticated MCP/API response, unwraps the export key locally, decrypts locally, and narrows the export when `granted_scope` is broader than `expected_scope`. No `ResourceLink` follow-up is required. Paid requests require the developer app's active registered X25519 recipient key. The server-derived `commercial_required` field keeps paid exports encrypted even through local stdio; recipients decrypt paid information outside MCP model context. Legacy free local stdio sharing retains its existing bounded information response.
+Hussh does not return plaintext user information to developer callers. The external connector receives ciphertext in the authenticated MCP/API response, unwraps the export key locally, decrypts locally, and narrows the export when `granted_scope` is broader than `expected_scope`. No `ResourceLink` follow-up is required. Paid requests require the developer app's active registered X25519 recipient key. The server-derived `commercial_required` field keeps paid exports encrypted even through local stdio; recipients decrypt paid information outside MCP model context. Legacy free local stdio sharing retains its existing bounded information response.
 
 Before either successful inline route returns ciphertext, Hussh durably records
 a state-neutral metadata-only `READ` event. If audit persistence is unavailable,
@@ -349,7 +349,7 @@ map, use [Personal Knowledge Model: PKM to MCP encrypted export flow](./personal
 
 The Developer API authorizes an encrypted, scoped export. It does not authorize a partner to persist the export broadly.
 
-External systems such as Salesforce should store only CRM-native metadata and the minimum approved fields needed for the workflow: app identity, request reason, consent receipt id, scope, status, expiry, audit reference, and narrow workflow payloads when there is a clear business or legal purpose. Raw PKM, KYC documents, full email bodies, vault data, user keys, connector private keys, and broad personal profiles are not default partner-storage data.
+External systems such as Salesforce should store only CRM-native metadata and the minimum approved fields needed for the workflow: app identity, request reason, consent receipt id, scope, status, expiry, audit reference, and narrow workflow payloads when there is a clear business or legal purpose. Raw PKM, KYC documents, full email bodies, vault information, user keys, connector private keys, and broad personal profiles are not default partner-storage information.
 
 If a connector decrypts PII and sends plaintext into a partner CRM, that copy is outside the Hussh zero-knowledge boundary. The partner path must have explicit purpose, consent scope, retention, encryption or masking, access control, deletion, and audit ownership before persistence is acceptable.
 
@@ -369,9 +369,9 @@ If a connector decrypts PII and sends plaintext into a partner CRM, that copy is
 ## Export Refresh
 
 - Consent permissions stay active until expiry, revocation, or supersession.
-- The encrypted export is refreshed separately from the permission when the user updates PKM data under an active granted scope.
+- The encrypted export is refreshed separately from the permission when the user updates PKM information under an active granted scope.
 - Refresh is generated on the unlocked first-party app after local decryption of the latest PKM and then uploaded back as new ciphertext plus a new wrapped export key.
-- Hussh infrastructure stores ciphertext only and never performs server-side decrypt for developer data refreshes.
+- Hussh infrastructure stores ciphertext only and never performs server-side decrypt for developer information refreshes.
 
 ## Client-Side Connector Example
 

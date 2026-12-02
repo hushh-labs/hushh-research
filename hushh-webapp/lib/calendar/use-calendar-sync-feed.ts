@@ -2,7 +2,7 @@
 
 import { getAuthSessionGeneration, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { useEffect, useRef } from "react";
-import { knownCalendarRouting } from "@/lib/services/calendar-private-custody";
+import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import { notifyCalendarChanged } from "./calendar-refresh";
 import { runCalendarSync, SYNC_POLL_MS } from "./calendar-sync-feed";
 
@@ -24,7 +24,7 @@ export function useCalendarSyncFeed(options: {
   const accountKey = JSON.stringify(options.accountIds);
   useEffect(() => {
     // Shared owners sync through the hub, private owners inside their agent; an undecided routing waits.
-    if (knownCalendarRouting(options.userId) === undefined) return;
+    if (knownConnectorCustody(options.userId) === undefined) return;
     const accounts = JSON.parse(accountKey) as string[];
     if (accounts.length === 0) return;
     const controller = new AbortController();

@@ -7,10 +7,10 @@ const disconnectPrivate = vi.hoisted(() => vi.fn());
 const session = vi.hoisted(() => ({ ownerId: "custody-owner" as string | undefined }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch, ownerPodRequest } }));
 const routingRead = vi.hoisted(() => vi.fn(async () => false));
-vi.mock("@/lib/one/byoc-isolation", () => ({ ownerRequiresByocIsolation: routingRead }));
+vi.mock("@/lib/services/private-agent-specialist-chat", () => ({ ownerContentIsPrivate: routingRead }));
 vi.mock("@/lib/auth/session-owner", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/auth/session-owner")>()),
-  snapshotValidatedAuthSessionPrincipal: () => (session.ownerId ? { ownerId: session.ownerId } : null),
+  snapshotValidatedAuthSessionPrincipal: () => (session.ownerId ? { ownerId: session.ownerId, firebaseUid: `fb-${session.ownerId}`, generation: 1 } : null),
 }));
 vi.mock("@/lib/services/private-google-connections", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/services/private-google-connections")>()),
@@ -18,6 +18,8 @@ vi.mock("@/lib/services/private-google-connections", async importOriginal => ({
   disconnectPrivateGoogle: disconnectPrivate,
 }));
 
+import { resetConnectorCustodyForTests } from "@/lib/one/connector-custody";
+import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
 import { PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
@@ -34,8 +36,9 @@ async function becomePrivateOwner(owner = "custody-owner") {
   return GoogleCalendarService.status("token", owner);
 }
 
-describe("Calendar when this owner's Google custody is the private agent", () => {
+describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () => {
   beforeEach(() => {
+    resetConnectorCustodyForTests();
     apiFetch.mockReset();
     ownerPodRequest.mockReset();
     privateStatus.mockReset();
@@ -44,15 +47,64 @@ describe("Calendar when this owner's Google custody is the private agent", () =>
     routingRead.mockReset().mockResolvedValue(false);
   });
 
+  it("routes Confidential Sandbox and BYOC owners directly to their private agent on Turn 1 without touching the hub", async () => {
+    session.ownerId = "sandbox-owner";
+    routingRead.mockResolvedValue(true);
+    privateStatus.mockImplementation(async (connector: string) => ({
+      connectorId: connector,
+      status: "connected",
+      accessLevel: "manage",
+      capabilities: { read: true, manage: true, calendarList: connector === "calendar" },
+      ...(connector === "calendar" ? { accountEmail: "sandbox@hussh.si" } : {}),
+    }));
+
+    const cal = await GoogleCalendarService.status("token", "sandbox-owner");
+    expect(cal).toMatchObject({ connected: true, google_email: "sandbox@hussh.si", calendar_list_access: true });
+    const mail = await GmailReceiptsService.getStatus({ idToken: "token", userId: "sandbox-owner", force: true });
+    expect(mail).toMatchObject({ connected: true, modify_permission_granted: true, send_permission_granted: true });
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+
   it("reads and disconnects through the private agent once the hub says it holds no credential", async () => {
     apiFetch.mockResolvedValue(shared({ private_agent_required: true }));
     privateStatus.mockResolvedValue({ connectorId: "calendar", status: "connected", accessLevel: "manage", capabilities: { read: true, manage: true } });
     const status = await GoogleCalendarService.status("token", "custody-owner");
     expect(status).toMatchObject({ connected: true, status: "connected", access_level: "manage", private_agent_required: true });
-    // Later reads stay with the agent without asking the hub again.
+    // Later reads across both Calendar and Mail stay with the agent without asking the hub again.
     privateStatus.mockResolvedValue({ connectorId: "calendar", status: "absent", accessLevel: null, capabilities: { read: false, manage: false } });
     await GoogleCalendarService.disconnect("token", "custody-owner");
     expect(disconnectPrivate).toHaveBeenCalledWith("calendar");
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("switches Mail status and disconnect to the private agent when the hub reports private_agent_required", async () => {
+    session.ownerId = "mail-transitioned-owner";
+    apiFetch.mockResolvedValueOnce(Response.json({
+      configured: true,
+      connected: false,
+      status: "disconnected",
+      scope_csv: "",
+      private_agent_required: true,
+    }));
+    privateStatus.mockResolvedValueOnce({
+      connectorId: "gmail",
+      status: "connected",
+      accessLevel: "manage",
+      capabilities: { read: true, manage: true },
+    });
+
+    const mail = await GmailReceiptsService.getStatus({ idToken: "token", userId: "mail-transitioned-owner", force: true });
+    expect(mail).toMatchObject({ connected: true, private_agent_required: true, modify_permission_granted: true });
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+
+    privateStatus.mockResolvedValueOnce({
+      connectorId: "gmail",
+      status: "absent",
+      accessLevel: null,
+      capabilities: { read: false, manage: false },
+    });
+    await GmailReceiptsService.disconnect({ idToken: "token", userId: "mail-transitioned-owner" });
+    expect(disconnectPrivate).toHaveBeenCalledWith("gmail");
     expect(apiFetch).toHaveBeenCalledTimes(1);
   });
 

@@ -261,7 +261,7 @@ For continuation, use a clean checkout of the pinned operator source above,
 `scripts/ops/recover_dev_cloud_removal.py status --dev`, the same retained owner,
 attempt, project, actor and original manifest. Obtain fresh normal owner approval
 before new provider mutations, then `execute --dev --apply --manifest-sha256 …`.
-Do not prepare a replacement plan or re-adopt after data deletion began. An
+Do not prepare a replacement plan or re-adopt after information deletion began. An
 unrelated Hub update does not change the retained executor identity; incompatible
 schema changes must preserve forward recovery. Credentials stay in memory/private
 pipes. Session loss supplies neither executor exit nor provider settlement.
@@ -777,7 +777,7 @@ Known limits while the remaining consumers qualify:
   - start fresh offered after a reload or cold start.
 
   A deleted replacement owner is never admitted again, so its previews, push
-  registration and durable copies then stay on that device until app data is
+  registration and durable copies then stay on that device until app information is
   cleared. Closing these cases needs a device-persisted, hash-only
   identity-to-owner binding, plus the Firebase identity in the web, iOS and
   Android preview-key records.

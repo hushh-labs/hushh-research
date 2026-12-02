@@ -1,9 +1,9 @@
 # Memory and PKM
 
 [Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)  
-**Status:** `Live` (PKM & Markdown Memory) · `Preview` (Personal Wiki & Autonomous Curation on Dev) · **Intent:** Explanation & module reference
+**Status:** `Live` (PKM & Markdown Memory on Production; Personal Wiki & Autonomous Curation live on Dev & UAT, dark-staged for Production) · **Intent:** Explanation & module reference
 
-Hussh separates **sovereign personal capital** (structured encrypted PKM domains governed by consent scopes) from **owner-private agent memory** (working context and Personal Wiki pages that help One serve you without automatically exposing your life to external requesters).
+`hussh` separates **sovereign personal capital** (structured encrypted PKM domains governed by consent scopes) from **owner-private agent memory** (working context and Personal Wiki pages that help **One** serve you without automatically exposing your life to external requesters).
 
 ## Visual Map
 
@@ -11,12 +11,12 @@ Hussh separates **sovereign personal capital** (structured encrypted PKM domains
 flowchart TB
   subgraph Inputs["Context Sources"]
     chat["Interactive owner chat"]
-    bg["Quarantined background prep<br/>(Dev Preview · connector provenance)"]
+    bg["Quarantined background prep<br/>(Dev & UAT Live · connector provenance)"]
   end
 
   subgraph PrivateMemory["Owner-Private Agent Memory (Never Directly Shared)"]
-    md["Encrypted Markdown Memory<br/>one_memory (UAT & Prod)"]
-    wiki["Encrypted Personal Wiki<br/>one_wiki + hot.md (Dev Preview)"]
+    md["Encrypted Markdown Memory<br/>one_memory (Prod Baseline)"]
+    wiki["Encrypted Personal Wiki<br/>one_wiki + hot.md (Dev & UAT Live · Prod Dark Stage)"]
   end
 
   subgraph SovereignPKM["Sovereign PKM Authority (Encrypted Domains)"]
@@ -24,7 +24,7 @@ flowchart TB
     export["Consent-Scoped External Export<br/>(attr.* scopes)"]
   end
 
-  replica["Encrypted Browser Read Replica<br/>0ms - 150ms Chats & Wiki"]
+  replica["Encrypted Browser Read Replica<br/>0ms to 150ms Chats & Wiki"]
 
   chat --> md
   chat --> wiki
@@ -50,7 +50,7 @@ flowchart TB
 > **Possessing Memory Is Not Permission to Share It:** Both `one_memory` and `one_wiki` are strictly owner-private (`shareable: "never"`). Only confirmed projections written into structured PKM domains participate in external `attr.*` consent scopes.
 
 - Operational metadata, provider caches, and discovery hints are never durable personal memory.
-- In shipped UAT and Production, chat memory is one canonical Markdown document in encrypted `one_memory` (`one.memory.md.v1`, 96,000-character limit). On Dev `Hussh Confidential Sandbox`, the encrypted Personal Wiki (`<prefix>/wiki/v1/`, reserved `one_wiki` namespace, `hot.md <= 8,000` chars) and Rolling Main Chat share one encrypted per-owner namespace (`one_wiki` plus `OwnerRecoveryProjection`) without Hub plaintext, and clean sandbox shutdown flushes a compacted recovery checkpoint (`OwnerRecoveryProjection`).
+- On the untouched Production baseline, chat memory is one canonical Markdown document in encrypted `one_memory` (`one.memory.md.v1`, 96,000-character limit). Across Dev and UAT `hussh` Confidential Sandbox (and dark-staged Production), the encrypted Personal Wiki (`<prefix>/wiki/v1/`, reserved `one_wiki` namespace, `hot.md <= 8,000` chars) and Rolling Main Chat share one encrypted per-owner namespace (`one_wiki` plus `OwnerRecoveryProjection`) without Hub plaintext, and clean sandbox shutdown flushes a compacted recovery checkpoint (`OwnerRecoveryProjection`).
 
 ## Implementation and operation
 

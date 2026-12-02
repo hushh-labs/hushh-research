@@ -166,6 +166,22 @@ describe("what comes back", () => {
   });
 });
 
+describe("a scan that is not finished", () => {
+  it("reads a pause that saved its place, and how far the scan has got", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      scan: { checked: 300, total: 900, complete: false, paused: true },
+    });
+    expect(parsed.scanInProgress).toBe(true);
+    expect(parsed.scanPaused).toBe(true);
+    expect(parsed.scanProgress).toEqual({ checked: 300, total: 900 });
+    const done = parseMailBrief({ ...brief(), scan: { checked: 900, total: 900, complete: true, paused: false } });
+    expect(done.scanInProgress).toBeUndefined();
+    expect(done.scanPaused).toBeUndefined();
+    expect(done.scanProgress).toBeUndefined();
+  });
+});
+
 describe("how failures read", () => {
   it.each([
     ["BRIEF_UNAVAILABLE", 503, "brief_unavailable"],

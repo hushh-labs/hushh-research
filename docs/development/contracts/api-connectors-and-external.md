@@ -312,7 +312,7 @@ routes remain default-off and do **not** enable chat reads or indexing.
 | `POST /api/connectors/oauth/complete` | Vault Owner | Dispatches the signed, atomically claimed owner attempt to its adapter. Drive uses verified Google identity/scopes; curated OAuth seals the owner-bound grant then verifies its MCP endpoint before reporting `connected`. |
 | `POST /api/connectors/oauth/complete/web` | Verified Firebase identity matching an existing unexpired Vault-authorized Drive attempt | Requires `code`, signed `state` and matching opaque `attemptId` before exchange. Popup-only completion exception; no opener Vault Owner token transfer. |
 | `GET /api/connectors/oauth/native/callback` | Signed state + atomic native attempt claim | Backend code exchange; encrypted pending credentials only. Fixed `hushh://connectors/return` handoff contains only opaque attempt/outcome. Invalid state has no redirect. |
-| `GET /api/connectors/oauth/native/pending` | Original Vault Owner | Returns only the current opaque staged native `attemptId` and expiry for restart recovery. It never returns provider credentials, codes, tokens, subjects, or callback data. |
+| `GET /api/connectors/oauth/native/pending` | Original Vault Owner | Returns only the current opaque staged native `attemptId` and expiry for restart recovery. It never returns provider credentials, codes, tokens, subjects, or callback information. |
 | `POST /api/connectors/oauth/native/finalize` | Original Vault Owner | Accepts `attemptId`; checks expiry, generation, client/redirect configuration and current rollout admission before activation. |
 | `POST /api/connectors/google_drive/disconnect` | Vault Owner; remains available when rollout is off | Immediately disables local execution, invalidates attempts, clears credentials, then makes a bounded in-memory provider revocation attempt. Reports `revocationOutcome`; no background retry is promised. |
 | `POST /api/connectors/{connector_id}/disconnect` | Vault Owner; curated OAuth recovery remains available when rollout is off or the row is inactive | Finds an operator-curated OAuth row even when inactive, invalidates its lifecycle state and scrubs the local credential. An unknown retired ID falls back only to owner credential scrubbing; it does not reactivate or execute any connector. |
@@ -320,7 +320,7 @@ routes remain default-off and do **not** enable chat reads or indexing.
 | `POST /api/connectors/google_drive/documents/select` | Same Vault Owner + current single-use session + explicit `confirmed=true` | At most 25 unique candidate IDs. Revalidates fixed provider metadata/policy; atomically consumes the session and inserts encrypted internal catalog references in `queued` state. Does not claim indexing completed. |
 | `POST /api/connectors/google_drive/picker/native/start` | Vault Owner + Picker cohort/flag | Requires the exact registered HTTPS callback. Starts a separate ten-minute PKCE One Picker attempt with only `drive.file`, `trigger_onepick=true`, and `allow_multiple=true`; returns an authorization URL, opaque attempt ID and expiry only. |
 | `GET /api/connectors/google_drive/picker/native/callback` | Signed state + atomic native Picker attempt claim | Fixed Google HTTPS callback accepts the provider redirect server-side. It validates exactly `drive.file`, transiently exchanges the code, validates no more than 25 picked IDs with both the callback credential and the current verified connector credential, encrypts minimal staged metadata, then redirects only to `hushh://connectors/picker-return?attemptId=…&outcome=…`. It never persists the callback token, OAuth code, selected provider IDs, or a callback-account identity claim. Invalid state has no handoff. |
-| `GET /api/connectors/google_drive/picker/native/pending` | Original Vault Owner | Returns only the current opaque attempt, expiry, owner-review display name/mime type, and opaque staging document handles. No provider IDs, codes, subjects, raw query data, or credentials. |
+| `GET /api/connectors/google_drive/picker/native/pending` | Original Vault Owner | Returns only the current opaque attempt, expiry, owner-review display name/mime type, and opaque staging document handles. No provider IDs, codes, subjects, raw query information, or credentials. |
 | `POST /api/connectors/google_drive/picker/native/confirm` | Original Vault Owner | Accepts only an opaque attempt ID and optional explicit `selected-files-background-v1` processing consent. Rechecks generation, credential version, policy, and current stored grant before atomically consuming the shared selection session and inserting catalog entries. Omitting consent cannot enable processing. |
 | `POST /api/connectors/google_drive/picker/native/cancel` | Original Vault Owner | Idempotently removes the linked selection session and native attempt, suppressing late callback/confirmation results. |
 | `GET /api/connectors/google_drive/documents` | Vault Owner | Owner-only internal document references, names and safe states. Available after grant rejection and with execution disabled; never provider file IDs or tokens. |
@@ -475,7 +475,7 @@ and ephemeral source references. The grant is rechecked before releasing results
 disconnect or credential changes suppress a late answer. The delegated path creates
 no separate Email conversation and persists no Email turn.
 
-Specialist results add optional `specialist_read.v1` structured data with safe status,
+Specialist results add optional `specialist_read.v1` structured information with safe status,
 source references, truncation and explicit connect/reconnect actions. The frontend
 accepts a strict display-only projection; it neither performs OAuth nor executes a
 directive from retrieved content. The existing Connections drawer opens only after a
@@ -486,7 +486,7 @@ Mail invocation tool arguments and raw responses are replaced with a redacted du
 projection, preserving call correlation and opaque thought signatures. Normal encrypted
 assistant answers remain. One and specialist telemetry suppress content; export-time
 exception sanitization and provider HTTP tracing suppression also cover SDK failure
-paths. Tool execution closes before external Mail data enters the model and remains
+paths. Tool execution closes before external Mail information enters the model and remains
 closed for the rest of that SDK invocation. A new user turn starts a new invocation.
 These controls are automated-test evidence, not authenticated provider/UAT acceptance.
 
@@ -575,7 +575,7 @@ virtual, sealed server index; it never mutates Drive, writes PKM or grants shari
 An enabled global switch still requires the existing environment-specific owner
 cohort; admission is rechecked after storage I/O and before lease renewal/commit.
 The existing connector catch-all web proxy forwards these endpoints. The Google
-Drive detail renders Data packets below Trusted documents on web and native.
+Drive detail renders Information packets below Trusted documents on web and native.
 Content routes also require current shared-runtime placement; moving to a private
 runtime during a read prevents delivery of hub file names.
 
@@ -987,7 +987,7 @@ Consent Center's existing investor surfaces add metadata-only document rows with
 Google outcomes, not approval acceptance, determine Active access. The additive
 `drive_projection_available` distinguishes a pre-migration deployment from an installed
 empty domain; database errors are not reported as authoritative zero. No encryption key,
-provider call or private file/recipient data enters this projection. Existing permissions
+provider call or private file/recipient information enters this projection. Existing permissions
 remain discoverable when execution is disabled. The generic PKM decision handlers and
 voice controls exclude these rows. Only the private, vault-guarded review can submit exact
 approval/removal terms; status refresh never executes a decision. Those details remain in

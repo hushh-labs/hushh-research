@@ -39,7 +39,7 @@ disagreed, which is how several of these were found.
 
 | Requirement | State | Evidence |
 |---|---|---|
-| **Isolation** — one person cannot reach another | met | Separate service, no database credential, no shared data key, zero-permission runtime identity. |
+| **Isolation** — one person cannot reach another | met | Separate service, no database credential, no shared information key, zero-permission runtime identity. |
 | **Authority** — consented, scoped, revocable, audited | partial | Signed, scoped, expiring, revocable with immediate fail-closed revocation — genuinely good. But `_first_party_authority` carries `invocation_capabilities` only, so `require_attenuated_authority(information=True)` refuses; signing defaults to **HMAC**, not Ed25519; and the chain over the **primary** consent ledger is parked and flag-off. See the commerce section. |
 | **Identity** — which agent is acting | **absent** | Every pod runs as the same service account. A verified call proves *a* pod is calling, never which. |
 | **Capability** — it does useful things | **absent** | 2 of 12 tools succeed. 3 specialists refuse before doing work — on the hub, today. |
@@ -146,7 +146,7 @@ Small focused team, no mid-phase direction change.
 | Phase | Outcome | Cost |
 |---|---|---|
 | **0** | **First light** — one real person's agent answers one real grounded question, observed. | days; ~0 eng (gated on a dispatch and a real account) |
-| **1** | **One capability, flawless** — grounded conversation over the person's own records. Authority body filled, data path working, honest copy at every state. | 4–8 weeks |
+| **1** | **One capability, flawless** — grounded conversation over the person's own records. Authority body filled, information path working, honest copy at every state. | 4–8 weeks |
 | **2** | **Identity that means something** — attested workload identity. Gate on every cohort larger than the team. | 6–10 weeks |
 | **3** | **Lifecycle and portability** — encrypted portable state, versioned backups, restore, upgrade, teardown. | 8–12 weeks |
 | **4** | **Parity, then commerce** — remaining capabilities re-homed inside the boundary, then payments on the consent primitive. | 3–6 months |
@@ -330,7 +330,7 @@ readiness items do not, and the shape of that split is the honest headline.
 | 3 | hussh Vertex ADC boundary | **green** | The hussh-Vertex renderer can only produce a pod inside a dev lane; `UserGcpBackend` now pins `GOOGLE_CLOUD_PROJECT`/`_LOCATION` to the person's own project rather than inheriting the hub override. |
 | 4 | Production pathway clarity | **amber** | GCP is the only current provider. Managed and BYOC execution are implemented; current live acceptance remains environment-specific. |
 | 5 | Zero Knowledge alignment | **amber** | The separation removes the contradiction — a pod hussh can read is no longer a production path. The primitives underneath it are still dark: the log key is ephemeral on every deployed pod, and the primary consent-audit chain is a parked migration with its flag defaulting off. |
-| 6 | Private Agent / PCC preservation | **amber** | Isolation is real (separate service, no shared database credential, no shared data key, zero-permission identity). Identity is not: one fleet-shared service account proves *a* pod, never *which*. |
+| 6 | Private Agent / PCC preservation | **amber** | Isolation is real (separate service, no shared database credential, no shared information key, zero-permission identity). Identity is not: one fleet-shared service account proves *a* pod, never *which*. |
 | 7 | Agent harness validation readiness | **red** | No pod has served a turn, in any environment, for anyone. The turn route, relay and runtime exist and have never carried a real request. |
 | 8 | Grounding and intelligence chaining | **red** | Pod memory is proven erased across a restart by a two-process probe, and the memory service cannot attach to a runner a pod runs — the chain ends at `adk_live.py`, outside `_POD_ROUTERS`. Chaining over time has nothing to chain onto. |
 | 9 | Front-end / surface integration | **amber** | The journey surfaces are built and deployed: managed-select, the `connecting` renderer, typed `AGENT_NOT_READY`, deployment progress in the feed. They have never rendered a state produced by a real pod. |

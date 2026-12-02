@@ -82,7 +82,7 @@ This plugin owns mobile-facing `Cryptographic Primitives` such as key derivation
 ### encryptData
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| plaintext | string | Yes | Data to encrypt |
+| plaintext | string | Yes | Information to encrypt |
 | keyHex | string | Yes | Hex-encoded encryption key |
 
 **Returns:**
@@ -104,7 +104,7 @@ This plugin owns mobile-facing `Cryptographic Primitives` such as key derivation
 **Returns:**
 | Field | Type | Description |
 |-------|------|-------------|
-| plaintext | string | Decrypted data |
+| plaintext | string | Decrypted information |
 
 ### hasVault
 | Parameter | Type | Required | Description |
@@ -297,7 +297,7 @@ Agent Kai stock analysis plugin.
 **Returns:** Full analysis response object.
 
 Kai no longer exposes plugin methods for `/api/kai/preferences/*`.
-Optional onboarding profile data is stored in encrypted PKM path `financial.profile`.
+Optional onboarding profile information is stored in encrypted PKM path `financial.profile`.
 
 ---
 
@@ -341,7 +341,7 @@ No parameters required.
 
 ## HushhSync
 
-Data synchronization plugin.
+Information synchronization plugin.
 
 ### sync
 | Parameter | Type | Required | Description |

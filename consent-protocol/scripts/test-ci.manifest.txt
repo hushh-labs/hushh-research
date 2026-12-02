@@ -1392,6 +1392,7 @@ tests/test_pod_gmail_doorbell.py
 tests/test_pod_gmail_local.py
 tests/test_pod_mail_receipts.py
 tests/test_pod_mail_followups.py
+tests/test_private_mail_sync.py
 tests/test_pod_mail_accounts.py
 tests/test_pod_mail_account_doors.py
 tests/test_pod_gmail_push_config.py
@@ -1808,3 +1809,4 @@ tests/services/test_mail_overview.py
 tests/test_mail_overview_routes.py
 tests/services/test_mail_overview_brief.py
 tests/test_mail_overview_brief_routes.py
+tests/test_gmail_private_custody_routes.py

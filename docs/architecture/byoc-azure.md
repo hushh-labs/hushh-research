@@ -66,7 +66,7 @@ Who may do what in the person's subscription, per lifecycle operation.
 | Remove Hussh's own access | ABAC-conditioned `roleAssignments/delete`, limited to Hussh's own principal and the recorded pod principals | Standing, used last |
 
 Hussh never holds: `Microsoft.ManagedIdentity/*/write` (federated credentials,
-`assign/action`), any Key Vault control-plane or data role, any Storage role,
+`assign/action`), any Key Vault control-plane or information role, any Storage role,
 `roleAssignments/write`, or Container Apps `exec`, `listSecrets`, `getauthtoken`.
 Whoever can write the container app chooses the code that runs as the pod's
 identity, and that identity can unwrap the agent's key. Container write is
@@ -241,7 +241,7 @@ person's subscription.
 | Managed identity endpoint | `IDENTITY_ENDPOINT=http://localhost:12356/msi/token` + `IDENTITY_HEADER` (not an IMDS address) |
 | Blob create-only (`If-None-Match: *`) on an existing blob | **409 BlobAlreadyExists** (GCS returns 412 for the same case) |
 | Blob compare-and-swap mismatch (`If-Match`) | 412 ConditionNotMet |
-| Key Vault key created through ARM with no data role | works; the creator still gets 403 on read and unwrap |
+| Key Vault key created through ARM with no information role | works; the creator still gets 403 on read and unwrap |
 | `Key Vault Crypto Service Encryption User` at key scope | public key read and unwrap allowed; sign refused |
 | Google service-account token to Entra token (federated credential) | works in 1 s; a managed identity token lasts 24 h (86,399 s), which is why Hussh's standing principal is an app registration |
 | Azure OpenAI on a free trial (eastus2) | available; e.g. gpt-5-mini Global Standard 500K tokens/min |

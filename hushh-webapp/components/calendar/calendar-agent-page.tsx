@@ -3,7 +3,7 @@
 import { useVault } from '@/lib/vault/vault-context';
 import { snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
-import { ownerRequiresByocIsolation } from '@/lib/one/byoc-isolation';
+import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 
@@ -359,7 +359,7 @@ export function CalendarAgentPage({
       return;
     };
     try {
-      const privateAgent = status?.private_agent_required === true || await ownerRequiresByocIsolation();
+      const privateAgent = status?.private_agent_required === true || await ownerUsesPrivateConnectorCustody(operationOwnerId);
       if (activeOwnerIdRef.current !== operationOwnerId) { popup?.close(); return; }
       if (privateAgent) {
         popup?.close();
@@ -539,6 +539,7 @@ export function CalendarAgentPage({
       if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
       // The hub refused because this owner's Google now lives with their private agent.
       if (error instanceof GoogleCalendarError && error.reasonCode === "google_private_agent_required") {
+        rememberPrivateConnectorCustody(operationOwnerId);
         popup?.close();
         setPopupWaiting(false);
         try { await connectPrivately(); }

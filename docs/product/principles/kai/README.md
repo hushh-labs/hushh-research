@@ -31,7 +31,7 @@ Kai does not own the broad product surface. Consent, vault, deletion, privacy-po
 Kai should feel like a disciplined investment committee a user can carry with them:
 
 - evidence before confidence
-- real data before synthesis
+- real information before synthesis
 - dissent before conclusion
 - risk-persona fit before generic advice
 - receipts before recommendations

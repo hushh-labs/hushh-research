@@ -77,6 +77,7 @@ import {
   AgentAttachmentDraftTray,
   AgentAttachmentLeadingControls,
   ComposerAttachmentChip,
+  type NativeAttachRequest,
 } from "@/components/agent/agent-attachment-composer";
 import { type AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 import { useChatAttachments } from "@/lib/agent/use-chat-attachments";
@@ -290,7 +291,12 @@ import {
 import type { ClientPrompt } from "@/lib/one-location/types";
 import { AgentBar } from "@/components/agent/agent-bar";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
-import { AgentDockPortal, useAgentDockFrame, useAgentDockHost } from "@/components/agent/agent-dock";
+import {
+  AgentDockExtrasPortal,
+  AgentDockPortal,
+  useAgentDockFrame,
+  useAgentDockHost,
+} from "@/components/agent/agent-dock";
 import { useNativeDockPort, useNativeDockPorts } from "@/components/agent/native-dock-port";
 import { NativeChatChrome, NativeHistoryClose, NativeHistoryOpener, type NativeChatChromeHandle } from "@/components/app-ui/native-chat-chrome";
 import { useOptionalLocationCommand } from "@/components/agent/location-command-provider";
@@ -1415,7 +1421,7 @@ export function AgentChatWorkspace({
   const [slotHistoryFailed, setSlotHistoryFailed] = useState(false);
   const [slotHistoryRetry, setSlotHistoryRetry] = useState(0);
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
-  const [nativeAttachOpenSignal, setNativeAttachOpenSignal] = useState(0);
+  const [nativeAttachRequest, setNativeAttachRequest] = useState<NativeAttachRequest | null>(null);
   const [isOneProfileOpen, setIsOneProfileOpen] = useState(false);
   const oneProfileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [drawerMode, setDrawerMode] = useState<ConnectionsDrawerMode>("chats");
@@ -1653,7 +1659,7 @@ export function AgentChatWorkspace({
   const [appActionBusy, setAppActionBusy] = useState(false);
   const [pendingMcpReviews, setPendingMcpReviews] = useState<McpChatReview[]>([]);
   const [browserTasksRefresh, setBrowserTasksRefresh] = useState(0);
-  const [browserLaunchSignal, setBrowserLaunchSignal] = useState(0);
+  const [browserLaunchSignal] = useState(0);
   const [browserTaskAnchors, setBrowserTaskAnchors] = useState<Record<string, string>>({});
   const [appActionAnchorHost, setAppActionAnchorHost] = useState<HTMLDivElement | null>(null);
   const [specialistAnchorHost, setSpecialistAnchorHost] = useState<HTMLDivElement | null>(null);
@@ -2254,6 +2260,7 @@ export function AgentChatWorkspace({
     selectOneFile: handleSelectOneFile,
     removeAttachment: handleRemoveMediaAttachment,
     retryAttachment: handleRetryMediaAttachment,
+    promoteAttachment: handlePromoteMediaAttachment,
     clearAttachments: clearMediaAttachments,
     restoreReadyAttachments: restoreMediaAttachments,
   } = useChatAttachments(conversationId);
@@ -11214,9 +11221,26 @@ export function AgentChatWorkspace({
     if (nativeEditor.current.purpose !== editorPurpose || nativeEditor.current.echo !== input) nativeEditor.current.revision++;
     nativeEditor.current.text = input; nativeEditor.current.purpose = editorPurpose; nativeEditor.current.echo = null;
   }
-  const nativeAttachments = useRef({ paste: longPromptAttachment, drive: activeDriveSearchSelection, revision: 0 });
-  if (nativeAttachments.current.paste !== longPromptAttachment || nativeAttachments.current.drive !== activeDriveSearchSelection) {
-    nativeAttachments.current = { paste: longPromptAttachment, drive: activeDriveSearchSelection, revision: nativeAttachments.current.revision + 1 };
+  const nativeMediaDigest = pendingMediaAttachments
+    .map((item) => `${item.localId}:${item.status}:${item.promoted ? 1 : 0}`)
+    .join("|");
+  const nativeAttachments = useRef({
+    paste: longPromptAttachment,
+    drive: activeDriveSearchSelection,
+    media: nativeMediaDigest,
+    revision: 0,
+  });
+  if (
+    nativeAttachments.current.paste !== longPromptAttachment ||
+    nativeAttachments.current.drive !== activeDriveSearchSelection ||
+    nativeAttachments.current.media !== nativeMediaDigest
+  ) {
+    nativeAttachments.current = {
+      paste: longPromptAttachment,
+      drive: activeDriveSearchSelection,
+      media: nativeMediaDigest,
+      revision: nativeAttachments.current.revision + 1,
+    };
   }
   useNativeDockPort("text", isCanonicalChatActive && !isPuppySurface && composerDraft.ready && composerDraft.context ? {
     projection: {
@@ -11226,7 +11250,7 @@ export function AgentChatWorkspace({
       editorLabel: "Message One",
       expanded: composerExpanded,
       editable: !recoveryInspectionPending && !isVoiceConnecting && !isHistoryDrawerOpen,
-      attachEnabled: !composerExpanded && !(recoveryInspectionPending || isVoiceConnecting || voiceActive),
+      attachEnabled: !(recoveryInspectionPending || isVoiceConnecting || voiceActive),
       sendEnabled: canSend,
       sendNowEnabled: canInterruptAndSend && canSend && !sendingImmediately,
       micEnabled: canToggleVoice && !voiceActive,
@@ -11237,6 +11261,18 @@ export function AgentChatWorkspace({
       attachments: [
         ...(longPromptAttachment ? [{ id: "paste", label: "Pasted text", editable: true }] : []),
         ...(activeDriveSearchSelection ? [{ id: "drive", label: activeDriveSearchSelection.name, editable: false }] : []),
+        ...pendingMediaAttachments.map((item) => ({
+          id: `media:${item.localId}`,
+          label:
+            item.status === "waking"
+              ? `Waking One · ${item.name}`
+              : item.status === "optimizing" || item.status === "uploading"
+                ? `Encrypting · ${item.name}`
+                : item.status === "error"
+                  ? `Retry · ${item.name}`
+                  : item.name,
+          editable: item.status === "error",
+        })),
       ],
     },
     onEdit: text => { nativeEditor.current.echo = text; generatedDriveSearchDraftRef.current = false; setInput(text); },
@@ -11246,8 +11282,28 @@ export function AgentChatWorkspace({
     },
     onAction: event => {
       if (["attachment-edit", "attachment-remove", "collapse"].includes(event.action ?? "")) nativeEditor.current.revision++;
-      if (event.action === "attach" && !(recoveryInspectionPending || isVoiceConnecting || voiceActive)) {
-        setNativeAttachOpenSignal((value) => value + 1);
+      if (
+        (event.action === "attach" ||
+          event.action === "attach-camera" ||
+          event.action === "attach-photos" ||
+          event.action === "attach-files" ||
+          event.action === "attach-one-files") &&
+        !(recoveryInspectionPending || isVoiceConnecting || voiceActive)
+      ) {
+        const kind: NativeAttachRequest["kind"] =
+          event.action === "attach-camera"
+            ? "camera"
+            : event.action === "attach-photos"
+              ? "photos"
+              : event.action === "attach-files"
+                ? "files"
+                : event.action === "attach-one-files"
+                  ? "one-files"
+                  : "menu";
+        setNativeAttachRequest((current) => ({
+          seq: (current?.seq ?? 0) + 1,
+          kind,
+        }));
         return undefined;
       }
       if (event.action === "send" && !recoveryInspectionPending && !isVoiceConnecting && !voiceActive) return submitComposerText(event.text, { trustedComposer: true });
@@ -11256,8 +11312,12 @@ export function AgentChatWorkspace({
       else if (event.action === "cancel" && stoppableTurn) void (stopActiveTurnRef.current ?? peekActiveAgentTurnSession<AgentMessage>(isVaultUnlocked ? applicationOwnerId : null, vaultSessionEpoch)?.stop)?.();
       else if (event.action === "attachment-edit" && event.attachmentId === "paste" && longPromptAttachment) {
         setTextAttachmentEditorOpen(true);
+      } else if (event.action === "attachment-edit" && event.attachmentId?.startsWith("media:")) {
+        handleRetryMediaAttachment(event.attachmentId.slice("media:".length));
       } else if (event.action === "attachment-remove" && event.attachmentId === "paste") removeLongPromptAttachment();
-      else if (event.action === "collapse") collapseComposer();
+      else if (event.action === "attachment-remove" && event.attachmentId?.startsWith("media:")) {
+        handleRemoveMediaAttachment(event.attachmentId.slice("media:".length));
+      } else if (event.action === "collapse") collapseComposer();
       else if (event.action === "attachment-remove" && event.attachmentId === "drive") {
         pendingDriveSearchSelectionRef.current = null; setPendingDriveSearchSelection(null);
         const generated = generatedDriveSearchDraftRef.current; generatedDriveSearchDraftRef.current = false;
@@ -11267,7 +11327,10 @@ export function AgentChatWorkspace({
     },
   } : null);
   const compactRootComposer = isCanonicalChatRoute && !composerExpanded;
-  const composerHasDraft = input.length > 0 || longPromptAttachment !== null;
+  const composerHasDraft =
+    input.length > 0 ||
+    longPromptAttachment !== null ||
+    pendingMediaAttachments.length > 0;
   const composerShowsStop = Boolean(stoppableTurn && (isStreaming || isChatLoading) && !canSend);
   const composerActionRail = (
     <>
@@ -13711,8 +13774,8 @@ export function AgentChatWorkspace({
               isPuppySurface && "hidden",
             )}
           >
-            {messagesBelow > 0 ? (
-              <div className={cn("pointer-events-none mx-auto mb-2 flex w-full justify-center", isCanonicalChatRoute && "absolute inset-x-0 bottom-full")}>
+            {!isCanonicalChatRoute && messagesBelow > 0 ? (
+              <div className="pointer-events-none mx-auto mb-2 flex w-full justify-center">
                 <button
                   type="button"
                   data-testid="agent-chat-messages-below"
@@ -13736,120 +13799,139 @@ export function AgentChatWorkspace({
                   : "max-w-3xl",
               )}
             >
-              <AgentQueuedStack
-                prompts={queuedPrompts}
-                warmingUp={
-                  isQueueWarmingWait ||
-                  (queuedPrompts.length > 0 &&
-                    !isStreaming &&
-                    !isChatLoading &&
-                    chatWake.isWarmingUp)
-                }
-                deliveryUnconfirmed={queuedDeliveryUnconfirmed}
-                sendingImmediately={sendingImmediately}
-                hasComposerDraft={composerHasDraft}
-                editingId={editingQueuedPromptId}
-                editingText={editingQueuedPromptText}
-                onEditStart={(prompt) => {
-                  setEditingQueuedPromptId(prompt.id);
-                  setEditingQueuedPromptText(prompt.text);
-                }}
-                onEditChange={setEditingQueuedPromptText}
-                onEditSave={(id) => {
-                  void editQueuedPrompt(id, editingQueuedPromptText);
-                }}
-                onEditCancel={() => {
-                  setEditingQueuedPromptId(null);
-                  setEditingQueuedPromptText("");
-                }}
-                onRemove={(id) => {
-                  void removeQueuedPrompt(id);
-                }}
-                onSendNow={canInterruptAndSend ? () => { void sendImmediately(); } : undefined}
-              />
-              {queuedDeliveryUnconfirmed ? (
-                <div role="status" className="mb-2 flex items-center justify-between gap-3 rounded-[16px] bg-foreground/[0.045] px-3 py-2 text-sm text-muted-foreground">
-                  <span>Delivery is unconfirmed. New messages are held until it is checked.</span>
-                  <Button type="button" variant="outline" size="sm" disabled={queuedDeliveryChecking} onClick={() => void recheckQueuedDelivery()}>
-                    {queuedDeliveryChecking ? "Checking…" : "Check delivery"}
-                  </Button>
-                </div>
-              ) : null}
               {showVoiceBar && !isCanonicalChatRoute ? (
                 <AgentBar layout="slot" />
               ) : null}
-              {browserReviewCount > 0 && !isPuppySurface && !showVoiceBar ? (
-                <div
-                  data-testid="browser-composer-review-bar"
-                  className="mb-2 flex items-center justify-between gap-3 rounded-full border border-[color:var(--app-separator)] bg-foreground/[0.045] px-3.5 py-1.5 text-xs"
-                >
-                  <span className="truncate font-medium text-foreground">
-                    {browserReviewCount} {browserReviewCount === 1 ? "task needs" : "tasks need"} review
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 shrink-0 rounded-full px-2.5 text-xs font-semibold"
-                    onClick={() => {
-                      setBrowserOpenReviewSignal((value) => value + 1);
-                      const tasksEl = transcriptRef.current?.querySelector('[aria-label="Browser tasks"]');
-                      tasksEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-                    }}
+              <AgentDockExtrasPortal
+                enabled={isCanonicalChatRoute}
+                active={!isPuppySurface}
+                routeActive={isCanonicalChatActive}
+                visible={!showVoiceBar}
+              >
+                {isCanonicalChatRoute && messagesBelow > 0 ? (
+                  <div className="pointer-events-none absolute inset-x-0 bottom-full mx-auto mb-2 flex w-full justify-center">
+                    <button
+                      type="button"
+                      data-testid="agent-chat-messages-below"
+                      onClick={jumpToLatestMessage}
+                      aria-label={`Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`}
+                      className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-4 pr-3 text-[14px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-colors hover:bg-[color:var(--app-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1"
+                    >
+                      {formatTranscriptMessageCount(messagesBelow)} {messagesBelow === 1 ? "message" : "messages"}
+                      <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : null}
+                <AgentQueuedStack
+                  prompts={queuedPrompts}
+                  warmingUp={
+                    isQueueWarmingWait ||
+                    (queuedPrompts.length > 0 &&
+                      !isStreaming &&
+                      !isChatLoading &&
+                      chatWake.isWarmingUp)
+                  }
+                  deliveryUnconfirmed={queuedDeliveryUnconfirmed}
+                  sendingImmediately={sendingImmediately}
+                  hasComposerDraft={composerHasDraft}
+                  editingId={editingQueuedPromptId}
+                  editingText={editingQueuedPromptText}
+                  onEditStart={(prompt) => {
+                    setEditingQueuedPromptId(prompt.id);
+                    setEditingQueuedPromptText(prompt.text);
+                  }}
+                  onEditChange={setEditingQueuedPromptText}
+                  onEditSave={(id) => {
+                    void editQueuedPrompt(id, editingQueuedPromptText);
+                  }}
+                  onEditCancel={() => {
+                    setEditingQueuedPromptId(null);
+                    setEditingQueuedPromptText("");
+                  }}
+                  onRemove={(id) => {
+                    void removeQueuedPrompt(id);
+                  }}
+                  onSendNow={canInterruptAndSend ? () => { void sendImmediately(); } : undefined}
+                />
+                {queuedDeliveryUnconfirmed ? (
+                  <div role="status" className="mb-2 flex items-center justify-between gap-3 rounded-[16px] bg-foreground/[0.045] px-3 py-2 text-sm text-muted-foreground">
+                    <span>Delivery is unconfirmed. New messages are held until it is checked.</span>
+                    <Button type="button" variant="outline" size="sm" disabled={queuedDeliveryChecking} onClick={() => void recheckQueuedDelivery()}>
+                      {queuedDeliveryChecking ? "Checking…" : "Check delivery"}
+                    </Button>
+                  </div>
+                ) : null}
+                {browserReviewCount > 0 && !isPuppySurface && !showVoiceBar ? (
+                  <div
+                    data-testid="browser-composer-review-bar"
+                    className="mb-2 flex items-center justify-between gap-3 rounded-full border border-[color:var(--app-separator)] bg-foreground/[0.045] px-3.5 py-1.5 text-xs"
                   >
-                    Review
-                  </Button>
-                </div>
-              ) : null}
-              <form onSubmit={handleSubmit} hidden={showVoiceBar} inert={showVoiceBar}>
-                  {activeDriveSearchSelection && !nativeDockPorts?.owned ? (
-                    <div className="mb-2 px-1">
-                      <ComposerAttachmentChip
-                        ariaLabel="Selected Drive file"
-                        title={activeDriveSearchSelection.name}
-                        subtitle="Google Drive"
-                        brand="drive"
-                        removeLabel="Remove selected Drive file"
-                        onRemove={() => {
-                          pendingDriveSearchSelectionRef.current = null;
-                          setPendingDriveSearchSelection(null);
-                          const generated = generatedDriveSearchDraftRef.current;
-                          generatedDriveSearchDraftRef.current = false;
-                          if (generated) setInput(current => clearGeneratedDriveSearchDraft(current, generated));
-                        }}
-                      />
-                    </div>
-                  ) : null}
+                    <span className="truncate font-medium text-foreground">
+                      {browserReviewCount} {browserReviewCount === 1 ? "task needs" : "tasks need"} review
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 shrink-0 rounded-full px-2.5 text-xs font-semibold"
+                      onClick={() => {
+                        setBrowserOpenReviewSignal((value) => value + 1);
+                        const tasksEl = transcriptRef.current?.querySelector('[aria-label="Browser tasks"]');
+                        tasksEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+                      }}
+                    >
+                      Review
+                    </Button>
+                  </div>
+                ) : null}
+                {activeDriveSearchSelection && !nativeDockPorts?.owned ? (
+                  <div className="mb-2 px-0.5">
+                    <ComposerAttachmentChip
+                      ariaLabel="Selected Drive file"
+                      title={activeDriveSearchSelection.name}
+                      subtitle="Google Drive"
+                      brand="drive"
+                      removeLabel="Remove selected Drive file"
+                      onRemove={() => {
+                        pendingDriveSearchSelectionRef.current = null;
+                        setPendingDriveSearchSelection(null);
+                        const generated = generatedDriveSearchDraftRef.current;
+                        generatedDriveSearchDraftRef.current = false;
+                        if (generated) setInput(current => clearGeneratedDriveSearchDraft(current, generated));
+                      }}
+                    />
+                  </div>
+                ) : null}
+                {!nativeDockPorts?.owned ? (
                   <AgentAttachmentDraftTray
                     attachments={pendingMediaAttachments}
                     onRemove={handleRemoveMediaAttachment}
                     onRetry={handleRetryMediaAttachment}
+                    onPromote={(localId) => void handlePromoteMediaAttachment(localId)}
                   />
-                  {longPromptAttachment ? (
-                    <AgentComposerTextAttachment
-                      attachment={longPromptAttachment}
-                      editorOpen={textAttachmentEditorOpen}
-                      onEditorOpenChange={setTextAttachmentEditorOpen}
-                      hideTrigger={nativeDockPorts?.owned}
-                      onChange={editLongPromptAttachment}
-                      onRemove={removeLongPromptAttachment}
-                      onCollapse={collapseComposer}
-                    />
-                  ) : null}
-                  {nativeDockPorts?.owned && !composerExpanded ? (
+                ) : null}
+                {longPromptAttachment ? (
+                  <AgentComposerTextAttachment
+                    attachment={longPromptAttachment}
+                    editorOpen={textAttachmentEditorOpen}
+                    onEditorOpenChange={setTextAttachmentEditorOpen}
+                    hideTrigger={nativeDockPorts?.owned}
+                    onChange={editLongPromptAttachment}
+                    onRemove={removeLongPromptAttachment}
+                    onCollapse={collapseComposer}
+                  />
+                ) : null}
+              </AgentDockExtrasPortal>
+              <form onSubmit={handleSubmit} hidden={showVoiceBar} inert={showVoiceBar}>
+                  {nativeDockPorts?.owned ? (
                     <AgentAttachmentLeadingControls
                       hideTrigger
-                      openSignal={nativeAttachOpenSignal}
+                      nativeAttachRequest={nativeAttachRequest}
                       disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
                       vaultUnlocked={isVaultUnlocked}
                       attachmentCount={pendingMediaAttachments.length}
                       onSelectLocalFiles={handleSelectLocalFiles}
                       onSelectOneFile={handleSelectOneFile}
-                      onLaunchBrowser={
-                        hasChatAccess && !isPuppySurface && applicationOwnerId
-                          ? () => setBrowserLaunchSignal((value) => value + 1)
-                          : undefined
-                      }
                       onRequireVault={() => setVaultDialogOpen(true)}
                     />
                   ) : null}
@@ -13908,21 +13990,24 @@ export function AgentChatWorkspace({
                           : "bg-foreground/[0.045] shadow-[0_18px_55px_-42px_rgba(0,0,0,0.55)]",
                     )}
                   >
-                    {!composerExpanded && !nativeDockPorts?.owned ? (
-                      <AgentAttachmentLeadingControls
-                        openSignal={nativeAttachOpenSignal}
-                        disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
-                        vaultUnlocked={isVaultUnlocked}
-                        attachmentCount={pendingMediaAttachments.length}
-                        onSelectLocalFiles={handleSelectLocalFiles}
-                        onSelectOneFile={handleSelectOneFile}
-                        onLaunchBrowser={
-                          hasChatAccess && !isPuppySurface && applicationOwnerId
-                            ? () => setBrowserLaunchSignal((value) => value + 1)
-                            : undefined
+                    {!nativeDockPorts?.owned ? (
+                      <div
+                        className={
+                          composerExpanded
+                            ? "absolute bottom-3 left-3 z-10 flex items-center sm:bottom-4 sm:left-4"
+                            : "contents"
                         }
-                        onRequireVault={() => setVaultDialogOpen(true)}
-                      />
+                      >
+                        <AgentAttachmentLeadingControls
+                          nativeAttachRequest={nativeAttachRequest}
+                          disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
+                          vaultUnlocked={isVaultUnlocked}
+                          attachmentCount={pendingMediaAttachments.length}
+                          onSelectLocalFiles={handleSelectLocalFiles}
+                          onSelectOneFile={handleSelectOneFile}
+                          onRequireVault={() => setVaultDialogOpen(true)}
+                        />
+                      </div>
                     ) : null}
                     <div
                       className={

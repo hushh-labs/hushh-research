@@ -1,6 +1,7 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { confirmArrivedMailFollowup } from "@/components/gmail/mail-followups-session-watch";
 import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
 import { dispatchLocalPkmDomainChanged } from "@/lib/pkm/pkm-domain-change-events";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
@@ -152,6 +153,55 @@ it("starts on vault unlock in Chat and writes only the opted-in task from its cu
   expect(mocks.alert).not.toHaveBeenCalled();
   expect(mocks.schedulerStatus).not.toHaveBeenCalled();
   expect(mocks.schedulerControl).not.toHaveBeenCalled();
+});
+
+it("keeps a promise open when the file that arrived cannot be read, and completes it only when the owner confirms", async () => {
+  const { TodoListPkmService, buildTodo } =
+    await vi.importActual<typeof import("@/lib/services/todo-list-pkm-service")>(
+      "@/lib/services/todo-list-pkm-service",
+    );
+  const watched = {
+    ...buildTodo({ id: task.id, title: promise.title, source: "gmail", type: "automatic" }),
+    ...task, personalReminder: reminder,
+  };
+  let stored: Record<string, unknown> = { _private: { tasks: [watched] } };
+  vi.mocked(PersonalKnowledgeModelService.loadDomainData).mockImplementation(async () => stored);
+  const writers: string[] = [];
+  vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockImplementation(async (write) => {
+    writers.push(write.confirmation.authorizationMode);
+    const plan = await write.build({
+      currentDomainData: stored, currentManifest: null, currentEncryptedDomain: null,
+      baseFullBlob: {}, attempt: 0, upgradedInSession: false,
+    });
+    await write.beforeEffect?.();
+    stored = plan.domainData;
+    return { success: true, saveState: "saved", fullBlob: {} };
+  });
+  mocks.load.mockImplementation(TodoListPkmService.load);
+  mocks.update.mockImplementation(TodoListPkmService.updateMail);
+  const arrived = { source: "ms1.unreadable-file-message", filename: "signed-report.pdf" };
+  mocks.check.mockResolvedValue({ source: null, filename: null, arrived });
+
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledOnce());
+  const waiting = (await TodoListPkmService.load(session)).tasks.find((item) => item.id === task.id)!;
+  // Not done, not marked received, its reminder still due, and the file is on the task for the owner.
+  expect(waiting).toMatchObject({ status: "pending", mailFollowup: { arrived, watching: true } });
+  expect(waiting.mailFollowup).not.toHaveProperty("received");
+  expect(waiting.personalReminder).toMatchObject({ state: "pending" });
+  expect(writers).toEqual(["owner_mail_watch"]);
+
+  await confirmArrivedMailFollowup(session, waiting, box, {} as never, new AbortController().signal);
+  const settled = (await TodoListPkmService.load(session)).tasks.find((item) => item.id === task.id)!;
+  expect(settled).toMatchObject({
+    status: "done",
+    mailFollowup: { watching: false, reviewed: true, received: { ...arrived, review: true } },
+    personalReminder: { state: "cancelled" },
+  });
+  expect(settled.mailFollowup?.arrived).toBeUndefined();
+  // The watch wrote the first as its own authority. The completion is the owner's own write, not the watch's.
+  expect(writers[0]).toBe("owner_mail_watch");
+  expect(writers[1]).not.toBe("owner_mail_watch");
 });
 
 it("discards evidence arriving after the vault locks even if the transport ignores cancellation", async () => {

@@ -1,4 +1,4 @@
-# One Location UAT Setup And Data Path
+# One Location UAT Setup And Information Path
 
 [One location uat](README.md)
 
@@ -30,7 +30,7 @@ Both users must:
 - `/one/consent` loads as Consent Manager.
 - Access Manager tabs render: Requests, Active Access, History, Relationships.
 
-## Data Path
+## Information Path
 
 1. The sharer's device captures location with the Web Geolocation API or native `HushhLocation` plugin.
 2. The sharer encrypts each point per recipient through the One Location encryption path.

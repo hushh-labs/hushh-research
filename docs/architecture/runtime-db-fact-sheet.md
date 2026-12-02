@@ -22,16 +22,16 @@ Human maintainer SOP: [data-model-governance.md](./data-model-governance.md).
 
 Machine-readable contract: [runtime-db-data-plane-contract.json](./runtime-db-data-plane-contract.json).
 
-The production rule is to govern table families, not create a giant table-by-table SOP. Every table family has an owner, data class, retention policy, deletion behavior, access path, and trust boundary.
+The production rule is to govern table families, not create a giant table-by-table SOP. Every table family has an owner, information class, retention policy, deletion behavior, access path, and trust boundary.
 
-| Data class | Meaning | Default retention |
+| Information class | Meaning | Default retention |
 | --- | --- | --- |
 | `personal_encrypted` | User-private ciphertext, hashes, encrypted wrappers, or legacy ciphertext during cutover | account/domain lifetime |
 | `personal_metadata` | Queryable user metadata, manifests, scope handles, persona state, or relationship metadata | account/relationship lifetime |
 | `workflow_state` | KYC, consent export, PKM upgrade, and other active workflow records | active workflow plus short terminal window |
 | `provider_cache` | Plaid, Gmail, market, and other provider-derived operational caches | short by default; refreshable or purgeable |
 | `audit_regulated` | Consent, internal access, funding/trading, and regulated operational evidence | long-retention metadata |
-| `reference` | Shared non-user-private reference data | refreshable/rebuildable |
+| `reference` | Shared non-user-private reference information | refreshable/rebuildable |
 
 Production readiness is blocked when:
 
@@ -53,7 +53,7 @@ Every family below carries its own owner, retention policy, deletion behavior,
 access path, trust boundary, and plaintext posture in the contract file. Read
 that file for the full record; this table is the index.
 
-| Family | Data class | Owner | Coverage |
+| Family | Information class | Owner | Coverage |
 | --- | --- | --- | --- |
 | `actor_identity_state` | `personal_metadata` | `iam-consent-governance` | 5 tables |
 | `agent_chat_encrypted_memory` | `personal_encrypted` | `backend-agents-operons` | 2 tables |
@@ -261,6 +261,6 @@ The `public` schema also includes extension/operator functions (vector/trigram) 
 
 ## Reproducibility
 
-Use a read-only introspection query set against `information_schema`, `pg_catalog.pg_tables`, and `pg_proc` to refresh this file. Do not include credentials or data rows in documentation artifacts.
+Use a read-only introspection query set against `information_schema`, `pg_catalog.pg_tables`, and `pg_proc` to refresh this file. Do not include credentials or information rows in documentation artifacts.
 
 Use [runtime-db-data-plane-contract.json](./runtime-db-data-plane-contract.json) and `./bin/hushh agents data-model-audit` to verify that newly created tables are classified and that legacy memory tables are not reintroduced as canonical write targets.

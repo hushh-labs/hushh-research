@@ -797,8 +797,11 @@ describe("VaultFlow create validation", () => {
     const firstFlow = render(<VaultFlow user={webUser} onSuccess={vi.fn()} />);
     await waitFor(() => expect(unlockGeneratedDefaultVaultMock).toHaveBeenCalledTimes(1));
     expect(
-      await screen.findByRole("button", { name: "Unlock with Passkey" }),
+      await screen.findByTestId("vault-use-passkey-escape"),
     ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Unlock with Passkey" }),
+    ).toBeNull();
     expect(unlockGeneratedDefaultVaultMock).toHaveBeenCalledTimes(1);
 
     firstFlow.unmount();
@@ -915,7 +918,10 @@ describe("VaultFlow create validation", () => {
         "This passkey is registered for a different site. Open the site where you enrolled it, or use your Password or Recovery key below.",
       ),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Unlock with Passkey" })).toBeTruthy();
+    expect(screen.getByTestId("vault-use-passkey-escape")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Unlock with Passkey" }),
+    ).toBeNull();
     expect(screen.getByLabelText("Vault password")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Unlock" })).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1049,5 +1055,99 @@ describe("VaultFlow create validation", () => {
     expect(getOrIssueVaultOwnerTokenMock).not.toHaveBeenCalled();
     expect(unlockVaultMock).not.toHaveBeenCalled();
     expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it("keeps Passkey uniformly in the Can't get in? link row after an unlock error without a secondary gray pill", async () => {
+    const errorUser = {
+      uid: "user-uniform-passkey-escape-on-error",
+    } as Parameters<typeof VaultFlow>[0]["user"];
+    checkVaultMock.mockResolvedValue(true);
+    getVaultStateMock.mockResolvedValue(
+      vaultState("generated_default_web_prf", [passphraseWrapper, passkeyWrapper]),
+    );
+    unlockGeneratedDefaultVaultMock.mockRejectedValueOnce(
+      new Error("Failed to unlock with passkey"),
+    );
+    unlockWithMethodMock.mockRejectedValueOnce(
+      new Error("Invalid passphrase"),
+    );
+
+    render(
+      <VaultFlow
+        user={errorUser}
+        onSuccess={vi.fn()}
+        onSignOut={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByText(
+        "We could not unlock your Vault. Please confirm your details and try again.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByLabelText("Vault password")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Unlock with Passkey" })).toBeNull();
+
+    const escapeGroup = screen.getByTestId("vault-unlock-escape-group");
+    const passkeyLink = screen.getByTestId("vault-use-passkey-escape");
+    expect(escapeGroup.contains(passkeyLink)).toBe(true);
+    expect(passkeyLink.textContent).toBe("Passkey");
+    expect(screen.getByTestId("vault-use-recovery-key-escape")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+
+    // Entering a wrong password keeps the exact same uniform escape row.
+    fireEvent.change(screen.getByLabelText("Vault password"), {
+      target: { value: "wrong-password" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(unlockWithMethodMock).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "Unlock with Passkey" })).toBeNull();
+    expect(screen.getByTestId("vault-use-passkey-escape")).toBeTruthy();
+  });
+
+  it("does not self-cancel a passkey retry when pointerUp is followed by click", async () => {
+    const tapUser = {
+      uid: "user-passkey-pointerup-click-dedupe",
+    } as Parameters<typeof VaultFlow>[0]["user"];
+    checkVaultMock.mockResolvedValue(true);
+    getVaultStateMock.mockResolvedValue(
+      vaultState("passphrase", [passphraseWrapper, passkeyWrapper]),
+    );
+    unlockGeneratedDefaultVaultMock.mockImplementationOnce(
+      () => new Promise(() => {}),
+    );
+
+    render(<VaultFlow user={tapUser} onSuccess={vi.fn()} />);
+
+    const passkeyLink = await screen.findByTestId("vault-use-passkey-escape");
+    fireEvent.pointerUp(passkeyLink);
+    fireEvent.click(passkeyLink);
+
+    await waitFor(() =>
+      expect(unlockGeneratedDefaultVaultMock).toHaveBeenCalledTimes(1),
+    );
+    expect(cancelAuthenticationMock).not.toHaveBeenCalled();
+  });
+
+  it("hides Passkey on wrong password when the browser lacks platform authenticator support", async () => {
+    const unsupportedUser = {
+      uid: "user-web-prf-unsupported-on-error",
+    } as Parameters<typeof VaultFlow>[0]["user"];
+    checkPrfSupportMock.mockResolvedValue(false);
+    checkVaultMock.mockResolvedValue(true);
+    getVaultStateMock.mockResolvedValue(
+      vaultState("generated_default_web_prf", [passphraseWrapper, passkeyWrapper]),
+    );
+    unlockWithMethodMock.mockRejectedValueOnce(new Error("Invalid passphrase"));
+
+    render(<VaultFlow user={unsupportedUser} onSuccess={vi.fn()} />);
+
+    const field = await screen.findByLabelText("Vault password");
+    fireEvent.change(field, { target: { value: "wrong-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+
+    await waitFor(() => expect(unlockWithMethodMock).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "Unlock with Passkey" })).toBeNull();
+    expect(screen.queryByTestId("vault-use-passkey-escape")).toBeNull();
   });
 });
