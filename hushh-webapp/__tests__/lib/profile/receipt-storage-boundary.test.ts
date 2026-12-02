@@ -6,7 +6,7 @@ import { openSecureResourceDb, DURABLE_RESOURCE_STORE } from "@/lib/services/sec
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { loadReceiptSnapshot, receiptStoreVersion, runReceiptFunction, writeReceiptSnapshot } from "@/lib/mail/receipt-store";
 import { captureReceiptSnapshot, receiptSnapshotRows, validateReceiptSnapshot, RECEIPT_SNAPSHOT_PREFIX, RECEIPT_SNAPSHOT_V2_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX } from "@/lib/mail/receipt-snapshot";
-import { buildOwnerScanHints, loadReceiptPreferences, loadReceiptPreferencesWithRevision, saveReceiptPreferences, saveReceiptPreferencesWithRevision, upsertReceiptCategoryOverride } from "@/lib/mail/receipt-preferences";
+import { applyReceiptPreferencesToSnapshot, buildOwnerScanHints, emptyReceiptPreferences, loadReceiptPreferences, loadReceiptPreferencesWithRevision, mergeReceiptPreferences, saveReceiptPreferences, saveReceiptPreferencesWithRevision, upsertReceiptCategoryOverride, type ReceiptPreferencesV1 } from "@/lib/mail/receipt-preferences";
 import { PrivateMailStateService } from "@/lib/services/private-mail-state-service";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { analyzeReceipts } from "@/lib/mail/receipt-analysis";
@@ -800,5 +800,470 @@ describe("receipt continuity failure boundaries", () => {
     await Resource.resolveReceipt(session, "account", secondRef, async () => "synthetic");
     const afterUnavailable = receiptSnapshotRows((await loadReceiptSnapshot(session, "account"))!.value);
     expect(afterUnavailable.find((r) => r.primaryReceiptKey === secondRef)?.enrichmentState).toBe("unavailable");
+  });
+
+  it("halts pipelined multi-page commits on Page 2 failure so Page 3 never commits onto Page 1 or advances checkpoint", async () => {
+    const page1 = scanPage([stableReceipt(1)], { page: 1, has_more: true, next_cursor: "cursor-page-2", checkpoint: null });
+    const page2 = scanPage([stableReceipt(2)], { page: 2, has_more: true, next_cursor: "cursor-page-3", checkpoint: null });
+    const page3 = scanPage([stableReceipt(3)], { page: 3, has_more: false, next_cursor: null, checkpoint: checkpoint("f") });
+
+    let releasePage3!: (value: GmailLiveReceiptScanResponse) => void;
+    const scan = vi.spyOn(GmailReceiptsService, "scanReceipts")
+      .mockResolvedValueOnce(page1)
+      .mockResolvedValueOnce(page2)
+      .mockImplementationOnce(() => new Promise((resolve) => { releasePage3 = resolve; }));
+
+    // Let Page 1 encrypt succeed, fail Page 2 encrypt while Page 3 is in flight.
+    const originalEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    let encryptCalls = 0;
+    let page2Failed!: () => void;
+    const page2FailedPromise = new Promise<void>((resolve) => { page2Failed = resolve; });
+    vi.spyOn(crypto.subtle, "encrypt").mockImplementation(async (...args) => {
+      encryptCalls += 1;
+      if (encryptCalls === 2) {
+        page2Failed();
+        throw new DOMException("synthetic page 2 failure", "OperationError");
+      }
+      return originalEncrypt(...args);
+    });
+
+    const pending = Resource.refresh(session, "account", async () => "synthetic");
+    await vi.waitFor(() => expect(releasePage3).toBeTypeOf("function"));
+    await page2FailedPromise;
+    releasePage3(page3);
+
+    await expect(pending).rejects.toThrow();
+    expect(scan).toHaveBeenCalledTimes(3);
+
+    const saved = await loadReceiptSnapshot(session, "account");
+    expect(saved?.value.rows).toHaveLength(1);
+    expect(saved?.value.rows[0]?.primary_event_ref).toBe("1".repeat(64));
+    expect(saved?.value.sync?.checkpoint).toBeNull();
+    expect(saved?.value.sync?.pending).toMatchObject({ page: 1, cursor: "cursor-page-2" });
+  });
+
+  it("applies merchant and single-receipt dynamic category overrides cleanly to V1 and V2 snapshots in One Chat without schema_invalid crashes", async () => {
+    const r1 = receipt(41, { event_id: "41".repeat(32), merchant_name: "Amazon", amount: 50, amount_decimal: "50.00", currency: "USD", transaction_date: "2026-10-02T10:00:00Z" });
+    const r2 = receipt(42, { event_id: "42".repeat(32), merchant_name: "Amazon", amount: 75, amount_decimal: "75.00", currency: "USD", transaction_date: "2026-10-03T10:00:00Z" });
+    const r3 = receipt(43, { event_id: "43".repeat(32), merchant_name: "Apple", amount: 25, amount_decimal: "25.00", currency: "USD", transaction_date: "2026-10-04T10:00:00Z" });
+
+    // Seed V1 snapshot (legacy schema) directly under mail_receipts.v1:
+    const v1Snap = await captureReceiptSnapshot([r1, r2, r3], "v1-acct", { ...coverage, source_count: 3 });
+    expect(v1Snap.schema).toBe("mail_receipt_snapshot.v1");
+    await Durable.write({ ...session, resourceKey: LEGACY_RECEIPT_SNAPSHOT_PREFIX + v1Snap.account_binding, value: v1Snap, expected: { generation: 0, revision: 0 }, isCurrent: () => true });
+
+    const r2Row = v1Snap.rows.find((row) => row.amount === "75.00")!;
+    let prefs = upsertReceiptCategoryOverride(null, {
+      scope: "merchant",
+      merchantName: "Amazon",
+      category: "AI Tools",
+      iconHint: "cloud",
+    });
+    prefs = upsertReceiptCategoryOverride(prefs, {
+      scope: "receipt",
+      receiptKey: r2Row.primary_event_ref,
+      category: "Dev Infra",
+      iconHint: "software",
+    });
+    await saveReceiptPreferences(session, "v1-acct", prefs);
+
+    // Direct applyReceiptPreferencesToSnapshot -> analyzeReceipts on V1 must not throw schema_invalid.
+    const projectedV1 = applyReceiptPreferencesToSnapshot(v1Snap, prefs);
+    const directV1 = analyzeReceipts("receipt_spending", { ...request, group_by: "category" }, projectedV1, 1);
+    expect(directV1.status).toBe("ok");
+    expect(directV1.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ label: "AI Tools", paid_amount: "50.00" }),
+        expect.objectContaining({ label: "Dev Infra", paid_amount: "75.00" }),
+      ]),
+    );
+
+    // runReceiptFunction on V1 snapshot supports receipt_spending, highest_receipt_spend, and list_recent_receipts.
+    const v1Spend = await runReceiptFunction(session, "receipt_spending", { ...request, group_by: "category" }, "v1-acct");
+    expect(v1Spend.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ label: "AI Tools", paid_amount: "50.00" }),
+        expect.objectContaining({ label: "Dev Infra", paid_amount: "75.00" }),
+        expect.objectContaining({ label: "Shopping", paid_amount: "25.00" }),
+      ]),
+    );
+    const v1Highest = await runReceiptFunction(session, "highest_receipt_spend", { ...request, group_by: "category" }, "v1-acct");
+    expect((v1Highest.results as Array<{ label: string }>)[0]?.label).toBe("Dev Infra");
+    const v1List = await runReceiptFunction(session, "list_recent_receipts", { from_date: request.from_date, to_date: request.to_date, timezone: request.timezone }, "v1-acct");
+    expect((v1List.results as Array<{ category: string }>).map((r) => r.category)).toEqual(
+      expect.arrayContaining(["AI Tools", "Dev Infra", "Shopping"]),
+    );
+
+    // Also verify V2 snapshot + privateMailbox prefs loading in runReceiptFunction.
+    const v3Seed = await mergeReceiptSnapshot(null, [r1, r2], "v2-acct", scanPage([]), [], true);
+    const v2Snap = {
+      ...v3Seed,
+      schema: "mail_receipt_snapshot.v2" as const,
+      rows: v3Seed.rows.map(({ line_items: _li, extraction_tier: _et, amount_provenance: _ap, icon_hint: _ih, ...rest }) => rest),
+      sync: {
+        ...v3Seed.sync!,
+        records: v3Seed.sync!.records.map((rec) => {
+          const { line_items: _li, extraction_tier: _et, amount_provenance: _ap, icon_hint: _ih, ...rest } = rec.row;
+          return { ...rec, row: rest };
+        }),
+      },
+    };
+    await Durable.write({ ...session, resourceKey: RECEIPT_SNAPSHOT_V2_PREFIX + v2Snap.account_binding, value: v2Snap, expected: { generation: 0, revision: 0 }, isCurrent: () => true });
+    const privateMailbox = { accountId: "f".repeat(32), credentialId: "cred-v2-chat" };
+    const remoteRead = vi.spyOn(PrivateMailStateService, "read").mockResolvedValueOnce({ revision: 3, value: prefs });
+    const v2Spend = await runReceiptFunction(
+      { ...session, privateMailbox },
+      "receipt_spending",
+      { ...request, group_by: "category" },
+      "v2-acct",
+    );
+    expect(remoteRead).toHaveBeenCalledOnce();
+    expect(v2Spend.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ label: "AI Tools", paid_amount: "50.00" }),
+        expect.objectContaining({ label: "Dev Infra", paid_amount: "75.00" }),
+      ]),
+    );
+  });
+
+  it("filters 1-char merchants from scan hints, merges conflicts by updated_at without resurrecting promoted receipt overrides, keeps newest past cap 60, and evicts oldest past 32 KiB", async () => {
+    let prefs = upsertReceiptCategoryOverride(null, {
+      scope: "merchant",
+      merchantName: "X",
+      category: "Social",
+      iconHint: "services",
+    });
+    prefs = upsertReceiptCategoryOverride(prefs, {
+      scope: "merchant",
+      merchantName: "OpenAI",
+      category: "AI Tools",
+      iconHint: "software",
+    });
+    const hints = buildOwnerScanHints(null, prefs);
+    expect(hints.owner_merchant_overrides.map((o) => o.merchant)).toEqual(["openai"]);
+
+    // Newer remote override must beat stale incoming override; newer incoming override must beat stale remote.
+    const remote: ReceiptPreferencesV1 = {
+      schema: "mail_receipt_prefs.v1",
+      updated_at: "2026-10-20T12:00:00.000Z",
+      merchant_overrides: {
+        cursor: { category: "Remote Newer", icon_hint: "cloud", updated_at: "2026-10-20T12:00:00.000Z" },
+        stripe: { category: "Remote Older", icon_hint: "finance", updated_at: "2026-10-18T12:00:00.000Z" },
+      },
+      receipt_overrides: {
+        "receipt-promoted-1": { category: "Old Receipt", icon_hint: "food", updated_at: "2026-10-18T10:00:00.000Z" },
+      },
+      custom_categories: [{ label: "Remote Newer", icon_hint: "cloud" }],
+    };
+    const staleLocalBase: ReceiptPreferencesV1 = {
+      schema: "mail_receipt_prefs.v1",
+      updated_at: "2026-10-19T12:00:00.000Z",
+      merchant_overrides: {
+        cursor: { category: "Local Stale", icon_hint: "software", updated_at: "2026-10-19T12:00:00.000Z" },
+        stripe: { category: "Local Newer", icon_hint: "bills", updated_at: "2026-10-21T12:00:00.000Z" },
+      },
+      receipt_overrides: {
+        "receipt-promoted-1": { category: "Old Receipt", icon_hint: "food", updated_at: "2026-10-18T10:00:00.000Z" },
+      },
+      custom_categories: [],
+    };
+    // Promoting receipt-promoted-1 to merchant scope deletes receipt_overrides["receipt-promoted-1"].
+    const promoted = upsertReceiptCategoryOverride(staleLocalBase, {
+      scope: "merchant",
+      merchantName: "Starbucks",
+      receiptKey: "receipt-promoted-1",
+      category: "Coffee",
+      iconHint: "food",
+    });
+    const mailbox = { accountId: "e".repeat(32), credentialId: "cred-merge" };
+    let rev = 1;
+    let storedRemote: ReceiptPreferencesV1 = remote;
+    vi.spyOn(PrivateMailStateService, "read").mockImplementation(async () => ({ revision: rev, value: storedRemote }));
+    vi.spyOn(PrivateMailStateService, "write").mockImplementation(async (_s, _m, _k, val, expected) => {
+      if (expected !== rev) throw new DurableResourceError("stale_version", "commit", "conflict");
+      rev += 1;
+      storedRemote = val as ReceiptPreferencesV1;
+      return rev;
+    });
+    const reconciled = await saveReceiptPreferencesWithRevision(session, "merge-acct", promoted, {
+      privateMailbox: mailbox,
+      expectedRevision: 0,
+    });
+    expect(reconciled.prefs.merchant_overrides.cursor?.category).toBe("Remote Newer");
+    expect(reconciled.prefs.merchant_overrides.stripe?.category).toBe("Local Newer");
+    expect(reconciled.prefs.merchant_overrides.starbucks?.category).toBe("Coffee");
+    expect(reconciled.prefs.receipt_overrides["receipt-promoted-1"]).toBeUndefined();
+
+    // 60-entry merchant cap keeps the 60 newest overrides by updated_at (never dropping brand-new edits!).
+    const remoteFifty = emptyReceiptPreferences("2026-10-10T00:00:00.000Z");
+    for (let i = 0; i < 50; i += 1) {
+      remoteFifty.merchant_overrides[`old-merchant-${String(i).padStart(2, "0")}`] = {
+        category: "Shopping",
+        icon_hint: "shopping",
+        updated_at: `2026-10-01T00:${String(i).padStart(2, "0")}:00.000Z`,
+      };
+    }
+    const incomingTwenty = emptyReceiptPreferences("2026-10-25T00:00:00.000Z");
+    for (let i = 0; i < 20; i += 1) {
+      incomingTwenty.merchant_overrides[`new-merchant-${String(i).padStart(2, "0")}`] = {
+        category: "AI Tools",
+        icon_hint: "cloud",
+        updated_at: `2026-10-25T00:${String(i).padStart(2, "0")}:00.000Z`,
+      };
+    }
+    const capped = mergeReceiptPreferences(remoteFifty, incomingTwenty);
+    expect(Object.keys(capped.merchant_overrides)).toHaveLength(60);
+    for (let i = 0; i < 20; i += 1) {
+      expect(capped.merchant_overrides[`new-merchant-${String(i).padStart(2, "0")}`]).toBeDefined();
+    }
+    expect(capped.merchant_overrides["old-merchant-00"]).toBeUndefined();
+
+    // >32 KiB payload automatically evicts oldest entries by updated_at so saves never wedge.
+    const huge = emptyReceiptPreferences("2026-10-28T00:00:00.000Z");
+    for (let i = 0; i < 120; i += 1) {
+      huge.receipt_overrides[`${"r".repeat(310)}-${String(i).padStart(3, "0")}`] = {
+        category: "Software & Subscriptions",
+        icon_hint: "software",
+        updated_at: `2026-10-01T${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}:00.000Z`,
+      };
+    }
+    expect(new TextEncoder().encode(JSON.stringify(huge)).length).toBeGreaterThan(32 * 1024);
+    const evicted = upsertReceiptCategoryOverride(huge, {
+      scope: "receipt",
+      receiptKey: "brand-new-receipt-key",
+      category: "AI Tools",
+      iconHint: "cloud",
+    });
+    expect(new TextEncoder().encode(JSON.stringify(evicted)).length).toBeLessThanOrEqual(32 * 1024);
+    expect(evicted.receipt_overrides["brand-new-receipt-key"]?.category).toBe("AI Tools");
+  });
+
+  it("preserves deep-resolved Tier-2 fields across Tier-1 delta/full rescans, clears sync.unavailable, and survives concurrent refresh vs resolveReceipt races", async () => {
+    const unresolved = receipt(50, {
+      event_id: "5".repeat(64),
+      merchant_name: "Apollo Clinic",
+      amount: null,
+      amount_decimal: null,
+      currency: null,
+      status: null,
+      attention_state: "needs_review",
+      attention_reason: "low_confidence",
+      durable_source_ref: "grs1_" + "5".repeat(40),
+      resolvable_signals: ["attachment_ocr"],
+    });
+    const scan = vi.spyOn(GmailReceiptsService, "scanReceipts")
+      .mockResolvedValueOnce(scanPage([unresolved], { checkpoint: checkpoint("a") }))
+      // Mark source unavailable in delta scan before deep resolution.
+      .mockResolvedValueOnce(scanPage([], { sync_mode: "delta", checkpoint: checkpoint("b"), unavailable_events: ["5".repeat(64)] }));
+    await Resource.refresh(session, "account", async () => "synthetic");
+    const withUnavailable = await Resource.refresh(session, "account", async () => "synthetic");
+    expect(withUnavailable.snapshot.sync?.unavailable).toContain("5".repeat(64));
+
+    const resolvedItem = {
+      ...unresolved,
+      source_id: "grs1_" + "5".repeat(40),
+      receipt_key: "grs1_" + "5".repeat(40),
+      source_kind: "gmail_live" as const,
+      amount: 1450,
+      amount_decimal: "1450.00",
+      currency: "INR",
+      status: "paid" as const,
+      attention_state: "none" as const,
+      attention_reason: null,
+      extraction_tier: "tier2_adk_deep" as const,
+      amount_provenance: "attachment_ocr" as const,
+      line_items: [{ description: "Consultation Fee", quantity: 1, amount_decimal: "1450.00" }],
+      classification_confidence: 0.96,
+      classification_source: "agent" as const,
+    };
+    const resolveSpy = vi.spyOn(GmailReceiptsService, "resolveReceipt").mockResolvedValueOnce({
+      status: "resolved",
+      item: resolvedItem,
+      tools_used: ["attachment_ocr"],
+    });
+    const resolved = await Resource.resolveReceipt(session, "account", "5".repeat(64), async () => "synthetic");
+    expect(resolved.snapshot?.sync?.unavailable).not.toContain("5".repeat(64));
+
+    // Subsequent Tier-1 fast delta scan re-emits the same email with null amount -> deep-resolved fields MUST survive!
+    scan.mockResolvedValueOnce(
+      scanPage([{ ...unresolved, extraction_tier: "tier1_adk_fast" }], { sync_mode: "delta", checkpoint: checkpoint("c") }),
+    );
+    const afterDelta = await Resource.refresh(session, "account", async () => "synthetic");
+    expect(afterDelta.snapshot.rows[0]).toMatchObject({
+      amount: "1450.00",
+      currency: "INR",
+      extraction_tier: "tier2_adk_deep",
+      amount_provenance: "attachment_ocr",
+      enrichment_state: "resolved",
+      attention_state: "none",
+      line_items: [{ description: "Consultation Fee", quantity: 1, amount_decimal: "1450.00" }],
+    });
+    expect(afterDelta.snapshot.rows[0]?.resolvable_signals).toBeUndefined();
+
+    // Concurrent refresh() vs resolveReceipt() revision-fence race: resolve completes mid-scan -> refresh rebases cleanly!
+    const secondUnresolved = receipt(51, {
+      event_id: "6".repeat(64),
+      merchant_name: "City Dental",
+      amount: null,
+      amount_decimal: null,
+      currency: null,
+      status: null,
+      attention_state: "needs_review",
+      durable_source_ref: "grs1_" + "6".repeat(40),
+      resolvable_signals: ["thread_context"],
+    });
+    scan.mockResolvedValueOnce(scanPage([secondUnresolved], { sync_mode: "delta", checkpoint: checkpoint("d") }));
+    await Resource.refresh(session, "account", async () => "synthetic");
+
+    let finishRefreshPage!: (value: GmailLiveReceiptScanResponse) => void;
+    scan.mockImplementationOnce(() => new Promise((resolve) => { finishRefreshPage = resolve; }));
+    const concurrentRefresh = Resource.refresh(session, "account", async () => "synthetic", { force: true });
+    await vi.waitFor(() => expect(finishRefreshPage).toBeTypeOf("function"));
+
+    // Resolve completes mid-scan, bumping durable revision while refresh is waiting on network.
+    resolveSpy.mockResolvedValueOnce({
+      status: "resolved",
+      item: {
+        ...secondUnresolved,
+        source_id: "grs1_" + "6".repeat(40),
+        receipt_key: "grs1_" + "6".repeat(40),
+        source_kind: "gmail_live",
+        amount: 2100,
+        amount_decimal: "2100.00",
+        currency: "INR",
+        status: "paid",
+        attention_state: "none",
+        extraction_tier: "tier2_adk_deep",
+        amount_provenance: "thread",
+        classification_confidence: 0.94,
+        classification_source: "agent",
+      },
+    });
+    await Resource.resolveReceipt(session, "account", "6".repeat(64), async () => "synthetic");
+
+    finishRefreshPage(scanPage([receipt(52, { event_id: "52".repeat(32), merchant_name: "Bookstore", amount: 300, amount_decimal: "300.00", currency: "INR" })], { sync_mode: "delta", checkpoint: checkpoint("e") }));
+    const mergedAfterRace = await concurrentRefresh;
+    expect(mergedAfterRace.snapshot.rows).toHaveLength(3);
+    expect(mergedAfterRace.snapshot.rows.find((r) => r.primary_event_ref === "6".repeat(64))).toMatchObject({
+      amount: "2100.00",
+      enrichment_state: "resolved",
+    });
+
+    // Manual resolve joining an auto-enrich flight survives auto-enrich abort without killing shared flight.
+    const thirdUnresolved = receipt(53, {
+      event_id: "7".repeat(64),
+      merchant_name: "Lab Test",
+      amount: null,
+      amount_decimal: null,
+      currency: null,
+      attention_state: "needs_review",
+      durable_source_ref: "grs1_" + "7".repeat(40),
+      resolvable_signals: ["attachment_ocr"],
+    });
+    scan.mockResolvedValueOnce(scanPage([thirdUnresolved], { sync_mode: "delta", checkpoint: checkpoint("f") }));
+    await Resource.refresh(session, "account", async () => "synthetic");
+
+    let finishShared!: (value: Awaited<ReturnType<typeof GmailReceiptsService.resolveReceipt>>) => void;
+    resolveSpy.mockImplementationOnce(() => new Promise((resolve) => { finishShared = resolve; }));
+    const autoCtrl = new AbortController();
+    const manualCtrl = new AbortController();
+    const autoPromise = Resource.resolveReceipt(session, "account", "7".repeat(64), async () => "synthetic", {
+      signal: autoCtrl.signal,
+      timeoutMs: 20_000,
+    });
+    const manualPromise = Resource.resolveReceipt(session, "account", "7".repeat(64), async () => "synthetic", {
+      signal: manualCtrl.signal,
+    });
+    await vi.waitFor(() => expect(finishShared).toBeTypeOf("function"));
+    autoCtrl.abort();
+    await expect(autoPromise).rejects.toMatchObject({ name: "AbortError" });
+    finishShared({
+      status: "resolved",
+      item: {
+        ...thirdUnresolved,
+        source_id: "grs1_" + "7".repeat(40),
+        receipt_key: "grs1_" + "7".repeat(40),
+        source_kind: "gmail_live",
+        amount: 550,
+        amount_decimal: "550.00",
+        currency: "INR",
+        status: "paid",
+        attention_state: "none",
+        extraction_tier: "tier2_adk_deep",
+        amount_provenance: "attachment_ocr",
+        classification_confidence: 0.95,
+        classification_source: "agent",
+      },
+    });
+    await expect(manualPromise).resolves.toMatchObject({ status: "resolved" });
+  });
+
+  it("sanitizes tricky merchant/date/BiDi/float inputs safely and scales cleanly to 500 receipts", async () => {
+    const trickyItems = [
+      receipt(60, {
+        merchant_name: "Joe @ Coffee",
+        transaction_date: "Oct 9, 2026 @ 10:30 AM",
+        amount: 19.990000000000002,
+        amount_decimal: null,
+        currency: "USD",
+      }),
+      receipt(61, {
+        merchant_name: "www.GoDaddy.com",
+        amount: 12.345000000000001,
+        amount_decimal: null,
+        currency: "KWD",
+      }),
+      receipt(62, {
+        merchant_name: "A".repeat(110),
+        amount: 42,
+        amount_decimal: "42.00",
+        currency: "USD",
+      }),
+      receipt(63, {
+        merchant_name: "Safe\u202EMerchant",
+        identifiers: [{ kind: "order", value: "ORD\u202E-99" }],
+        amount: 15,
+        amount_decimal: "15.00",
+        currency: "USD",
+      }),
+    ];
+    const snap = await captureReceiptSnapshot(trickyItems, "sanitized-acct", { ...coverage, source_count: 4 });
+    expect(snap.rows.map((r) => r.merchant)).toEqual(
+      expect.arrayContaining(["Joe @ Coffee", "GoDaddy.com", "A".repeat(100), "SafeMerchant"]),
+    );
+    expect(snap.rows.find((r) => r.merchant === "Joe @ Coffee")).toMatchObject({
+      transaction_date: "Oct 9, 2026 @ 10:30 AM",
+      amount: "19.99",
+    });
+    expect(snap.rows.find((r) => r.merchant === "GoDaddy.com")?.amount).toBe("12.345");
+    expect(snap.rows.find((r) => r.merchant === "SafeMerchant")?.identifiers[0]?.value).toBe("ORD-99");
+
+    // Negative controls: raw BiDi control char or email address injected directly still fails validateReceiptSnapshot.
+    const rawBidi = structuredClone(snap);
+    rawBidi.rows[0]!.merchant = "Spoof\u202EMerchant";
+    expect(() => validateReceiptSnapshot(rawBidi)).toThrow();
+    const rawEmailDate = structuredClone(snap);
+    rawEmailDate.rows[0]!.transaction_date = "billing@example.com";
+    expect(() => validateReceiptSnapshot(rawEmailDate)).toThrow();
+
+    // 500-receipt snapshot build + memoized receiptSnapshotRows re-renders stay fast & accurate.
+    const fiveHundred = Array.from({ length: 500 }, (_, i) =>
+      receipt(1000 + i, {
+        merchant_name: `Vendor ${i % 50}`,
+        amount: 10 + (i % 100),
+        amount_decimal: `${10 + (i % 100)}.00`,
+        currency: "INR",
+        transaction_date: `2026-10-${String((i % 28) + 1).padStart(2, "0")}`,
+        identifiers: [{ kind: "order", value: `ORD-500-${i}` }],
+      }),
+    );
+    const largeSnap = await captureReceiptSnapshot(fiveHundred, "scale-acct", { ...coverage, source_count: 500 });
+    expect(largeSnap.rows).toHaveLength(500);
+    const started = performance.now();
+    for (let i = 0; i < 5; i += 1) {
+      const projected = receiptSnapshotRows(largeSnap);
+      expect(projected).toHaveLength(500);
+    }
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 });

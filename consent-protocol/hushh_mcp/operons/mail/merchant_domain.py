@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from hushh_mcp.operons.mail.text_hygiene import normalize_clean_text
+
 SenderDomainRole = Literal[
     "direct_candidate",
     "non_merchant_role_subdomain",
@@ -164,22 +166,34 @@ _PAYMENT_PROCESSOR_DOMAINS: frozenset[str] = frozenset(
     {
         "2checkout.com",
         "adyen.com",
+        "affirm.com",
+        "afterpay.com",
         "billdesk.com",
         "braintreegateway.com",
+        "cash.app",
         "cashfree.com",
         "ccavenue.com",
         "chargebee.com",
+        "checkout.com",
         "clover.com",
         "fastspring.com",
         "freshbooks.com",
+        "gocardless.com",
         "gumroad.com",
         "instamojo.com",
         "intuit.com",
+        "klarna.com",
         "lemonsqueezy.com",
+        "mercadopago.com",
+        "mollie.com",
         "myshopify.com",
         "paddle.com",
+        "paypal.com",
+        "paystack.com",
+        "paytm.com",
         "payu.com",
         "payu.in",
+        "phonepe.com",
         "quickbooks.com",
         "razorpay.com",
         "recurly.com",
@@ -188,7 +202,10 @@ _PAYMENT_PROCESSOR_DOMAINS: frozenset[str] = frozenset(
         "squareup.com",
         "stripe.com",
         "toasttab.com",
+        "venmo.com",
         "waveapps.com",
+        "wise.com",
+        "worldpay.com",
         "xero.com",
         "zohobooks.com",
     }
@@ -286,7 +303,7 @@ def _display_hint_for(root: str, from_name: str | None) -> str | None:
         return None
     stem_norm = _ALNUM_RE.sub("", stem.lower())
     if isinstance(from_name, str) and from_name.strip():
-        candidate = " ".join(from_name.split()).strip()
+        candidate = normalize_clean_text(from_name)
         cand_norm = _ALNUM_RE.sub("", candidate.lower())
         if cand_norm and (cand_norm == stem_norm or stem_norm in cand_norm):
             if (
@@ -304,12 +321,15 @@ def resolve_sender_domain_hint(
     sender_domain: str | None, *, from_name: str | None = None
 ) -> SenderDomainHint:
     """Classify a sender domain into direct merchant candidate vs relay/role/invalid."""
-    raw = (sender_domain or "").strip().lower().rstrip(".")
+    raw = normalize_clean_text(sender_domain or "").lower().rstrip(".")
     if not raw or len(raw) > 253 or not _DOMAIN_RE.fullmatch(raw):
         return SenderDomainHint(raw, None, "invalid", None)
-    tld = raw.rsplit(".", 1)[-1]
+    labels = raw.split(".")
+    if raw in _TWO_LEVEL_PUBLIC_SUFFIXES or any(label.startswith("xn--") for label in labels):
+        return SenderDomainHint(raw, None, "invalid", None)
+    tld = labels[-1]
     root = registrable_domain(raw)
-    if tld in _RESERVED_TLDS or root in _RESERVED_DOMAINS:
+    if tld in _RESERVED_TLDS or root in _RESERVED_DOMAINS or root in _TWO_LEVEL_PUBLIC_SUFFIXES:
         return SenderDomainHint(raw, root, "invalid", None)
     if root in _ESP_RELAY_DOMAINS:
         return SenderDomainHint(raw, root, "esp_relay", None)
@@ -330,8 +350,10 @@ def merchant_matches_domain(merchant_name: str | None, root_domain: str | None) 
     """Return True when ``merchant_name`` plausibly belongs to ``root_domain``."""
     if not isinstance(merchant_name, str) or not isinstance(root_domain, str):
         return False
-    stem = _ALNUM_RE.sub("", _domain_stem(root_domain.lower()))
-    name = _ALNUM_RE.sub("", merchant_name.lower())
+    clean_name = normalize_clean_text(merchant_name)
+    clean_root = normalize_clean_text(root_domain).lower()
+    stem = _ALNUM_RE.sub("", _domain_stem(clean_root))
+    name = _ALNUM_RE.sub("", clean_name.lower())
     if len(stem) < 3 or len(name) < 2:
         return False
     return stem == name or stem in name or (len(name) >= 4 and name in stem)

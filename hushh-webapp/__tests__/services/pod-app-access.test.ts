@@ -689,4 +689,11 @@ it("admits receipt resolve (POST) and sync-hint (GET) only with app pkm.read aut
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(fetch.mock.calls[0]?.[0]).toBe(`https://owner.a.run.app/api/one/pod/${resolveRoute}`);
   expect(fetch.mock.calls[1]?.[0]).toBe(`https://owner.a.run.app/api/one/pod/${hintRoute}`);
+
+  // Older pods returning 404 on optional sync-hint probe must NOT spam refreshEndpointFromHub.
+  pod.refreshEndpointFromHub.mockClear();
+  fetch.mockResolvedValueOnce(Response.json({ detail: "Not Found" }, { status: 404 }));
+  const missingHint = await ownerPodRequest(hintRoute, { method: "GET" }, ports);
+  expect(missingHint.status).toBe(404);
+  expect(pod.refreshEndpointFromHub).not.toHaveBeenCalled();
 });

@@ -496,7 +496,10 @@ subagents:
       provide amount_value, currency_code, and amount_quote whenever the email
       or structured_jsonld states a final total. Never invent a total or guess
       USD from a bare "$". Never use an item price, subtotal,
-      shipping fee, or tax as the receipt amount. Keep fulfillment, refund, and cancellation events
+      shipping fee, or tax as the receipt amount. For negative refund or
+      credit-note amounts (such as "-$49.99" or "-49.99 EUR"), return the
+      positive decimal magnitude ("49.99") in amount_value and set status to
+      "refunded" when the source confirms the refund. Keep fulfillment, refund, and cancellation events
       distinct. Shipping fees or addresses, return policies, and instructions
       about how to cancel are purchase boilerplate, not fulfillment, refund, or
       cancellation events. Return JSON matching the supplied response schema. Never invent
@@ -679,6 +682,10 @@ subagents:
         supply amount_evidence_id ("mK:..."); otherwise set amount_evidence_id
         to null. Never invent amounts, never guess USD from bare "$", and never
         use an item price, subtotal, shipping fee, or tax as the receipt amount.
+        For negative refund or credit-note amounts (such as "-$49.99" or
+        "-49.99 EUR"), return the positive decimal magnitude ("49.99") in
+        amount_value and set status to "refunded" when the source confirms the
+        refund.
       - Keep fulfillment, refund, and cancellation events distinct. Shipping fees
         or addresses, return policies, and cancellation instructions are purchase
         boilerplate, not fulfillment, refund, or cancellation events. Never invent
@@ -855,7 +862,10 @@ subagents:
         "$" when only a bare "$" appears without jurisdiction), amount_quote
         (exact verbatim passage copied from the retrieved source), and
         amount_source ("thread", "attachment_ocr", "pdf_attachment", or
-        "email_body"). Optionally include verbatim subtotal_quote, tax_quote,
+        "email_body"). For negative refund or credit-note amounts (such as
+        "-$49.99" or "-49.99 EUR"), return the positive decimal magnitude
+        ("49.99") in amount_value and set status to "refunded" when the source
+        confirms the refund. Optionally include verbatim subtotal_quote, tax_quote,
         discount_quote, and plain-text line_items without URLs or emails.
       - For merchant_name, return an exact verbatim merchant_evidence quote
         containing merchant_name from the target or retrieved evidence; never
@@ -922,7 +932,9 @@ subagents:
       containing the final total and currency), and up to 25 plain-text
       line_items ({description, quantity, amount_decimal}).
       Prefer the final grand total, invoice total, or amount paid — never an
-      item price, subtotal, or tax alone. Leave illegible or absent fields null.
+      item price, subtotal, or tax alone. For negative refund or credit-note
+      amounts (such as "-$49.99"), return the positive decimal magnitude
+      ("49.99") in amount_value. Leave illegible or absent fields null.
       Return ONLY valid JSON matching the supplied schema.
     inputs:
       - name: receipt_attachment

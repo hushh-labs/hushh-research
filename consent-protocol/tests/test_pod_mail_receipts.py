@@ -511,3 +511,180 @@ async def test_pod_resolve_route_succeeds_and_returns_503_when_semaphore_saturat
     assert busy.json() == {"detail": {"code": "GMAIL_RECEIPT_RESOLVE_BUSY"}}
     saturated.release()
     saturated.release()
+
+
+async def test_pod_session_refused_mid_resolve_and_mid_scan_returns_typed_status_never_500(
+    mail, monkeypatch
+):
+    from hushh_mcp.services.pod_session_authority import PodSessionRefused
+
+    acct_id = public_account_id(mail.second)
+
+    # First require_held succeeds (entry check); second raises PodSessionRefused (mid-flight revocation).
+    def install_revoking_session(status_code: int, code: str):
+        calls = 0
+
+        async def require_held():
+            nonlocal calls
+            calls += 1
+            if calls >= 2:
+                raise PodSessionRefused(
+                    code, "owner session revoked mid-request", status=status_code
+                )
+
+        auth = SimpleNamespace(require_held=require_held)
+        claims = {"user_id": "owner", "role": "app", "scopes": ["pkm.read"]}
+
+        def verified(header, *, role, scope):
+            return auth, claims
+
+        for module in (route, pod_commands):
+            monkeypatch.setattr(module, "verified_session", verified)
+
+    def resolve_factory(connection, require_access):
+        async def current():
+            await require_access()
+
+        async def resolve(**kwargs):
+            await kwargs["require_access"]()
+            return {
+                "status": "unchanged",
+                "item": None,
+                "tools_used": [],
+                "reason_code": "no_new_evidence",
+            }
+
+        return SimpleNamespace(resolve=resolve), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", resolve_factory)
+    install_revoking_session(401, "POD_SESSION_REVOKED")
+    res_resolve = mail.client.post(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/resolve",
+        json={"credential_id": mail.second.credential_id, "source_id": "gmail_live_abc.sig"},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert res_resolve.status_code == 401
+    assert res_resolve.json() == {"detail": {"code": "POD_SESSION_REVOKED"}}
+
+    def scan_factory(connection, require_access):
+        async def current():
+            await require_access()
+
+        async def scan(**kwargs):
+            await kwargs["require_access"]()
+            return {"items": []}
+
+        return SimpleNamespace(_scan_page=scan), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", scan_factory)
+    install_revoking_session(403, "POD_SESSION_LOCKED")
+    res_scan = mail.client.post(
+        f"/connectors/gmail/accounts/{acct_id}/receipts/scan",
+        json={"credential_id": mail.second.credential_id},
+        headers={"Authorization": "Bearer owner"},
+    )
+    assert res_scan.status_code == 403
+    assert res_scan.json() == {"detail": {"code": "POD_SESSION_LOCKED"}}
+
+
+async def test_pod_resolve_semaphore_concurrent_race_and_cancel_timeout_permit_recovery(
+    mail, monkeypatch
+):
+    acct_id = public_account_id(mail.second)
+    sem = asyncio.Semaphore(1)
+    monkeypatch.setattr(route, "_RESOLVE_SEMAPHORE", sem)
+
+    entered_current = asyncio.Event()
+    proceed_current = asyncio.Event()
+    in_resolve = asyncio.Event()
+    finish_resolve = asyncio.Event()
+    current_waiters = 0
+
+    def racing_factory(connection, require_access):
+        async def current():
+            nonlocal current_waiters
+            await require_access()
+            current_waiters += 1
+            if current_waiters == 2:
+                entered_current.set()
+            await proceed_current.wait()
+
+        async def resolve(**kwargs):
+            in_resolve.set()
+            await finish_resolve.wait()
+            return {
+                "status": "resolved",
+                "item": None,
+                "tools_used": [],
+                "reason_code": "resolved",
+            }
+
+        return SimpleNamespace(resolve=resolve), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", racing_factory)
+
+    def make_resolve_request():
+        sent = False
+
+        async def receive():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {
+                    "type": "http.request",
+                    "body": json.dumps(
+                        {
+                            "credential_id": mail.second.credential_id,
+                            "source_id": "gmail_live_abc.sig",
+                        }
+                    ).encode(),
+                    "more_body": False,
+                }
+            await asyncio.Event().wait()
+            return {"type": "http.disconnect"}
+
+        return Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": f"/connectors/gmail/accounts/{acct_id}/receipts/resolve",
+                "headers": [],
+            },
+            receive,
+        )
+
+    t1 = asyncio.create_task(route.receipt_resolve(acct_id, make_resolve_request(), "Bearer owner"))
+    t2 = asyncio.create_task(route.receipt_resolve(acct_id, make_resolve_request(), "Bearer owner"))
+    await asyncio.wait_for(entered_current.wait(), timeout=2.0)
+    proceed_current.set()
+    await asyncio.wait_for(in_resolve.wait(), timeout=2.0)
+
+    # One request wins the single permit; the racing peer fails fast with 503 without blocking!
+    done, pending = await asyncio.wait({t1, t2}, timeout=2.0, return_when=asyncio.FIRST_COMPLETED)
+    assert len(done) == 1 and len(pending) == 1
+    loser = next(iter(done))
+    winner = next(iter(pending))
+    assert loser.result().status_code == 503
+    assert json.loads(loser.result().body) == {"detail": {"code": "GMAIL_RECEIPT_RESOLVE_BUSY"}}
+
+    # Cancel winner mid-resolve and confirm semaphore permit recovers cleanly.
+    winner.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await winner
+    assert not sem.locked()
+
+    # Timeout inside resolve also releases permit cleanly.
+    def timeout_factory(connection, require_access):
+        async def current():
+            await require_access()
+
+        async def resolve(**kwargs):
+            raise TimeoutError("resolver timed out")
+
+        return SimpleNamespace(resolve=resolve), current
+
+    monkeypatch.setattr(route, "owner_receipt_service", timeout_factory)
+    to_resp = await route.receipt_resolve(acct_id, make_resolve_request(), "Bearer owner")
+    assert to_resp.status_code == 200
+    assert json.loads(to_resp.body)["reason_code"] == "timeout"
+    assert not sem.locked()

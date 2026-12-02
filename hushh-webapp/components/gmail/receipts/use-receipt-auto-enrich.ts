@@ -13,6 +13,8 @@ import {
 
 export const MAX_AUTO_ENRICH_PER_SESSION = 2;
 export const AUTO_ENRICH_TIMEOUT_MS = 20_000;
+const AUTO_ENRICH_BUSY_RETRY_MS = 1_500;
+const MAX_BUSY_RETRIES_PER_ROW = 1;
 
 export type ReceiptResolveOutcome = {
   status: "resolved" | "unchanged" | "unavailable";
@@ -46,38 +48,100 @@ function isPageVisibleAndOnline(): boolean {
   return isNetworkOnline();
 }
 
+function isTransientResolveBusyError(error: unknown): boolean {
+  const code = typeof (error as { code?: unknown })?.code === "string"
+    ? (error as { code: string }).code
+    : null;
+  const status = typeof (error as { status?: unknown })?.status === "number"
+    ? (error as { status: number }).status
+    : null;
+  return code === "GMAIL_RECEIPT_RESOLVE_BUSY" || status === 503;
+}
+
+function isAbortLikeError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException || error instanceof Error) &&
+    error.name === "AbortError"
+  );
+}
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+type SingleAutoEnrichResult =
+  | { kind: "settled"; outcome: ReceiptResolveOutcome }
+  | { kind: "aborted" }
+  | { kind: "busy" }
+  | { kind: "failed" };
+
 async function runSingleAutoEnrich(params: {
   key: string;
   sessionSignal: AbortSignal;
-  epoch: number;
   resolver: ResolveReceiptHandler;
-  unavailable: Set<string>;
   onResolvingChange?: (key: string, resolving: boolean) => void;
-  onResolvedItem?: (key: string, result: ReceiptResolveOutcome) => void;
-}): Promise<void> {
-  const { key, sessionSignal, epoch, resolver, unavailable, onResolvingChange, onResolvedItem } = params;
+}): Promise<SingleAutoEnrichResult> {
+  const { key, sessionSignal, resolver, onResolvingChange } = params;
   const rowController = new AbortController();
-  const abortRow = () => rowController.abort();
-  sessionSignal.addEventListener("abort", abortRow, { once: true });
-  const timer = setTimeout(abortRow, AUTO_ENRICH_TIMEOUT_MS);
+  let timedOut = false;
+  const abortFromSession = () => rowController.abort(new DOMException("Auto-enrich paused.", "AbortError"));
+  sessionSignal.addEventListener("abort", abortFromSession, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    rowController.abort(new DOMException("Auto-enrich timed out.", "TimeoutError"));
+  }, AUTO_ENRICH_TIMEOUT_MS);
   onResolvingChange?.(key, true);
+  let onRowAbort: (() => void) | null = null;
   try {
-    const result = await resolver(key, {
-      signal: rowController.signal,
-      timeoutMs: AUTO_ENRICH_TIMEOUT_MS,
+    const abortedPromise = new Promise<never>((_, reject) => {
+      onRowAbort = () => {
+        const reason = rowController.signal.reason;
+        reject(
+          reason instanceof Error || reason instanceof DOMException
+            ? reason
+            : new DOMException("Auto-enrich cancelled.", "AbortError"),
+        );
+      };
+      if (rowController.signal.aborted) onRowAbort();
+      else rowController.signal.addEventListener("abort", onRowAbort, { once: true });
     });
-    if (result.status !== "resolved") {
-      unavailable.add(key);
+    const outcome = await Promise.race([
+      Promise.resolve().then(() =>
+        resolver(key, {
+          signal: rowController.signal,
+          timeoutMs: AUTO_ENRICH_TIMEOUT_MS,
+        }),
+      ),
+      abortedPromise,
+    ]);
+    if (sessionSignal.aborted) return { kind: "aborted" };
+    return { kind: "settled", outcome };
+  } catch (error) {
+    if (sessionSignal.aborted || (!timedOut && isAbortLikeError(error))) {
+      return { kind: "aborted" };
     }
-    if (!rowController.signal.aborted && isVaultSessionEpochCurrent(epoch)) {
-      onResolvedItem?.(key, result);
+    if (!timedOut && isTransientResolveBusyError(error)) {
+      return { kind: "busy" };
     }
-  } catch {
-    // Never loop on failed or timed-out rows within this session.
-    unavailable.add(key);
+    return { kind: "failed" };
   } finally {
     clearTimeout(timer);
-    sessionSignal.removeEventListener("abort", abortRow);
+    if (onRowAbort) {
+      rowController.signal.removeEventListener("abort", onRowAbort);
+      onRowAbort = null;
+    }
+    sessionSignal.removeEventListener("abort", abortFromSession);
     onResolvingChange?.(key, false);
   }
 }
@@ -105,8 +169,11 @@ export function useReceiptAutoEnrich({
   const [wakeTick, setWakeTick] = useState(0);
   const attemptedRef = useRef<Set<string>>(new Set());
   const unavailableRef = useRef<Set<string>>(new Set());
+  const busyRetriesRef = useRef<Map<string, number>>(new Map());
   const enrichedCountRef = useRef(0);
   const inFlightRef = useRef(false);
+  const activeRunIdRef = useRef(0);
+  const mountedRef = useRef(true);
   const sessionAbortRef = useRef<AbortController | null>(null);
   const sessionEpochRef = useRef(snapshotVaultSessionEpoch());
 
@@ -121,12 +188,22 @@ export function useReceiptAutoEnrich({
   eligibleKeysRef.current = eligibleKeys;
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeRunIdRef.current += 1;
     attemptedRef.current.clear();
     unavailableRef.current.clear();
+    busyRetriesRef.current.clear();
     enrichedCountRef.current = 0;
   }, [accountKey]);
 
   useEffect(() => {
+    activeRunIdRef.current += 1;
     if (!enabled) {
       sessionAbortRef.current?.abort();
       sessionAbortRef.current = null;
@@ -138,22 +215,28 @@ export function useReceiptAutoEnrich({
 
     const handleVisibilityOrNetwork = () => {
       if (!isPageVisibleAndOnline() || !isVaultSessionEpochCurrent(epoch)) {
+        activeRunIdRef.current += 1;
         sessionAbortRef.current?.abort();
         return;
       }
       if (!sessionAbortRef.current || sessionAbortRef.current.signal.aborted) {
+        activeRunIdRef.current += 1;
         sessionAbortRef.current = new AbortController();
       }
       setWakeTick((tick) => tick + 1);
     };
     const unsubscribeEpoch = subscribeVaultSessionEpoch(() => {
-      if (!isVaultSessionEpochCurrent(epoch)) sessionAbortRef.current?.abort();
+      if (!isVaultSessionEpochCurrent(epoch)) {
+        activeRunIdRef.current += 1;
+        sessionAbortRef.current?.abort();
+      }
     });
 
     document.addEventListener("visibilitychange", handleVisibilityOrNetwork);
     window.addEventListener("offline", handleVisibilityOrNetwork);
     window.addEventListener("online", handleVisibilityOrNetwork);
     return () => {
+      activeRunIdRef.current += 1;
       sessionAbortRef.current?.abort();
       sessionAbortRef.current = null;
       unsubscribeEpoch();
@@ -167,10 +250,12 @@ export function useReceiptAutoEnrich({
     if (!enabled || !eligibleSignature || inFlightRef.current) return;
     const sessionController = sessionAbortRef.current;
     const epoch = sessionEpochRef.current;
+    const runId = activeRunIdRef.current;
     if (!sessionController || sessionController.signal.aborted) return;
 
     const run = async () => {
       const canContinue = () =>
+        activeRunIdRef.current === runId &&
         !sessionController.signal.aborted &&
         sessionAbortRef.current === sessionController &&
         isVaultSessionEpochCurrent(epoch) &&
@@ -186,20 +271,47 @@ export function useReceiptAutoEnrich({
           );
           const resolver = callbacksRef.current.onResolveReceipt;
           if (!nextKey || !resolver) break;
-          attemptedRef.current.add(nextKey);
-          enrichedCountRef.current += 1;
-          await runSingleAutoEnrich({
+          const result = await runSingleAutoEnrich({
             key: nextKey,
             sessionSignal: sessionController.signal,
-            epoch,
             resolver,
-            unavailable: unavailableRef.current,
             onResolvingChange: callbacksRef.current.onResolvingChange,
-            onResolvedItem: callbacksRef.current.onResolvedItem,
           });
+          if (activeRunIdRef.current !== runId || result.kind === "aborted") {
+            // Benign abort or account/session switch: never burn quota or blacklist across accounts.
+            break;
+          }
+          if (result.kind === "busy") {
+            const retries = busyRetriesRef.current.get(nextKey) ?? 0;
+            if (retries < MAX_BUSY_RETRIES_PER_ROW) {
+              busyRetriesRef.current.set(nextKey, retries + 1);
+              const waited = await waitAbortable(AUTO_ENRICH_BUSY_RETRY_MS, sessionController.signal);
+              if (!waited || !canContinue()) break;
+              continue;
+            }
+            attemptedRef.current.add(nextKey);
+            unavailableRef.current.add(nextKey);
+            enrichedCountRef.current += 1;
+            continue;
+          }
+          attemptedRef.current.add(nextKey);
+          enrichedCountRef.current += 1;
+          if (result.kind === "failed") {
+            unavailableRef.current.add(nextKey);
+            continue;
+          }
+          if (result.outcome.status !== "resolved") {
+            unavailableRef.current.add(nextKey);
+          }
+          if (isVaultSessionEpochCurrent(epoch) && activeRunIdRef.current === runId) {
+            callbacksRef.current.onResolvedItem?.(nextKey, result.outcome);
+          }
         }
       } finally {
         inFlightRef.current = false;
+        if (mountedRef.current && activeRunIdRef.current !== runId) {
+          setWakeTick((tick) => tick + 1);
+        }
       }
     };
 

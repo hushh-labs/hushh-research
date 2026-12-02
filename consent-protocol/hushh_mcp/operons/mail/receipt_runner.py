@@ -177,6 +177,7 @@ class _PooledBatchRunner:
     runner: Runner
     session_service: InMemorySessionService
     plugin: InvocationBudgetPlugin
+    grounding_plugin: ReceiptGroundingPlugin
     worker_names: tuple[str, ...]
 
 
@@ -231,7 +232,7 @@ def _build_batch_runner(
     output_schema: Any,
     worker_count: int,
     model: Any | None,
-) -> tuple[_PooledBatchRunner, bool]:
+) -> tuple[_PooledBatchRunner, bool, list[Runner]]:
     configured_model = resolve_fleet_model_name(gene.model.name)
     poolable = model is None
     resolved_model = (
@@ -246,7 +247,7 @@ def _build_batch_runner(
     pool_key = (configured_model, str(gene.id), worker_count, cache_cfg is not None)
     if poolable and pool_key in _RUNNER_POOL:
         _RUNNER_POOL.move_to_end(pool_key)
-        return _RUNNER_POOL[pool_key], True
+        return _RUNNER_POOL[pool_key], True, []
 
     worker_names = tuple(f"receipt_batch_worker_{idx}" for idx in range(worker_count))
     workers = _create_workers(
@@ -274,6 +275,7 @@ def _build_batch_runner(
         sub_agents=[preparse, *extract_stage, fallback_gate],
     )
     plugin = InvocationBudgetPlugin()
+    grounding_plugin = ReceiptGroundingPlugin()
     telemetry_plugin = ReceiptTelemetryPlugin(
         stage="batch_extract",
         default_cache_mode="explicit_adk" if cache_cfg is not None else "implicit_only",
@@ -284,7 +286,7 @@ def _build_batch_runner(
         "root_agent": root_agent,
         "plugins": [
             plugin,
-            ReceiptGroundingPlugin(),
+            grounding_plugin,
             telemetry_plugin,
             *product_activity_plugins("agent_email"),
         ],
@@ -297,13 +299,16 @@ def _build_batch_runner(
         runner=Runner(app=App(**app_kwargs), session_service=session_service),
         session_service=session_service,
         plugin=plugin,
+        grounding_plugin=grounding_plugin,
         worker_names=worker_names,
     )
+    evicted: list[Runner] = []
     if poolable:
         while len(_RUNNER_POOL) >= _POOL_MAX_SIZE:
-            _RUNNER_POOL.popitem(last=False)
+            _evicted_key, evicted_bundle = _RUNNER_POOL.popitem(last=False)
+            evicted.append(evicted_bundle.runner)
         _RUNNER_POOL[pool_key] = bundle
-    return bundle, poolable
+    return bundle, poolable, evicted
 
 
 def _decode_branch_results(
@@ -436,22 +441,29 @@ async def run_receipt_batches(
 
     chunks = split_candidate_batches(candidates, target_batch_size=target_batch_size)
     worker_count = len(chunks)
-    bundle, is_pooled = _build_batch_runner(
+    bundle, is_pooled, evicted = _build_batch_runner(
         gene=gene, output_schema=output_schema, worker_count=worker_count, model=model
     )
     session_id = f"rcpt_batch_{uuid.uuid4().hex}"
     session_state, branch_meta = _prepare_batch_session_state(
         session_id=session_id, chunks=chunks, worker_names=bundle.worker_names
     )
-    bundle.plugin.register(session_id, limit=worker_count)
-    await bundle.session_service.create_session(
-        app_name=bundle.app_name, user_id=user_id, session_id=session_id, state=session_state
-    )
-    with (
-        HushhContext(user_id=user_id, consent_token=consent_token),
-        bind_validated_output_schema(output_schema),
-    ):
-        try:
+    registered = False
+    created_session = False
+    raw_outputs: dict[str, str] = {}
+    run_error: BaseException | None = None
+    inv_snapshot: _InvocationState | None = None
+    try:
+        bundle.plugin.register(session_id, limit=worker_count)
+        registered = True
+        await bundle.session_service.create_session(
+            app_name=bundle.app_name, user_id=user_id, session_id=session_id, state=session_state
+        )
+        created_session = True
+        with (
+            HushhContext(user_id=user_id, consent_token=consent_token),
+            bind_validated_output_schema(output_schema),
+        ):
             raw_outputs, run_error = await _collect_worker_outputs(
                 bundle=bundle,
                 user_id=user_id,
@@ -459,19 +471,27 @@ async def run_receipt_batches(
                 worker_count=worker_count,
                 timeout_seconds=timeout_seconds,
             )
-        finally:
+    finally:
+        if registered:
             inv_snapshot = bundle.plugin.clear(session_id)
+        bundle.grounding_plugin.clear(session_id)
+        if created_session:
             try:
                 await bundle.session_service.delete_session(
                     app_name=bundle.app_name, user_id=user_id, session_id=session_id
                 )
             except Exception:  # noqa: BLE001 - best-effort cleanup
                 pass
-            if not is_pooled:
-                try:
-                    await _close_runner(bundle.runner)
-                except Exception:  # noqa: BLE001 - never mask caller result/error
-                    _logger.warning("receipt_batch_runner.close_failed")
+        if not is_pooled:
+            try:
+                await _close_runner(bundle.runner)
+            except Exception:  # noqa: BLE001 - never mask caller result/error
+                _logger.warning("receipt_batch_runner.close_failed")
+        for evicted_runner in evicted:
+            try:
+                await _close_runner(evicted_runner)
+            except Exception:  # noqa: BLE001 - never mask caller result/error
+                _logger.warning("receipt_batch_runner.evicted_close_failed")
 
     if isinstance(run_error, asyncio.CancelledError):
         raise run_error

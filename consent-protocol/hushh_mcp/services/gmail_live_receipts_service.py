@@ -52,7 +52,11 @@ from hushh_mcp.operons.mail.merchant_domain import (
     merchant_matches_domain,
     resolve_sender_domain_hint,
 )
-from hushh_mcp.operons.mail.money_normalizer import parse_locale_decimal
+from hushh_mcp.operons.mail.money_normalizer import (
+    format_canonical_decimal,
+    parse_locale_decimal,
+    parse_model_amount_value,
+)
 from hushh_mcp.operons.mail.receipt_grounding_plugin import (
     grounded_money_enabled,
     verify_grounded_money,
@@ -72,6 +76,7 @@ from hushh_mcp.operons.mail.receipt_runner import (
     batch_extractor_enabled,
     run_receipt_batches,
 )
+from hushh_mcp.operons.mail.text_hygiene import normalize_clean_text
 from hushh_mcp.runtime_settings import get_core_security_settings
 from hushh_mcp.services.calendar_email_followup_account import (
     SelectedMailAccessError,
@@ -157,6 +162,10 @@ _BATCH_TIMEOUT_SECONDS = 25.0
 _QUARANTINE_CONCURRENCY = 2
 _QUARANTINE_TIMEOUT_SECONDS = 14.0
 _QUARANTINE_MAX_PER_PAGE = 8
+_GMAIL_403_TRANSIENT_REASONS = frozenset(
+    {"rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "backendError"}
+)
+_MAX_ERROR_BODY_BYTES = 4_096
 _EXTRACTOR_RETRIES = 1
 # Transient model failures and unverifiable answers are asked once more. After
 # that, a transient failure fails the page typed so the device retries it, and
@@ -287,9 +296,7 @@ class _ScanLease:
 
 
 def _text(value: Any, maximum: int) -> str:
-    raw = value if isinstance(value, str) else ""
-    normalized = " ".join(raw.replace("\x00", " ").split())
-    return normalized[:maximum]
+    return normalize_clean_text(value, limit=maximum)
 
 
 def _header_map(message: dict[str, Any]) -> dict[str, str]:
@@ -961,9 +968,17 @@ def _validated_projection(
                 status_code=502,
                 code="GMAIL_RECEIPT_EXTRACTION_UNVERIFIED",
             )
-        amount = float(total["amount"]) if total else None
-        amount_decimal = str(total["amount"]) if total else None
-        currency = str(total["currency"]) if total else None
+        if total:
+            currency = str(total["currency"])
+            total_dec = parse_model_amount_value(total.get("amount"), currency=currency)
+            amount = float(total_dec) if total_dec is not None else float(total["amount"])
+            amount_decimal = (
+                format_canonical_decimal(total_dec, currency) if total_dec is not None else None
+            )
+        else:
+            amount = None
+            amount_decimal = None
+            currency = None
         amount_excerpt = total.get("excerpt") if total else None
         meta_outcome = verify_grounded_money({"line_items": model.get("line_items")}, evidence)
         line_items = list(meta_outcome.line_items)
@@ -1696,6 +1711,35 @@ class GmailLiveReceiptsService:
                 authority=authority, require_access=authority.require_access
             )
 
+    @staticmethod
+    async def _is_transient_403(response: httpx.Response) -> bool:
+        buf = bytearray()
+        try:
+            if response.is_stream_consumed:
+                buf.extend(response.content[:_MAX_ERROR_BODY_BYTES])
+            else:
+                async for chunk in response.aiter_raw():
+                    buf.extend(chunk[: _MAX_ERROR_BODY_BYTES - len(buf)])
+                    if len(buf) >= _MAX_ERROR_BODY_BYTES:
+                        break
+        except Exception:  # noqa: BLE001
+            return False
+        try:
+            payload = json.loads(buf)
+        except (ValueError, UnicodeError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        err = payload.get("error")
+        if not isinstance(err, dict):
+            return False
+        errors = err.get("errors")
+        if isinstance(errors, list):
+            for entry in errors:
+                if isinstance(entry, dict) and entry.get("reason") in _GMAIL_403_TRANSIENT_REASONS:
+                    return True
+        return err.get("reason") in _GMAIL_403_TRANSIENT_REASONS
+
     async def _get_once(
         self,
         *,
@@ -1735,6 +1779,13 @@ class GmailLiveReceiptsService:
                         code="GMAIL_REAUTH_REQUIRED",
                     )
                 if response.status_code == 403:
+                    if await self._is_transient_403(response):
+                        raise GmailApiError(
+                            "Gmail is temporarily unavailable.",
+                            status_code=503,
+                            code="GMAIL_PROVIDER_UNAVAILABLE",
+                            provider_status_code=403,
+                        )
                     raise GmailApiError(
                         "Reconnect Gmail to continue scanning receipts.",
                         status_code=401,
@@ -2222,10 +2273,18 @@ class GmailLiveReceiptsService:
         if not quarantine_refs:
             return
         deduped_refs = list(dict.fromkeys(quarantine_refs))
-        bounded_refs = deduped_refs[:_QUARANTINE_MAX_PER_PAGE]
-        for ref in deduped_refs[_QUARANTINE_MAX_PER_PAGE:]:
-            orig_idx, _msg, evidence, _mi = by_ref[ref]
-            results[orig_idx] = (None, evidence, _UNREADABLE)
+        if len(deduped_refs) > _QUARANTINE_MAX_PER_PAGE:
+            _logger.warning(
+                "live_receipt_batch_quarantine_overflow refs=%d cap=%d",
+                len(deduped_refs),
+                _QUARANTINE_MAX_PER_PAGE,
+            )
+            raise GmailApiError(
+                "Receipt extraction is temporarily unavailable.",
+                status_code=503,
+                code="GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE",
+            )
+        bounded_refs = deduped_refs
         quarantine_sem = asyncio.Semaphore(_QUARANTINE_CONCURRENCY)
         tasks = [
             asyncio.create_task(

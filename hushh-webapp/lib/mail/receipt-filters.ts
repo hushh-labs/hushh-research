@@ -1,5 +1,6 @@
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import {
+  fnv1aHash,
   resolveReceiptIconHint,
   sanitizeCategoryLabel,
   type ReceiptIconHint,
@@ -86,25 +87,62 @@ function safeJson(raw: string): unknown {
   }
 }
 
-export function loadFilterSelection(): ReceiptFilterSelection {
+function scopedFilterStorageKey(scopeKey: string | null | undefined): string | null {
+  const normalized = String(scopeKey || "").trim();
+  if (!normalized) return null;
+  return `${STORAGE_KEY}:${fnv1aHash(normalized).toString(36)}`;
+}
+
+export function loadFilterSelection(scopeKey?: string | null): ReceiptFilterSelection {
   try {
+    const scopedKey = scopedFilterStorageKey(scopeKey);
+    if (scopedKey) {
+      const scopedRaw = window.sessionStorage.getItem(scopedKey);
+      if (scopedRaw !== null) {
+        return parseFilterSelection(scopedRaw);
+      }
+      const legacy = window.sessionStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacy !== null) {
+        const parsed = parseFilterSelection(legacy);
+        return { date: parsed.date, type: parsed.type, category: "all" };
+      }
+      return DEFAULT_FILTERS;
+    }
     const raw =
       window.sessionStorage.getItem(STORAGE_KEY) ??
       window.sessionStorage.getItem(LEGACY_STORAGE_KEY);
-    return parseFilterSelection(raw);
+    const parsed = parseFilterSelection(raw);
+    // Unscoped reads must never expose another owner's custom category filter.
+    return { date: parsed.date, type: parsed.type, category: "all" };
   } catch {
     return DEFAULT_FILTERS;
   }
 }
 
-export function saveFilterSelection(selection: ReceiptFilterSelection): void {
+export function saveFilterSelection(
+  selection: ReceiptFilterSelection,
+  scopeKey?: string | null,
+): void {
   try {
+    const scopedKey = scopedFilterStorageKey(scopeKey);
+    if (scopedKey) {
+      window.sessionStorage.setItem(
+        scopedKey,
+        JSON.stringify({
+          date: selection.date,
+          type: selection.type,
+          category: selection.category ?? "all",
+        }),
+      );
+      window.sessionStorage.removeItem(STORAGE_KEY);
+      return;
+    }
     window.sessionStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
         date: selection.date,
         type: selection.type,
-        category: selection.category ?? "all",
+        category: "all",
       }),
     );
   } catch {

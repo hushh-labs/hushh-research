@@ -71,11 +71,18 @@ export function ReceiptCategoryPicker({
   }, [open, canApplyMerchant, merchantReceiptCount, currentCategory, currentIconHint]);
 
   useBackLayer(pathname, open ? 3 : 0, () => {
+    if (saving) return true;
     onOpenChange(false);
     return true;
   });
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && saving) return;
+    onOpenChange(nextOpen);
+  };
+
   const handleSelect = async (category: string, iconHint: ReceiptIconHint) => {
+    if (saving) return;
     const clean = sanitizeCategoryLabel(category);
     if (!clean) {
       setError("Use 2–40 plain letters or numbers (up to 4 words).");
@@ -96,17 +103,18 @@ export function ReceiptCategoryPicker({
   return (
     <AdaptiveDetailSurface
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       title="Choose category"
       description={merchantName || undefined}
+      headerTextOverflow="wrap"
       mobilePresentation="sheet"
       desktopMaxWidthClassName="sm:!max-w-[440px]"
       bodyClassName="py-3"
     >
-      <div className="space-y-4" data-testid="receipt-category-picker">
+      <div className="min-w-0 space-y-4" data-testid="receipt-category-picker">
         {canApplyMerchant ? (
           <div
-            className="grid grid-cols-2 gap-2 rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-1"
+            className="grid min-w-0 grid-cols-2 gap-2 rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-1"
             role="radiogroup"
             aria-label="Apply category change to"
           >
@@ -114,10 +122,12 @@ export function ReceiptCategoryPicker({
               type="button"
               role="radio"
               aria-checked={scope === "merchant"}
+              disabled={saving}
               onClick={() => setScope("merchant")}
+              title={`All ${merchantName} (${Math.max(1, merchantReceiptCount)})`}
               data-testid="category-scope-merchant"
               className={cn(
-                "min-h-10 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+                "min-h-10 min-w-0 truncate rounded-full px-3 py-1.5 text-xs font-medium transition-colors [unicode-bidi:isolate] disabled:opacity-60",
                 scope === "merchant"
                   ? "bg-foreground text-background"
                   : "text-muted-foreground hover:text-foreground",
@@ -129,10 +139,11 @@ export function ReceiptCategoryPicker({
               type="button"
               role="radio"
               aria-checked={scope === "receipt"}
+              disabled={saving}
               onClick={() => setScope("receipt")}
               data-testid="category-scope-receipt"
               className={cn(
-                "min-h-10 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+                "min-h-10 min-w-0 truncate rounded-full px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-60",
                 scope === "receipt"
                   ? "bg-foreground text-background"
                   : "text-muted-foreground hover:text-foreground",
@@ -162,11 +173,11 @@ export function ReceiptCategoryPicker({
                   disabled={saving}
                   onClick={() => void handleSelect(option.label, option.iconHint)}
                   data-testid={`category-option-${option.label}`}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-foreground/[0.04]"
+                  className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-foreground/[0.04] disabled:opacity-60"
                 >
                   <span className="flex min-w-0 items-center gap-3">
                     <Icon className={cn("size-[18px] shrink-0", visual.toneClass)} weight="regular" />
-                    <span className="truncate font-medium text-foreground">{option.label}</span>
+                    <span className="truncate font-medium text-foreground [unicode-bidi:isolate]">{option.label}</span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
                     {option.count > 0 ? <span>{option.count}</span> : null}
@@ -182,6 +193,7 @@ export function ReceiptCategoryPicker({
           <Button
             type="button"
             variant="outline"
+            disabled={saving}
             className="min-h-11 w-full gap-2"
             data-testid="create-category-trigger"
             onClick={() => setCreating(true)}
@@ -191,13 +203,14 @@ export function ReceiptCategoryPicker({
           </Button>
         ) : (
           <div
-            className="space-y-3 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-3.5"
+            className="min-w-0 space-y-3 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-3.5"
             data-testid="create-category-form"
           >
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-muted-foreground">Category name</span>
               <Input
                 value={customName}
+                disabled={saving}
                 onChange={(event) => {
                   setCustomName(event.target.value);
                   setError(null);
@@ -210,7 +223,7 @@ export function ReceiptCategoryPicker({
             </label>
             <div className="space-y-1.5">
               <span className="text-xs font-medium text-muted-foreground">Icon</span>
-              <div className="grid grid-cols-8 gap-1.5" role="radiogroup" aria-label="Category icon">
+              <div className="grid grid-cols-4 gap-2 sm:grid-cols-8 sm:gap-1.5" role="radiogroup" aria-label="Category icon">
                 {RECEIPT_ICON_HINTS.map((token) => {
                   const visual = RECEIPT_ICON_CATALOG[token];
                   const Icon = visual.icon;
@@ -220,12 +233,13 @@ export function ReceiptCategoryPicker({
                       key={token}
                       type="button"
                       role="radio"
+                      disabled={saving}
                       aria-label={visual.label}
                       aria-checked={active}
                       onClick={() => setCustomIcon(token)}
                       data-testid={`category-icon-${token}`}
                       className={cn(
-                        "inline-flex size-9 items-center justify-center rounded-[10px] border transition-colors",
+                        "inline-flex min-h-10 w-full items-center justify-center rounded-[10px] border transition-colors disabled:opacity-60",
                         active
                           ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]"
                           : "border-transparent bg-background/60 hover:border-border",
@@ -241,6 +255,7 @@ export function ReceiptCategoryPicker({
               <Button
                 type="button"
                 variant="outline"
+                disabled={saving}
                 onClick={() => {
                   setCreating(false);
                   setError(null);

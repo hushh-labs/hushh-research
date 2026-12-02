@@ -575,10 +575,12 @@ export async function ownerPodRequest(
     : await ports.fetch(`${endpoint.url}/api/one/pod/${path}`, request);
   const staleForgetEpoch =
     route === "browser/sessions/forget" && response.status === 403;
+  const isOptionalCapabilityProbe =
+    /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/sync-hint$/.test(route);
   if (
     response.status === 401 ||
     staleForgetEpoch ||
-    (!chatTurn && method === "GET" && response.status === 404)
+    (!chatTurn && method === "GET" && response.status === 404 && !isOptionalCapabilityProbe)
   ) {
     const refreshed =
       typeof ownerPod.refreshEndpointFromHub === "function"

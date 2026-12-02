@@ -194,14 +194,18 @@ async def _admitted(authorization: str | None, request: Request):
     authority, claims = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
     permit = None
     current = asyncio.current_task()
+    finished = asyncio.Event()
 
     async def disconnect():
-        while True:
+        while not finished.is_set():
             if await request.is_disconnected():
-                if current is not None:
+                if not finished.is_set() and current is not None:
                     current.cancel()
                 return
-            await asyncio.sleep(0.5)
+            if finished.is_set():
+                return
+            with suppress(TimeoutError):
+                await asyncio.wait_for(finished.wait(), timeout=0.5)
 
     watcher = asyncio.create_task(disconnect())
     try:
@@ -226,6 +230,7 @@ async def _admitted(authorization: str | None, request: Request):
     except ValueError:
         raise HTTPException(422, detail={"code": "COMMAND_ASSESSMENT_INVALID"}) from None
     finally:
+        finished.set()
         watcher.cancel()
         with suppress(asyncio.CancelledError):
             await watcher

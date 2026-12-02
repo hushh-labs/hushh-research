@@ -4,7 +4,7 @@ import { buildRecentReceiptRows, type RecentReceiptRow } from "@/lib/profile/gma
 import type { ReceiptListItem } from "@/lib/services/gmail-receipts-service";
 
 import { detectRecurringBills } from "../receipt-recurring-detect";
-import { DEFAULT_FILTERS, filterReceiptRows, parseFilterSelection } from "../receipt-filters";
+import { DEFAULT_FILTERS, filterReceiptRows, loadFilterSelection, parseFilterSelection, saveFilterSelection } from "../receipt-filters";
 import { buildReceiptInsights } from "../receipt-insights";
 import { summarizeMonth } from "../receipt-month-summary";
 
@@ -51,6 +51,14 @@ describe("month summary", () => {
     const month = summarizeMonth(rows([receipt({ amount: 5000, status: "payment_failed" })]));
     expect([month.paymentCount, month.net]).toEqual([0, []]);
   });
+
+  it("prefers exact amountDecimal minor units for 3-decimal KWD totals without float drift", () => {
+    const month = summarizeMonth(rows([
+      receipt({ merchant_name: "Kuwait Roasters", amount: 12.345000000000001, amount_decimal: "12.345", currency: "KWD" }),
+      receipt({ merchant_name: "Kuwait Cafe", amount: 0.655, amount_decimal: "0.655", currency: "KWD" }),
+    ]));
+    expect(month.net).toEqual([{ currency: "KWD", minor: 13000 }]);
+  });
 });
 
 describe("filters", () => {
@@ -59,6 +67,19 @@ describe("filters", () => {
     expect(parseFilterSelection('{"date":"someday","type":"due"}')).toEqual(DEFAULT_FILTERS);
     expect(parseFilterSelection("overdue")).toEqual({ date: "all", type: "overdue", category: "all" });
     expect(parseFilterSelection(null)).toEqual(DEFAULT_FILTERS);
+  });
+
+  it("scopes persisted custom category filters so Owner A never leaks to Owner B", () => {
+    window.sessionStorage.clear();
+    saveFilterSelection({ date: "last_30_days", type: "paid", category: "Medical Therapy" }, "owner-A\u0000acct-A");
+    expect(loadFilterSelection("owner-A\u0000acct-A")).toEqual({
+      date: "last_30_days",
+      type: "paid",
+      category: "Medical Therapy",
+    });
+    expect(loadFilterSelection("owner-B\u0000acct-B")).toEqual(DEFAULT_FILTERS);
+    expect(loadFilterSelection()).toEqual(DEFAULT_FILTERS);
+    window.sessionStorage.clear();
   });
 
   it("filters by date, type, and dynamic category together with search", () => {

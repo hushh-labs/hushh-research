@@ -60,7 +60,7 @@ MAX_OWNER_VOCABULARY = 40
 MAX_OWNER_OVERRIDES = 60
 
 _FORBIDDEN_RE = re.compile(
-    r"https?://|www\.|mailto:|@|[<>]|[\x00-\x1f\x7f]|UNTRUSTED_EMAIL",
+    r"https?://|www\.|mailto:|@|[<>]|[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]|UNTRUSTED_EMAIL",
     re.IGNORECASE,
 )
 _ALLOWED_CHARS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 &/'+\-().,]*$")
@@ -102,12 +102,32 @@ _ACRONYMS: dict[str, str] = {
 _LEGACY_CATEGORY_ICON_HINTS: dict[str, ReceiptIconHint] = {
     "shopping": "shopping",
     "food": "food",
+    "food & dining": "food",
+    "groceries": "food",
     "travel": "travel",
+    "flights": "travel",
     "transport": "transport",
+    "software": "software",
     "software & subscriptions": "software",
     "subscription": "software",
+    "ai tools": "software",
+    "cloud": "cloud",
     "cloud & infra": "cloud",
+    "saas & cloud": "cloud",
     "bills": "bills",
+    "bills & utilities": "bills",
+    "health": "health",
+    "health & fitness": "health",
+    "entertainment": "entertainment",
+    "education": "education",
+    "finance": "finance",
+    "finance & insurance": "finance",
+    "home": "home",
+    "home services": "home",
+    "donations": "donations",
+    "taxes": "taxes",
+    "taxes & fees": "taxes",
+    "services": "services",
     "uncategorized": "general",
     "other": "general",
 }
@@ -205,7 +225,7 @@ def validate_owner_merchant_overrides(items: Any) -> list[dict[str, str]]:
         if not isinstance(merchant_raw, str):
             continue
         merchant = " ".join(merchant_raw.replace("\x00", " ").split()).strip()
-        if not (2 <= len(merchant) <= 100) or _FORBIDDEN_RE.search(merchant):
+        if not (1 <= len(merchant) <= 100) or _FORBIDDEN_RE.search(merchant):
             continue
         category = normalize_dynamic_category(raw.get("category"))
         if not category:

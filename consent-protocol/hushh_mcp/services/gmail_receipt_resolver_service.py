@@ -8,6 +8,7 @@ import binascii
 import hmac
 import re
 from collections.abc import Awaitable, Callable, Sequence
+from email.utils import parseaddr
 from functools import partial
 from typing import Any
 
@@ -32,6 +33,7 @@ from hushh_mcp.operons.mail.receipt_resolver_tools import (
     ResolverAttachmentRef,
     ResolverToolSession,
 )
+from hushh_mcp.operons.mail.text_hygiene import normalize_clean_text
 from hushh_mcp.services.drive_document_processor import IsolatedDocumentParser
 from hushh_mcp.services.gmail_message_text import MessageTextError, cap_utf8, message_text
 from hushh_mcp.services.gmail_receipt_documents import html_fallback, resolvable_attachments
@@ -87,6 +89,22 @@ def _decode_attachment_b64(data: Any) -> bytes:
     return raw if 0 < len(raw) <= MAX_ATTACHMENT_BYTES else b""
 
 
+def _sender_domain_from_header(raw_from: str) -> str:
+    _display, addr = parseaddr(raw_from[:2_048])
+    cleaned = addr.strip().lower()
+    if cleaned.count("@") != 1:
+        return ""
+    return cleaned.rsplit("@", 1)[1].rstrip(".")[:120]
+
+
+def _sender_display_name(raw_from: str) -> str:
+    display, _addr = parseaddr(raw_from[:2_048])
+    cleaned = normalize_clean_text(display, limit=120)
+    if not cleaned or "@" in cleaned:
+        return ""
+    return cleaned
+
+
 async def _fetch_thread_siblings(
     live: Any,
     client: httpx.AsyncClient,
@@ -124,6 +142,7 @@ async def _fetch_thread_siblings(
             {
                 "subject": _header_value(msg, "subject"),
                 "date": _header_value(msg, "date"),
+                "sender_domain": _sender_domain_from_header(_header_value(msg, "from")),
                 "snippet": str(msg.get("snippet") or ""),
                 "excerpt": _extract_body_excerpt(msg.get("payload")),
             }
@@ -160,7 +179,7 @@ async def _parse_pdf_text(content: bytes) -> str:
     try:
         parsed = await IsolatedDocumentParser().parse(content=content, mime_type="application/pdf")
         return "\n\n".join(parsed.pages).strip()
-    except DriveReadError:
+    except (DriveReadError, ValueError, RuntimeError, OSError):
         return ""
 
 
@@ -212,7 +231,7 @@ async def _fetch_merchant_peers(
         peers.append(
             {
                 "subject": _header_value(msg, "subject"),
-                "from_name": _header_value(msg, "from"),
+                "from_name": _sender_display_name(_header_value(msg, "from")),
                 "snippet": str(msg.get("snippet") or ""),
             }
         )

@@ -258,7 +258,7 @@ async def advance(
             continue
         newest = max(start, int(batch["newest"]), history_id(pending.get("newest")) or start)
         # Only Gmail's fully drained history supplies the completed highwater.
-        remaining = {"target": pending["target"]} if target > newest else {}
+        remaining = {"target": pending["target"], "binding": binding} if target > newest else {}
         await doorbell._store(
             newest,
             email,

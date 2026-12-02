@@ -6,12 +6,13 @@ Zero imports from ``hushh_mcp.agents``, ``hushh_mcp.tools``, ``hushh_mcp.service
 from __future__ import annotations
 
 import copy
+import os
 import re
 import uuid
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Any
 
-from google.adk.agents import LlmAgent
+from google.adk.agents import LlmAgent, SequentialAgent
 from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.apps import App
 from google.adk.runners import Runner
@@ -36,12 +37,16 @@ from hushh_mcp.operons.mail.merchant_domain import (
     merchant_matches_domain,
     resolve_sender_domain_hint,
 )
-from hushh_mcp.operons.mail.receipt_grounding_plugin import verify_grounded_money
+from hushh_mcp.operons.mail.receipt_grounding_plugin import (
+    AmountProvenance,
+    verify_grounded_money,
+)
 from hushh_mcp.operons.mail.receipt_resolver_tools import (
     ResolverToolSession,
     compute_resolvable_signals,
 )
 from hushh_mcp.operons.mail.receipt_telemetry_plugin import ReceiptTelemetryPlugin
+from hushh_mcp.operons.mail.text_hygiene import normalize_clean_text
 from hushh_mcp.runtime_providers import build_managed_regional_gemini_adk_model
 from hushh_mcp.runtime_providers.gemini_config import (
     build_generate_content_config,
@@ -51,6 +56,17 @@ from hushh_mcp.runtime_providers.gemini_config import (
 from hushh_mcp.runtime_providers.json_schema import bind_validated_output_schema
 
 DEFAULT_OCR_TIMEOUT_SECONDS = 8.0
+_VALID_PROVENANCES: frozenset[str] = frozenset(
+    {"structured_jsonld", "pdf_attachment", "email_body", "subject", "thread", "attachment_ocr"}
+)
+_THREAD_FOLLOWUP_STATUSES: frozenset[str] = frozenset({"refunded", "cancelled", "delivered"})
+
+
+def deep_resolver_enabled() -> bool:
+    """Honor manifest-declared kill switch for Stage-4 deep receipt resolution & OCR."""
+    raw = os.getenv("KAI_RECEIPT_DEEP_RESOLVER_ENABLED", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
 
 _TECH_SENDER_RE = re.compile(
     r"^(?:ship[-_ ]?confirm|no[-_ ]?reply|billing|notifications?|orders?)$", re.I
@@ -117,7 +133,7 @@ def _build_ocr_app(ocr_gene: AgentSubagentConfig, output_schema: Any, model: Any
         description=ocr_gene.description,
         instruction=str(ocr_gene.system_instruction or "").strip(),
         model=resolved_model,
-        mode="chat",
+        mode="single_turn",
         include_contents="none",
         disallow_transfer_to_parent=True,
         disallow_transfer_to_peers=True,
@@ -127,7 +143,7 @@ def _build_ocr_app(ocr_gene: AgentSubagentConfig, output_schema: Any, model: Any
     )
     return App(
         name="hushh_receipt_ocr",
-        root_agent=agent,
+        root_agent=SequentialAgent(name="receipt_ocr_pipeline", sub_agents=[agent]),
         plugins=[
             ReceiptTelemetryPlugin(stage="attachment_ocr", default_cache_mode="off"),
             *product_activity_plugins("agent_email"),
@@ -159,6 +175,8 @@ async def run_receipt_attachment_ocr(
     timeout_seconds: float = DEFAULT_OCR_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     """Run bounded multimodal OCR via ``agent_email_receipt_ocr`` with graceful fallback."""
+    if not deep_resolver_enabled():
+        return {"status": "disabled"}
     app = _build_ocr_app(ocr_gene, output_schema, model)
     session_service = InMemorySessionService()
     runner = Runner(app=app, session_service=session_service)
@@ -204,6 +222,11 @@ async def run_receipt_attachment_ocr(
                 between_event_timeout_s=timeout_seconds,
                 total_timeout_s=timeout_seconds,
             ):
+                if (
+                    getattr(event, "author", None) != "receipt_attachment_ocr"
+                    or not event.is_final_response()
+                ):
+                    continue
                 for part in getattr(getattr(event, "content", None), "parts", None) or ():
                     text = getattr(part, "text", None)
                     if isinstance(text, str) and text and not getattr(part, "thought", False):
@@ -228,7 +251,7 @@ async def run_receipt_attachment_ocr(
 
 
 def _norm_ws(value: Any) -> str:
-    return " ".join(str(value or "").replace("\x00", " ").split())
+    return normalize_clean_text(value)
 
 
 def _combined_corpus(base_evidence: dict[str, Any], session: ResolverToolSession) -> str:
@@ -241,10 +264,8 @@ def _combined_corpus(base_evidence: dict[str, Any], session: ResolverToolSession
     return " ".join(p for p in parts if p)
 
 
-def _normalize_provenance(
-    provenance: str | None,
-) -> Literal["thread", "attachment_ocr", "pdf_attachment", "email_body"]:
-    if provenance in {"thread", "attachment_ocr", "pdf_attachment", "email_body"}:
+def _normalize_provenance(provenance: str | None) -> AmountProvenance:
+    if provenance in _VALID_PROVENANCES:
         return provenance  # type: ignore[return-value]
     return "email_body"
 
@@ -276,13 +297,33 @@ def _apply_money(
     money = verify_grounded_money(raw_output, merged_evidence)
     if money.amount_decimal is None or money.currency is None:
         return False
-    updated["amount"] = money.amount
-    updated["amount_decimal"] = money.amount_decimal
-    updated["currency"] = money.currency
-    updated["amount_provenance"] = _normalize_provenance(money.amount_provenance)
-    if money.line_items:
-        updated["line_items"] = list(money.line_items)
-    if not money.arithmetic_needs_review and updated.get("attention_state") == "needs_review":
+
+    prev_dec = updated.get("amount_decimal")
+    prev_cur = updated.get("currency")
+    prev_lines = updated.get("line_items") or []
+    new_lines = list(money.line_items) if money.line_items else []
+    amount_changed = (money.amount_decimal != prev_dec) or (money.currency != prev_cur)
+    lines_changed = bool(new_lines) and (new_lines != prev_lines)
+    review_escalated = money.arithmetic_needs_review and updated.get("attention_state") in {
+        None,
+        "none",
+    }
+    if not amount_changed and not lines_changed and not review_escalated:
+        return False
+
+    if amount_changed:
+        updated["amount"] = money.amount
+        updated["amount_decimal"] = money.amount_decimal
+        updated["currency"] = money.currency
+        updated["amount_provenance"] = _normalize_provenance(money.amount_provenance)
+    if lines_changed:
+        updated["line_items"] = new_lines
+    if money.arithmetic_needs_review:
+        if updated.get("attention_state") in {None, "none"}:
+            updated["attention_state"] = "needs_review"
+            updated["attention_reason"] = "low_confidence"
+            updated["attention_is_prediction"] = False
+    elif amount_changed and updated.get("attention_state") == "needs_review":
         updated["attention_state"] = "none"
         updated["attention_reason"] = None
     return True
@@ -297,17 +338,16 @@ def _apply_merchant_and_category(
 ) -> bool:
     changed = False
     raw_merchant = raw_output.get("merchant_name")
+    clean_merchant = normalize_clean_text(raw_merchant) if isinstance(raw_merchant, str) else ""
     merchant_quote = _norm_ws(raw_output.get("merchant_evidence"))
     if (
-        isinstance(raw_merchant, str)
-        and 2 <= len(raw_merchant.strip()) <= 200
-        and not _LINK_OR_EMAIL_RE.search(raw_merchant)
-        and not _TECH_SENDER_RE.fullmatch(raw_merchant.strip())
+        2 <= len(clean_merchant) <= 200
+        and not _LINK_OR_EMAIL_RE.search(clean_merchant)
+        and not _TECH_SENDER_RE.fullmatch(clean_merchant)
         and 3 <= len(merchant_quote) <= 240
-        and raw_merchant.strip() in merchant_quote
+        and clean_merchant.casefold() in merchant_quote.casefold()
         and merchant_quote in corpus
     ):
-        clean_merchant = raw_merchant.strip()
         if clean_merchant != updated.get("merchant_name"):
             updated["merchant_name"] = clean_merchant
             hint = resolve_sender_domain_hint(session.sender_domain)
@@ -317,6 +357,8 @@ def _apply_merchant_and_category(
                 and merchant_matches_domain(clean_merchant, hint.registrable_domain)
             ):
                 updated["merchant_domain"] = hint.registrable_domain
+            else:
+                updated["merchant_domain"] = None
             changed = True
 
     norm_cat = normalize_dynamic_category(raw_output.get("category"))
@@ -337,7 +379,7 @@ def _apply_merchant_and_category(
     if norm_cat and (quote_valid or override_match):
         prev_cat = str(updated.get("category") or "")
         if norm_cat != prev_cat and (
-            not prev_cat or prev_cat.casefold() == "uncategorized" or override_match
+            not prev_cat or prev_cat.casefold() in {"uncategorized", "other"} or override_match
         ):
             updated["category"] = norm_cat
             updated["icon_hint"] = normalize_icon_hint(
@@ -365,23 +407,29 @@ def apply_verified_resolution(
         changed = True
     raw_status = raw_output.get("status")
     status_quote = _norm_ws(raw_output.get("status_evidence"))
+    prev_status = updated.get("status")
+    thread_corpus = " ".join(_norm_ws(entry) for entry in session.evidence_pools.get("thread", []))
+    can_update_status = prev_status is None or (
+        prev_status == "paid"
+        and raw_status in _THREAD_FOLLOWUP_STATUSES
+        and bool(status_quote)
+        and status_quote in thread_corpus
+    )
     if (
         isinstance(raw_status, str)
         and raw_status in _VALID_STATUSES
         and 3 <= len(status_quote) <= 240
         and status_quote in corpus
-        and updated.get("status") is None
+        and can_update_status
     ):
         updated["status"] = raw_status
         changed = True
     if changed:
         updated["extraction_tier"] = "tier2_adk_deep"
-        if updated.get("amount") is not None and updated.get("amount_provenance") not in {
-            "thread",
-            "attachment_ocr",
-            "pdf_attachment",
-            "email_body",
-        }:
+        if (
+            updated.get("amount") is not None
+            and updated.get("amount_provenance") not in _VALID_PROVENANCES
+        ):
             updated["amount_provenance"] = "email_body"
         updated["resolvable_signals"] = compute_resolvable_signals(
             amount=updated.get("amount"),
@@ -400,6 +448,7 @@ __all__ = [
     "DEFAULT_OCR_TIMEOUT_SECONDS",
     "MultimodalUnsupportedError",
     "apply_verified_resolution",
+    "deep_resolver_enabled",
     "is_multimodal_unsupported_error",
     "resolve_adk_model",
     "run_receipt_attachment_ocr",

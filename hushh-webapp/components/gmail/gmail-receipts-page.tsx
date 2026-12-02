@@ -518,6 +518,23 @@ function MailPageContent({
     isCurrent: () => gmailOwnerIdRef.current === userId && sealedReceiptAccessRef.current.isUnlocked &&
       sealedReceiptAccessRef.current.key === vaultKey && sealedReceiptAccessRef.current.ownerToken === vaultOwnerToken,
   } : null, [userId, vaultKey, vaultOwnerToken, isVaultUnlocked]);
+  const prefsSession = useMemo(
+    () =>
+      isVaultUnlocked && userId && vaultKey && vaultOwnerToken
+        ? {
+            userId,
+            vaultKey,
+            vaultOwnerToken,
+            privateMailbox: privateMailbox ?? undefined,
+            isCurrent: () =>
+              gmailOwnerIdRef.current === userId &&
+              sealedReceiptAccessRef.current.isUnlocked &&
+              sealedReceiptAccessRef.current.key === vaultKey &&
+              sealedReceiptAccessRef.current.ownerToken === vaultOwnerToken,
+          }
+        : null,
+    [isVaultUnlocked, userId, vaultKey, vaultOwnerToken, privateMailbox],
+  );
   const receiptDisplayScope = userId
     ? `${userId}\u0000${String(receiptAccountKey || "")}`
     : null;
@@ -725,18 +742,19 @@ function MailPageContent({
         throw new Error("Open your private vault to check receipt details.");
       }
       const locator = noticeLocators[sourceId] ?? null;
+      const isCurrent = () =>
+        gmailOwnerIdRef.current === owner &&
+        receiptAccountKeyRef.current === account &&
+        sealedReceiptAccessRef.current.key === vaultKey &&
+        sealedReceiptAccessRef.current.ownerToken === vaultOwnerToken &&
+        sealedReceiptAccessRef.current.isUnlocked &&
+        !receiptReadsClosedRef.current;
       const result = await MailReceiptResourceService.resolveReceipt(
         {
           userId: owner,
           vaultKey,
           vaultOwnerToken,
-          isCurrent: () =>
-            gmailOwnerIdRef.current === owner &&
-            receiptAccountKeyRef.current === account &&
-            sealedReceiptAccessRef.current.key === vaultKey &&
-            sealedReceiptAccessRef.current.ownerToken === vaultOwnerToken &&
-            sealedReceiptAccessRef.current.isUnlocked &&
-            !receiptReadsClosedRef.current,
+          isCurrent,
         },
         account,
         sourceId,
@@ -748,6 +766,9 @@ function MailPageContent({
           timeoutMs: options?.timeoutMs,
         },
       );
+      if (!isCurrent()) {
+        throw new DOMException("Receipt resolution cancelled.", "AbortError");
+      }
       if (result.snapshot) {
         setSavedReceiptSnapshot({
           scope: `${owner}\u0000${account}`,
@@ -780,7 +801,10 @@ function MailPageContent({
         }
         return;
       }
-      const saved = await MailReceiptResourceService.hydrate({ userId: owner, vaultKey, vaultOwnerToken }, receiptAccountKey);
+      const saved = await MailReceiptResourceService.hydrate(
+        { userId: owner, vaultKey, vaultOwnerToken, isCurrent: () => active },
+        receiptAccountKey,
+      );
       if (!active) return;
       setReceiptListReady(true); setReceiptRestoreFailed(false);
       if (saved) { setSavedReceiptSnapshot({ scope: receiptDisplayScope, value: saved }); setTotal(saved.coverage.source_count); }
@@ -2256,16 +2280,7 @@ function MailPageContent({
               accountKey={
                 gmail.status?.google_sub || gmail.status?.google_email || null
               }
-              prefsSession={
-                isVaultUnlocked && userId && vaultKey && vaultOwnerToken
-                  ? {
-                      userId,
-                      vaultKey,
-                      vaultOwnerToken,
-                      privateMailbox: privateMailbox ?? undefined,
-                    }
-                  : null
-              }
+              prefsSession={prefsSession}
               loadReceiptDetail={loadReceiptDetail}
               onReceiptDetailLoaded={handleReceiptDetailLoaded}
               resolvingKeys={receiptResource.resolvingRefs}

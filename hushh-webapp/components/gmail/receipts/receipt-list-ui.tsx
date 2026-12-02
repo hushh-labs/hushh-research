@@ -12,6 +12,7 @@ import {
   type ReceiptFilterSelection,
   type TypeFilter,
 } from "@/lib/mail/receipt-filters";
+import { parseReceiptDate } from "@/lib/mail/receipt-date";
 import { formatMajorCompact, formatMinor } from "@/lib/mail/receipt-money";
 import { type MonthSummary, receiptMoneyKind } from "@/lib/mail/receipt-month-summary";
 import { cn } from "@/lib/utils";
@@ -99,8 +100,8 @@ export function MonthHeader({ label, summary, headingId }: { label: string; summ
   const money = net(summary);
   const caption = ["After refunds", summary.unknownAmountCount ? `${summary.unknownAmountCount} amount${summary.unknownAmountCount === 1 ? "" : "s"} unknown` : null].filter(Boolean).join(" · ");
   return (
-    <div className="flex items-start justify-between gap-3 px-4 pb-3 pt-4" data-testid="receipt-month-summary">
-      <div className="min-w-0">
+    <div className="flex min-w-0 items-start justify-between gap-3 px-4 pb-3 pt-4" data-testid="receipt-month-summary">
+      <div className="min-w-0 flex-1">
         <h3 id={headingId} className={cn(styles.monthTitle, "text-foreground")}>{label}</h3>
         <p className="text-[12px] leading-[18px] text-muted-foreground">
           {summary.paymentCount} payment{summary.paymentCount === 1 ? "" : "s"}
@@ -108,10 +109,10 @@ export function MonthHeader({ label, summary, headingId }: { label: string; summ
           {summary.unconfirmedCount ? ` · ${summary.unconfirmedCount} not confirmed paid` : ""}
         </p>
       </div>
-      <div className="shrink-0 text-right">
-        <p className="text-[18px] leading-[24px] font-bold tabular-nums text-foreground">{money.main}</p>
-        {money.extra.length ? <p className="text-[12px] leading-[18px] tabular-nums text-muted-foreground">+ {money.extra.join(" · ")}</p> : null}
-        <p className="text-[12px] leading-[18px] text-muted-foreground">{caption}</p>
+      <div className="min-w-0 max-w-[58%] break-words text-right">
+        <p className="break-words text-[18px] leading-[24px] font-bold tabular-nums text-foreground">{money.main}</p>
+        {money.extra.length ? <p className="break-words text-[12px] leading-[18px] tabular-nums text-muted-foreground">+ {money.extra.join(" · ")}</p> : null}
+        <p className="break-words text-[12px] leading-[18px] text-muted-foreground">{caption}</p>
       </div>
     </div>
   );
@@ -119,7 +120,7 @@ export function MonthHeader({ label, summary, headingId }: { label: string; summ
 
 function rowDate(value: string | null): string | null {
   if (!value) return null;
-  const date = new Date(value);
+  const date = parseReceiptDate(value);
   return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(date);
 }
 
@@ -163,9 +164,9 @@ export function ReceiptRowButton({
             displayKind={row.displayKind}
           />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[14px] leading-[21px] font-semibold text-foreground">{row.merchantName}</span>
-            {meta ? <span className="block truncate text-[12px] leading-[18px] text-muted-foreground">{meta}</span> : null}
-            {third ? <span className="block truncate text-[12px] leading-[18px] text-muted-foreground">{third}</span> : null}
+            <span className="block truncate text-[14px] leading-[21px] font-semibold text-foreground [unicode-bidi:isolate]">{row.merchantName}</span>
+            {meta ? <span className="block truncate text-[12px] leading-[18px] text-muted-foreground [unicode-bidi:isolate]">{meta}</span> : null}
+            {third ? <span className="block truncate text-[12px] leading-[18px] text-muted-foreground [unicode-bidi:isolate]">{third}</span> : null}
           </span>
         </span>
         <span className="flex items-center gap-2">
@@ -183,7 +184,17 @@ export function ReceiptRowButton({
                 <span>Checking details…</span>
               </span>
             ) : status.text ? (
-              <span className={cn("block text-[12px] leading-[18px]", status.tone === "bad" ? "text-[color:var(--app-destructive-deep)] dark:text-[color:var(--app-destructive-bright)]" : "text-muted-foreground")}>{status.text}</span>
+              <span
+                data-receipt-status={row.status || undefined}
+                className={cn(
+                  "block text-[12px] leading-[18px]",
+                  status.tone === "bad"
+                    ? "text-[color:var(--app-destructive-deep)] dark:text-[color:var(--app-destructive-bright)]"
+                    : "text-muted-foreground",
+                )}
+              >
+                {status.text}
+              </span>
             ) : null}
           </span>
           <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />

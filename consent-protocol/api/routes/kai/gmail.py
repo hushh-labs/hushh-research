@@ -84,12 +84,16 @@ class GmailReceiptMemoryPreviewRequest(BaseModel):
 
 _MAX_LIVE_RECEIPTS_PER_PAGE = 24
 _MAX_LIVE_SCAN_MESSAGES = _MAX_LIVE_RECEIPTS_PER_PAGE * 50
+_RESOLVE_GLOBAL_LIMIT = 8
+_RESOLVE_PER_OWNER_LIMIT = 2
+_RESOLVE_GLOBAL_SEMAPHORE = asyncio.Semaphore(_RESOLVE_GLOBAL_LIMIT)
+_RESOLVE_OWNER_ACTIVE: dict[str, int] = {}
 
 
 class GmailOwnerMerchantOverride(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    merchant: str = Field(min_length=2, max_length=100)
+    merchant: str = Field(min_length=1, max_length=100)
     category: str = Field(min_length=2, max_length=40)
     icon_hint: ReceiptIconHint | None = None
 
@@ -198,7 +202,11 @@ class GmailLiveReceiptLineItem(BaseModel):
     @classmethod
     def _plain_description(cls, value: str) -> str:
         cleaned = " ".join(value.split())
-        if not cleaned or re.search(r"https?://|www\.|mailto:|@|[\x00-\x1f]", cleaned, re.I):
+        if not cleaned or re.search(
+            r"https?://|www\.|mailto:|@|[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]",
+            cleaned,
+            re.I,
+        ):
             raise ValueError("Line item description must be plain text.")
         return cleaned
 
@@ -1047,9 +1055,32 @@ async def gmail_live_receipt_detail(
         raise _live_receipt_http_error(exc) from None
 
 
+async def _acquire_resolve_slot(owner: str) -> None:
+    owner_active = _RESOLVE_OWNER_ACTIVE.get(owner, 0)
+    if owner_active >= _RESOLVE_PER_OWNER_LIMIT or _RESOLVE_GLOBAL_SEMAPHORE.locked():
+        raise GmailApiError(
+            "Deep receipt resolution is busy. Please try again shortly.",
+            status_code=503,
+            code="GMAIL_RECEIPT_RESOLVE_BUSY",
+        )
+    # Cooperative single-loop atomicity: acquire() decrements synchronously when unlocked.
+    await _RESOLVE_GLOBAL_SEMAPHORE.acquire()
+    _RESOLVE_OWNER_ACTIVE[owner] = owner_active + 1
+
+
+def _release_resolve_slot(owner: str) -> None:
+    remaining = _RESOLVE_OWNER_ACTIVE.get(owner, 0) - 1
+    if remaining > 0:
+        _RESOLVE_OWNER_ACTIVE[owner] = remaining
+    else:
+        _RESOLVE_OWNER_ACTIVE.pop(owner, None)
+    _RESOLVE_GLOBAL_SEMAPHORE.release()
+
+
 @router.post("/gmail/receipts/resolve", response_model=GmailLiveReceiptResolveResponse)
 async def gmail_live_receipt_resolve(
     payload: GmailLiveReceiptResolveRequest,
+    request: Request,
     response: Response,
     firebase_uid: str = Depends(require_firebase_auth),
     token_data: dict = Depends(hub_content_owner),
@@ -1066,28 +1097,34 @@ async def gmail_live_receipt_resolve(
     async def require_current_access() -> None:
         await _revalidate_live_receipt_access(token_data=token_data, owner=owner)
 
+    acquired = False
     try:
+        await _acquire_resolve_slot(owner)
+        acquired = True
         account = payload.account_id or "default"
-        result = await _live_receipts_service().resolve(
-            user_id=owner,
-            source_id=payload.source_id,
-            consent_token=str(token_data.get("token") or ""),
-            require_access=require_current_access,
-            **({"account_id": account} if account != "default" else {}),
-            **(
-                {"owner_category_vocabulary": payload.owner_category_vocabulary}
-                if payload.owner_category_vocabulary
-                else {}
-            ),
-            **(
-                {
-                    "owner_merchant_overrides": [
-                        item.model_dump(exclude_none=True)
-                        for item in payload.owner_merchant_overrides
-                    ]
-                }
-                if payload.owner_merchant_overrides
-                else {}
+        result = await _await_live_receipt_scan(
+            request=request,
+            operation=_live_receipts_service().resolve(
+                user_id=owner,
+                source_id=payload.source_id,
+                consent_token=str(token_data.get("token") or ""),
+                require_access=require_current_access,
+                **({"account_id": account} if account != "default" else {}),
+                **(
+                    {"owner_category_vocabulary": payload.owner_category_vocabulary}
+                    if payload.owner_category_vocabulary
+                    else {}
+                ),
+                **(
+                    {
+                        "owner_merchant_overrides": [
+                            item.model_dump(exclude_none=True)
+                            for item in payload.owner_merchant_overrides
+                        ]
+                    }
+                    if payload.owner_merchant_overrides
+                    else {}
+                ),
             ),
         )
         GmailLiveReceiptResolveResponse.model_validate(result)
@@ -1111,6 +1148,9 @@ async def gmail_live_receipt_resolve(
     except Exception as exc:
         logger.warning("kai.gmail.live_receipt_resolve_failed error=%s", type(exc).__name__)
         raise _live_receipt_http_error(exc) from None
+    finally:
+        if acquired:
+            _release_resolve_slot(owner)
 
 
 @router.post("/gmail/receipts/notice")

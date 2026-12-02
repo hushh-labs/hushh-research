@@ -11,7 +11,11 @@ import type {
   ReceiptResolvableSignal,
   ReceiptListItem,
 } from "@/lib/services/gmail-receipts-service";
-import { currencyExponent, DECIMAL_AMOUNT_PATTERN } from "@/lib/mail/receipt-money";
+import {
+  currencyExponent,
+  DECIMAL_AMOUNT_PATTERN,
+  parseDecimalToMinorBigInt,
+} from "@/lib/mail/receipt-money";
 import {
   isValidDynamicCategory,
   resolveReceiptIconHint,
@@ -108,9 +112,17 @@ export type ReceiptSummary = {
 type ReceiptEventKind =
   "purchase" | "fulfillment" | "refund" | "cancellation" | "unknown";
 
+const RECEIPT_BIDI_CONTROL_RE =
+  /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C\u200B-\u200D\uFEFF]/g;
+
+/** Strip invisible Unicode BiDi spoofing and zero-width control characters. */
+export function stripReceiptBidiControls(value: string): string {
+  return value.replace(RECEIPT_BIDI_CONTROL_RE, "");
+}
+
 /** Remove emphasis delimiters from plain-text backend quotes, not their facts. */
 export function formatReceiptPassage(value: string): string {
-  return value.replace(/\*\*([^*]+)\*\*/g, "$1");
+  return stripReceiptBidiControls(value).replace(/\*\*([^*]+)\*\*/g, "$1");
 }
 
 export function receiptStatusLabel(
@@ -243,7 +255,7 @@ export function resolveReceiptMerchant(
     | "category_confidence"
   >,
 ): ResolvedReceiptMerchant {
-  const merchantName = String(receipt.merchant_name || "").trim();
+  const merchantName = stripReceiptBidiControls(String(receipt.merchant_name || "")).trim();
   const category =
     receipt.category &&
     isValidDynamicCategory(receipt.category) &&
@@ -382,11 +394,15 @@ function normalizeOrderId(orderId: string | null | undefined): string | null {
 }
 
 function hasDisplayAmount(receipt: ReceiptListItem): boolean {
-  return (
-    typeof receipt.amount === "number" &&
-    Number.isFinite(receipt.amount) &&
-    Boolean(String(receipt.currency || "").trim())
-  );
+  const currency = String(receipt.currency || "").trim();
+  if (!currency) return false;
+  if (
+    typeof receipt.amount_decimal === "string" &&
+    parseDecimalToMinorBigInt(receipt.amount_decimal, currency) !== null
+  ) {
+    return true;
+  }
+  return typeof receipt.amount === "number" && Number.isFinite(receipt.amount);
 }
 
 function representativeScore(candidate: ReceiptCandidate): number {
@@ -428,8 +444,14 @@ function groupAmount(
     (hasDisplayAmount(representative.receipt) ? representative : undefined) ??
     verified[0];
   if (chosen) {
+    const resolvedAmount =
+      typeof chosen.receipt.amount === "number" && Number.isFinite(chosen.receipt.amount)
+        ? chosen.receipt.amount
+        : chosen.receipt.amount_decimal && DECIMAL_AMOUNT_PATTERN.test(chosen.receipt.amount_decimal)
+          ? Number(chosen.receipt.amount_decimal)
+          : null;
     return {
-      amount: chosen.receipt.amount as number,
+      amount: resolvedAmount,
       amountDecimal: chosen.receipt.amount_decimal ?? null,
       currency: String(chosen.receipt.currency).trim(),
       sourceKey: receiptSelectionKey(chosen.receipt),

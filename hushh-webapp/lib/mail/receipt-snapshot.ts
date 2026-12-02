@@ -11,7 +11,7 @@ import type {
   ReceiptResolvableSignal,
 } from "@/lib/services/gmail-receipts-service";
 import { resolveSavedReceiptMerchantBrand, isVerifiedReceiptMerchantKey, type VerifiedReceiptMerchantKey } from "@/lib/mail/receipt-merchant-registry";
-import { DECIMAL_AMOUNT_PATTERN, isValidIso4217Currency } from "@/lib/mail/receipt-money";
+import { currencyExponent, DECIMAL_AMOUNT_PATTERN, isValidIso4217Currency } from "@/lib/mail/receipt-money";
 import {
   isReceiptIconHint,
   isValidDynamicCategory,
@@ -64,7 +64,40 @@ const RESOLVABLE_SIGNALS = ["thread_context", "attachment_ocr", "merchant_peers"
 const ENRICHMENT_STATES = ["none", "resolved", "unavailable"] as const;
 const BASE_ROW_KEYS = ["ref", "display_id", "primary_event_ref", "merchant", "category", "display_kind", "brand", "amount", "currency", "transaction_date", "identifiers", "status", "recurrence", "attention_state", "attention_reason", "attention_is_prediction", "attention_date", "document_kind", "confidence", "events"];
 const V3_ROW_KEYS = [...BASE_ROW_KEYS, "line_items", "extraction_tier", "amount_provenance"];
-const text = (v: unknown, max: number) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\r\n\x00-\x1f]|https?:|www\.|@/i.test(v);
+const BIDI_OR_CONTROL = /[\r\n\x00-\x1f\x7f\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C\u200B-\u200D\uFEFF]/;
+const INVISIBLE_BIDI_GLOBAL = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C\u200B-\u200D\uFEFF]/g;
+const CONTROL_CHARS_GLOBAL = /[\r\n\x00-\x1f\x7f]/g;
+const stripBidiAndControl = (raw: string) =>
+  raw.replace(INVISIBLE_BIDI_GLOBAL, "").replace(CONTROL_CHARS_GLOBAL, " ");
+const URL_PREFIX = /https?:|www\./i;
+const EMAIL_ADDRESS = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+const text = (v: unknown, max: number) =>
+  typeof v === "string" &&
+  v.length > 0 &&
+  v.length <= max &&
+  !BIDI_OR_CONTROL.test(v) &&
+  !URL_PREFIX.test(v) &&
+  !EMAIL_ADDRESS.test(v);
+const validatedSnapshots = new WeakSet<ReceiptSnapshot>();
+const projectedSnapshots = new WeakMap<
+  ReceiptSnapshot,
+  { base: ReceiptSnapshot; categoryByRowRef: ReadonlyMap<string, string> }
+>();
+
+export function registerProjectedReceiptSnapshot(
+  projected: ReceiptSnapshot,
+  base: ReceiptSnapshot,
+  categoryByRowRef: ReadonlyMap<string, string>,
+): ReceiptSnapshot {
+  projectedSnapshots.set(projected, { base, categoryByRowRef });
+  return projected;
+}
+
+export function getProjectedReceiptSnapshot(
+  snapshot: ReceiptSnapshot,
+): { base: ReceiptSnapshot; categoryByRowRef: ReadonlyMap<string, string> } | null {
+  return projectedSnapshots.get(snapshot) ?? null;
+}
 const date = (v: unknown) => v === null || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))?$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v.slice(0, 10)).toISOString().slice(0, 10) === v.slice(0, 10));
 // Document dates are verbatim evidence from the reviewed extraction contract.
 // Preserve the displayed value; never infer a year or change canonical grouping.
@@ -201,21 +234,82 @@ export function validateReceiptSnapshot(v: unknown): ReceiptSnapshot {
         [...active].some(ref => !normalizedRefs.has(ref)) || [...normalizedRefs].some(ref => !active.has(ref)))
       throw new DurableResourceError("schema_invalid", "schema", "Receipt continuity identities do not match.");
   }
-  return v as unknown as ReceiptSnapshot;
+  const result = v as unknown as ReceiptSnapshot;
+  validatedSnapshots.add(result);
+  return result;
 }
 export async function receiptAccountBinding(account: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`mail_receipts.v1\0${account}`));
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
 }
-const decimal = (item: ReceiptListItem) => item.amount_decimal && DECIMAL_AMOUNT_PATTERN.test(item.amount_decimal) ? item.amount_decimal :
-  typeof item.amount === "number" && DECIMAL_AMOUNT_PATTERN.test(String(item.amount)) ? String(item.amount) : null;
+
+function decimal(item: ReceiptListItem): string | null {
+  if (item.amount_decimal && DECIMAL_AMOUNT_PATTERN.test(item.amount_decimal)) {
+    return item.amount_decimal;
+  }
+  if (typeof item.amount !== "number" || !Number.isFinite(item.amount) || item.amount < 0) {
+    return null;
+  }
+  const raw = String(item.amount);
+  if (DECIMAL_AMOUNT_PATTERN.test(raw)) {
+    return raw;
+  }
+  const exponent = currencyExponent(item.currency) ?? 2;
+  const quantized = item.amount.toFixed(exponent);
+  return DECIMAL_AMOUNT_PATTERN.test(quantized) ? quantized : null;
+}
+
+function sanitizeMerchant(raw: string | null | undefined): string {
+  const cleaned = stripBidiAndControl(String(raw || ""))
+    .replace(/\bhttps?:\/\/\S*/gi, (match) => match.replace(/^https?:\/\//i, ""))
+    .replace(/\bwww\./gi, "")
+    .replace(new RegExp(EMAIL_ADDRESS.source, "g"), " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100)
+    .trim();
+  if (!cleaned || URL_PREFIX.test(cleaned) || EMAIL_ADDRESS.test(cleaned)) {
+    return "Receipt";
+  }
+  return cleaned;
+}
+
+function sanitizeDocumentDate(raw: string | null | undefined): string | null {
+  if (raw == null) return null;
+  const cleaned = stripBidiAndControl(String(raw))
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 64)
+    .trim();
+  if (!cleaned || URL_PREFIX.test(cleaned) || EMAIL_ADDRESS.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
+}
+
+function sanitizeIdentifiers(
+  items: RecentReceiptRow["identifiers"],
+): RecentReceiptRow["identifiers"] {
+  const clean: Array<{ kind: RecentReceiptRow["identifiers"][number]["kind"]; value: string }> = [];
+  for (const item of items) {
+    const value = stripBidiAndControl(String(item.value || ""))
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 100)
+      .trim();
+    if (!value || URL_PREFIX.test(value) || EMAIL_ADDRESS.test(value)) continue;
+    clean.push({ kind: item.kind, value });
+    if (clean.length >= 30) break;
+  }
+  return clean;
+}
 
 function sanitizeLineItems(items: readonly ReceiptLineItem[] | undefined): ReceiptLineItem[] {
   if (!items?.length) return [];
   const clean: ReceiptLineItem[] = [];
   for (const item of items.slice(0, 25)) {
-    const desc = String(item.description || "").replace(/[\r\n\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
-    if (!desc || /https?:|www\.|@/i.test(desc)) continue;
+    const desc = stripBidiAndControl(String(item.description || "")).replace(/\s+/g, " ").trim().slice(0, 120).trim();
+    if (!desc || URL_PREFIX.test(desc) || EMAIL_ADDRESS.test(desc)) continue;
     const qty = typeof item.quantity === "number" && Number.isFinite(item.quantity) && item.quantity > 0 && item.quantity <= 10_000 ? item.quantity : null;
     const amt = typeof item.amount_decimal === "string" && DECIMAL_AMOUNT_PATTERN.test(item.amount_decimal) ? item.amount_decimal : null;
     clean.push({ description: desc, quantity: qty, amount_decimal: amt });
@@ -243,28 +337,34 @@ export async function buildSnapshotRows(
   options?: { includeV3Fields?: boolean },
 ): Promise<SnapshotRow[]> {
   const byKey = new Map<string, ReceiptListItem>();
-  const refs = new Map<string, string>();
-  for (const i of items) {
-    const key = i.source_id || i.receipt_key || String(i.id);
-    byKey.set(key, i);
-    refs.set(key, i.event_id ?? await receiptAccountBinding(`event:${key}`));
-  }
-  const rows: SnapshotRow[] = [];
-  for (const row of buildRecentReceiptRows(items, account)) {
+  const itemKeys = items.map((item) => {
+    const key = item.source_id || item.receipt_key || String(item.id);
+    byKey.set(key, item);
+    return { key, item };
+  });
+  const computedEventRefs = await Promise.all(
+    itemKeys.map(async ({ key, item }) => [key, item.event_id ?? (await receiptAccountBinding(`event:${key}`))] as const),
+  );
+  const refs = new Map<string, string>(computedEventRefs);
+  const recentRows = buildRecentReceiptRows(items, account);
+  const groupRefs = await Promise.all(
+    recentRows.map((row) => receiptAccountBinding(`group:${row.id}`)),
+  );
+  const rows: SnapshotRow[] = recentRows.map((row, index) => {
     const primary = byKey.get(row.primaryReceiptKey)!;
     // The saved amount is the exact amount of the source the row's amount and currency came from.
     const priced = (row.amountSourceKey && byKey.get(row.amountSourceKey)) || primary;
     const baseRow: SnapshotRow = {
-      ref: await receiptAccountBinding(`group:${row.id}`), display_id: row.id, primary_event_ref: refs.get(row.primaryReceiptKey)!,
-      merchant: row.merchantName, category: row.category, display_kind: row.displayKind,
+      ref: groupRefs[index]!, display_id: row.id, primary_event_ref: refs.get(row.primaryReceiptKey)!,
+      merchant: sanitizeMerchant(row.merchantName), category: row.category, display_kind: row.displayKind,
       brand: row.brandKey ?? null,
-      amount: decimal(priced), currency: row.currency, transaction_date: row.receiptDate,
-      identifiers: row.identifiers.map(i => ({ kind: i.kind, value: i.value })), status: row.status, recurrence: row.recurrence,
+      amount: decimal(priced), currency: row.currency, transaction_date: sanitizeDocumentDate(row.receiptDate),
+      identifiers: sanitizeIdentifiers(row.identifiers), status: row.status, recurrence: row.recurrence,
       attention_state: row.attentionState, attention_reason: row.attentionReason, attention_is_prediction: row.attentionIsPrediction,
-      attention_date: row.attentionDate, document_kind: row.documentKind ?? null, confidence: row.confidence,
+      attention_date: sanitizeDocumentDate(row.attentionDate), document_kind: row.documentKind ?? null, confidence: row.confidence,
       events: row.eventTimeline.map(timeline => { const i = byKey.get(timeline.sourceReceiptKey)!; return ({ ref: refs.get(timeline.sourceReceiptKey)!,
         locator: i.durable_source_ref ?? null, document_kind: i.document_kind ?? null, status: i.status ?? null,
-        kind: timeline.eventKind, date: timeline.date,
+        kind: timeline.eventKind, date: sanitizeDocumentDate(timeline.date),
         amount: decimal(i), currency: i.currency ?? null }); }),
     };
     if (options?.includeV3Fields) {
@@ -278,8 +378,8 @@ export async function buildSnapshotRows(
         baseRow.enrichment_state = row.enrichmentState;
       }
     }
-    rows.push(baseRow);
-  }
+    return baseRow;
+  });
   return rows;
 }
 
@@ -311,7 +411,7 @@ export async function captureReceiptSnapshot(items: readonly ReceiptListItem[], 
 }
 /** Restore the already-decided groups. No new grouping, inference or provider read. */
 export function receiptSnapshotRows(snapshot: ReceiptSnapshot): RecentReceiptRow[] {
-  const validated = validateReceiptSnapshot(snapshot);
+  const validated = validatedSnapshots.has(snapshot) ? snapshot : validateReceiptSnapshot(snapshot);
   const archiveRefs = new Set(validated.sync?.archive_refs ?? []);
   const unavailableRefs = new Set(validated.sync?.unavailable ?? []);
   return validated.rows.map((r, index) => {

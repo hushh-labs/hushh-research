@@ -23,7 +23,7 @@ _MIN_BATCH_SIZE = 4
 _MAX_BATCH_SIZE = 8
 _DEFAULT_BATCH_SIZE = 6
 _FENCE_TOKEN_RE = re.compile(r"UNTRUSTED_EMAIL_DATA", re.IGNORECASE)
-_SCOPED_REF_RE = re.compile(r"^(m[0-9]+):(.+)$")
+_SCOPED_REF_RE = re.compile(r"^\s*(m[0-9]+):(.+)$", re.IGNORECASE)
 _UNSCOPED_MERCHANT_EVIDENCE_IDS = frozenset(
     {"merchant:jsonld", "merchant:document", "merchant:sender_name"}
 )
@@ -132,12 +132,13 @@ def _unscope_evidence_id(
 ) -> tuple[Any, bool]:
     if value is None or not isinstance(value, str):
         return value, False
-    if allow_unscoped_merchant and value in _UNSCOPED_MERCHANT_EVIDENCE_IDS:
-        return value, False
-    match = _SCOPED_REF_RE.match(value)
+    stripped = value.strip()
+    if allow_unscoped_merchant and stripped in _UNSCOPED_MERCHANT_EVIDENCE_IDS:
+        return stripped, False
+    match = _SCOPED_REF_RE.match(stripped)
     if match:
-        owner_ref, inner = match.group(1), match.group(2)
-        if owner_ref != ref:
+        owner_ref, inner = match.group(1).lower(), match.group(2)
+        if owner_ref != ref.strip().lower():
             return None, True
         return inner, False
     return value, False
@@ -169,26 +170,37 @@ def _unscope_entry(entry: dict[str, Any], ref: str) -> tuple[dict[str, Any] | No
     return unscoped, False
 
 
+def _is_strong_receipt_signal(evidence: dict[str, Any] | None) -> bool:
+    if not isinstance(evidence, dict):
+        return False
+    signals = evidence.get("receipt_signals") or []
+    has_strong = any(
+        isinstance(sig, dict)
+        and sig.get("id") in {"receipt:category_purchases", "receipt:structured_jsonld"}
+        for sig in signals
+    )
+    return has_strong and bool(
+        evidence.get("total_candidates") or evidence.get("structured_jsonld")
+    )
+
+
 def _canary_triggered(
     refs: tuple[str, ...],
     models_by_ref: dict[str, dict[str, Any]],
     evidences_by_ref: dict[str, dict[str, Any]],
 ) -> bool:
-    if len(refs) < 3 or not all(models_by_ref[r].get("is_receipt") is False for r in refs):
+    if len(refs) < 3:
         return False
-    strong = sum(
-        any(
-            sig.get("id") == "receipt:category_purchases"
-            for sig in ((evidences_by_ref.get(r) or {}).get("receipt_signals") or [])
-        )
-        and bool((evidences_by_ref.get(r) or {}).get("total_candidates"))
-        for r in refs
-    )
-    if strong >= 2:
+    strong_refs = [r for r in refs if _is_strong_receipt_signal(evidences_by_ref.get(r))]
+    if len(strong_refs) < 2:
+        return False
+    suppressed = sum(models_by_ref[r].get("is_receipt") is False for r in strong_refs)
+    if suppressed >= 2:
         _logger.warning(
-            "live_receipt_batch_canary_triggered batch_size=%d strong_signals=%d",
+            "live_receipt_batch_canary_triggered batch_size=%d strong_signals=%d suppressed=%d",
             len(refs),
-            strong,
+            len(strong_refs),
+            suppressed,
         )
         return True
     return False

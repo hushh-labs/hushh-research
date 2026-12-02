@@ -8,14 +8,17 @@ never pass arbitrary thread IDs, attachment IDs, or mailbox queries.
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from email.utils import parseaddr
 from typing import Any, Literal
 
 from google.adk.tools import FunctionTool
 
 from hushh_mcp.operons.mail.merchant_domain import resolve_sender_domain_hint
+from hushh_mcp.operons.mail.text_hygiene import normalize_clean_text
 
 ResolvableSignal = Literal["thread_context", "attachment_ocr", "merchant_peers"]
 
@@ -29,6 +32,61 @@ _MAX_EXCERPT_CHARS = 3_000
 _MIN_PDF_TEXT_CHARS = 20
 _FENCE_RE = re.compile(r"UNTRUSTED_EMAIL_DATA", re.IGNORECASE)
 _THREAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
+_EMAIL_ADDR_RE = re.compile(r"\S+@\S+")
+_AUTH_ERROR_CLASS_NAMES = frozenset(
+    {"HTTPException", "PodSessionRefused", "SelectedMailAccessError"}
+)
+
+
+def find_authority_error(error: BaseException) -> BaseException | None:
+    """Return the underlying authorization/session-revocation error in an exception chain."""
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, PermissionError):
+            return current
+        mro_names = {cls.__name__ for cls in type(current).__mro__}
+        if mro_names & _AUTH_ERROR_CLASS_NAMES:
+            return current
+        if "GmailApiError" in mro_names and getattr(current, "status_code", None) in {
+            401,
+            403,
+            409,
+        }:
+            return current
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _parse_bounded_int(value: Any, *, default: int, maximum: int) -> int | None:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return max(1, min(maximum, value))
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return None
+        return max(1, min(maximum, int(value)))
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned or not re.fullmatch(r"-?\d{1,6}", cleaned):
+            return None
+        return max(1, min(maximum, int(cleaned)))
+    return None
+
+
+def _clean_peer_display_name(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    raw = value.strip()
+    if "@" in raw or "<" in raw:
+        display_name, _addr = parseaddr(raw[:512])
+        raw = display_name
+    cleaned = _EMAIL_ADDR_RE.sub("", raw)
+    return _sanitize_text(cleaned, 120)
 
 
 def detect_allowed_attachment_mime(content: bytes) -> str | None:
@@ -75,7 +133,7 @@ def compute_resolvable_signals(
     missing_category = (
         not isinstance(category, str)
         or not category.strip()
-        or (category.strip().casefold() == "uncategorized")
+        or (category.strip().casefold() in {"uncategorized", "other"})
     )
     missing_merchant = not isinstance(merchant_name, str) or not merchant_name.strip()
     if (missing_category or missing_merchant) and sender_domain_role == "direct_candidate":
@@ -86,8 +144,8 @@ def compute_resolvable_signals(
 def _sanitize_text(value: Any, limit: int = _MAX_EXCERPT_CHARS) -> str:
     if not isinstance(value, str):
         return ""
-    cleaned = _FENCE_RE.sub("UNTRUSTED_EMAIL_TEXT", value.replace("\x00", " "))
-    return " ".join(cleaned.split())[:limit]
+    cleaned = _FENCE_RE.sub("UNTRUSTED_EMAIL_TEXT", normalize_clean_text(value))
+    return cleaned[:limit]
 
 
 @dataclass(frozen=True)
@@ -146,11 +204,15 @@ class ResolverToolSession:
 
 
 async def _run_read_thread(
-    session: ResolverToolSession, ports: ReceiptResolverPorts, max_messages: int
+    session: ResolverToolSession, ports: ReceiptResolverPorts, max_messages: Any
 ) -> dict[str, Any]:
     if not session.gmail_thread_id or not _THREAD_ID_RE.fullmatch(session.gmail_thread_id):
         return {"status": "unavailable", "reason": "no_thread_id", "messages": []}
-    capped = max(1, min(MAX_THREAD_MESSAGES, int(max_messages)))
+    capped = _parse_bounded_int(
+        max_messages, default=MAX_THREAD_MESSAGES, maximum=MAX_THREAD_MESSAGES
+    )
+    if capped is None:
+        return {"status": "rejected", "reason": "invalid_argument", "messages": []}
     await ports.require_access()
     try:
         async with asyncio.timeout(PER_TOOL_TIMEOUT_SECONDS):
@@ -162,7 +224,15 @@ async def _run_read_thread(
             )
     except TimeoutError:
         return {"status": "timeout", "messages": []}
+    except Exception as exc:  # noqa: BLE001
+        auth_exc = find_authority_error(exc)
+        if auth_exc is not None:
+            if auth_exc is exc:
+                raise
+            raise auth_exc from exc
+        return {"status": "unavailable", "messages": []}
     session.mark_tool("read_same_thread_messages")
+    target_hint = resolve_sender_domain_hint(session.sender_domain)
     bounded: list[dict[str, Any]] = []
     for entry in (siblings or [])[:capped]:
         if not isinstance(entry, dict):
@@ -171,15 +241,25 @@ async def _run_read_thread(
         snippet = _sanitize_text(entry.get("snippet"), 500)
         excerpt = _sanitize_text(entry.get("excerpt") or entry.get("body"), _MAX_EXCERPT_CHARS)
         date = _sanitize_text(entry.get("date"), 64)
-        from_domain = _sanitize_text(entry.get("sender_domain"), 120)
-        for piece in (subj, snippet, excerpt):
-            if piece:
-                session.add_evidence("thread", piece)
+        from_domain = _sanitize_text(entry.get("sender_domain"), 120).lower()
+        third_party = False
+        if (
+            from_domain
+            and target_hint.role == "direct_candidate"
+            and target_hint.registrable_domain
+        ):
+            sibling_hint = resolve_sender_domain_hint(from_domain)
+            third_party = sibling_hint.registrable_domain != target_hint.registrable_domain
+        if not third_party:
+            for piece in (subj, snippet, excerpt):
+                if piece:
+                    session.add_evidence("thread", piece)
         bounded.append(
             {
                 "subject": subj,
                 "date": date,
                 "sender_domain": from_domain,
+                "third_party_sender": third_party,
                 "snippet": snippet,
                 "excerpt": excerpt,
             }
@@ -198,6 +278,13 @@ async def _run_ocr_on_bytes(
             ocr = await ports.ocr_attachment(raw_bytes, mime_type)
     except TimeoutError:
         return {"status": "timeout"}
+    except Exception as exc:  # noqa: BLE001
+        auth_exc = find_authority_error(exc)
+        if auth_exc is not None:
+            if auth_exc is exc:
+                raise
+            raise auth_exc from exc
+        return {"status": "unavailable"}
     if not isinstance(ocr, dict):
         return {"status": "unavailable"}
     if ocr.get("status") == "multimodal_unsupported":
@@ -225,7 +312,7 @@ async def _run_ocr_on_bytes(
 
 
 async def _run_read_attachment(
-    session: ResolverToolSession, ports: ReceiptResolverPorts, attachment_index: int
+    session: ResolverToolSession, ports: ReceiptResolverPorts, attachment_index: Any
 ) -> dict[str, Any]:
     if isinstance(attachment_index, bool) or not isinstance(attachment_index, int):
         return {"status": "rejected", "reason": "invalid_attachment_index"}
@@ -242,6 +329,13 @@ async def _run_read_attachment(
             )
     except TimeoutError:
         return {"status": "timeout"}
+    except Exception as exc:  # noqa: BLE001
+        auth_exc = find_authority_error(exc)
+        if auth_exc is not None:
+            if auth_exc is exc:
+                raise
+            raise auth_exc from exc
+        return {"status": "unavailable"}
     if not raw_bytes or len(raw_bytes) > MAX_ATTACHMENT_BYTES:
         return {"status": "rejected", "reason": "attachment_too_large"}
     detected_mime = detect_allowed_attachment_mime(raw_bytes)
@@ -254,6 +348,13 @@ async def _run_read_attachment(
                 pdf_text = _sanitize_text(await ports.parse_pdf_text(raw_bytes), 6_000)
         except TimeoutError:
             pdf_text = ""
+        except Exception as exc:  # noqa: BLE001
+            auth_exc = find_authority_error(exc)
+            if auth_exc is not None:
+                if auth_exc is exc:
+                    raise
+                raise auth_exc from exc
+            pdf_text = ""
         if len(pdf_text) >= _MIN_PDF_TEXT_CHARS:
             session.add_evidence("pdf_attachment", pdf_text)
             return {
@@ -262,13 +363,13 @@ async def _run_read_attachment(
                 "mime_type": detected_mime,
                 "text": pdf_text,
             }
-        # Scanned PDF without extractable text falls through to bounded multimodal OCR.
+        # Scanned or corrupt text-layer PDF falls through to bounded multimodal OCR.
         return await _run_ocr_on_bytes(session, ports, raw_bytes, "application/pdf")
     return await _run_ocr_on_bytes(session, ports, raw_bytes, detected_mime)
 
 
 async def _run_read_peers(
-    session: ResolverToolSession, ports: ReceiptResolverPorts, limit: int
+    session: ResolverToolSession, ports: ReceiptResolverPorts, limit: Any
 ) -> dict[str, Any]:
     hint = resolve_sender_domain_hint(session.sender_domain)
     if (
@@ -277,7 +378,9 @@ async def _run_read_peers(
         or not hint.registrable_domain
     ):
         return {"status": "refused", "reason": "non_direct_sender_domain", "peers": []}
-    capped = max(1, min(MAX_MERCHANT_PEERS, int(limit)))
+    capped = _parse_bounded_int(limit, default=MAX_MERCHANT_PEERS, maximum=MAX_MERCHANT_PEERS)
+    if capped is None:
+        return {"status": "rejected", "reason": "invalid_argument", "peers": []}
     pinned_query = f"from:{hint.registrable_domain} newer_than:180d -in:spam -in:trash"
     await ports.require_access()
     try:
@@ -287,13 +390,20 @@ async def _run_read_peers(
             )
     except TimeoutError:
         return {"status": "timeout", "peers": []}
+    except Exception as exc:  # noqa: BLE001
+        auth_exc = find_authority_error(exc)
+        if auth_exc is not None:
+            if auth_exc is exc:
+                raise
+            raise auth_exc from exc
+        return {"status": "unavailable", "peers": []}
     session.mark_tool("read_batch_merchant_peers")
     bounded: list[dict[str, Any]] = []
     for entry in (peers or [])[:capped]:
         if not isinstance(entry, dict):
             continue
         subj = _sanitize_text(entry.get("subject"), 240)
-        from_name = _sanitize_text(entry.get("from_name"), 120)
+        from_name = _clean_peer_display_name(entry.get("from_name"))
         snippet = _sanitize_text(entry.get("snippet"), 400)
         for piece in (subj, from_name, snippet):
             if piece:
@@ -347,4 +457,5 @@ __all__ = [
     "build_pinned_resolver_tools",
     "compute_resolvable_signals",
     "detect_allowed_attachment_mime",
+    "find_authority_error",
 ]

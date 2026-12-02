@@ -60,6 +60,18 @@ def mail_topic() -> str:
     )
 
 
+def _connected_gmail_slots() -> list[str]:
+    """Return all connected Gmail account slots (preserving default '' first when present)."""
+    slots: list[str] = []
+    for cred in credentials.mail_account_credentials():
+        if cred.status != credentials.STATUS_CONNECTED:
+            continue
+        slot = str(cred.account_id or "")
+        if slot not in slots:
+            slots.append(slot)
+    return slots or [""]
+
+
 class PodGmailDoorbell:
     """One agent's mail doorbell: verified rings in, new message ids out."""
 
@@ -332,7 +344,8 @@ class PodGmailDoorbell:
             if not resolved_account_id:
                 for cred in credentials.mail_account_credentials():
                     if (
-                        cred.account_id
+                        cred.status == credentials.STATUS_CONNECTED
+                        and cred.account_id
                         and cred.account_email
                         and cred.account_email.strip().lower() == address
                     ):
@@ -409,10 +422,30 @@ class PodGmailDoorbell:
                 "watch_scope": current_scope,
             }
 
-    async def renew_if_due(self, *, account_id: str = "") -> dict[str, Any]:
+    async def renew_if_due(self, *, account_id: str | None = None) -> dict[str, Any]:
         """Daily maintenance calls this; no process-lifetime timer is required."""
         if not mail_topic():
             return {"status": "not_configured"}
+        if account_id is not None:
+            return await self._renew_one_if_due(account_id=account_id)
+        slots = _connected_gmail_slots()
+        if len(slots) == 1:
+            return await self._renew_one_if_due(account_id=slots[0])
+        any_watching = False
+        first_error: Exception | None = None
+        for slot in slots:
+            try:
+                outcome = await self._renew_one_if_due(account_id=slot)
+                if outcome.get("status") == "watching":
+                    any_watching = True
+            except Exception as exc:  # noqa: BLE001 - continue renewing other connected accounts
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+        return {"status": "watching" if any_watching else "watch_current", "accounts": len(slots)}
+
+    async def _renew_one_if_due(self, *, account_id: str = "") -> dict[str, Any]:
         point = await self.stored_point(account_id=account_id) or {}
         if (
             point
@@ -431,6 +464,50 @@ class PodGmailDoorbell:
             return {"status": "watch_current"}
         return await self.renew_watch(account_id=account_id)
 
+    async def renew_all_watches(self) -> dict[str, Any]:
+        """Re-arm watches for every connected Gmail account on this pod."""
+        if not mail_topic():
+            return {"status": "not_configured"}
+        slots = _connected_gmail_slots()
+        if len(slots) == 1:
+            return await self.renew_watch(account_id=slots[0])
+        first_error: Exception | None = None
+        for slot in slots:
+            try:
+                await self.renew_watch(account_id=slot)
+            except Exception as exc:  # noqa: BLE001 - continue renewing other connected accounts
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+        return {"status": "watching", "accounts": len(slots), "watch_scope": watch_scope()}
+
+    async def catch_up_all(self) -> dict[str, Any]:
+        """Run bounded durable catch-up across all connected Gmail accounts."""
+        slots = _connected_gmail_slots()
+        if len(slots) == 1:
+            return await self.catch_up(account_id=slots[0])
+        total_new = 0
+        statuses: list[str] = []
+        first_error: Exception | None = None
+        for slot in slots:
+            try:
+                outcome = await self.catch_up(account_id=slot)
+                total_new += int(outcome.get("new") or 0)
+                statuses.append(str(outcome.get("status") or ""))
+            except Exception as exc:  # noqa: BLE001 - continue catching up other connected accounts
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+        if "pending" in statuses:
+            status = "pending"
+        elif "queued_for_owner_read" in statuses:
+            status = "queued_for_owner_read"
+        else:
+            status = "duplicate"
+        return {"status": status, "new": total_new, "accounts": len(slots)}
+
 
 _DOORBELL: Optional[PodGmailDoorbell] = None
 
@@ -447,8 +524,8 @@ def start_mail_poller() -> Optional["asyncio.Task[None]"]:
     return None
 
 
-async def arm_watch_after_connect() -> None:
-    """Call after a Gmail login is recorded: arm the watch now rather than at 04:00 UTC."""
+async def arm_watch_after_connect(*, account_id: str | None = None) -> None:
+    """Call after a Gmail login is recorded: arm watches now rather than at 04:00 UTC."""
     from hushh_mcp.services.compute_backend import (  # noqa: PLC0415
         BACKEND_USER_AZURE,
         BACKEND_USER_GCP,
@@ -464,7 +541,11 @@ async def arm_watch_after_connect() -> None:
     ):
         return
     try:
-        await pod_gmail_doorbell().renew_watch()
+        bell = pod_gmail_doorbell()
+        if account_id is not None:
+            await bell.renew_watch(account_id=account_id)
+        else:
+            await bell.renew_all_watches()
     except Exception as exc:  # noqa: BLE001 - the daily renewal retries
         logger.warning("pod_gmail_doorbell.arm_failed reason=%s", type(exc).__name__)
 

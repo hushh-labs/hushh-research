@@ -11,22 +11,27 @@ import base64
 import binascii
 import codecs
 import json
+import math
 import re
+from decimal import Decimal
 from email.message import Message
 from html.parser import HTMLParser
 from typing import Any
 
-from hushh_mcp.operons.mail.currency import normalize_currency_code
+from hushh_mcp.operons.mail.currency import detect_quote_currencies, normalize_currency_code
 from hushh_mcp.operons.mail.money_normalizer import (
+    extract_numeric_candidates_from_quote,
     format_canonical_decimal,
     parse_model_amount_value,
 )
+from hushh_mcp.operons.mail.text_hygiene import normalize_clean_text
 
 MAX_JSONLD_BLOCKS = 8
 MAX_JSONLD_BLOCK_BYTES = 32 * 1024
 MAX_JSONLD_TOTAL_BYTES = 64 * 1024
 MAX_JSONLD_DEPTH = 10
 MAX_JSONLD_LINE_ITEMS = 25
+MAX_HTML_PART_BYTES = 512 * 1024
 _MAX_MIME_PARTS = 200
 _MAX_MIME_DEPTH = 12
 
@@ -41,13 +46,13 @@ ALLOWED_SCHEMA_TYPES: frozenset[str] = frozenset(
 )
 
 _LINK_OR_EMAIL_RE = re.compile(r"https?://|www\.|mailto:|@", re.IGNORECASE)
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_QTY_STRING_RE = re.compile(r"^\d{1,5}(?:\.\d{1,3})?$")
 
 
 def _clean_plain(value: Any, limit: int) -> str | None:
     if not isinstance(value, str):
         return None
-    text = " ".join(_CONTROL_RE.sub(" ", value).split())
+    text = normalize_clean_text(value)
     if not text or _LINK_OR_EMAIL_RE.search(text):
         return None
     return text[:limit]
@@ -56,7 +61,7 @@ def _clean_plain(value: Any, limit: int) -> str | None:
 def _clean_date(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
-    text = " ".join(_CONTROL_RE.sub(" ", value).split())
+    text = normalize_clean_text(value)
     if not text or len(text) > 64 or _LINK_OR_EMAIL_RE.search(text):
         return None
     return text
@@ -174,28 +179,74 @@ def _extract_merchant(node: dict[str, Any]) -> str | None:
     return None
 
 
+def _parse_jsonld_price(
+    raw_price: Any, explicit_currency: str | None
+) -> tuple[Decimal | None, str | None]:
+    if raw_price is None or isinstance(raw_price, bool):
+        return None, None
+    amount = parse_model_amount_value(raw_price, currency=explicit_currency)
+    if amount is not None and explicit_currency:
+        return amount, explicit_currency
+    if not isinstance(raw_price, str) or not raw_price.strip():
+        return None, None
+    cleaned = normalize_clean_text(raw_price, limit=120)
+    if not cleaned:
+        return None, None
+    quote_codes, has_bare_dollar, _has_yen, _has_krona = detect_quote_currencies(cleaned)
+    effective_currency: str | None = explicit_currency
+    if effective_currency:
+        if quote_codes and effective_currency not in quote_codes:
+            return None, None
+    elif len(quote_codes) == 1:
+        effective_currency = next(iter(quote_codes))
+    elif has_bare_dollar and not quote_codes:
+        effective_currency = "$"
+    else:
+        return None, None
+    nums = extract_numeric_candidates_from_quote(cleaned, currency=effective_currency)
+    if len(nums) == 1:
+        return nums[0], effective_currency
+    return None, None
+
+
 def _extract_price(node: dict[str, Any]) -> tuple[str | None, str | None]:
+    parent_currency = normalize_currency_code(node.get("priceCurrency") or node.get("currency"))
     # Check MonetaryAmount / PriceSpecification sub-objects first (Invoice.totalPaymentDue, etc.)
     for container_key in ("totalPaymentDue", "minimumPaymentDue", "priceSpecification"):
         sub = node.get(container_key)
         if isinstance(sub, dict):
-            currency = normalize_currency_code(sub.get("priceCurrency") or sub.get("currency"))
-            amount = parse_model_amount_value(
-                sub.get("price") or sub.get("value"), currency=currency
-            )
-            if currency and amount is not None:
-                formatted = format_canonical_decimal(amount, currency)
+            sub_currency = normalize_currency_code(sub.get("priceCurrency") or sub.get("currency"))
+            currency_hint = sub_currency or parent_currency
+            raw_sub_amount = sub.get("price") if sub.get("price") is not None else sub.get("value")
+            amount, resolved_currency = _parse_jsonld_price(raw_sub_amount, currency_hint)
+            if resolved_currency and amount is not None:
+                formatted = format_canonical_decimal(amount, resolved_currency)
                 if formatted is not None:
-                    return formatted, currency
-    raw_currency = node.get("priceCurrency")
+                    return formatted, resolved_currency
     raw_price = node.get("totalPrice") if node.get("totalPrice") is not None else node.get("price")
-    currency = normalize_currency_code(raw_currency)
-    amount = parse_model_amount_value(raw_price, currency=currency)
-    if currency and amount is not None:
-        formatted = format_canonical_decimal(amount, currency)
+    amount, resolved_currency = _parse_jsonld_price(raw_price, parent_currency)
+    if resolved_currency and amount is not None:
+        formatted = format_canonical_decimal(amount, resolved_currency)
         if formatted is not None:
-            return formatted, currency
+            return formatted, resolved_currency
     return None, None
+
+
+def _parse_jsonld_quantity(raw_qty: Any) -> int | float | None:
+    if isinstance(raw_qty, bool) or raw_qty is None:
+        return None
+    if isinstance(raw_qty, str):
+        cleaned = raw_qty.strip()
+        if not _QTY_STRING_RE.fullmatch(cleaned):
+            return None
+        parsed = float(cleaned)
+    elif isinstance(raw_qty, (int, float)):
+        parsed = float(raw_qty)
+    else:
+        return None
+    if not math.isfinite(parsed) or not 0 < parsed <= 10_000:
+        return None
+    return int(parsed) if parsed.is_integer() else round(parsed, 3)
 
 
 def _extract_line_items(node: dict[str, Any], default_currency: str | None) -> list[dict[str, Any]]:
@@ -220,18 +271,18 @@ def _extract_line_items(node: dict[str, Any], default_currency: str | None) -> l
         if isinstance(raw_qty, dict):
             raw_qty = raw_qty.get("value")
         if raw_qty is None:
-            raw_qty = entry.get("orderQuantity") or entry.get("quantity")
-        quantity: int | float | None = None
-        if (
-            isinstance(raw_qty, (int, float))
-            and not isinstance(raw_qty, bool)
-            and 0 < raw_qty <= 10_000
-        ):
-            quantity = int(raw_qty) if float(raw_qty).is_integer() else round(float(raw_qty), 3)
+            raw_qty = (
+                entry.get("orderQuantity")
+                if entry.get("orderQuantity") is not None
+                else entry.get("quantity")
+            )
+        quantity = _parse_jsonld_quantity(raw_qty)
         item_curr = normalize_currency_code(entry.get("priceCurrency")) or default_currency
-        item_dec = parse_model_amount_value(entry.get("price"), currency=item_curr)
+        item_dec, resolved_item_curr = _parse_jsonld_price(entry.get("price"), item_curr)
         amount_decimal = (
-            format_canonical_decimal(item_dec, item_curr) if item_dec is not None else None
+            format_canonical_decimal(item_dec, resolved_item_curr)
+            if item_dec is not None and resolved_item_curr
+            else None
         )
         items.append(
             {
@@ -267,7 +318,7 @@ def _normalize_schema_entity(node: dict[str, Any]) -> dict[str, Any] | None:
     )
     total_price, price_currency = _extract_price(node)
     line_items = _extract_line_items(node, price_currency)
-    if not any((merchant_name, order_number, total_price, line_items)):
+    if not any((merchant_name, order_number, total_price is not None, line_items)):
         return None
 
     quote_parts = [f"Schema.org {schema_type}"]
@@ -275,7 +326,7 @@ def _normalize_schema_entity(node: dict[str, Any]) -> dict[str, Any] | None:
         quote_parts.append(f"Merchant: {merchant_name}")
     if order_number:
         quote_parts.append(f"Order {order_number}")
-    if total_price and price_currency:
+    if total_price is not None and price_currency:
         quote_parts.append(f"Total: {price_currency} {total_price}")
     if order_status:
         quote_parts.append(f"Status: {order_status}")
@@ -295,9 +346,25 @@ def _normalize_schema_entity(node: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _collect_schema_nodes(parsed: Any) -> list[dict[str, Any]]:
+    items = parsed if isinstance(parsed, list) else [parsed]
+    nodes: list[dict[str, Any]] = []
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        graph = entry.get("@graph")
+        if isinstance(graph, list):
+            nodes.extend(node for node in graph if isinstance(node, dict))
+        else:
+            nodes.append(entry)
+    return nodes
+
+
 def extract_jsonld_from_html(markup: str) -> list[dict[str, Any]]:
     """Extract bounded, PII-stripped Schema.org receipt objects from raw HTML."""
-    if not isinstance(markup, str) or "ld+json" not in markup.lower():
+    if not isinstance(markup, str) or len(markup) > MAX_HTML_PART_BYTES:
+        return []
+    if "ld+json" not in markup.lower():
         return []
     parser = _JsonLdScriptExtractor()
     try:
@@ -314,16 +381,7 @@ def extract_jsonld_from_html(markup: str) -> list[dict[str, Any]]:
             continue
         if not _depth_within_limit(parsed):
             continue
-        candidates: list[dict[str, Any]] = []
-        if isinstance(parsed, dict):
-            graph = parsed.get("@graph")
-            if isinstance(graph, list):
-                candidates.extend(node for node in graph if isinstance(node, dict))
-            else:
-                candidates.append(parsed)
-        elif isinstance(parsed, list):
-            candidates.extend(node for node in parsed if isinstance(node, dict))
-        for node in candidates:
+        for node in _collect_schema_nodes(parsed):
             normalized = _normalize_schema_entity(node)
             if normalized is not None:
                 records.append(normalized)
@@ -358,11 +416,13 @@ def _decode_html_part(part: dict[str, Any]) -> str:
     if not isinstance(body, dict):
         return ""
     data = body.get("data")
-    if not isinstance(data, str) or not data:
+    if not isinstance(data, str) or not data or len(data) > (MAX_HTML_PART_BYTES * 4 // 3 + 8):
         return ""
     try:
         raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
     except (binascii.Error, ValueError):
+        return ""
+    if len(raw) > MAX_HTML_PART_BYTES:
         return ""
     return raw.decode(_part_charset(part), errors="replace")
 
@@ -419,6 +479,7 @@ def jsonld_evidence_text(records: list[dict[str, Any]]) -> str:
 
 __all__ = [
     "ALLOWED_SCHEMA_TYPES",
+    "MAX_HTML_PART_BYTES",
     "MAX_JSONLD_BLOCKS",
     "MAX_JSONLD_BLOCK_BYTES",
     "MAX_JSONLD_DEPTH",

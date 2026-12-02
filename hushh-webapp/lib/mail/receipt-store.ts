@@ -1,11 +1,12 @@
 "use client";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
+import type { PrivateReceiptMailbox } from "@/lib/services/gmail-receipts-service";
 import { SecureDurableResourceService, type DurableVersion } from "@/lib/services/secure-durable-resource-service";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { analyzeReceipts, type ReceiptFunction } from "./receipt-analysis";
 import { ReceiptSnapshotMissingError } from "./receipt-availability";
-import { applyReceiptPreferencesToSnapshot, loadReceiptPreferences } from "./receipt-preferences";
+import { loadReceiptPreferences } from "./receipt-preferences";
 import {
   receiptAccountBinding,
   validateReceiptSnapshot,
@@ -15,7 +16,14 @@ import {
   type ReceiptSnapshot,
 } from "./receipt-snapshot";
 
-export type ReceiptStoreSession = { userId: string; vaultKey: string; vaultOwnerToken: string; isCurrent?: () => boolean; signal?: AbortSignal };
+export type ReceiptStoreSession = {
+  userId: string;
+  vaultKey: string;
+  vaultOwnerToken: string;
+  isCurrent?: () => boolean;
+  signal?: AbortSignal;
+  privateMailbox?: PrivateReceiptMailbox;
+};
 export function receiptStoreGuard(session: ReceiptStoreSession) {
   const owner = snapshotValidatedAuthSessionOwner(); const epoch = snapshotVaultSessionEpoch();
   return () => Boolean(session.vaultKey && session.vaultOwnerToken && owner?.userId === session.userId && isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch) && (session.isCurrent?.() ?? true));
@@ -68,17 +76,29 @@ export async function loadReceiptSnapshot(session: ReceiptStoreSession, account:
   }
   return null;
 }
-export async function runReceiptFunction(session: ReceiptStoreSession, operation: ReceiptFunction, request: unknown, account: string | null = null) {
+export async function runReceiptFunction(
+  session: ReceiptStoreSession,
+  operation: ReceiptFunction,
+  request: unknown,
+  account: string | null = null,
+  options?: { privateMailbox?: PrivateReceiptMailbox },
+) {
   const isCurrent = receiptStoreGuard(session);
   const snapshot = await loadReceiptSnapshot({ ...session, isCurrent }, account);
   if (!snapshot) throw new ReceiptSnapshotMissingError();
   const prefs = await loadReceiptPreferences(
     { ...session, isCurrent },
     snapshot.value.account_binding,
-    { alreadyBound: true },
+    { alreadyBound: true, privateMailbox: options?.privateMailbox ?? session.privateMailbox },
   );
-  const effectiveSnapshot = applyReceiptPreferencesToSnapshot(snapshot.value, prefs);
-  const result = analyzeReceipts(operation, request, effectiveSnapshot, snapshot.source.revision);
+  const result = analyzeReceipts(
+    operation,
+    request,
+    snapshot.value,
+    snapshot.source.revision,
+    Date.now(),
+    prefs,
+  );
   if (!isCurrent()) throw new Error("Receipt authority changed.");
   const current = await SecureDurableResourceService.version(session.userId, RECEIPT_SNAPSHOT_PREFIX + snapshot.value.account_binding);
   if (!isCurrent()) throw new Error("Receipt authority changed.");

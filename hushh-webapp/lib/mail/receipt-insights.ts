@@ -123,15 +123,11 @@ function missingRefunds(rows: readonly RecentReceiptRow[], now: Date): ReceiptIn
 }
 
 function overlappingPlans(rows: readonly RecentReceiptRow[]): ReceiptInsight[] {
-  const byBucket = new Map<string, { currency: string; category: string | null; plans: InsightPlan[] }>();
+  const byCurrency = new Map<string, InsightPlan[]>();
   for (const series of merchantSeries(rows)) {
     const row = rows.find((item) => item.id === series.points.at(-1)!.rowId)!;
     const hint = resolveReceiptIconHint(row.iconHint, series.category);
-    const hasSpecificCategory = Boolean(
-      series.category && series.category !== "Other" && series.category !== "Uncategorized",
-    );
-    const isPlanLike = SUBSCRIPTION_ICON_HINTS.has(hint) || hasSpecificCategory;
-    if (row.recurrence !== "recurring" || !isPlanLike) continue;
+    if (row.recurrence !== "recurring" || !SUBSCRIPTION_ICON_HINTS.has(hint)) continue;
     if (rows.some((item) => !item.archived && merchantKey(item) === series.key.split("|")[0] && receiptMoneyKind(item) === "cancelled" && time(item) > series.points.at(-1)!.at.getTime())) continue;
     const latest = series.points.at(-1)!;
     const plan: InsightPlan = {
@@ -143,24 +139,17 @@ function overlappingPlans(rows: readonly RecentReceiptRow[]): ReceiptInsight[] {
       receiptKey: latest.receiptKey,
       rowId: latest.rowId,
     };
-    const bucketKey = SUBSCRIPTION_ICON_HINTS.has(hint)
-      ? `${series.currency}|subscriptions`
-      : `${series.currency}|${(series.category || "general").toLowerCase()}`;
-    const existing = byBucket.get(bucketKey);
-    if (existing) existing.plans.push(plan);
-    else byBucket.set(bucketKey, { currency: series.currency, category: SUBSCRIPTION_ICON_HINTS.has(hint) ? null : series.category, plans: [plan] });
+    byCurrency.set(series.currency, [...(byCurrency.get(series.currency) ?? []), plan]);
   }
-  return [...byBucket.values()]
-    .filter(({ plans }) => plans.length >= OVERLAP_MIN_PLANS)
-    .map(({ currency, category, plans }) => {
+  return [...byCurrency.entries()]
+    .filter(([, plans]) => plans.length >= OVERLAP_MIN_PLANS)
+    .map(([currency, plans]) => {
       const allMonthly = plans.every((plan) => plan.monthlyMinor !== null);
       const total = plans.reduce((sum, plan) => sum + plan.minor, 0);
       return {
         id: stableId("overlapping_plans", plans.map((plan) => plan.key)),
         kind: "overlapping_plans" as const,
-        title: category
-          ? `You pay for ${plans.length} recurring ${category.toLowerCase()} plans`
-          : `You pay for ${plans.length} subscription plans`,
+        title: `You pay for ${plans.length} subscription plans`,
         reason: allMonthly
           ? `${formatMinor(total, currency)} a month. Do you still use them all?`
           : `${formatMinor(total, currency)} across their latest charges. Do you still use them all?`,

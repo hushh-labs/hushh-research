@@ -43,22 +43,77 @@ async function rebuildGroupedRows(
 ): Promise<{ rows: SnapshotRow[]; archiveRefs: string[] }> {
   const incomingRows = await buildSnapshotRows([...records.values()].map(normalizedInput), account, { includeV3Fields: true });
   const archive = previousRows.filter(row => row.events.some(event => !records.has(event.ref)));
+  const priorByEventRef = new Map<string, SnapshotRow>();
+  for (const old of previousRows) {
+    if (!old.events.every(event => records.has(event.ref))) continue;
+    for (const event of old.events) {
+      if (!priorByEventRef.has(event.ref)) {
+        priorByEventRef.set(event.ref, old);
+      }
+    }
+  }
   const used = new Set<string>();
   const rows = incomingRows.map(row => {
-    const refs = new Set(row.events.map(event => event.ref));
-    const prior = previousRows.find(old => !used.has(old.ref) && old.events.every(event => records.has(event.ref)) && old.events.some(event => refs.has(event.ref)));
+    let prior: SnapshotRow | undefined;
+    for (const event of row.events) {
+      const candidate = priorByEventRef.get(event.ref);
+      if (candidate && !used.has(candidate.ref)) {
+        prior = candidate;
+        break;
+      }
+    }
     if (!prior) return row;
     used.add(prior.ref);
     return { ...row, ref: prior.ref, display_id: prior.display_id };
   });
-  for (const old of archive) {
-    if (rows.some(row => row.ref === old.ref || row.display_id === old.display_id)) {
-      const ref = await receiptAccountBinding(`archive:${old.ref}`);
-      rows.push({ ...old, ref, display_id: `group-${ref.slice(0, 20)}` });
-    } else rows.push(old);
-  }
+  const existingRefs = new Set(rows.map(row => row.ref));
+  const existingDisplayIds = new Set(rows.map(row => row.display_id));
+  const archiveBindings = await Promise.all(
+    archive.map(async old => {
+      if (existingRefs.has(old.ref) || existingDisplayIds.has(old.display_id)) {
+        const ref = await receiptAccountBinding(`archive:${old.ref}`);
+        return { ...old, ref, display_id: `group-${ref.slice(0, 20)}` };
+      }
+      return old;
+    }),
+  );
+  rows.push(...archiveBindings);
   const archiveRefs = rows.filter(row => row.events.some(event => !records.has(event.ref))).map(row => row.ref);
   return { rows, archiveRefs };
+}
+
+function preserveDeepResolvedFields(
+  existing: ReceiptSyncRecord | undefined,
+  item: ReceiptListItem,
+  ref: string,
+): ReceiptListItem {
+  const incoming: ReceiptListItem = { ...item, event_id: ref };
+  const existingRow = existing?.row;
+  if (existingRow?.enrichment_state !== "resolved") return incoming;
+  const incomingIsDeep = item.extraction_tier === "tier2_adk_deep";
+  const incomingHasAuthoritativePayment =
+    item.extraction_tier === "tier0_structured" &&
+    item.status === "paid" &&
+    Boolean((item.amount_decimal || typeof item.amount === "number") && item.currency);
+  if (incomingIsDeep || incomingHasAuthoritativePayment) return incoming;
+  const existingEvent = existingRow.events[0];
+  const resolvedAmount = existingRow.amount ?? existingEvent?.amount ?? null;
+  const resolvedCurrency = existingRow.currency ?? existingEvent?.currency ?? null;
+  const preserveAttention =
+    item.attention_state === "needs_review" && existingRow.attention_state !== "needs_review";
+  return {
+    ...incoming,
+    amount: resolvedAmount !== null ? Number(resolvedAmount) : incoming.amount,
+    amount_decimal: resolvedAmount ?? incoming.amount_decimal,
+    currency: resolvedCurrency ?? incoming.currency,
+    line_items: existingRow.line_items?.length ? [...existingRow.line_items] : incoming.line_items,
+    amount_provenance: existingRow.amount_provenance ?? incoming.amount_provenance,
+    extraction_tier: existingRow.extraction_tier ?? incoming.extraction_tier,
+    attention_state: preserveAttention ? existingRow.attention_state : incoming.attention_state,
+    attention_reason: preserveAttention ? existingRow.attention_reason : incoming.attention_reason,
+    enrichment_state: "resolved",
+    resolvable_signals: [],
+  };
 }
 
 /** Reconcile exact event identity, then reuse the canonical grouping owner. */
@@ -72,16 +127,31 @@ export async function mergeReceiptSnapshot(previous: ReceiptSnapshot | null, ite
   const account_binding = await receiptAccountBinding(account);
   const aliases: Record<string, string> = { ...previous?.sync?.aliases };
   const records = new Map((previous?.sync?.records ?? []).map(record => [record.row.events[0]!.ref, record]));
-  for (const item of items) {
-    const originalRef = await receiptAccountBinding(`event:${item.source_id || item.receipt_key || item.id}`);
-    const ref = item.event_id ?? originalRef;
-    aliases[originalRef] = ref;
-    const singleRows = await buildSnapshotRows([{ ...item, event_id: ref }], account, { includeV3Fields: true });
-    const detail = receiptGroupingDetail(item);
-    const sourceTime = item.gmail_internal_date;
-    records.set(ref, { row: singleRows[0]!,
-      source_time: sourceTime && Number.isFinite(Date.parse(sourceTime)) ? new Date(sourceTime).toISOString() : null,
-      detail_ref: detail ? await receiptAccountBinding(`detail:${detail}`) : null });
+  const preparedItems = await Promise.all(
+    items.map(async item => {
+      const originalRef = await receiptAccountBinding(`event:${item.source_id || item.receipt_key || item.id}`);
+      const ref = item.event_id ?? originalRef;
+      const effectiveItem = preserveDeepResolvedFields(records.get(ref), item, ref);
+      const detail = receiptGroupingDetail(effectiveItem);
+      const [singleRows, detailRef] = await Promise.all([
+        buildSnapshotRows([effectiveItem], account, { includeV3Fields: true }),
+        detail ? receiptAccountBinding(`detail:${detail}`) : Promise.resolve(null),
+      ]);
+      const sourceTime = effectiveItem.gmail_internal_date;
+      return {
+        originalRef,
+        ref,
+        record: {
+          row: singleRows[0]!,
+          source_time: sourceTime && Number.isFinite(Date.parse(sourceTime)) ? new Date(sourceTime).toISOString() : null,
+          detail_ref: detailRef,
+        } satisfies ReceiptSyncRecord,
+      };
+    }),
+  );
+  for (const prepared of preparedItems) {
+    aliases[prepared.originalRef] = prepared.ref;
+    records.set(prepared.ref, prepared.record);
   }
   const canonical = (ref: string) => aliases[ref] ?? ref;
   const previousRows = (previous?.rows ?? []).map(row => ({ ...row, primary_event_ref: canonical(row.primary_event_ref),
@@ -156,11 +226,15 @@ async function applyResolvedSyncRecord(
     records.set(matchedRef, { ...existing, row: withV3Enrichment(existing.row, "unavailable") });
   }
   const { rows, archiveRefs } = await rebuildGroupedRows(previous.rows, records, account);
+  const nextUnavailable =
+    enrichmentState === "resolved"
+      ? sync.unavailable.filter((ref) => ref !== matchedRef)
+      : sync.unavailable;
   return validateReceiptSnapshot({
     ...previous,
     schema: "mail_receipt_snapshot.v3",
     rows,
-    sync: { ...sync, archive_refs: archiveRefs, records: [...records.values()] },
+    sync: { ...sync, unavailable: nextUnavailable, archive_refs: archiveRefs, records: [...records.values()] },
   });
 }
 

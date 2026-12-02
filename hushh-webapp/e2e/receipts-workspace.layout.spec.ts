@@ -17,15 +17,26 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => disposeFixture?.());
 
-async function openReceipts(page: Page, width: number, options: { rise?: boolean; notice?: boolean; theme?: "light" | "dark" } = {}) {
+async function openReceipts(
+  page: Page,
+  width: number,
+  options: {
+    rise?: boolean;
+    notice?: boolean;
+    theme?: "light" | "dark";
+    stress?: "receipts-ref" | "overflow-chaos" | "resolver-chaos";
+    autoEnrich?: boolean;
+  } = {},
+) {
   const theme = options.theme ?? "light";
+  const stress = options.stress ?? "receipts-ref";
   await page.setViewportSize({ width, height: width < 500 ? 852 : 1000 });
   await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
   await page.clock.setFixedTime(new Date("2026-12-10T10:00:00"));
   await page.route("http://localhost/fixture.js", (route) => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
   await page.route("http://localhost/mail-workspace", (route) => route.fulfill({
     contentType: "text/html; charset=utf-8",
-    body: `<!doctype html><html class="${theme}" data-workspace="receipts" data-stress="receipts-ref"${options.rise ? ' data-rise="1"' : ""}${options.notice ? ' data-notice="1"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+    body: `<!doctype html><html class="${theme}" data-workspace="receipts" data-stress="${stress}"${options.rise ? ' data-rise="1"' : ""}${options.notice ? ' data-notice="1"' : ""}${options.autoEnrich ? ' data-auto-enrich="1"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
   }));
   await page.goto("http://localhost/mail-workspace");
   await awaitProductFont(page);
@@ -345,4 +356,335 @@ test("Keep it is remembered across a reload, and the same evidence never asks a 
   await expect(page.getByTestId("insight-card")).toHaveCount(0);
   await page.waitForTimeout(2500);
   expect(calls).toHaveLength(1);
+});
+
+for (const width of [375, 1440]) {
+  test(`mixed currencies, extreme unbroken tokens, BiDi merchant, and 16-icon Category Picker have zero horizontal overflow at ${width}px`, async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await stubHosting(page);
+    const longEvidenceToken = "VERIFICATION_TOKEN_" + "X".repeat(60);
+    await page.route("http://localhost/api/kai/gmail/receipts/detail", async (route) => {
+      const body = route.request().postDataJSON() as { source_id: string };
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          item: {
+            id: 301,
+            source_id: body.source_id,
+            receipt_key: body.source_id,
+            source_kind: "gmail_live",
+            gmail_message_id: "overflow-msg-1",
+            gmail_thread_id: null,
+            merchant_name: "M".repeat(90),
+            merchant_domain: "overflow.example",
+            sender_domain: "overflow.example",
+            from_name: "Billing",
+            from_email: "billing@overflow.example",
+            order_id: null,
+            amount: 24899,
+            amount_decimal: "24899.00",
+            currency: "INR",
+            receipt_date: "2026-12-08",
+            transaction_date: "2026-12-08",
+            gmail_internal_date: "2026-12-08T10:00:00Z",
+            subject: "Annual Invoice",
+            preview: null,
+            snippet: null,
+            category: "HyperUnbrokenCategoryNameForOverflowTest",
+            icon_hint: "cloud",
+            category_confidence: 1,
+            status: "paid",
+            document_kind: "receipt",
+            identifiers: [{ kind: "order", value: "ORD-" + "Z".repeat(56) }],
+            classification_confidence: 0.99,
+            classification_source: "agent",
+            event_type: "purchase",
+          },
+          email_excerpt: null,
+          source_evidence: [{ kind: "amount", text: longEvidenceToken }],
+        }),
+      });
+    });
+
+    await openReceipts(page, width, { stress: "overflow-chaos" });
+    const monthSummary = page.getByTestId("receipt-month-summary").first();
+    await expect(monthSummary).toContainText("₹24,899");
+    await expect(monthSummary).toContainText("12.345");
+    await expect(monthSummary).toContainText("¥1,500");
+
+    // BiDi override char \u202E must be stripped in rendered DOM!
+    const renderedText = await page.locator("body").innerText();
+    expect(renderedText).toContain("NorthwindBank");
+    expect(renderedText).not.toContain("\u202E");
+
+    // Zero horizontal overflow on the list screen with 5 currencies + 90-char merchant + 40-char category.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+    // Open Detail on the 90-char unbroken merchant and verify 60-char evidence token + zero horizontal overflow.
+    await page.getByTestId("receipt-row").first().click();
+    const detail = page.getByTestId("receipt-detail");
+    await expect(detail).toBeVisible();
+    await expect(detail).toContainText(longEvidenceToken);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+    // Open Category Picker -> long scope pill + 16-icon grid must fit inside 375px with ZERO horizontal overflow.
+    await detail.getByTestId("receipt-category-edit-trigger").click();
+    const picker = page.getByTestId("receipt-category-picker");
+    await expect(picker).toBeVisible();
+    await expect(picker.getByTestId("category-scope-merchant")).toContainText("(2)");
+    await picker.getByTestId("create-category-trigger").click();
+    await expect(picker.getByTestId("create-category-form")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const pickerBox = (await picker.boundingBox())!;
+    expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(width + 1);
+    const lastIconBox = (await picker.getByTestId("category-icon-general").boundingBox())!;
+    expect(lastIconBox.x + lastIconBox.width).toBeLessThanOrEqual(width + 1);
+
+    // Escape unwinds Category Picker -> Detail -> List cleanly.
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+    await expect(detail).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test(`Phase 4 manual resolver chaos: 503 busy recovery, offline disable/restore, and Escape abort at ${width}px`, async ({ page, context }) => {
+    const pageErrors: string[] = [];
+    const unexpectedConsoleErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("console", (msg) => {
+      if (msg.type() !== "error") return;
+      const text = msg.text();
+      // Ignore Chromium's built-in DevTools network log for the intentionally scripted 503 response.
+      if (text.includes("status of 503")) return;
+      unexpectedConsoleErrors.push(text);
+    });
+    await stubHosting(page);
+    await page.route("http://localhost/api/kai/gmail/receipts/detail", async (route) => {
+      const body = route.request().postDataJSON() as { source_id: string };
+      const isApollo = body.source_id.includes("401");
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          item: {
+            id: isApollo ? 401 : 402,
+            source_id: body.source_id,
+            receipt_key: body.source_id,
+            source_kind: "gmail_live",
+            gmail_message_id: isApollo ? "resolver-msg-1" : "resolver-msg-2",
+            gmail_thread_id: null,
+            merchant_name: isApollo ? "Apollo Clinic" : "City Dental",
+            merchant_domain: isApollo ? "apollo.example" : "dental.example",
+            sender_domain: isApollo ? "apollo.example" : "dental.example",
+            from_name: isApollo ? "Apollo Clinic" : "City Dental",
+            from_email: isApollo ? "billing@apollo.example" : "billing@dental.example",
+            order_id: null,
+            amount: null,
+            amount_decimal: null,
+            currency: null,
+            receipt_date: isApollo ? "2026-12-09" : "2026-12-08",
+            transaction_date: isApollo ? "2026-12-09" : "2026-12-08",
+            gmail_internal_date: "2026-12-09T10:00:00Z",
+            subject: "Invoice attached",
+            preview: null,
+            snippet: null,
+            category: "Healthcare",
+            icon_hint: "health",
+            category_confidence: 0.95,
+            status: null,
+            document_kind: "invoice",
+            resolvable_signals: [isApollo ? "attachment_ocr" : "thread_context"],
+            classification_confidence: 0.95,
+            classification_source: "agent",
+            event_type: "purchase",
+          },
+          email_excerpt: null,
+          source_evidence: [],
+        }),
+      });
+    });
+
+    let resolveAttempt = 0;
+    let releaseHanging!: () => void;
+    let hangingStarted!: () => void;
+    const hangingStartedPromise = new Promise<void>((resolve) => { hangingStarted = resolve; });
+    await page.route("http://localhost/api/kai/gmail/receipts/resolve", async (route) => {
+      resolveAttempt += 1;
+      const body = route.request().postDataJSON() as { source_id: string };
+      if (resolveAttempt === 1) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            detail: { code: "GMAIL_RECEIPT_RESOLVE_BUSY", message: "Busy", retryable: true },
+          }),
+        });
+        return;
+      }
+      if (resolveAttempt === 2) {
+        await new Promise((resolve) => setTimeout(resolve, 160));
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            status: "resolved",
+            item: {
+              id: 401,
+              source_id: body.source_id,
+              receipt_key: body.source_id,
+              source_kind: "gmail_live",
+              gmail_message_id: "resolver-msg-1",
+              merchant_name: "Apollo Clinic",
+              category: "Healthcare",
+              icon_hint: "health",
+              category_confidence: 0.95,
+              amount: 1450,
+              amount_decimal: "1450.00",
+              currency: "INR",
+              status: "paid",
+              document_kind: "invoice",
+              transaction_date: "2026-12-09",
+              attention_state: "none",
+              extraction_tier: "tier2_adk_deep",
+              amount_provenance: "attachment_ocr",
+              line_items: [{ description: "MRI Scan", quantity: 1, amount_decimal: "1450.00" }],
+              resolvable_signals: [],
+              enrichment_state: "resolved",
+              classification_confidence: 0.96,
+              classification_source: "agent",
+              event_type: "purchase",
+            },
+          }),
+        });
+        return;
+      }
+      // Attempt 3: hang until caller aborts via Escape.
+      hangingStarted();
+      await new Promise<void>((resolve) => { releaseHanging = resolve; });
+      await route.abort("aborted").catch(() => undefined);
+    });
+
+    await openReceipts(page, width, { stress: "resolver-chaos", autoEnrich: false });
+
+    // 1. Open Apollo Clinic -> 503 busy copy -> Try again -> Checking details… -> resolved!
+    await page.getByTestId("receipt-row").filter({ hasText: "Apollo Clinic" }).click();
+    const detail = page.getByTestId("receipt-detail");
+    await expect(detail).toBeVisible();
+    await detail.getByTestId("receipt-resolve-button").click();
+    await expect(detail).toContainText("Deep receipt resolution is busy. Please try again shortly.");
+    await expect(detail.getByTestId("receipt-resolve-button")).toHaveText("Try again");
+
+    await detail.getByTestId("receipt-resolve-button").click();
+    await expect(detail.getByTestId("receipt-resolve-button")).toContainText("Checking details…");
+    await expect(detail.getByTestId("receipt-resolve-button")).toHaveCount(0);
+    await expect(detail).toContainText("1,450.00");
+    await expect(detail).toContainText("Scanned attachment");
+    await expect(detail.getByTestId("receipt-line-items")).toContainText("MRI Scan");
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+
+    // 2. Open City Dental -> offline disables button & shows note -> online restores it!
+    await page.getByTestId("receipt-row").filter({ hasText: "City Dental" }).click();
+    await expect(detail).toBeVisible();
+    await context.setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    await expect(detail.getByTestId("receipt-resolve-button")).toBeDisabled();
+    await expect(detail).toContainText("Connect to the internet to check attachments or thread details.");
+    await context.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(detail.getByTestId("receipt-resolve-button")).toBeEnabled();
+
+    // 3. Click Resolve details while hanging -> Escape dismisses cleanly & aborts with zero console errors!
+    await detail.getByTestId("receipt-resolve-button").click();
+    await hangingStartedPromise;
+    await expect(detail.getByTestId("receipt-resolve-button")).toContainText("Checking details…");
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+    releaseHanging?.();
+    await page.waitForTimeout(100);
+    expect(pageErrors).toEqual([]);
+    expect(unexpectedConsoleErrors).toEqual([]);
+  });
+}
+
+test("Phase 4 frugal max-2 auto-enrich preserves <= 1px zero-CLS and aborts on tab hide at 393px", async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on("pageerror", (error) => consoleErrors.push(error.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  await stubHosting(page);
+
+  const calls: string[] = [];
+  const gates: Array<() => void> = [];
+  let inFlight = 0;
+  let maxConcurrency = 0;
+
+  await page.route("http://localhost/api/kai/gmail/receipts/resolve", async (route) => {
+    const body = route.request().postDataJSON() as { source_id: string };
+    calls.push(body.source_id);
+    inFlight += 1;
+    maxConcurrency = Math.max(maxConcurrency, inFlight);
+    await new Promise<void>((resolve) => {
+      gates.push(() => {
+        inFlight -= 1;
+        resolve();
+      });
+    });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ status: "unavailable", item: null }),
+    }).catch(() => undefined);
+  });
+
+  await openReceipts(page, 393, { stress: "resolver-chaos", autoEnrich: true });
+
+  // Wait for Row 1 (Apollo Clinic) to enter "Checking details…" strictly 1 at a time.
+  const apolloRow = page.getByTestId("receipt-row").filter({ hasText: "Apollo Clinic" });
+  const dentalRow = page.getByTestId("receipt-row").filter({ hasText: "City Dental" });
+  const opticsRow = page.getByTestId("receipt-row").filter({ hasText: "Vision Optics" });
+  await expect(apolloRow.getByTestId("receipt-row-resolving")).toHaveText("Checking details…");
+  await expect(dentalRow).toContainText("Needs review");
+  expect(calls).toHaveLength(1);
+  expect(maxConcurrency).toBe(1);
+
+  // Measure Row 2 & Row 3 BEFORE Row 2 switches from "Needs review" -> "Checking details…".
+  const beforeDentalBox = (await dentalRow.boundingBox())!;
+  const beforeOpticsBox = (await opticsRow.boundingBox())!;
+
+  // Complete Row 1 -> Row 2 starts "Checking details…" with <= 1px layout shift (zero-CLS)!
+  gates.shift()?.();
+  await expect(dentalRow.getByTestId("receipt-row-resolving")).toHaveText("Checking details…");
+  const duringDentalBox = (await dentalRow.boundingBox())!;
+  const duringOpticsBox = (await opticsRow.boundingBox())!;
+  expect(Math.abs(duringDentalBox.height - beforeDentalBox.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(duringOpticsBox.y - beforeOpticsBox.y)).toBeLessThanOrEqual(1);
+  expect(calls).toHaveLength(2);
+  expect(maxConcurrency).toBe(1);
+
+  // Complete Row 2 -> max-2 cap reached, Row 3 (Vision Optics) is NEVER auto-enriched!
+  gates.shift()?.();
+  await expect(dentalRow.getByTestId("receipt-row-resolving")).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(calls).toHaveLength(2);
+
+  // Reload to test visibilitychange -> hidden aborting an in-flight auto-enrich immediately.
+  calls.length = 0;
+  gates.length = 0;
+  await page.reload();
+  await awaitProductFont(page);
+  await expect(apolloRow.getByTestId("receipt-row-resolving")).toHaveText("Checking details…");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(apolloRow.getByTestId("receipt-row-resolving")).toHaveCount(0);
+  gates.shift()?.();
+  await page.waitForTimeout(150);
+  expect(calls).toHaveLength(1);
+  expect(consoleErrors).toEqual([]);
 });

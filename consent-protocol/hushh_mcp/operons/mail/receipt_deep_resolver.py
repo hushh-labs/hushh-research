@@ -2,7 +2,7 @@
 
 Zero imports from ``hushh_mcp.agents``, ``hushh_mcp.tools``, ``hushh_mcp.services``, or ``db``.
 Uses google-adk 2.15.0 primitives (``LlmAgent(mode="task")``, ``FunctionTool``, ``BasePlugin``,
-``App``, ``Runner``) with deterministic post-validation via ``ReceiptGroundingPlugin``,
+``App``, ``Runner``) with deterministic post-validation via ``apply_verified_resolution``,
 ``category_contract``, and ``merchant_domain``.
 """
 
@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
-import os
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -40,14 +39,15 @@ from hushh_mcp.operons.mail.receipt_deep_validation import (
     DEFAULT_OCR_TIMEOUT_SECONDS,
     MultimodalUnsupportedError,
     apply_verified_resolution,
+    deep_resolver_enabled,
     resolve_adk_model,
     run_receipt_attachment_ocr,
 )
-from hushh_mcp.operons.mail.receipt_grounding_plugin import ReceiptGroundingPlugin
 from hushh_mcp.operons.mail.receipt_resolver_tools import (
     ReceiptResolverPorts,
     ResolverToolSession,
     build_pinned_resolver_tools,
+    find_authority_error,
 )
 from hushh_mcp.operons.mail.receipt_telemetry_plugin import (
     ReceiptTelemetryPlugin,
@@ -66,12 +66,6 @@ ResolveStatus = Literal["resolved", "unchanged", "unavailable"]
 ResolveReasonCode = Literal[
     "resolved", "disabled", "no_new_evidence", "multimodal_unsupported", "timeout", "busy"
 ]
-
-
-def deep_resolver_enabled() -> bool:
-    """Honor manifest-declared kill switch for Stage-4 deep receipt resolution & OCR."""
-    raw = os.getenv("KAI_RECEIPT_DEEP_RESOLVER_ENABLED", "true").strip().lower()
-    return raw not in {"0", "false", "no", "off"}
 
 
 class _DeepResolverBudgetPlugin(BasePlugin):
@@ -202,7 +196,6 @@ def _build_resolver_app(
         root_agent=agent,
         plugins=[
             budget,
-            ReceiptGroundingPlugin(),
             ReceiptTelemetryPlugin(stage="deep_resolve", default_cache_mode="implicit_only"),
             *product_activity_plugins("agent_email"),
         ],
@@ -368,7 +361,12 @@ async def run_receipt_deep_resolver(
             tools_used=list(session.tools_used),
             reason_code="timeout",
         )
-    except Exception:  # noqa: BLE001 - degrade safely without exposing provider text
+    except Exception as exc:  # noqa: BLE001 - propagate auth revocation, degrade provider errors safely
+        auth_exc = find_authority_error(exc)
+        if auth_exc is not None:
+            if auth_exc is exc:
+                raise
+            raise auth_exc from exc
         return _unchanged_or_multimodal(base_item, session)
 
     if not isinstance(raw_output, dict):

@@ -42,7 +42,27 @@ from hushh_mcp.one_adk.request_secrets import (
     store_request_secret,
 )
 from hushh_mcp.operons.mail.category_contract import is_valid_dynamic_category
-from hushh_mcp.operons.mail.currency import is_valid_receipt_currency
+from hushh_mcp.operons.mail.currency import currency_exponent, is_valid_receipt_currency
+
+_FORBIDDEN_TEXT_RE = re.compile(
+    r"https?:|www\.|@|[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]",
+    re.I,
+)
+_DECIMAL_WIRE_RE = re.compile(r"^\d{1,18}(?:\.\d{1,3})?$")
+
+
+def _valid_currency_amount(raw_amount: Any, currency: str | None) -> bool:
+    if not isinstance(raw_amount, str) or not _DECIMAL_WIRE_RE.fullmatch(raw_amount):
+        return False
+    exponent = currency_exponent(currency) if currency is not None else 2
+    if exponent is None:
+        return False
+    if "." not in raw_amount:
+        return True
+    if exponent == 0:
+        return False
+    return len(raw_amount.split(".", 1)[1]) <= exponent
+
 
 logger = logging.getLogger(__name__)
 
@@ -201,11 +221,7 @@ def validate_result(name: str, request: dict, value: Any) -> dict:
     }
 
     def plain_text(v: Any, maximum: int = 600) -> bool:
-        return (
-            isinstance(v, str)
-            and 0 < len(v) <= maximum
-            and not re.search(r"https?:|www\.|@|[\x00-\x1f]", v, re.I)
-        )
+        return isinstance(v, str) and 0 < len(v) <= maximum and not _FORBIDDEN_TEXT_RE.search(v)
 
     def normalized_date(v: Any, *, nullable: bool = True) -> bool:
         if v is None:
@@ -339,8 +355,7 @@ def validate_result(name: str, request: dict, value: Any) -> dict:
                         total["currency"], allow_ambiguous_dollar=False
                     )
                     or total["currency"] in seen_currencies
-                    or not isinstance(total["paid_amount"], str)
-                    or not re.fullmatch(r"\d{1,18}(?:\.\d{1,3})?", total["paid_amount"])
+                    or not _valid_currency_amount(total["paid_amount"], total["currency"])
                     or type(total["paid_transaction_count"]) is not int
                     or not 1 <= total["paid_transaction_count"] <= 10000
                     or total["refund_amount"] is not None
@@ -386,9 +401,8 @@ def validate_result(name: str, request: dict, value: Any) -> dict:
             ):
                 raise ValueError("Invalid receipt currency.")
             for field in ("paid_amount", "net_amount") if grouped else ("amount",):
-                if row[field] is not None and (
-                    not isinstance(row[field], str)
-                    or not re.fullmatch(r"\d{1,18}(?:\.\d{1,3})?", row[field])
+                if row[field] is not None and not _valid_currency_amount(
+                    row[field], row["currency"]
                 ):
                     raise ValueError("Invalid decimal money.")
             if grouped:
@@ -447,9 +461,7 @@ def validate_result(name: str, request: dict, value: Any) -> dict:
 
     # Bounded normalized labels/policy only; no URLs, addresses or source dumps.
     def bounded(v):
-        if isinstance(v, str) and (
-            len(v) > 600 or re.search(r"https?:|www\.|@|[\x00-\x1f]", v, re.I)
-        ):
+        if isinstance(v, str) and (len(v) > 600 or _FORBIDDEN_TEXT_RE.search(v)):
             raise ValueError("Receipt source text is not allowed.")
         if isinstance(v, dict):
             for child in v.values():

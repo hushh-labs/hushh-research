@@ -1,8 +1,10 @@
 "use client";
 
+import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import type { PrivateReceiptMailbox } from "@/lib/services/gmail-receipts-service";
 import { SecureDurableResourceService } from "@/lib/services/secure-durable-resource-service";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import {
   isReceiptIconHint,
@@ -10,7 +12,11 @@ import {
   sanitizeCategoryLabel,
   type ReceiptIconHint,
 } from "./receipt-category-contract";
-import { receiptAccountBinding, type ReceiptSnapshot } from "./receipt-snapshot";
+import {
+  receiptAccountBinding,
+  registerProjectedReceiptSnapshot,
+  type ReceiptSnapshot,
+} from "./receipt-snapshot";
 
 export const RECEIPT_PREFS_PREFIX = "mail_receipt_prefs.v1:";
 const RECEIPT_PREFS_MAX_BYTES = 32 * 1024;
@@ -18,6 +24,92 @@ const MAX_MERCHANT_OVERRIDES = 60;
 const MAX_RECEIPT_OVERRIDES = 120;
 const MAX_CUSTOM_CATEGORIES = 40;
 const MAX_VOCABULARY_HINTS = 40;
+
+type PrefsMutationDelta = {
+  deletedReceiptKeys: ReadonlySet<string>;
+};
+
+const prefsMutationDeltas = new WeakMap<ReceiptPreferencesV1, PrefsMutationDelta>();
+
+function overrideTimestamp(entry: { updated_at: string }): number {
+  const parsed = Date.parse(entry.updated_at);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function compareOverrideNewestFirst(
+  a: readonly [string, ReceiptCategoryOverride],
+  b: readonly [string, ReceiptCategoryOverride],
+): number {
+  const diff = overrideTimestamp(b[1]) - overrideTimestamp(a[1]);
+  if (diff !== 0) return diff;
+  return b[1].updated_at.localeCompare(a[1].updated_at) || a[0].localeCompare(b[0]);
+}
+
+function isNewerOrEqualTimestamp(candidate: string, baseline: string): boolean {
+  const cTs = overrideTimestamp({ updated_at: candidate });
+  const bTs = overrideTimestamp({ updated_at: baseline });
+  if (cTs !== bTs) return cTs > bTs;
+  return candidate >= baseline;
+}
+
+function prefsByteLength(prefs: ReceiptPreferencesV1): number {
+  return new TextEncoder().encode(JSON.stringify(prefs)).length;
+}
+
+function capOverridesNewestFirst(
+  overrides: Record<string, ReceiptCategoryOverride>,
+  limit: number,
+): Record<string, ReceiptCategoryOverride> {
+  const entries = Object.entries(overrides);
+  if (entries.length <= limit) return overrides;
+  entries.sort(compareOverrideNewestFirst);
+  return Object.fromEntries(entries.slice(0, limit));
+}
+
+function fitPreferencesWithinBudget(prefs: ReceiptPreferencesV1): ReceiptPreferencesV1 {
+  const working: ReceiptPreferencesV1 = {
+    ...prefs,
+    merchant_overrides: capOverridesNewestFirst({ ...prefs.merchant_overrides }, MAX_MERCHANT_OVERRIDES),
+    receipt_overrides: capOverridesNewestFirst({ ...prefs.receipt_overrides }, MAX_RECEIPT_OVERRIDES),
+    custom_categories: prefs.custom_categories.slice(0, MAX_CUSTOM_CATEGORIES),
+  };
+  if (prefsByteLength(working) <= RECEIPT_PREFS_MAX_BYTES) return working;
+
+  const receiptOrder = Object.entries(working.receipt_overrides)
+    .sort((a, b) => compareOverrideNewestFirst(b, a))
+    .map(([key]) => key);
+  for (const key of receiptOrder) {
+    delete working.receipt_overrides[key];
+    if (prefsByteLength(working) <= RECEIPT_PREFS_MAX_BYTES) return working;
+  }
+
+  const merchantOrder = Object.entries(working.merchant_overrides)
+    .sort((a, b) => compareOverrideNewestFirst(b, a))
+    .map(([key]) => key);
+  for (const key of merchantOrder) {
+    delete working.merchant_overrides[key];
+    if (prefsByteLength(working) <= RECEIPT_PREFS_MAX_BYTES) return working;
+  }
+
+  while (working.custom_categories.length > 0 && prefsByteLength(working) > RECEIPT_PREFS_MAX_BYTES) {
+    working.custom_categories.pop();
+  }
+  return working;
+}
+
+function prefsStoreGuard(session: ReceiptPrefsSession): () => boolean {
+  const owner = snapshotValidatedAuthSessionOwner();
+  const epoch = snapshotVaultSessionEpoch();
+  return () =>
+    Boolean(
+      session.vaultKey &&
+        session.vaultOwnerToken &&
+        owner?.userId === session.userId &&
+        isValidatedAuthSessionOwnerCurrent(owner) &&
+        isVaultSessionEpochCurrent(epoch) &&
+        (session.isCurrent?.() ?? true),
+    );
+}
 
 export interface ReceiptCategoryOverride {
   category: string;
@@ -111,17 +203,32 @@ export function validateReceiptPreferences(raw: unknown): ReceiptPreferencesV1 {
     data.receipt_overrides && typeof data.receipt_overrides === "object" && !Array.isArray(data.receipt_overrides)
       ? (data.receipt_overrides as Record<string, unknown>)
       : {};
-  const merchantOverrides: Record<string, ReceiptCategoryOverride> = {};
-  for (const [key, val] of Object.entries(merchantRaw).slice(0, MAX_MERCHANT_OVERRIDES)) {
+  const merchantEntries: Array<[string, ReceiptCategoryOverride]> = [];
+  for (const [key, val] of Object.entries(merchantRaw)) {
     const cleanKey = normalizeMerchantOverrideKey(key);
     if (!cleanKey) continue;
-    merchantOverrides[cleanKey] = validateOverrideEntry(val);
+    merchantEntries.push([cleanKey, validateOverrideEntry(val)]);
   }
-  const receiptOverrides: Record<string, ReceiptCategoryOverride> = {};
-  for (const [key, val] of Object.entries(receiptRaw).slice(0, MAX_RECEIPT_OVERRIDES)) {
+  merchantEntries.sort(compareOverrideNewestFirst);
+  const merchantOverrides: Record<string, ReceiptCategoryOverride> = {};
+  for (const [cleanKey, entry] of merchantEntries) {
+    if (cleanKey in merchantOverrides) continue;
+    merchantOverrides[cleanKey] = entry;
+    if (Object.keys(merchantOverrides).length >= MAX_MERCHANT_OVERRIDES) break;
+  }
+
+  const receiptEntries: Array<[string, ReceiptCategoryOverride]> = [];
+  for (const [key, val] of Object.entries(receiptRaw)) {
     const cleanKey = key.trim().slice(0, 340);
     if (!cleanKey) continue;
-    receiptOverrides[cleanKey] = validateOverrideEntry(val);
+    receiptEntries.push([cleanKey, validateOverrideEntry(val)]);
+  }
+  receiptEntries.sort(compareOverrideNewestFirst);
+  const receiptOverrides: Record<string, ReceiptCategoryOverride> = {};
+  for (const [cleanKey, entry] of receiptEntries) {
+    if (cleanKey in receiptOverrides) continue;
+    receiptOverrides[cleanKey] = entry;
+    if (Object.keys(receiptOverrides).length >= MAX_RECEIPT_OVERRIDES) break;
   }
   const customCategories: ReceiptCustomCategory[] = [];
   const seenCustom = new Set<string>();
@@ -185,19 +292,40 @@ export function applyReceiptPreferencesToSnapshot(
   ) {
     return snapshot;
   }
+  const isV3 = snapshot.schema === "mail_receipt_snapshot.v3";
   let changed = false;
+  const categoryByRowRef = new Map<string, string>();
   const rows = snapshot.rows.map((row) => {
+    const matchedReceiptKey =
+      (prefs.receipt_overrides[row.primary_event_ref] ? row.primary_event_ref : null) ??
+      (prefs.receipt_overrides[row.ref] ? row.ref : null) ??
+      row.events.find((event) => Boolean(prefs.receipt_overrides[event.ref]))?.ref ??
+      row.primary_event_ref;
     const override = resolveCategoryOverride(prefs, {
+      receiptKey: matchedReceiptKey,
       ref: row.ref,
       merchantName: row.display_kind === "merchant" ? row.merchant : null,
     });
     if (!override) return row;
-    const nextHint = override.icon_hint ?? resolveReceiptIconHint(row.icon_hint, override.category);
-    if (row.category === override.category && row.icon_hint === nextHint) return row;
+    const canCarryIconHint = isV3 && "line_items" in row;
+    const nextHint = canCarryIconHint
+      ? (override.icon_hint ?? resolveReceiptIconHint(row.icon_hint, override.category))
+      : undefined;
+    if (
+      row.category === override.category &&
+      (!canCarryIconHint || row.icon_hint === nextHint)
+    ) {
+      return row;
+    }
     changed = true;
-    return { ...row, category: override.category, icon_hint: nextHint };
+    categoryByRowRef.set(row.ref, override.category);
+    return canCarryIconHint
+      ? { ...row, category: override.category, icon_hint: nextHint }
+      : { ...row, category: override.category };
   });
-  return changed ? { ...snapshot, rows } : snapshot;
+  if (!changed) return snapshot;
+  const projected: ReceiptSnapshot = { ...snapshot, rows };
+  return registerProjectedReceiptSnapshot(projected, snapshot, categoryByRowRef);
 }
 
 export function applyReceiptPreferencesToRows(
@@ -211,17 +339,53 @@ export function applyReceiptPreferencesToRows(
     return [...rows];
   }
   return rows.map((row) => {
+    const matchedReceiptKey =
+      (prefs.receipt_overrides[row.primaryReceiptKey] ? row.primaryReceiptKey : null) ??
+      (prefs.receipt_overrides[row.id] ? row.id : null) ??
+      row.sourceReceiptKeys.find((key) => Boolean(prefs.receipt_overrides[key])) ??
+      row.primaryReceiptKey;
     const override = resolveCategoryOverride(prefs, {
-      receiptKey: row.primaryReceiptKey,
+      receiptKey: matchedReceiptKey,
       ref: row.id,
       merchantName: row.displayKind === "merchant" ? row.merchantName : null,
     });
     if (!override) return row;
     const nextHint = override.icon_hint ?? resolveReceiptIconHint(row.iconHint, override.category);
+    const nextSecondaryDetail =
+      row.displayKind === "merchant" &&
+      override.category !== "Other" &&
+      override.category !== "Uncategorized"
+        ? override.category
+        : null;
+    const prevCategorySecondary =
+      row.displayKind === "merchant"
+        ? row.category === "Other"
+          ? "Uncategorized"
+          : row.category
+        : row.category === "Uncategorized" || row.category === "Other"
+          ? "Uncategorized"
+          : null;
+    const nextCategorySecondary =
+      row.displayKind === "merchant"
+        ? override.category === "Other"
+          ? "Uncategorized"
+          : override.category
+        : override.category === "Uncategorized" || override.category === "Other"
+          ? "Uncategorized"
+          : null;
+    let nextSecondaryText = row.secondaryText;
+    if (prevCategorySecondary && row.secondaryText.startsWith(prevCategorySecondary)) {
+      const rest = row.secondaryText.slice(prevCategorySecondary.length).replace(/^\s*·\s*/, "");
+      nextSecondaryText = [nextCategorySecondary, rest].filter(Boolean).join(" · ");
+    } else if (nextCategorySecondary && !row.secondaryText.includes(nextCategorySecondary)) {
+      nextSecondaryText = [nextCategorySecondary, row.secondaryText].filter(Boolean).join(" · ");
+    }
     return {
       ...row,
       category: override.category,
       iconHint: nextHint,
+      secondaryDetail: nextSecondaryDetail,
+      secondaryText: nextSecondaryText,
       searchText: `${row.searchText} ${override.category}`.trim(),
     };
   });
@@ -248,25 +412,32 @@ export function upsertReceiptCategoryOverride(
     icon_hint: params.iconHint,
     updated_at: now,
   };
+  const deletedReceiptKeys = new Set<string>(
+    current ? [...(prefsMutationDeltas.get(current)?.deletedReceiptKeys ?? [])] : [],
+  );
   if (params.scope === "merchant") {
     const key = normalizeMerchantOverrideKey(params.merchantName);
     if (key) {
       base.merchant_overrides[key] = override;
-      const entries = Object.entries(base.merchant_overrides);
-      if (entries.length > MAX_MERCHANT_OVERRIDES) {
-        entries.sort((a, b) => b[1].updated_at.localeCompare(a[1].updated_at));
-        base.merchant_overrides = Object.fromEntries(entries.slice(0, MAX_MERCHANT_OVERRIDES));
-      }
+      base.merchant_overrides = capOverridesNewestFirst(
+        base.merchant_overrides,
+        MAX_MERCHANT_OVERRIDES,
+      );
     }
-    if (params.receiptKey && base.receipt_overrides[params.receiptKey]) {
-      delete base.receipt_overrides[params.receiptKey];
+    const cleanReceiptKey = params.receiptKey?.trim().slice(0, 340);
+    if (cleanReceiptKey) {
+      delete base.receipt_overrides[cleanReceiptKey];
+      deletedReceiptKeys.add(cleanReceiptKey);
     }
   } else if (params.receiptKey) {
-    base.receipt_overrides[params.receiptKey] = override;
-    const entries = Object.entries(base.receipt_overrides);
-    if (entries.length > MAX_RECEIPT_OVERRIDES) {
-      entries.sort((a, b) => b[1].updated_at.localeCompare(a[1].updated_at));
-      base.receipt_overrides = Object.fromEntries(entries.slice(0, MAX_RECEIPT_OVERRIDES));
+    const cleanReceiptKey = params.receiptKey.trim().slice(0, 340);
+    if (cleanReceiptKey) {
+      base.receipt_overrides[cleanReceiptKey] = override;
+      deletedReceiptKeys.delete(cleanReceiptKey);
+      base.receipt_overrides = capOverridesNewestFirst(
+        base.receipt_overrides,
+        MAX_RECEIPT_OVERRIDES,
+      );
     }
   }
   const folded = cleanCategory.toLowerCase();
@@ -282,7 +453,11 @@ export function upsertReceiptCategoryOverride(
     ].slice(0, MAX_CUSTOM_CATEGORIES);
   }
   base.updated_at = now;
-  return validateReceiptPreferences(base);
+  const validated = validateReceiptPreferences(fitPreferencesWithinBudget(base));
+  if (deletedReceiptKeys.size > 0) {
+    prefsMutationDeltas.set(validated, { deletedReceiptKeys });
+  }
+  return validated;
 }
 
 export function buildOwnerScanHints(
@@ -314,12 +489,13 @@ export function buildOwnerScanHints(
     }
   }
   const overrides = Object.entries(prefs?.merchant_overrides ?? {})
-    .slice(0, MAX_MERCHANT_OVERRIDES)
     .map(([key, entry]) => ({
-      merchant: merchantDisplayByKey.get(key) || key,
+      merchant: (merchantDisplayByKey.get(key) || key).trim(),
       category: entry.category,
       ...(entry.icon_hint ? { icon_hint: entry.icon_hint } : {}),
-    }));
+    }))
+    .filter((entry) => entry.merchant.length >= 2 && entry.merchant.length <= 100)
+    .slice(0, MAX_MERCHANT_OVERRIDES);
 
   return {
     owner_category_vocabulary: vocabulary,
@@ -333,14 +509,17 @@ async function writeLocalReadThroughCache(
   validated: ReceiptPreferencesV1,
 ): Promise<void> {
   if (!session.vaultKey || !session.vaultOwnerToken) return;
+  const isCurrent = prefsStoreGuard(session);
+  if (!isCurrent()) return;
   try {
     const expected = await SecureDurableResourceService.version(session.userId, resourceKey);
+    if (!isCurrent()) return;
     await SecureDurableResourceService.write({
       ...session,
       resourceKey,
       value: validated,
       expected,
-      isCurrent: session.isCurrent ?? (() => true),
+      isCurrent,
       validateReadback: validateReceiptPreferences,
     });
   } catch {
@@ -461,15 +640,36 @@ export async function saveReceiptPreferencesWithRevision(
     alreadyBound?: boolean;
     privateMailbox?: PrivateReceiptMailbox;
     expectedRevision?: number;
+    deletedReceiptKeys?: readonly string[];
+    previous?: ReceiptPreferencesV1 | null;
   } = {},
 ): Promise<{ prefs: ReceiptPreferencesV1; revision: number }> {
   if (!session.vaultKey || !session.vaultOwnerToken) {
     throw new DurableResourceError("key_unavailable", "authority", "Unlock your vault to save category changes.");
   }
-  const validated = validateReceiptPreferences(prefs);
+  const isCurrent = prefsStoreGuard(session);
+  if (!isCurrent()) {
+    throw new DurableResourceError("authority_changed", "authority", "Receipt authority changed.");
+  }
+  const guardedSession: ReceiptPrefsSession = { ...session, isCurrent };
+  const validated = validateReceiptPreferences(fitPreferencesWithinBudget(prefs));
+  const deletedReceiptKeys = new Set<string>([
+    ...(prefsMutationDeltas.get(prefs)?.deletedReceiptKeys ?? []),
+    ...(options.deletedReceiptKeys ?? []),
+  ]);
+  if (options.previous) {
+    for (const key of Object.keys(options.previous.receipt_overrides)) {
+      if (!(key in validated.receipt_overrides)) {
+        deletedReceiptKeys.add(key);
+      }
+    }
+  }
   const binding = options.alreadyBound
     ? accountOrBinding
     : await receiptAccountBinding(accountOrBinding);
+  if (!isCurrent()) {
+    throw new DurableResourceError("authority_changed", "authority", "Receipt authority changed.");
+  }
   const resourceKey = RECEIPT_PREFS_PREFIX + binding;
   const mailbox = options.privateMailbox ?? session.privateMailbox;
   if (mailbox) {
@@ -477,41 +677,55 @@ export async function saveReceiptPreferencesWithRevision(
     let expectedRevision = options.expectedRevision ?? 0;
     try {
       const revision = await PrivateMailStateService.write(
-        session,
+        guardedSession,
         mailbox,
         "receipt_prefs",
         validated,
         expectedRevision,
       );
-      await writeLocalReadThroughCache(session, resourceKey, validated);
+      if (!isCurrent()) {
+        throw new DurableResourceError("authority_changed", "authority", "Receipt authority changed.");
+      }
+      await writeLocalReadThroughCache(guardedSession, resourceKey, validated);
       return { prefs: validated, revision };
     } catch (failure) {
       if (!(failure instanceof DurableResourceError) || failure.code !== "stale_version") {
         throw failure;
       }
-      const latest = await PrivateMailStateService.read(session, mailbox, "receipt_prefs");
+      const latest = await PrivateMailStateService.read(guardedSession, mailbox, "receipt_prefs");
+      if (!isCurrent()) {
+        throw new DurableResourceError("authority_changed", "authority", "Receipt authority changed.");
+      }
       expectedRevision = latest?.revision ?? 0;
       const merged = latest
-        ? mergeReceiptPreferences(validateReceiptPreferences(latest.value), validated)
+        ? mergeReceiptPreferences(validateReceiptPreferences(latest.value), validated, {
+            deletedReceiptKeys,
+          })
         : validated;
       const revision = await PrivateMailStateService.write(
-        session,
+        guardedSession,
         mailbox,
         "receipt_prefs",
         merged,
         expectedRevision,
       );
-      await writeLocalReadThroughCache(session, resourceKey, merged);
+      if (!isCurrent()) {
+        throw new DurableResourceError("authority_changed", "authority", "Receipt authority changed.");
+      }
+      await writeLocalReadThroughCache(guardedSession, resourceKey, merged);
       return { prefs: merged, revision };
     }
   }
   const expected = await SecureDurableResourceService.version(session.userId, resourceKey);
+  if (!isCurrent()) {
+    throw new DurableResourceError("authority_changed", "authority", "Receipt authority changed.");
+  }
   await SecureDurableResourceService.write({
     ...session,
     resourceKey,
     value: validated,
     expected,
-    isCurrent: session.isCurrent ?? (() => true),
+    isCurrent,
     validateReadback: validateReceiptPreferences,
   });
   return { prefs: validated, revision: expected.revision + 1 };
@@ -525,18 +739,60 @@ export async function saveReceiptPreferences(
     alreadyBound?: boolean;
     privateMailbox?: PrivateReceiptMailbox;
     expectedRevision?: number;
+    deletedReceiptKeys?: readonly string[];
+    previous?: ReceiptPreferencesV1 | null;
   } = {},
 ): Promise<ReceiptPreferencesV1> {
   const saved = await saveReceiptPreferencesWithRevision(session, accountOrBinding, prefs, options);
   return saved.prefs;
 }
 
-function mergeReceiptPreferences(
+export function mergeReceiptPreferences(
   remote: ReceiptPreferencesV1,
   incoming: ReceiptPreferencesV1,
+  delta?: { deletedReceiptKeys?: ReadonlySet<string> | readonly string[] },
 ): ReceiptPreferencesV1 {
-  const merchant_overrides = { ...remote.merchant_overrides, ...incoming.merchant_overrides };
-  const receipt_overrides = { ...remote.receipt_overrides, ...incoming.receipt_overrides };
+  const deletedReceiptSet = new Set<string>(
+    delta?.deletedReceiptKeys
+      ? [...delta.deletedReceiptKeys]
+      : [...(prefsMutationDeltas.get(incoming)?.deletedReceiptKeys ?? [])],
+  );
+  const mergeOverrideMap = (
+    remoteMap: Record<string, ReceiptCategoryOverride>,
+    incomingMap: Record<string, ReceiptCategoryOverride>,
+    limit: number,
+    deletedKeys?: ReadonlySet<string>,
+  ): Record<string, ReceiptCategoryOverride> => {
+    const merged: Record<string, ReceiptCategoryOverride> = {};
+    const keys = new Set([...Object.keys(remoteMap), ...Object.keys(incomingMap)]);
+    for (const key of keys) {
+      const rem = remoteMap[key];
+      const inc = incomingMap[key];
+      if (rem && inc) {
+        merged[key] = isNewerOrEqualTimestamp(inc.updated_at, rem.updated_at) ? inc : rem;
+      } else if (inc) {
+        merged[key] = inc;
+      } else if (rem) {
+        if (deletedKeys?.has(key) && isNewerOrEqualTimestamp(incoming.updated_at, rem.updated_at)) {
+          continue;
+        }
+        merged[key] = rem;
+      }
+    }
+    return capOverridesNewestFirst(merged, limit);
+  };
+
+  const merchant_overrides = mergeOverrideMap(
+    remote.merchant_overrides,
+    incoming.merchant_overrides,
+    MAX_MERCHANT_OVERRIDES,
+  );
+  const receipt_overrides = mergeOverrideMap(
+    remote.receipt_overrides,
+    incoming.receipt_overrides,
+    MAX_RECEIPT_OVERRIDES,
+    deletedReceiptSet,
+  );
   const seen = new Set<string>();
   const custom_categories: ReceiptCustomCategory[] = [];
   for (const entry of [...incoming.custom_categories, ...remote.custom_categories]) {
@@ -546,11 +802,16 @@ function mergeReceiptPreferences(
     custom_categories.push(entry);
     if (custom_categories.length >= MAX_CUSTOM_CATEGORIES) break;
   }
-  return validateReceiptPreferences({
-    schema: "mail_receipt_prefs.v1",
-    updated_at: incoming.updated_at,
-    merchant_overrides,
-    receipt_overrides,
-    custom_categories,
-  });
+  const latestUpdatedAt = isNewerOrEqualTimestamp(incoming.updated_at, remote.updated_at)
+    ? incoming.updated_at
+    : remote.updated_at;
+  return validateReceiptPreferences(
+    fitPreferencesWithinBudget({
+      schema: "mail_receipt_prefs.v1",
+      updated_at: latestUpdatedAt,
+      merchant_overrides,
+      receipt_overrides,
+      custom_categories,
+    }),
+  );
 }

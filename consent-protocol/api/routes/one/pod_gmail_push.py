@@ -94,7 +94,10 @@ async def run_gmail_push(
     bell = doorbell if doorbell is not None else pod_gmail_doorbell()
     try:
         if message == RENEW_WATCH:
-            outcome = await bell.renew_watch()
+            if hasattr(bell, "renew_all_watches"):
+                outcome = await bell.renew_all_watches()
+            else:
+                outcome = await bell.renew_watch()
         elif isinstance(message, dict):
             outcome = await bell.ring(message)
         else:

@@ -475,3 +475,406 @@ def test_resolvable_signals_and_hub_resolve_route_contract(
     )
     assert extra.status_code == 422
     assert wrong_owner.status_code == 403
+
+
+async def test_deep_resolver_propagates_auth_revocation_never_swallowing_as_unchanged():
+    from fastapi import HTTPException
+
+    from hushh_mcp.services.gmail_receipts_service import GmailApiError
+    from hushh_mcp.services.pod_session_authority import PodSessionRefused
+
+    base_item, base_evidence = _base_receipt_fixture()
+    for exc_factory in (
+        lambda: HTTPException(status_code=403, detail="owner session changed"),
+        lambda: GmailApiError("Reauth required", status_code=401, code="GMAIL_REAUTH_REQUIRED"),
+        lambda: PodSessionRefused("POD_SESSION_REVOKED", "session revoked", status=401),
+    ):
+        err = exc_factory()
+
+        async def deny(error=err) -> None:
+            raise error
+
+        llm = _ScriptedLlm(
+            responses=[_fc_response("read_same_thread_messages", {"max_messages": 2})]
+        )
+        with pytest.raises(type(err)):
+            await run_receipt_deep_resolver(
+                resolver_gene=load_email_subagent("agent_email_receipt_deep_resolver"),
+                output_schema=EMAIL_RECEIPT_DEEP_RESOLVER_SCHEMA,
+                base_item=base_item,
+                base_evidence=base_evidence,
+                session=ResolverToolSession("m-44", "t-44", "billing.acme.com", "direct_candidate"),
+                ports=_ports(require_access=deny),
+                user_id="owner-1",
+                consent_token="tok-1",
+                model=llm,
+            )
+
+
+def test_apply_verified_resolution_codex_2_3_noop_echo_stale_domain_other_and_status():
+    from hushh_mcp.operons.mail.receipt_deep_validation import apply_verified_resolution
+
+    # Codex #2: arithmetic_needs_review propagates needs_review/low_confidence from base "none".
+    base_item = {
+        "source_id": "gmail_live_1.sig",
+        "gmail_message_id": "m-1",
+        "gmail_thread_id": "t-1",
+        "merchant_name": "OldBrand",
+        "merchant_domain": "oldbrand.com",
+        "category": "Other",
+        "icon_hint": "general",
+        "amount": None,
+        "amount_decimal": None,
+        "currency": None,
+        "status": "paid",
+        "attention_state": "none",
+        "attention_reason": None,
+        "extraction_tier": "tier1_adk_fast",
+        "amount_provenance": None,
+    }
+    session = ResolverToolSession("m-1", "t-1", "mail.sendgrid.net", "esp_relay")
+    session.add_evidence(
+        "thread",
+        "Subtotal: INR 1,000.00 Tax: INR 180.00 Total: INR 800.00 "
+        "ACME CORP invoice refunded in full for AI cloud usage",
+    )
+    updated, changed = apply_verified_resolution(
+        raw_output={
+            "amount_value": "800.00",
+            "currency_code": "INR",
+            "amount_quote": "Total: INR 800.00",
+            "subtotal_quote": "Subtotal: INR 1,000.00",
+            "tax_quote": "Tax: INR 180.00",
+            "merchant_name": "Acme Corp",
+            "merchant_evidence": "ACME CORP invoice",
+            "category": "AI Tools",
+            "icon_hint": "software",
+            "category_confidence": 0.9,
+            "category_evidence": "AI cloud usage",
+            "status": "refunded",
+            "status_evidence": "refunded in full",
+        },
+        base_item=base_item,
+        base_evidence={"subject": "Receipt", "body": "Initial paid receipt"},
+        session=session,
+        owner_overrides=[],
+    )
+    assert changed is True
+    assert updated["attention_state"] == "needs_review"
+    assert updated["attention_reason"] == "low_confidence"
+    assert updated["merchant_name"] == "Acme Corp"  # case-insensitive quote containment
+    assert updated["merchant_domain"] is None  # stale merchant_domain cleared
+    assert updated["category"] == "AI Tools"  # "Other" category refined
+    assert updated["status"] == "refunded"  # paid -> refunded verified in thread
+
+    # Codex #3 & no-op echo: structured_jsonld / subject preserved and no-op echo returns changed=False.
+    tier0_item = {
+        "source_id": "gmail_live_2.sig",
+        "gmail_message_id": "m-2",
+        "gmail_thread_id": "t-2",
+        "merchant_name": None,
+        "merchant_domain": None,
+        "category": "Uncategorized",
+        "icon_hint": "general",
+        "amount": 49.99,
+        "amount_decimal": "49.99",
+        "currency": "USD",
+        "attention_state": "needs_review",
+        "attention_reason": "low_confidence",
+        "extraction_tier": "tier0_structured",
+        "amount_provenance": "structured_jsonld",
+    }
+    jsonld_ev = {
+        "subject": "Order confirmation",
+        "structured_jsonld_text": "Schema.org Order | Merchant: CloudCo | Total: USD 49.99",
+    }
+    noop_out, noop_changed = apply_verified_resolution(
+        raw_output={
+            "amount_value": "49.99",
+            "currency_code": "USD",
+            "amount_quote": "Total: USD 49.99",
+        },
+        base_item=tier0_item,
+        base_evidence=jsonld_ev,
+        session=ResolverToolSession("m-2", "t-2", "cloudco.com", "direct_candidate"),
+        owner_overrides=[],
+    )
+    assert noop_changed is False
+    assert noop_out["extraction_tier"] == "tier0_structured"
+    assert noop_out["amount_provenance"] == "structured_jsonld"
+    assert noop_out["attention_state"] == "needs_review"
+
+    # Merchant-only update preserves structured_jsonld provenance.
+    merch_out, merch_changed = apply_verified_resolution(
+        raw_output={"merchant_name": "CloudCo", "merchant_evidence": "Merchant: CloudCo"},
+        base_item=tier0_item,
+        base_evidence=jsonld_ev,
+        session=ResolverToolSession("m-2", "t-2", "cloudco.com", "direct_candidate"),
+        owner_overrides=[],
+    )
+    assert merch_changed is True
+    assert merch_out["merchant_name"] == "CloudCo"
+    assert merch_out["amount_provenance"] == "structured_jsonld"
+
+    # Subject provenance preserved too.
+    subj_item = {**tier0_item, "amount_provenance": "subject"}
+    subj_out, subj_changed = apply_verified_resolution(
+        raw_output={"merchant_name": "CloudCo", "merchant_evidence": "Merchant: CloudCo"},
+        base_item=subj_item,
+        base_evidence=jsonld_ev,
+        session=ResolverToolSession("m-2", "t-2", "cloudco.com", "direct_candidate"),
+        owner_overrides=[],
+    )
+    assert subj_changed is True
+    assert subj_out["amount_provenance"] == "subject"
+
+
+async def test_resolver_tools_malformed_args_corrupt_pdf_gmail_503_peer_redaction_and_spoof(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from hushh_mcp.services.gmail_receipt_resolver_service import (
+        _fetch_merchant_peers,
+        _fetch_thread_siblings,
+    )
+    from hushh_mcp.services.gmail_receipts_service import GmailApiError
+
+    # Malformed args ("abc", True, None) never crash.
+    async def ok_thread(*_a: Any) -> list[dict[str, Any]]:
+        return [
+            {
+                "subject": "Re: Invoice",
+                "date": "2026-12-01",
+                "sender_domain": "billing.acme.com",
+                "snippet": "Total USD 50.00",
+                "excerpt": "Total USD 50.00",
+            },
+            {
+                "subject": "Fwd: Spoofed",
+                "date": "2026-12-02",
+                "sender_domain": "attacker.evil.com",
+                "snippet": "Fake Total USD 9999.00",
+                "excerpt": "Fake Total USD 9999.00",
+            },
+        ]
+
+    session = ResolverToolSession(
+        "m1",
+        "t1",
+        "billing.acme.com",
+        "direct_candidate",
+        attachments=(ResolverAttachmentRef(0, "corrupt.pdf", "application/pdf", 128, "att-0"),),
+    )
+
+    async def corrupt_pdf(_raw: bytes) -> str:
+        raise ValueError("corrupt xref table")
+
+    async def fail_503(*_a: Any) -> list[dict[str, Any]]:
+        raise GmailApiError("Transient 503", status_code=503, code="GMAIL_PROVIDER_UNAVAILABLE")
+
+    ocr_called = False
+
+    async def ocr_ok(_raw: bytes, _mime: str) -> dict[str, Any]:
+        nonlocal ocr_called
+        ocr_called = True
+        return {
+            "status": "ok",
+            "extracted_text": "Grand Total USD 50.00",
+            "amount_value": "50.00",
+            "currency_code": "USD",
+            "amount_quote": "Grand Total USD 50.00",
+        }
+
+    tools = build_pinned_resolver_tools(
+        session,
+        _ports(
+            fetch_thread_siblings=ok_thread,
+            fetch_attachment_bytes=AsyncMock(return_value=b"%PDF-1.7 corruptbytes"),
+            parse_pdf_text=corrupt_pdf,
+            ocr_attachment=ocr_ok,
+            fetch_merchant_peers=fail_503,
+        ),
+    )
+    read_thread, read_attach, read_peers = tools[0].func, tools[1].func, tools[2].func
+
+    assert (await read_thread(max_messages="abc"))["status"] == "rejected"
+    assert (await read_thread(max_messages=True))["status"] == "rejected"
+    thread_res = await read_thread(max_messages=None)
+    assert thread_res["status"] == "ok" and thread_res["count"] == 2
+    assert thread_res["messages"][0]["third_party_sender"] is False
+    assert thread_res["messages"][1]["third_party_sender"] is True
+    # Third-party stranger text never enters verified thread evidence pool!
+    joined_thread = " ".join(session.evidence_pools["thread"])
+    assert "Total USD 50.00" in joined_thread
+    assert "9999.00" not in joined_thread
+
+    # Corrupt PDF parser falls through cleanly to OCR.
+    att_res = await read_attach(attachment_index=0)
+    assert (
+        att_res["status"] == "ok" and att_res["source"] == "attachment_ocr" and ocr_called is True
+    )
+
+    # Single-tool Gmail 503 degrades cleanly without losing earlier tools' evidence.
+    assert (await read_peers(limit="abc"))["status"] == "rejected"
+    assert (await read_peers(limit=True))["status"] == "rejected"
+    assert (await read_peers(limit=None))["status"] == "unavailable"
+    assert "Total USD 50.00" in " ".join(session.evidence_pools["thread"])
+
+    # Verify _fetch_merchant_peers strips raw email addresses & _fetch_thread_siblings populates sender_domain.
+    fake_live = MagicMock()
+    fake_live._get = AsyncMock(
+        side_effect=[
+            {"messages": [{"id": "peer-1"}, {"id": "peer-2"}]},
+            {
+                "id": "peer-1",
+                "snippet": "Your plan",
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Acme Pro"},
+                        {"name": "From", "value": "Acme Billing <secret@acme.com>"},
+                    ]
+                },
+            },
+            {
+                "id": "peer-2",
+                "snippet": "Renewal",
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Acme Renewal"},
+                        {"name": "From", "value": "private-only@acme.com"},
+                    ]
+                },
+            },
+        ]
+    )
+    peers = await _fetch_merchant_peers(fake_live, MagicMock(), MagicMock(), "q", "m1", 2, [99999])
+    assert peers[0]["from_name"] == "Acme Billing"
+    assert peers[1]["from_name"] == ""
+    assert "secret@acme.com" not in json.dumps(peers)
+    assert "private-only@acme.com" not in json.dumps(peers)
+
+    fake_live_thread = MagicMock()
+    fake_live_thread._get = AsyncMock(
+        return_value={
+            "id": "t1",
+            "messages": [
+                {
+                    "id": "m2",
+                    "snippet": "Follow-up",
+                    "labelIds": ["INBOX"],
+                    "payload": {
+                        "headers": [
+                            {"name": "Subject", "value": "Re: Order"},
+                            {"name": "From", "value": "Support <help@sub.acme.com>"},
+                            {"name": "Date", "value": "2026-12-01"},
+                        ]
+                    },
+                }
+            ],
+        }
+    )
+    siblings = await _fetch_thread_siblings(
+        fake_live_thread, MagicMock(), MagicMock(), "t1", "m1", 2, [99999]
+    )
+    assert siblings[0]["sender_domain"] == "sub.acme.com"
+
+    # Direct run_receipt_attachment_ocr enforces kill switch without calling model.
+    monkeypatch.setenv("KAI_RECEIPT_DEEP_RESOLVER_ENABLED", "0")
+    ocr_disabled = await run_receipt_attachment_ocr(
+        content=b"\x89PNG\r\n\x1a\n1234",
+        mime_type="image/png",
+        ocr_gene=load_email_subagent("agent_email_receipt_ocr"),
+        output_schema=EMAIL_RECEIPT_OCR_SCHEMA,
+        user_id="owner-1",
+        consent_token="tok-1",
+        model=_TextOnlyLlm(),
+    )
+    assert ocr_disabled == {"status": "disabled"}
+
+
+async def test_hub_resolve_semaphore_saturation_and_disconnect_cancel(
+    monkeypatch: pytest.MonkeyPatch, active_account_lifecycle: Any
+):
+    import asyncio
+
+    from starlette.requests import Request as StarletteRequest
+
+    from hushh_mcp.services import owner_placement_guard
+
+    monkeypatch.setattr(
+        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="shared")
+    )
+    monkeypatch.setattr(hub_gmail, "_revalidate_live_receipt_access", AsyncMock())
+    monkeypatch.setattr(hub_gmail, "_RESOLVE_GLOBAL_SEMAPHORE", asyncio.Semaphore(2))
+    monkeypatch.setattr(hub_gmail, "_RESOLVE_OWNER_ACTIVE", {})
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_resolve(**_kwargs: Any) -> dict[str, Any]:
+        started.set()
+        await release.wait()
+        return {
+            "status": "unchanged",
+            "item": None,
+            "tools_used": [],
+            "reason_code": "no_new_evidence",
+        }
+
+    service = MagicMock()
+    service.resolve = AsyncMock(side_effect=slow_resolve)
+    monkeypatch.setattr(hub_gmail, "_live_receipts_service", lambda: service)
+
+    # 1. Client disconnect cancels in-flight resolve (499) and frees semaphore cleanly.
+    disconnected = False
+
+    async def receive() -> dict[str, Any]:
+        while not disconnected:
+            await asyncio.sleep(0.02)
+        return {"type": "http.disconnect"}
+
+    req = StarletteRequest(
+        {"type": "http", "method": "POST", "path": "/gmail/receipts/resolve", "headers": []},
+        receive,
+    )
+    resp_obj = MagicMock()
+    resp_obj.headers = {}
+    payload = hub_gmail.GmailLiveReceiptResolveRequest(
+        user_id="owner", source_id="gmail_live_abc.sig"
+    )
+    task = asyncio.create_task(
+        hub_gmail.gmail_live_receipt_resolve(
+            payload=payload,
+            request=req,
+            response=resp_obj,
+            firebase_uid="owner",
+            token_data={"user_id": "owner", "token": "vault-tok"},
+        )
+    )
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+    assert hub_gmail._RESOLVE_OWNER_ACTIVE.get("owner") == 1
+    disconnected = True
+    with pytest.raises(Exception) as exc_info:
+        await asyncio.wait_for(task, timeout=3.0)
+    assert getattr(exc_info.value, "status_code", None) == 499
+    assert hub_gmail._RESOLVE_OWNER_ACTIVE == {}
+    assert not hub_gmail._RESOLVE_GLOBAL_SEMAPHORE.locked()
+
+    # 2. Saturate semaphore -> 503 GMAIL_RECEIPT_RESOLVE_BUSY.
+    saturated = asyncio.Semaphore(1)
+    await saturated.acquire()
+    monkeypatch.setattr(hub_gmail, "_RESOLVE_GLOBAL_SEMAPHORE", saturated)
+    app = FastAPI()
+    app.include_router(hub_gmail.router)
+    app.dependency_overrides[require_firebase_auth] = lambda: "owner"
+    app.dependency_overrides[require_vault_owner_token] = lambda: {
+        "user_id": "owner",
+        "token": "vault-tok",
+    }
+    client = TestClient(app)
+    busy = client.post(
+        "/gmail/receipts/resolve",
+        json={"user_id": "owner", "source_id": "gmail_live_abc.sig"},
+    )
+    assert busy.status_code == 503
+    assert busy.json()["detail"]["code"] == "GMAIL_RECEIPT_RESOLVE_BUSY"
+    saturated.release()

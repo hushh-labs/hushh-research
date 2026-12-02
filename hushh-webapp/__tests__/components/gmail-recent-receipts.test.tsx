@@ -12,13 +12,18 @@ import {
   GmailRecentReceipts,
   ReceiptMerchantLogo,
 } from "@/components/gmail/gmail-recent-receipts";
-import type { ReceiptListItem } from "@/lib/services/gmail-receipts-service";
+import {
+  GmailReceiptRequestError,
+  type ReceiptListItem,
+} from "@/lib/services/gmail-receipts-service";
 import { buildRecentReceiptRows } from "@/lib/profile/gmail-receipt-presentation";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { IDBFactory } from "fake-indexeddb";
 import { webcrypto } from "node:crypto";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import * as ReceiptPreferencesModule from "@/lib/mail/receipt-preferences";
 import { loadReceiptPreferences } from "@/lib/mail/receipt-preferences";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 function detailLoader(receipts: readonly ReceiptListItem[]) {
   return vi.fn(async (sourceId: string) => {
@@ -1060,7 +1065,7 @@ describe("receipt merchant logo", () => {
     });
     rerender(
       <GmailRecentReceipts
-        accountKey="resolve-account-abort"
+        accountKey="resolve-account-offline"
         receipts={[offlineItem]}
         loadReceiptDetail={detailLoader([offlineItem])}
         onResolveReceipt={hangingResolve}
@@ -1221,5 +1226,353 @@ describe("receipt merchant logo", () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     fireEvent(document, new Event("visibilitychange"));
     expect(activeAutoSignal?.aborted).toBe(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  });
+
+  it("handles auto-enrich chaos: account switch mid-flight without bleed or lockup, benign aborts preserving quota, and manual 3rd-item resolve after cap", async () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const makeItem = (id: number, key: string, merchant: string): ReceiptListItem => ({
+      id,
+      source_id: key,
+      source_kind: "gmail_live",
+      gmail_message_id: `msg-${key}`,
+      merchant_name: merchant,
+      category: "Shopping",
+      category_confidence: 0.9,
+      attention_state: "needs_review",
+      attention_reason: "low_confidence",
+      resolvable_signals: ["attachment_ocr"],
+      receipt_date: `2026-10-${String(20 - (id % 10)).padStart(2, "0")}T10:00:00Z`,
+    });
+
+    const accountAItems = [makeItem(201, "shared-key-1", "Account A Shop")];
+    const accountBItems = [
+      makeItem(202, "shared-key-1", "Account B Shop 1"),
+      makeItem(203, "acct-b-2", "Account B Shop 2"),
+      makeItem(204, "acct-b-3", "Account B Shop 3"),
+    ];
+
+    const calls: string[] = [];
+    let abortFirstAccount = true;
+    const onResolve = vi.fn(async (key: string, opts?: { signal?: AbortSignal }) => {
+      calls.push(key);
+      if (abortFirstAccount) {
+        abortFirstAccount = false;
+        return await new Promise<never>((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      }
+      return {
+        status: "resolved" as const,
+        item: {
+          ...accountBItems[0]!,
+          source_id: key,
+          amount: 55,
+          amount_decimal: "55.00",
+          currency: "USD",
+          enrichment_state: "resolved" as const,
+          resolvable_signals: [],
+        },
+      };
+    });
+
+    // 1. Account A starts auto-enrich on "shared-key-1", switches to Account B mid-flight ->
+    // Account B MUST NOT inherit unavailableRef bleed for "shared-key-1" and MUST NOT lock up!
+    const { rerender } = render(
+      <GmailRecentReceipts
+        accountKey="chaos-account-A"
+        receipts={accountAItems}
+        loadReceiptDetail={detailLoader(accountAItems)}
+        onResolveReceipt={onResolve}
+        autoEnrichActive
+      />,
+    );
+    await waitFor(() => expect(calls).toEqual(["shared-key-1"]));
+
+    rerender(
+      <GmailRecentReceipts
+        accountKey="chaos-account-B"
+        receipts={accountBItems}
+        loadReceiptDetail={detailLoader(accountBItems)}
+        onResolveReceipt={onResolve}
+        autoEnrichActive
+      />,
+    );
+    await waitFor(() => expect(calls).toEqual(["shared-key-1", "shared-key-1", "acct-b-2"]));
+
+    // Manual 3rd-item resolve still works after auto-enrich hit max-2 cap!
+    fireEvent.click(screen.getByRole("button", { name: /Account B Shop 3/ }));
+    const detail3 = within(await screen.findByTestId("receipt-detail"));
+    fireEvent.click(detail3.getByTestId("receipt-resolve-button"));
+    await waitFor(() => expect(calls).toEqual(["shared-key-1", "shared-key-1", "acct-b-2", "acct-b-3"]));
+
+    // 2. Rapid isScanning flip / tab hide->show aborts benignly without burning max-2 quota or blacklisting.
+    const scanCalls: string[] = [];
+    let stallOnce = true;
+    const scanAwareResolve = vi.fn(async (key: string, opts?: { signal?: AbortSignal }) => {
+      scanCalls.push(key);
+      if (stallOnce) {
+        stallOnce = false;
+        return await new Promise<never>((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Scan started", "AbortError"));
+          });
+        });
+      }
+      return {
+        status: "resolved" as const,
+        item: { ...accountBItems[0]!, source_id: key, amount: 99, currency: "USD", enrichment_state: "resolved" as const, resolvable_signals: [] },
+      };
+    });
+
+    rerender(
+      <GmailRecentReceipts
+        accountKey="chaos-account-scan-flip"
+        receipts={accountBItems}
+        loadReceiptDetail={detailLoader(accountBItems)}
+        onResolveReceipt={scanAwareResolve}
+        isScanning={false}
+        autoEnrichActive
+      />,
+    );
+    await waitFor(() => expect(scanCalls).toEqual(["shared-key-1"]));
+
+    // Flip isScanning true -> false -> benign abort must NOT burn quota; both row 1 and row 2 complete!
+    rerender(
+      <GmailRecentReceipts
+        accountKey="chaos-account-scan-flip"
+        receipts={accountBItems}
+        loadReceiptDetail={detailLoader(accountBItems)}
+        onResolveReceipt={scanAwareResolve}
+        isScanning
+        autoEnrichActive
+      />,
+    );
+    rerender(
+      <GmailRecentReceipts
+        accountKey="chaos-account-scan-flip"
+        receipts={accountBItems}
+        loadReceiptDetail={detailLoader(accountBItems)}
+        onResolveReceipt={scanAwareResolve}
+        isScanning={false}
+        autoEnrichActive
+      />,
+    );
+    await waitFor(() => expect(scanCalls).toEqual(["shared-key-1", "shared-key-1", "acct-b-2"]));
+  });
+
+  it("guards manual Resolve details double-click, surfaces 503 busy & timeout copy, resets picker/account state, updates Detail header icon, and formats YYYY-MM-DD without UTC shift", async () => {
+    const receiptA: ReceiptListItem = {
+      id: 301,
+      source_id: "manual-chaos-1",
+      source_kind: "gmail_live",
+      gmail_message_id: "manual-msg-1",
+      merchant_name: "Apollo Clinic",
+      category: "Healthcare",
+      icon_hint: "health",
+      category_confidence: 0.95,
+      status: "paid",
+      attention_state: "needs_review",
+      attention_reason: "low_confidence",
+      amount: null,
+      currency: null,
+      resolvable_signals: ["attachment_ocr"],
+      transaction_date: "2026-10-01",
+      receipt_date: "2026-10-01",
+    };
+    const receiptB: ReceiptListItem = {
+      ...receiptA,
+      id: 302,
+      source_id: "manual-chaos-2",
+      gmail_message_id: "manual-msg-2",
+      merchant_name: "Cloud Vendor",
+      category: "Software & Subscriptions",
+      icon_hint: "software",
+    };
+
+    let releaseFirst!: () => void;
+    const onResolve = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            releaseFirst = () =>
+              reject(
+                new GmailReceiptRequestError(
+                  "Deep receipt resolution is busy.",
+                  503,
+                  "GMAIL_RECEIPT_RESOLVE_BUSY",
+                  true,
+                ),
+              );
+          }),
+      )
+      .mockRejectedValueOnce(new DOMException("Timed out", "TimeoutError"));
+
+    const { rerender } = render(
+      <GmailRecentReceipts
+        accountKey="manual-chaos-acct"
+        receipts={[receiptA, receiptB]}
+        loadReceiptDetail={detailLoader([receiptA, receiptB])}
+        onResolveReceipt={onResolve}
+        onSaveCategoryOverride={vi.fn()}
+        autoEnrichActive={false}
+      />,
+    );
+
+    // Calendar date "2026-10-01" renders "1 Oct" inside October 2026 without UTC-to-local backward shift.
+    expect(screen.getByText(/October 2026/)).toBeVisible();
+    expect(screen.getAllByTestId("receipt-row")[0]).toHaveTextContent("1 Oct");
+
+    // Open Detail -> synchronous double-click dispatches only ONCE, then 503 busy copy surfaces!
+    fireEvent.click(screen.getByRole("button", { name: /Apollo Clinic/ }));
+    const detail = within(await screen.findByTestId("receipt-detail"));
+    const resolveBtn = detail.getByTestId("receipt-resolve-button");
+    fireEvent.click(resolveBtn);
+    fireEvent.click(resolveBtn);
+    expect(onResolve).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      releaseFirst();
+    });
+    await waitFor(() => {
+      expect(
+        detail.getByText("Deep receipt resolution is busy. Please try again shortly."),
+      ).toBeVisible();
+    });
+
+    // Retry -> TimeoutError (when caller didn't abort!) surfaces calm timeout copy (never swallowed!).
+    fireEvent.click(detail.getByTestId("receipt-resolve-button"));
+    await waitFor(() => {
+      expect(
+        detail.getByText("Checking receipt details took too long. Please try again."),
+      ).toBeVisible();
+    });
+
+    // Open Category Picker, change category to "AI Tools" + "cloud", and verify Detail header logo reflects override!
+    fireEvent.click(detail.getByTestId("receipt-category-edit-trigger"));
+    const picker = within(await screen.findByTestId("receipt-category-picker"));
+    fireEvent.click(picker.getByTestId("create-category-trigger"));
+    fireEvent.change(picker.getByTestId("create-category-input"), { target: { value: "AI Tools" } });
+    fireEvent.click(picker.getByTestId("category-icon-cloud"));
+    fireEvent.click(picker.getByTestId("create-category-save"));
+    await waitFor(() => expect(screen.queryByTestId("receipt-category-picker")).toBeNull());
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.querySelector('[data-slot="receipt-merchant-logo"]')).toHaveAttribute(
+      "data-receipt-category",
+      "AI Tools",
+    );
+
+    // Open Category Picker again, then close Detail -> reopening another receipt MUST NOT reopen Category Picker!
+    fireEvent.click(detail.getByTestId("receipt-category-edit-trigger"));
+    expect(await screen.findByTestId("receipt-category-picker")).toBeVisible();
+    const closeButtons = screen.getAllByRole("button", { name: "Close detail panel", hidden: true });
+    fireEvent.click(closeButtons[0]!);
+    await waitFor(() => expect(screen.queryByTestId("receipt-detail")).toBeNull());
+    expect(screen.queryByTestId("receipt-category-picker")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Cloud Vendor/ }));
+    await screen.findByTestId("receipt-detail");
+    expect(screen.queryByTestId("receipt-category-picker")).toBeNull();
+
+    // Switching accountKey closes Detail and does not leak Owner A's custom category filter to Owner B.
+    rerender(
+      <GmailRecentReceipts
+        accountKey="manual-chaos-acct-B"
+        receipts={[receiptB]}
+        loadReceiptDetail={detailLoader([receiptB])}
+        onResolveReceipt={onResolve}
+        autoEnrichActive={false}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByTestId("receipt-detail")).toBeNull());
+  });
+
+  it("prevents stale preferences load from clobbering a concurrent save and blocks save when vault locks mid-save", async () => {
+    publishValidatedAuthSessionOwner("owner-prefs-race");
+    Object.defineProperty(window, "indexedDB", { value: new IDBFactory(), configurable: true });
+    Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+    const prefsSession = {
+      userId: "owner-prefs-race",
+      vaultKey: "56".repeat(32),
+      vaultOwnerToken: "owner-token-race",
+    };
+    const item: ReceiptListItem = {
+      id: 401,
+      source_id: "prefs-race-1",
+      source_kind: "gmail_live",
+      gmail_message_id: "prefs-race-msg-1",
+      merchant_name: "Cursor",
+      category: "Software & Subscriptions",
+      icon_hint: "software",
+      category_confidence: 0.95,
+      status: "paid",
+      amount: 20,
+      currency: "USD",
+      receipt_date: "2026-10-15T10:00:00Z",
+    };
+
+    let releaseSlowLoad!: (val: { prefs: ReceiptPreferencesModule.ReceiptPreferencesV1 | null; revision: number }) => void;
+    vi.spyOn(ReceiptPreferencesModule, "loadReceiptPreferencesWithRevision").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseSlowLoad = resolve;
+        }),
+    );
+
+    render(
+      <GmailRecentReceipts
+        accountKey="prefs-race-account"
+        receipts={[item]}
+        loadReceiptDetail={detailLoader([item])}
+        prefsSession={prefsSession}
+        autoEnrichActive={false}
+      />,
+    );
+
+    // User saves "AI Tools" (merchant-wide) BEFORE slow initial load resolves.
+    fireEvent.click(screen.getByRole("button", { name: /Cursor/ }));
+    const detail = within(await screen.findByTestId("receipt-detail"));
+    fireEvent.click(detail.getByTestId("receipt-category-edit-trigger"));
+    const picker = within(await screen.findByTestId("receipt-category-picker"));
+    fireEvent.click(picker.getByTestId("category-scope-merchant"));
+    fireEvent.click(picker.getByTestId("create-category-trigger"));
+    fireEvent.change(picker.getByTestId("create-category-input"), { target: { value: "AI Tools" } });
+    fireEvent.click(picker.getByTestId("category-icon-cloud"));
+    fireEvent.click(picker.getByTestId("create-category-save"));
+    await waitFor(() => expect(screen.queryByTestId("receipt-category-picker")).toBeNull());
+    expect(within(screen.getByTestId("receipt-detail")).getByText("AI Tools")).toBeVisible();
+    // List row subtitle (secondaryDetail) must update immediately alongside the detail drawer.
+    expect(screen.getByTestId("receipt-row")).toHaveTextContent("AI Tools");
+    expect(screen.getByTestId("receipt-row")).not.toHaveTextContent("Software & Subscriptions");
+
+    // Now the stale initial load finishes with null -> MUST NOT clobber "AI Tools"!
+    act(() => {
+      releaseSlowLoad({ prefs: null, revision: 0 });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(within(screen.getByTestId("receipt-detail")).getByText("AI Tools")).toBeVisible();
+    expect(screen.getByTestId("receipt-row")).toHaveTextContent("AI Tools");
+
+    // Vault locks mid-save -> saveReceiptPreferencesWithRevision rejects with authority_changed!
+    const origEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
+      advanceVaultSessionEpoch();
+      return origEncrypt(...args);
+    });
+    fireEvent.click(within(screen.getByTestId("receipt-detail")).getByTestId("receipt-category-edit-trigger"));
+    const picker2 = within(await screen.findByTestId("receipt-category-picker"));
+    fireEvent.click(picker2.getByTestId("create-category-trigger"));
+    fireEvent.change(picker2.getByTestId("create-category-input"), { target: { value: "Blocked Vault" } });
+    fireEvent.click(picker2.getByTestId("create-category-save"));
+    await waitFor(() => {
+      expect(within(screen.getByTestId("receipt-category-picker")).getByRole("alert")).toBeVisible();
+    });
+    const persisted = await loadReceiptPreferences(prefsSession, "prefs-race-account");
+    expect(persisted?.merchant_overrides.cursor?.category).toBe("AI Tools");
   });
 });

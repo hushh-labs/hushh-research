@@ -54,7 +54,7 @@ class PriorNotice(BaseModel):
 
 class OwnerMerchantOverride(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    merchant: str = Field(min_length=2, max_length=100)
+    merchant: str = Field(min_length=1, max_length=100)
     category: str = Field(min_length=2, max_length=40)
     icon_hint: ReceiptIconHint | None = None
 
@@ -195,19 +195,24 @@ async def receipt_resolve(
             current, current_claims = verified_session(authorization, role="app", scope="pkm.read")
             if current is not authority or current_claims != claims:
                 raise HTTPException(403, detail="owner session changed")
-            await current.require_held()
+            try:
+                await current.require_held()
+            except PodSessionRefused as exc:
+                raise HTTPException(exc.status, detail={"code": exc.code}) from None
 
-        if _RESOLVE_SEMAPHORE.locked():
-            return JSONResponse(
-                status_code=503,
-                content=_RESOLVE_BUSY_DETAIL,
-                headers={"Cache-Control": "private, no-store"},
-            )
         try:
             connection = PodReceiptConnection(claims["user_id"], account_id, body.credential_id)
             service, current = owner_receipt_service(connection, require_access)
             await current()
-            async with _RESOLVE_SEMAPHORE:
+            if _RESOLVE_SEMAPHORE.locked():
+                return JSONResponse(
+                    status_code=503,
+                    content=_RESOLVE_BUSY_DETAIL,
+                    headers={"Cache-Control": "private, no-store"},
+                )
+            # Cooperative single-loop atomicity: acquire() decrements synchronously when unlocked.
+            await _RESOLVE_SEMAPHORE.acquire()
+            try:
                 async with asyncio.timeout(30):
                     result = await service.resolve(
                         user_id=claims["user_id"],
@@ -221,6 +226,8 @@ async def receipt_resolve(
                             for item in body.owner_merchant_overrides
                         ],
                     )
+            finally:
+                _RESOLVE_SEMAPHORE.release()
             await current()
             return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
         except TimeoutError:
@@ -276,7 +283,10 @@ async def receipt_read(
             current, current_claims = verified_session(authorization, role="app", scope="pkm.read")
             if current is not authority or current_claims != claims:
                 raise HTTPException(403, detail="owner session changed")
-            await current.require_held()
+            try:
+                await current.require_held()
+            except PodSessionRefused as exc:
+                raise HTTPException(exc.status, detail={"code": exc.code}) from None
 
         try:
             connection = PodReceiptConnection(claims["user_id"], account_id, body.credential_id)
