@@ -19,7 +19,6 @@ import {
   FileText,
   FileUp,
   FolderLock,
-  Globe,
   Image as ImageIcon,
   Loader2,
   Plus,
@@ -51,12 +50,28 @@ import {
 } from "@/lib/agent/chat-attachments";
 import { FilesService, type FileEntry } from "@/lib/files/service";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import {
+  captureNativeCameraPhoto,
+  captureNativePhotos,
+  pickNativeIosFiles,
+} from "@/lib/services/native-attachment-picker";
 import { cn } from "@/lib/utils";
+
+export type NativeAttachRequest = {
+  seq: number;
+  kind: "menu" | "camera" | "photos" | "files" | "one-files";
+};
 
 const ACCEPTED_DEVICE_FILES = [
   "image/*",
   "audio/*",
   "application/pdf",
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "text/tab-separated-values",
+  "application/json",
+  "application/zip",
   ".csv",
   ".tsv",
   ".xlsx",
@@ -80,80 +95,46 @@ const ACCEPTED_DEVICE_FILES = [
   ".sql",
 ].join(",");
 
-async function captureNativePhoto(source: "camera" | "photos"): Promise<File | null> {
-  if (!Capacitor.isNativePlatform()) return null;
-  try {
-    const { Camera: CapCamera, CameraResultType, CameraSource } = await import(
-      "@capacitor/camera"
-    );
-    const photo = await CapCamera.getPhoto({
-      quality: 86,
-      allowEditing: false,
-      resultType: CameraResultType.DataUrl,
-      source: source === "camera" ? CameraSource.Camera : CameraSource.Photos,
-    });
-    if (!photo.dataUrl) return null;
-    const match = /^data:([^;,]+)?;base64,(.+)$/i.exec(photo.dataUrl);
-    if (!match) return null;
-    const ext = photo.format && /^[a-z0-9]+$/i.test(photo.format) ? photo.format.toLowerCase() : "jpg";
-    const mime = match[1] || `image/${ext === "jpg" ? "jpeg" : ext}`;
-    const binary = atob(match[2] ?? "");
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-    const blob = new Blob([bytes], { type: mime });
-    return new File([blob], `one-${source}-${Date.now()}.${ext}`, { type: mime });
-  } catch (error) {
-    const message = error instanceof Error ? error.message.toLowerCase() : "";
-    if (message.includes("cancel")) return null;
-    throw error;
-  }
-}
-
 export function AgentAttachmentLeadingControls({
   disabled,
   vaultUnlocked,
   attachmentCount,
   openSignal,
+  nativeAttachRequest,
   hideTrigger = false,
   onSelectLocalFiles,
   onSelectOneFile,
-  onLaunchBrowser,
   onRequireVault,
 }: {
   disabled?: boolean;
   vaultUnlocked: boolean;
   attachmentCount: number;
   openSignal?: number;
+  nativeAttachRequest?: NativeAttachRequest | null;
   hideTrigger?: boolean;
   onSelectLocalFiles: (files: File[], source: ChatAttachmentSource) => void;
   onSelectOneFile: (attachment: AgentMediaAttachment) => void;
-  onLaunchBrowser?: () => void;
   onRequireVault?: () => void;
 }) {
   const isMobile = useIsMobile();
+  const isNative = Capacitor.isNativePlatform();
+  const isAndroidNative = isNative && Capacitor.getPlatform() === "android";
+  const showCameraSource = isNative || isMobile;
+
   const [menuOpen, setMenuOpen] = useState(false);
   const [oneFilesView, setOneFilesView] = useState(false);
   const [oneFilesLoading, setOneFilesLoading] = useState(false);
   const [oneFilesEntries, setOneFilesEntries] = useState<FileEntry[]>([]);
   const [oneFilesError, setOneFilesError] = useState<string | null>(null);
   const handledOpenSignalRef = useRef(openSignal ?? 0);
-
-  useEffect(() => {
-    const nextSignal = openSignal ?? 0;
-    if (nextSignal === handledOpenSignalRef.current) return;
-    handledOpenSignalRef.current = nextSignal;
-    if (nextSignal > 0 && !disabled) {
-      setMenuOpen(true);
-    }
-  }, [disabled, openSignal]);
+  const handledAttachSeqRef = useRef(nativeAttachRequest?.seq ?? 0);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const photosInputRef = useRef<HTMLInputElement | null>(null);
   const deviceFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const atLimit = attachmentCount >= MAX_CHAT_ATTACHMENTS;
+  const remainingSlots = Math.max(0, MAX_CHAT_ATTACHMENTS - attachmentCount);
+  const atLimit = remainingSlots <= 0;
 
   const ensureUnlocked = useCallback((): boolean => {
     if (vaultUnlocked) return true;
@@ -163,44 +144,7 @@ export function AgentAttachmentLeadingControls({
     return false;
   }, [vaultUnlocked, onRequireVault]);
 
-  const triggerCamera = useCallback(async () => {
-    if (disabled || atLimit || !ensureUnlocked()) return;
-    setMenuOpen(false);
-    if (Capacitor.isNativePlatform()) {
-      try {
-        const file = await captureNativePhoto("camera");
-        if (file) onSelectLocalFiles([file], "camera");
-      } catch {
-        toast.error("Could not open Camera. Check camera permissions in Settings.");
-      }
-      return;
-    }
-    cameraInputRef.current?.click();
-  }, [disabled, atLimit, ensureUnlocked, onSelectLocalFiles]);
-
-  const triggerPhotos = useCallback(async () => {
-    if (disabled || atLimit || !ensureUnlocked()) return;
-    setMenuOpen(false);
-    if (Capacitor.isNativePlatform()) {
-      try {
-        const file = await captureNativePhoto("photos");
-        if (file) onSelectLocalFiles([file], "photos");
-      } catch {
-        toast.error("Could not open Photos. Check photo library permissions in Settings.");
-      }
-      return;
-    }
-    photosInputRef.current?.click();
-  }, [disabled, atLimit, ensureUnlocked, onSelectLocalFiles]);
-
-  const triggerDeviceFiles = useCallback(() => {
-    if (disabled || atLimit || !ensureUnlocked()) return;
-    setMenuOpen(false);
-    deviceFileInputRef.current?.click();
-  }, [disabled, atLimit, ensureUnlocked]);
-
-  const openOneFilesBrowser = useCallback(async () => {
-    if (disabled || atLimit || !ensureUnlocked()) return;
+  const loadOneFilesEntries = useCallback(async () => {
     setOneFilesView(true);
     setOneFilesLoading(true);
     setOneFilesError(null);
@@ -215,7 +159,104 @@ export function AgentAttachmentLeadingControls({
     } finally {
       setOneFilesLoading(false);
     }
-  }, [disabled, atLimit, ensureUnlocked]);
+  }, []);
+
+  const triggerCamera = useCallback(async () => {
+    if (disabled || atLimit || !ensureUnlocked()) return;
+    setMenuOpen(false);
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const file = await captureNativeCameraPhoto();
+        if (file) onSelectLocalFiles([file], "camera");
+      } catch {
+        toast.error("Could not open Camera. Check camera permissions in Settings.");
+      }
+      return;
+    }
+    cameraInputRef.current?.click();
+  }, [disabled, atLimit, ensureUnlocked, onSelectLocalFiles]);
+
+  const triggerPhotos = useCallback(async () => {
+    if (disabled || atLimit || !ensureUnlocked()) return;
+    setMenuOpen(false);
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const files = await captureNativePhotos(remainingSlots);
+        if (files.length > 0) onSelectLocalFiles(files, "photos");
+      } catch {
+        toast.error("Could not open Photos. Check photo library permissions in Settings.");
+      }
+      return;
+    }
+    photosInputRef.current?.click();
+  }, [disabled, atLimit, ensureUnlocked, onSelectLocalFiles, remainingSlots]);
+
+  const triggerDeviceFiles = useCallback(async () => {
+    if (disabled || atLimit || !ensureUnlocked()) return;
+    setMenuOpen(false);
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios") {
+      const picked = await pickNativeIosFiles(remainingSlots);
+      if (picked !== null) {
+        if (picked.length > 0) onSelectLocalFiles(picked, "device");
+        return;
+      }
+    }
+    deviceFileInputRef.current?.click();
+  }, [disabled, atLimit, ensureUnlocked, onSelectLocalFiles, remainingSlots]);
+
+  const openOneFilesBrowser = useCallback(async () => {
+    if (disabled || atLimit || !ensureUnlocked()) return;
+    await loadOneFilesEntries();
+  }, [disabled, atLimit, ensureUnlocked, loadOneFilesEntries]);
+
+  useEffect(() => {
+    const nextSignal = openSignal ?? 0;
+    if (nextSignal === handledOpenSignalRef.current) return;
+    handledOpenSignalRef.current = nextSignal;
+    if (nextSignal > 0 && !disabled) {
+      setMenuOpen(true);
+    }
+  }, [disabled, openSignal]);
+
+  useEffect(() => {
+    if (!nativeAttachRequest) return;
+    if (nativeAttachRequest.seq === handledAttachSeqRef.current) return;
+    handledAttachSeqRef.current = nativeAttachRequest.seq;
+    if (disabled) return;
+    if (atLimit) {
+      toast.error(`Up to ${MAX_CHAT_ATTACHMENTS} files can be attached per message.`);
+      return;
+    }
+    switch (nativeAttachRequest.kind) {
+      case "camera":
+        void triggerCamera();
+        break;
+      case "photos":
+        void triggerPhotos();
+        break;
+      case "files":
+        void triggerDeviceFiles();
+        break;
+      case "one-files":
+        if (!ensureUnlocked()) return;
+        setMenuOpen(true);
+        void loadOneFilesEntries();
+        break;
+      case "menu":
+      default:
+        setMenuOpen(true);
+        break;
+    }
+  }, [
+    atLimit,
+    disabled,
+    ensureUnlocked,
+    loadOneFilesEntries,
+    nativeAttachRequest,
+    triggerCamera,
+    triggerDeviceFiles,
+    triggerPhotos,
+  ]);
 
   useEffect(() => {
     if (!menuOpen) {
@@ -244,8 +285,8 @@ export function AgentAttachmentLeadingControls({
       aria-expanded={menuOpen}
       disabled={disabled}
       className={cn(
-        "size-11 shrink-0 rounded-full border-transparent bg-transparent text-muted-foreground shadow-none hover:bg-foreground/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]",
-        menuOpen && "bg-foreground/[0.08] text-foreground dark:bg-white/[0.12]",
+        "!border-0 !shadow-none size-11 shrink-0 rounded-full bg-foreground/[0.06] text-foreground/85 hover:bg-foreground/[0.10] hover:text-foreground dark:bg-white/[0.09] dark:text-white/90 dark:hover:bg-white/[0.14]",
+        menuOpen && "bg-foreground/[0.11] text-foreground dark:bg-white/[0.16]",
         "disabled:cursor-not-allowed disabled:opacity-45",
       )}
     >
@@ -345,14 +386,16 @@ export function AgentAttachmentLeadingControls({
       data-ui-role="grouped-card"
       className="divide-y divide-[color:var(--app-separator)] overflow-hidden rounded-[16px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)]"
     >
-      <AttachSourceRow
-        testId="attach-source-camera"
-        icon={<Camera className="size-[18px]" aria-hidden="true" />}
-        title="Camera"
-        subtitle="Capture a document, whiteboard, or photo"
-        disabled={atLimit}
-        onClick={() => void triggerCamera()}
-      />
+      {showCameraSource ? (
+        <AttachSourceRow
+          testId="attach-source-camera"
+          icon={<Camera className="size-[18px]" aria-hidden="true" />}
+          title="Camera"
+          subtitle="Capture a document, whiteboard, or photo"
+          disabled={atLimit}
+          onClick={() => void triggerCamera()}
+        />
+      ) : null}
       <AttachSourceRow
         testId="attach-source-photos"
         icon={<ImageIcon className="size-[18px]" aria-hidden="true" />}
@@ -364,10 +407,10 @@ export function AgentAttachmentLeadingControls({
       <AttachSourceRow
         testId="attach-source-device"
         icon={<FileUp className="size-[18px]" aria-hidden="true" />}
-        title="Device File"
+        title="Files"
         subtitle="PDF, audio, CSV, Excel, Markdown, code, or ZIP"
         disabled={atLimit}
-        onClick={triggerDeviceFiles}
+        onClick={() => void triggerDeviceFiles()}
       />
       <AttachSourceRow
         testId="attach-source-one-files"
@@ -378,18 +421,6 @@ export function AgentAttachmentLeadingControls({
         hasSubmenu
         onClick={() => void openOneFilesBrowser()}
       />
-      {onLaunchBrowser ? (
-        <AttachSourceRow
-          testId="attach-source-browser"
-          icon={<Globe className="size-[18px]" aria-hidden="true" />}
-          title="Browser"
-          subtitle="Launch private cloud browser workspace"
-          onClick={() => {
-            setMenuOpen(false);
-            onLaunchBrowser();
-          }}
-        />
-      ) : null}
     </div>
   );
 
@@ -455,7 +486,7 @@ export function AgentAttachmentLeadingControls({
       <input
         ref={deviceFileInputRef}
         type="file"
-        accept={ACCEPTED_DEVICE_FILES}
+        accept={isAndroidNative ? "*/*" : ACCEPTED_DEVICE_FILES}
         multiple
         className="sr-only"
         tabIndex={-1}
@@ -630,47 +661,50 @@ export function AgentAttachmentDraftTray({
   attachments,
   onRemove,
   onRetry,
+  onPromote,
 }: {
   attachments: readonly PendingChatAttachment[];
   onRemove: (localId: string) => void;
   onRetry?: (localId: string) => void;
+  onPromote?: (localId: string) => void;
 }) {
   if (attachments.length === 0) return null;
   return (
     <div
       data-testid="agent-chat-attachment-tray"
-      className="mb-2 flex flex-wrap items-center gap-2 px-1"
+      className="mb-2 flex flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain scroll-smooth px-0.5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       aria-label="Attached files"
     >
       {attachments.map((item) => {
-        const isBusy = item.status === "optimizing" || item.status === "uploading";
+        const isWaking = item.status === "waking";
+        const isBusy =
+          item.status === "optimizing" || isWaking || item.status === "uploading";
         const isError = item.status === "error";
+        const canPromote = Boolean(
+          item.status === "ready" && item.fileId && onPromote,
+        );
         const subtitle = isBusy ? (
           <>
             <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
             <span className="truncate">
               {item.status === "optimizing"
                 ? "Optimizing..."
-                : `Encrypting ${item.progress}%`}
+                : isWaking
+                  ? "Waking One..."
+                  : `Encrypting ${item.progress}%`}
             </span>
           </>
         ) : isError ? (
           <span className="inline-flex min-w-0 items-center gap-1 text-destructive">
             <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{item.error ?? "Upload failed"}</span>
+            <span className="truncate">{item.error ?? "Could not attach file"}</span>
           </span>
         ) : (
           <>
             <Check className="size-3 shrink-0 text-emerald-500" aria-hidden="true" />
             <span className="truncate">
               {formatAttachmentSize(item.byteSize)} ·{" "}
-              {item.promoted
-                ? "One Files"
-                : item.lane === "workspace"
-                  ? "Workspace"
-                  : item.mimeType === "application/pdf"
-                    ? "PDF"
-                    : "Media"}
+              {item.promoted ? "Saved in Files" : "Encrypted 90d"}
             </span>
           </>
         );
@@ -687,6 +721,7 @@ export function AgentAttachmentDraftTray({
             icon={<DraftAttachmentIcon mimeType={item.mimeType} />}
             progress={isBusy ? item.progress : null}
             tone={isError ? "error" : "default"}
+            className="shrink-0"
             action={
               isError && onRetry ? (
                 <Button
@@ -698,6 +733,28 @@ export function AgentAttachmentDraftTray({
                 >
                   Retry
                 </Button>
+              ) : canPromote ? (
+                <button
+                  type="button"
+                  data-testid="agent-draft-attachment-save-to-files"
+                  aria-label={
+                    item.promoted
+                      ? `${item.name} saved to Files`
+                      : `Save ${item.name} to Files`
+                  }
+                  title={item.promoted ? "Saved in One Files" : "Save to Files"}
+                  disabled={Boolean(item.promoted || item.promoting)}
+                  onClick={() => onPromote?.(item.localId)}
+                  className="relative inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground disabled:opacity-80"
+                >
+                  {item.promoting ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : item.promoted ? (
+                    <Check className="size-3.5 text-emerald-500" aria-hidden="true" />
+                  ) : (
+                    <FolderLock className="size-3.5" aria-hidden="true" />
+                  )}
+                </button>
               ) : null
             }
             removeLabel={`Remove ${item.name}`}

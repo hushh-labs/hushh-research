@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import { useOwnerPresentationState } from "@/hooks/use-owner-presentation-state";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
-import { ownerRequiresByocIsolation } from "@/lib/one/byoc-isolation";
+import { ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const MAX_SETTLED_PLACEMENTS = 8;
@@ -72,7 +72,7 @@ export function useConnectorPlacement(open: boolean, firebaseUid: string | null,
     visit.pending = true;
     setPlacement(value => value === "shared" || value === "private" ? value : null);
     try {
-      const privateAgent = await ownerRequiresByocIsolation();
+      const privateAgent = await ownerUsesPrivateConnectorCustody();
       if (!current()) return false;
       const next = privateAgent ? "private" : "shared";
       rememberConnectorPlacement(firebaseUid, ownerId, next);

@@ -29,6 +29,7 @@ from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import (
     MODEL_GATEWAY_PATH_FORBIDDEN,
     MODEL_SURROGATE_IP_MISMATCH,
     SentinelProxyRuntime,
+    build_base_lease_rules_from_env,
 )
 
 
@@ -625,3 +626,84 @@ def test_multi_replica_sentinel_extends_stateless_surrogate_across_replicas() ->
     finally:
         sentinel_a.stop()
         sentinel_b.stop()
+
+
+def test_multi_replica_sentinel_base_lease_rules_prevent_connect_split_brain(monkeypatch) -> None:
+    """Replica B admits claimed X-Hussh-Lease-Id CONNECT tunnels even when PUT /policy hit Replica A."""
+    dev_rules = build_base_lease_rules_from_env({"HUSHH_DEPLOY_ENV": "dev"})
+    prod_rules = build_base_lease_rules_from_env({"HUSHH_DEPLOY_ENV": "production"})
+    assert dev_rules.get("*") == "allow"
+    assert prod_rules.get("*") is None
+    assert prod_rules.get("gmail.googleapis.com") == "allow"
+
+    sink_sock, sink_port, accepted = _start_connect_sink()
+    real_create_connection = socket.create_connection
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda addr, *args, **kwargs: (
+            _connect_local_sink(sink_port)
+            if addr[0] == "93.184.216.34"
+            else real_create_connection(addr, *args, **kwargs)
+        ),
+    )
+
+    ctrl_token = "ctrl-sentinel-connect-ha-01234567"
+    sentinel_b = SentinelProxyRuntime(
+        hmac_key=b"B" * 32,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        default_mode="deny",
+        base_lease_rules=dev_rules,
+        dns_resolver=lambda _host, _port: ["93.184.216.34"],
+    )
+    sentinel_b.start_background()
+    try:
+        # Unclaimed CONNECT without X-Hussh-Lease-Id is still denied 403.
+        conn_unclaimed = http.client.HTTPConnection("127.0.0.1", sentinel_b.proxy_port, timeout=5)
+        try:
+            conn_unclaimed.request("CONNECT", "practicetestautomation.com:443")
+            resp_unclaimed = conn_unclaimed.getresponse()
+        finally:
+            conn_unclaimed.close()
+        assert resp_unclaimed.status == 403
+
+        # Claimed CONNECT with X-Hussh-Lease-Id succeeds on Replica B even before PUT /policy arrives.
+        conn_claimed = http.client.HTTPConnection("127.0.0.1", sentinel_b.proxy_port, timeout=5)
+        try:
+            conn_claimed.request(
+                "CONNECT",
+                "practicetestautomation.com:443",
+                headers={"X-Hussh-Lease-Id": "lease_ha_1", "X-Hussh-Owner-Id": "ha1_owner_1"},
+            )
+            resp_claimed = conn_claimed.getresponse()
+        finally:
+            conn_claimed.close()
+        assert resp_claimed.status == 200
+        assert accepted.wait(timeout=1.5)
+
+        # Revoking the lease immediately blocks further CONNECT tunnels on Replica B.
+        sentinel_b.delete_lease("lease_ha_1")
+        conn_revoked = http.client.HTTPConnection("127.0.0.1", sentinel_b.proxy_port, timeout=5)
+        try:
+            conn_revoked.request(
+                "CONNECT",
+                "practicetestautomation.com:443",
+                headers={"X-Hussh-Lease-Id": "lease_ha_1", "X-Hussh-Owner-Id": "ha1_owner_1"},
+            )
+            resp_revoked = conn_revoked.getresponse()
+        finally:
+            conn_revoked.close()
+        assert resp_revoked.status == 403
+    finally:
+        sink_sock.close()
+        sentinel_b.stop()
+
+
+def _connect_local_sink(port: int) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(5.0)
+    sock.connect(("127.0.0.1", port))
+    return sock

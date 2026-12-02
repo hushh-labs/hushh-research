@@ -21,6 +21,7 @@ import { AgentTextAttachmentViewer } from "@/components/agent/agent-text-attachm
 import {
   downloadChatAttachment,
   formatAttachmentSize,
+  humanizeAttachmentError,
   promoteChatAttachmentToFiles,
   type AgentMediaAttachment,
 } from "@/lib/agent/chat-attachments";
@@ -96,8 +97,8 @@ function AgentMessageMediaChip({
       });
       setPromoted(true);
       toast.success(`Saved "${attachment.name}" to One Files.`);
-    } catch {
-      toast.error("Could not save to One Files right now.");
+    } catch (error) {
+      toast.error(humanizeAttachmentError(error));
     } finally {
       setSaving(false);
     }
@@ -112,8 +113,8 @@ function AgentMessageMediaChip({
         fileName: attachment.name,
         download: true,
       });
-    } catch {
-      toast.error("Could not open this encrypted file.");
+    } catch (error) {
+      toast.error(humanizeAttachmentError(error));
     } finally {
       setDownloading(false);
     }
