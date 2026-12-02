@@ -47,6 +47,17 @@ test.beforeAll(async () => {
       oxc: { jsx: { runtime: "automatic" } },
       plugins: [
         {
+          name: "fixture-firebase-boundary",
+          enforce: "pre",
+          resolveId(source, importer) {
+            if (!importer || !source.startsWith(".")) return;
+            const candidate = path.resolve(path.dirname(importer), source).replace(/\.(tsx?|jsx?)$/, "");
+            if (candidate === path.join(root, "lib/firebase/config")) {
+              return path.join(root, "e2e/fixtures/private-mail-state-stub.ts");
+            }
+          },
+        },
+        {
           name: "fixture-css-candidates",
           transform(source, id) {
             if (!id.includes("node_modules") && /\.[tj]sx?$/.test(id)) {
@@ -59,7 +70,14 @@ test.beforeAll(async () => {
           },
         },
       ],
-      resolve: { alias: [{ find: "@", replacement: root }] },
+      resolve: {
+        alias: [
+          { find: "@/lib/services/private-mail-state-service", replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
+          { find: "@/lib/firebase/config", replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
+          { find: path.join(root, "lib/firebase/config"), replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
+          { find: "@", replacement: root },
+        ],
+      },
     });
 
     const bundledScript = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
@@ -148,7 +166,7 @@ for (const width of [320, 390, 1440]) {
       recent.getByRole("searchbox", { name: "Search receipts" }),
     ).toBeVisible();
     await expect(recent.getByTestId("receipt-type-filter")).toHaveValue("all");
-    await expect(recent.getByTestId("receipt-type-filter").getByRole("option", { name: "Due" })).toHaveCount(0);
+    await expect(recent.getByTestId("receipt-type-filter").getByRole("option", { name: "Due", exact: true })).toHaveCount(0);
     await expect(recent.getByText("October 2026", { exact: true })).toBeVisible();
     await expect(
       recent.getByText("September 2026", { exact: true }),
@@ -247,7 +265,7 @@ for (const width of [320, 390, 1440]) {
     const paymentFailedMerchant = paymentFailedRow.getByText("Amazon", {
       exact: true,
     });
-    const paymentFailedAmount = paymentFailedRow.getByText("₹299.00", {
+    const paymentFailedAmount = paymentFailedRow.getByText("₹299", {
       exact: true,
     });
     await expect(paymentFailedBadge).toBeVisible();
@@ -255,14 +273,8 @@ for (const width of [320, 390, 1440]) {
     const failedBadgeBounds = (await paymentFailedBadge.boundingBox())!;
     const failedMerchantBounds = (await paymentFailedMerchant.boundingBox())!;
     const failedAmountBounds = (await paymentFailedAmount.boundingBox())!;
-    if (width >= 390) {
-      expect(
-        Math.abs(
-          failedBadgeBounds.y + failedBadgeBounds.height / 2 -
-            (failedMerchantBounds.y + failedMerchantBounds.height / 2),
-        ),
-      ).toBeLessThanOrEqual(2);
-    }
+    expect(failedBadgeBounds.y).toBeGreaterThanOrEqual(failedAmountBounds.y);
+    expect(failedBadgeBounds.x).toBeGreaterThanOrEqual(failedMerchantBounds.x);
     expect(failedBadgeBounds.x + failedBadgeBounds.width).toBeLessThanOrEqual(
       failedRowBounds.x + failedRowBounds.width,
     );
@@ -274,7 +286,7 @@ for (const width of [320, 390, 1440]) {
       path: testInfo.outputPath(`receipt-sync-hero-${width}.png`),
     });
 
-    const selectedReceiptRow = receiptRows.filter({ hasText: "849.00" });
+    const selectedReceiptRow = receiptRows.filter({ hasText: "₹849" });
     await expect(selectedReceiptRow).toHaveCount(1);
     await selectedReceiptRow.scrollIntoViewIfNeeded();
     const listScrollPosition = await page.evaluate(() => window.scrollY);
@@ -317,11 +329,11 @@ for (const width of [320, 390, 1440]) {
 
     const typeFilter = recent.getByTestId("receipt-type-filter");
     await typeFilter.selectOption("paid");
-    await expect(receiptRows).toHaveCount(3);
+    await expect(receiptRows).toHaveCount(4);
 
     await typeFilter.selectOption("overdue");
     await expect(receiptRows).toHaveCount(1);
-    await expect(receiptRows.first()).toContainText("Overdue");
+    await expect(receiptRows.first().locator('[data-receipt-status="overdue"]')).toBeVisible();
 
     await typeFilter.selectOption("upcoming");
     await expect(receiptRows).toHaveCount(2);

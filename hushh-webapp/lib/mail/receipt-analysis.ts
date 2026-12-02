@@ -1,9 +1,47 @@
-import { validateReceiptSnapshot, type ReceiptSnapshot, type SnapshotRow } from "./receipt-snapshot";
+import {
+  getProjectedReceiptSnapshot,
+  validateReceiptSnapshot,
+  type ReceiptSnapshot,
+  type SnapshotRow,
+} from "./receipt-snapshot";
+import { sanitizeCategoryLabel } from "./receipt-category-contract";
 import {
   formatMinorBigInt,
   isValidIso4217Currency,
   parseDecimalToMinorBigInt,
 } from "./receipt-money";
+
+export interface ReceiptAnalysisOverrides {
+  readonly merchant_overrides: Readonly<Record<string, { readonly category: string }>>;
+  readonly receipt_overrides: Readonly<Record<string, { readonly category: string }>>;
+}
+
+function normalizeOverrideMerchant(merchant: string | null | undefined): string {
+  return String(merchant || "").trim().toLowerCase().replace(/\s+/g, " ").slice(0, 100);
+}
+
+function applyAnalysisCategoryOverrides(
+  rows: readonly SnapshotRow[],
+  overrides: ReceiptAnalysisOverrides | null | undefined,
+): SnapshotRow[] {
+  if (!overrides) return [...rows];
+  const hasReceipt = Object.keys(overrides.receipt_overrides).length > 0;
+  const hasMerchant = Object.keys(overrides.merchant_overrides).length > 0;
+  if (!hasReceipt && !hasMerchant) return [...rows];
+  return rows.map((row) => {
+    const receiptOverride =
+      overrides.receipt_overrides[row.primary_event_ref] ??
+      overrides.receipt_overrides[row.ref] ??
+      row.events
+        .map((event) => overrides.receipt_overrides[event.ref])
+        .find((entry) => Boolean(entry));
+    const merchantKey = row.display_kind === "merchant" ? normalizeOverrideMerchant(row.merchant) : "";
+    const resolved = receiptOverride ?? (merchantKey ? overrides.merchant_overrides[merchantKey] : undefined);
+    const clean = resolved ? sanitizeCategoryLabel(resolved.category) : null;
+    if (!clean || clean === row.category) return row;
+    return { ...row, category: clean };
+  });
+}
 
 export const RECEIPT_FUNCTIONS = ["list_recent_receipts", "receipt_spending", "highest_receipt_spend", "most_frequently_purchased_products"] as const;
 export type ReceiptFunction = typeof RECEIPT_FUNCTIONS[number];
@@ -91,10 +129,27 @@ export function paidReceiptMoney(row: SnapshotRow): { amount: string; currency: 
   // Delivered alone isn't payment evidence; inconsistent paid values stay unknown.
   return values.size === 1 ? { amount: evidence[0]!.amount!, currency: evidence[0]!.currency! } : null;
 }
-export function analyzeReceipts(operation: ReceiptFunction, input: unknown, source: ReceiptSnapshot, revision: number, now = Date.now()) {
+export function analyzeReceipts(
+  operation: ReceiptFunction,
+  input: unknown,
+  source: ReceiptSnapshot,
+  revision: number,
+  now = Date.now(),
+  overrides?: ReceiptAnalysisOverrides | null,
+) {
   const request = parseReceiptAnalysisRequest(operation, input);
-  const validated = validateReceiptSnapshot(source);
-  const snapshot = { ...validated, rows: validated.rows.filter(row => !validated.sync?.archive_refs.includes(row.ref)) };
+  const projected = getProjectedReceiptSnapshot(source);
+  const validated = validateReceiptSnapshot(projected ? projected.base : source);
+  const activeRows = validated.rows.filter(row => !validated.sync?.archive_refs.includes(row.ref));
+  const preProjectedRows = projected
+    ? activeRows.map((row) => {
+        const mapped = projected.categoryByRowRef.get(row.ref);
+        const clean = mapped ? sanitizeCategoryLabel(mapped) : null;
+        return clean && clean !== row.category ? { ...row, category: clean } : row;
+      })
+    : activeRows;
+  const effectiveRows = overrides ? applyAnalysisCategoryOverrides(preProjectedRows, overrides) : preProjectedRows;
+  const snapshot = { ...validated, rows: effectiveRows };
   const isoDay = isoDayIn(request.timezone);
   const days = new Map(snapshot.rows.map(row => [row.ref, analysisDay(row, isoDay)] as const));
   const dayOf = (row: SnapshotRow) => days.get(row.ref) ?? null;

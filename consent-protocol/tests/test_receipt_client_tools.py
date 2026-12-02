@@ -758,3 +758,127 @@ def test_validate_result_admits_iso4217_and_three_decimal_and_rejects_bogus_curr
     bad_decimals["currency_totals"][2]["net_amount"] = "12.5000"
     with pytest.raises(ValueError, match="Invalid currency total"):
         validate_result(NAME, QUERY, bad_decimals)
+
+
+def test_receipt_client_tools_accepts_dynamic_categories_and_rejects_malformed():
+    import copy
+
+    from hushh_mcp.one_adk.receipt_client_tools import validate_result
+
+    list_query = {
+        "from_date": "2026-01-01",
+        "to_date": "2027-01-01",
+        "timezone": "UTC",
+        "limit": 5,
+    }
+    valid_list = {
+        **copy.deepcopy(RESULT),
+        "operation": "receipt_list",
+        "results": [
+            {
+                "ref": "a" * 64,
+                "merchant": "LetsAimIt",
+                "category": "AI Tools",
+                "amount": "999.00",
+                "currency": "INR",
+                "status": "paid",
+                "transaction_date": "2026-12-01",
+                "identifiers": [],
+            }
+        ],
+    }
+    valid_list.pop("group_by", None)
+    valid_list.pop("currency_totals", None)
+    assert (
+        validate_result("receipt_list", list_query, valid_list)["results"][0]["category"]
+        == "AI Tools"
+    )
+
+    # Negative controls: URL category and >40-char category rejected.
+    bad_url = copy.deepcopy(valid_list)
+    bad_url["results"][0]["category"] = "https://evil.example"
+    with pytest.raises(ValueError, match="Invalid receipt identity"):
+        validate_result("receipt_list", list_query, bad_url)
+
+    too_long = copy.deepcopy(valid_list)
+    too_long["results"][0]["category"] = "A" * 41
+    with pytest.raises(ValueError, match="Invalid receipt identity"):
+        validate_result("receipt_list", list_query, too_long)
+
+
+def test_receipt_client_tools_enforces_currency_exponent_and_rejects_bidi():
+    import copy
+
+    from hushh_mcp.one_adk.receipt_client_tools import validate_result
+
+    list_query = {
+        "from_date": "2026-01-01",
+        "to_date": "2027-01-01",
+        "timezone": "UTC",
+        "limit": 5,
+    }
+    base_list = {
+        **copy.deepcopy(RESULT),
+        "operation": "list_recent_receipts",
+        "results": [
+            {
+                "ref": "b" * 64,
+                "merchant": "Free Trial Co",
+                "category": "Software",
+                "amount": "0.00",
+                "currency": "USD",
+                "status": "trial",
+                "transaction_date": "2026-12-01",
+                "identifiers": [],
+            }
+        ],
+    }
+    base_list.pop("group_by", None)
+    base_list.pop("currency_totals", None)
+    assert (
+        validate_result("list_recent_receipts", list_query, base_list)["results"][0]["amount"]
+        == "0.00"
+    )
+
+    # KWD 3-decimal and JPY integer accepted.
+    kwd_list = copy.deepcopy(base_list)
+    kwd_list["results"][0].update({"currency": "KWD", "amount": "12.500"})
+    assert (
+        validate_result("list_recent_receipts", list_query, kwd_list)["results"][0]["amount"]
+        == "12.500"
+    )
+
+    jpy_list = copy.deepcopy(base_list)
+    jpy_list["results"][0].update({"currency": "JPY", "amount": "12800"})
+    assert (
+        validate_result("list_recent_receipts", list_query, jpy_list)["results"][0]["amount"]
+        == "12800"
+    )
+
+    # Negative controls: JPY fractional rejected, USD 3-decimal rejected, BiDi rejected.
+    bad_jpy = copy.deepcopy(base_list)
+    bad_jpy["results"][0].update({"currency": "JPY", "amount": "12800.50"})
+    with pytest.raises(ValueError, match="Invalid decimal money"):
+        validate_result("list_recent_receipts", list_query, bad_jpy)
+
+    bad_usd = copy.deepcopy(base_list)
+    bad_usd["results"][0].update({"currency": "USD", "amount": "10.125"})
+    with pytest.raises(ValueError, match="Invalid decimal money"):
+        validate_result("list_recent_receipts", list_query, bad_usd)
+
+    bad_grouped_jpy = copy.deepcopy(RESULT)
+    bad_grouped_jpy["currency_totals"][0].update(
+        {"currency": "JPY", "paid_amount": "12800.50", "net_amount": "12800.50"}
+    )
+    with pytest.raises(ValueError, match="Invalid currency total"):
+        validate_result(NAME, QUERY, bad_grouped_jpy)
+
+    bidi_merchant = copy.deepcopy(base_list)
+    bidi_merchant["results"][0]["merchant"] = "Acme\u202eSpoof"
+    with pytest.raises(ValueError, match="Invalid receipt identity"):
+        validate_result("list_recent_receipts", list_query, bidi_merchant)
+
+    bidi_limit = copy.deepcopy(base_list)
+    bidi_limit["limitations"] = ["Observed\u202eMail"]
+    with pytest.raises(ValueError, match="Invalid receipt provenance"):
+        validate_result("list_recent_receipts", list_query, bidi_limit)

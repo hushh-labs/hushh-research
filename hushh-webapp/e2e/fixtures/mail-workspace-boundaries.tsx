@@ -192,10 +192,10 @@ const overviewApi = async (path: string, options: { body?: string } = {}) => {
 };
 const apiServiceStub: Record<string, unknown> = {
  getAuthHeaders: (token?: string) => token ? { Authorization: `Bearer ${token}` } : {},
- // Only One's mailbox check and the email behind a finding may reach the page's own fetch, where a test answers them.
+ // Only One's mailbox check, scripted receipt detail/resolve fixtures, and the email behind a finding may reach the page's own fetch.
  apiFetch: (path: string, options?: { body?: string }) => path.startsWith('/api/one/mail/overview/')
   ? overviewApi(path, options)
-  : /^\/api\/kai\/gmail\/receipts\/notice(\/source)?$/.test(path)
+  : /^\/api\/kai\/gmail\/receipts\/(notice(\/source)?|detail)$/.test(path)
     ? window.fetch(path, options as RequestInit)
     : Promise.reject(new Error('Unhandled fixture network request')),
  // The tracked-Follow-ups fixture stands in for an owner whose private runtime holds the mailbox.

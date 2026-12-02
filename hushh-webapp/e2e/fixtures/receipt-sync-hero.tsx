@@ -162,6 +162,7 @@ function Fixture() {
             <GmailRecentReceipts
               headingId="fixture-recent-receipts-title"
               accountKey="reviewer@example.com"
+              showOverview={returning}
               loadReceiptDetail={async (sourceId) => {
                 const item = visibleReceipts.find(
                   (receipt) => receipt.source_id === sourceId,

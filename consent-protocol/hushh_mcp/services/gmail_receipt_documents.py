@@ -8,7 +8,23 @@ from typing import Any
 from hushh_mcp.services.gmail_message_text import message_text
 
 MAX_PDF_BYTES = 2 * 1024 * 1024
+MAX_RESOLVER_ATTACHMENT_BYTES = 3 * 1024 * 1024
 _MAX_PDF_CANDIDATES = 2
+_MAX_RESOLVER_ATTACHMENTS = 4
+_RESOLVER_MIME_MAP: dict[str, str] = {
+    "application/pdf": "application/pdf",
+    "image/png": "image/png",
+    "image/jpeg": "image/jpeg",
+    "image/jpg": "image/jpeg",
+    "image/webp": "image/webp",
+}
+_RESOLVER_EXT_MAP: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
 _OPAQUE_PDF_ID = re.compile(r"\d{3,}")
 _PRIMARY_PDF_WORDS = (
     "invoice",
@@ -89,3 +105,49 @@ def pdf_candidates(payload: Any) -> list[dict[str, Any]]:
         elif _OPAQUE_PDF_ID.search(filename):
             fallback.append(body)
     return (primary + fallback)[:_MAX_PDF_CANDIDATES]
+
+
+def resolvable_attachments(payload: Any) -> list[dict[str, Any]]:
+    """Discover up to 4 PDF/PNG/JPEG/WebP attachments <= 3 MB for on-demand deep resolution."""
+    found: list[dict[str, Any]] = []
+    for part in receipt_parts(payload):
+        if len(found) >= _MAX_RESOLVER_ATTACHMENTS:
+            break
+        raw_filename = str(part.get("filename") or "").strip()
+        lower_name = raw_filename.lower()
+        body = part.get("body")
+        if not isinstance(body, dict):
+            continue
+        raw_mime = str(part.get("mimeType") or "").split(";", 1)[0].strip().lower()
+        mime = _RESOLVER_MIME_MAP.get(raw_mime)
+        if mime is None and raw_mime in {"", "application/octet-stream"}:
+            mime = next(
+                (mapped for ext, mapped in _RESOLVER_EXT_MAP.items() if lower_name.endswith(ext)),
+                None,
+            )
+        if mime is None:
+            continue
+        if mime == "application/pdf" and any(word in lower_name for word in _EXCLUDED_PDF_WORDS):
+            continue
+        size = body.get("size")
+        inline_data = body.get("data") if isinstance(body.get("data"), str) else None
+        attachment_id = (
+            body.get("attachmentId") if isinstance(body.get("attachmentId"), str) else None
+        )
+        if not inline_data and not attachment_id:
+            continue
+        if type(size) is not int:
+            size = (len(inline_data) * 3 // 4) if inline_data else 0
+        if not (0 < size <= MAX_RESOLVER_ATTACHMENT_BYTES):
+            continue
+        found.append(
+            {
+                "index": len(found),
+                "filename": raw_filename[:160] or f"attachment_{len(found)}",
+                "mime_type": mime,
+                "size": size,
+                "attachment_id": attachment_id,
+                "inline_data": inline_data,
+            }
+        )
+    return found

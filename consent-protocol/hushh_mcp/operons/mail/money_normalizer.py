@@ -11,19 +11,52 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 
-from hushh_mcp.operons.mail.currency import currency_exponent
+from hushh_mcp.operons.mail.currency import (
+    AMBIGUOUS_ENGLISH_ISO_CODES,
+    VALID_ISO4217_CODES,
+    currency_exponent,
+)
 
 DECIMAL_AMOUNT_RE = re.compile(r"^\d{1,12}(?:\.\d{1,3})?$")
 _MAX_AMOUNT = Decimal("999999999999.999")
+_COMMA_DECIMAL_THREE_DEC_CURRENCIES: frozenset[str] = frozenset({"TND", "LYD"})
 
-# Number token candidate inside prose/table quotes; preserves separators for locale parsing.
-# Match strict 3-digit space-grouped numbers before general dot/comma/apostrophe numbers so
-# adjacent separate numbers like "2026 45.00" do not merge into one invalid token.
-_RAW_NUMBER_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9_])("
-    r"\d{1,3}(?:[\u00a0\u202f ]\d{3})+(?:[.,]\d{1,3})?"
-    r"|\d+(?:[.,'\u2019]\d+)*"
-    r")(?![A-Za-z0-9_])"
+# Attached alphabetic currency markers allowed to touch numeric tokens without whitespace.
+_ATTACHED_CURRENCY_UNITS: frozenset[str] = frozenset(
+    {
+        "rs",
+        "rs.",
+        "rp",
+        "rp.",
+        "rm",
+        "kd",
+        "bd",
+        "ro",
+        "sr",
+        "qr",
+        "dh",
+        "dhs",
+        "dhs.",
+        "sfr",
+        "sfr.",
+        "rmb",
+        "kr",
+        "kr.",
+        "zł",
+    }
+)
+
+# Maximal token lexer for prose/table quotes: consumes ISO dates, underscore identifiers,
+# and maximal alphanumeric+separator spans whole so rejected tokens like "INV12345" or
+# "USD49.99" never fragment into fabricated trailing digit groups ("99", "23456.78", "500").
+_QUOTE_LEXER_RE = re.compile(
+    r"\d{4}[-/]\d{2}[-/]\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?"
+    r"|[A-Za-z0-9_]*_[A-Za-z0-9_]*(?:[.,'\u2019][A-Za-z0-9_]+)*"
+    r"|(?P<prefix>[A-Za-z\u0141\u0142]+\.?)?"
+    r"(?P<num>\d{1,3}(?:[\u00a0\u202f ]\d{3})+(?:[.,]\d{1,3})?|\d+(?:[.,'\u2019]\d+)*)"
+    r"(?P<suffix>[A-Za-z\u0141\u0142]+\.?)?"
+    r"(?P<tail>(?:[A-Za-z0-9_]|[.,'\u2019][A-Za-z0-9_])+)?"
+    r"|[A-Za-z\u0141\u0142]+"
 )
 
 _STANDARD_THOUSANDS_COMMA = re.compile(r"^\d{1,3}(?:,\d{3})+$")
@@ -56,25 +89,32 @@ def _to_decimal(canonical: str) -> Decimal | None:
     return value
 
 
-def _parse_single_separator(token: str, sep: str, exponent: int) -> Decimal | None:
+def _parse_single_separator(
+    token: str, sep: str, exponent: int, *, currency: str | None = None
+) -> Decimal | None:
     parts = token.split(sep)
     if len(parts) == 2:
         left, right = parts
         if not left.isdigit() or not right.isdigit():
             return None
         # Exact 3 trailing digits after a single separator is ambiguous across locales:
-        # resolve using the currency's ISO-4217 minor-unit exponent.
+        # resolve using the currency's ISO-4217 minor-unit exponent and locale convention.
         if len(right) == 3 and len(left) <= 3:
             if sep == ",":
-                # Comma + 3 digits is thousands grouping for 0/2-decimal currencies
-                # (e.g., 12,800 JPY or 1,234 USD), and decimal for 3-decimal if no dot?
-                # Even in KWD, "1,234" with comma is 1234 unless European comma-decimal.
+                if exponent == 3:
+                    code = currency.strip().upper() if isinstance(currency, str) else ""
+                    if left == "0" or code in _COMMA_DECIMAL_THREE_DEC_CURRENCIES:
+                        return _to_decimal(f"{left}.{right}")
+                    # Ambiguous between decimal (12.500) and thousands (12500); never inflate 1000x.
+                    return None
+                if left == "0":
+                    return None
                 return _to_decimal(left + right)
             # Dot + 3 digits:
             if exponent == 3:
                 return _to_decimal(f"{left}.{right}")
             if exponent == 0:
-                return _to_decimal(left + right)
+                return None if left == "0" else _to_decimal(left + right)
             # For 2-decimal currencies, e.g. "1.234" without cents is ambiguous (EU 1234 vs 1.234).
             return None
         if 1 <= len(right) <= max(2, exponent):
@@ -87,6 +127,25 @@ def _parse_single_separator(token: str, sep: str, exponent: int) -> Decimal | No
     if sep == "." and _valid_dot_integer(token):
         return _to_decimal(token.replace(".", ""))
     return None
+
+
+def _is_attached_currency_marker(
+    marker: str | None, *, is_suffix: bool, currency: str | None
+) -> bool:
+    if not marker:
+        return True
+    cleaned = marker.strip()
+    if cleaned.lower() in _ATTACHED_CURRENCY_UNITS:
+        return True
+    candidate = cleaned.rstrip(".") if is_suffix else cleaned
+    if candidate.lower() in _ATTACHED_CURRENCY_UNITS:
+        return True
+    upper = candidate.upper()
+    if upper not in VALID_ISO4217_CODES:
+        return False
+    if upper in AMBIGUOUS_ENGLISH_ISO_CODES:
+        return bool(currency and currency.strip().upper() == upper and candidate.isupper())
+    return candidate.isupper() or bool(currency and currency.strip().upper() == upper)
 
 
 def parse_locale_decimal(raw: str, *, currency: str | None = None) -> Decimal | None:
@@ -134,7 +193,7 @@ def parse_locale_decimal(raw: str, *, currency: str | None = None) -> Decimal | 
             ):
                 return None
             return _to_decimal(f"{int_part.replace(',', '')}.{frac_part}")
-        # European dot-thousands with comma decimal: 1.234,56 or 12.345.678,90
+        # European dot-thousands with comma decimal: 1.234,56 or 12.345.678,90 or 1.234,500
         int_part, frac_part = token[:last_comma], token[last_comma + 1 :]
         if (
             "," in int_part
@@ -146,9 +205,9 @@ def parse_locale_decimal(raw: str, *, currency: str | None = None) -> Decimal | 
         return _to_decimal(f"{int_part.replace('.', '')}.{frac_part}")
 
     if has_comma:
-        return _parse_single_separator(token, ",", exponent)
+        return _parse_single_separator(token, ",", exponent, currency=currency)
     if has_dot:
-        return _parse_single_separator(token, ".", exponent)
+        return _parse_single_separator(token, ".", exponent, currency=currency)
     return None
 
 
@@ -177,8 +236,19 @@ def extract_numeric_candidates_from_quote(
     if not isinstance(quote, str) or not quote.strip():
         return []
     found: list[Decimal] = []
-    for match in _RAW_NUMBER_TOKEN_RE.finditer(quote):
-        parsed = parse_locale_decimal(match.group(1), currency=currency)
+    for match in _QUOTE_LEXER_RE.finditer(quote):
+        num = match.group("num")
+        if not num or match.group("tail"):
+            continue
+        prefix = match.group("prefix")
+        suffix = match.group("suffix")
+        if prefix and suffix:
+            continue
+        if not _is_attached_currency_marker(prefix, is_suffix=False, currency=currency):
+            continue
+        if not _is_attached_currency_marker(suffix, is_suffix=True, currency=currency):
+            continue
+        parsed = parse_locale_decimal(num, currency=currency)
         if parsed is not None:
             found.append(parsed)
     return found
