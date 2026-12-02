@@ -1,24 +1,57 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 200" width="1200" height="200" role="img" aria-label="Development &amp; Contracts">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 210" width="1200" height="210" role="img" aria-label="Development &amp; Contracts">
   <defs>
     <linearGradient id="pillar-development-light-bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#F8FAFC"/>
+      <stop offset="0%" stop-color="#FCFBF8"/>
+      <stop offset="55%" stop-color="#F5EFE4"/>
+      <stop offset="100%" stop-color="#EFE8DA"/>
     </linearGradient>
-    <radialGradient id="pillar-development-light-glow" cx="90%" cy="35%" r="40%">
-      <stop offset="0%" stop-color="#4F46E5" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    <radialGradient id="pillar-development-light-glow" cx="80%" cy="42%" r="48%">
+      <stop offset="0%" stop-color="#C9A86A" stop-opacity="0.22"/>
+      <stop offset="65%" stop-color="#C9A86A" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FCFBF8" stop-opacity="0"/>
     </radialGradient>
-    <pattern id="pillar-development-light-grid" width="28" height="28" patternUnits="userSpaceOnUse">
-      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#CBD5E1" stroke-width="0.7" stroke-opacity="0.4"/>
+    <linearGradient id="gold-accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#C9A86A"/>
+      <stop offset="100%" stop-color="#8A672B"/>
+    </linearGradient>
+    <pattern id="pillar-development-light-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#E7DFCF" stroke-width="0.7" stroke-opacity="0.5"/>
     </pattern>
+    <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#9A7432"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#9E9383"/>
+    </marker>
   </defs>
-  <rect width="1200" height="200" rx="16" fill="url(#pillar-development-light-bg)"/>
-  <rect width="1200" height="200" rx="16" fill="url(#pillar-development-light-grid)"/>
-  <rect width="1200" height="200" rx="16" fill="url(#pillar-development-light-glow)"/>
-  <rect x="0.75" y="0.75" width="1198.5" height="198.5" rx="15.25" fill="none" stroke="#E2E8F0" stroke-width="1.5"/>
-  <rect x="48" y="36" width="4" height="92" rx="2" fill="#4F46E5"/>
-  <text x="66" y="50" fill="#4F46E5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="11" font-weight="600" letter-spacing="0.1em">PILLAR 03 · TUTORIALS, HOW-TO &amp; CONTRACTS</text>
-  <text x="66" y="92" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.025em">Development &amp; Contracts</text>
-  <text x="66" y="122" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="15">Local bootstrap, contributor standards, route/API/cache contracts, and package-local references.</text>
-  <rect x="48" y="148" width="139" height="28" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/><text x="62" y="166" fill="#1E293B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="12" font-weight="500">Local Bootstrap</text><rect x="199" y="148" width="153" height="28" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/><text x="213" y="166" fill="#1E293B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="12" font-weight="500">Modular Contracts</text><rect x="364" y="148" width="167" height="28" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/><text x="378" y="166" fill="#1E293B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="12" font-weight="500">UI &amp; Protocol Gates</text>
+  <rect width="1200" height="210" rx="18" fill="url(#pillar-development-light-bg)"/>
+  <rect width="1200" height="210" rx="18" fill="url(#pillar-development-light-grid)"/>
+  <rect width="1200" height="210" rx="18" fill="url(#pillar-development-light-glow)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="208.5" rx="17.25" fill="none" stroke="#DFD5C3" stroke-width="1.5"/>
+
+  <rect x="52" y="30" width="341" height="24" rx="12" fill="#F7F0E2" stroke="#C9A86A" stroke-width="1"/>
+  <circle cx="66" cy="42" r="3" fill="#A67F38"/>
+  <text x="77" y="45.5" fill="#7A5B25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="600" letter-spacing="0.11em">PILLAR 03 · TUTORIALS, HOW-TO &amp; CONTRACTS</text>
+
+  <text x="52" y="96" fill="#14110E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.02em">Development &amp; Contracts</text>
+  <rect x="52" y="108" width="84" height="2.8" rx="1.4" fill="url(#gold-accent)"/>
+  <text x="52" y="136" fill="#443D34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="400">Local bootstrap, monorepo map, API/route/cache contracts, and fast pre-PR verification loops.</text>
+
+  <rect x="52" y="156" width="120" height="26" rx="6" fill="#FFFFFF" stroke="#D8CCB7" stroke-width="1"/>
+  <text x="112.0" y="173" text-anchor="middle" fill="#2B251E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500">Local Stack</text>
+  <rect x="182" y="156" width="152" height="26" rx="6" fill="#FFFFFF" stroke="#D8CCB7" stroke-width="1"/>
+  <text x="258.0" y="173" text-anchor="middle" fill="#2B251E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500">Modular Contracts</text>
+  <rect x="344" y="156" width="145" height="26" rx="6" fill="#FFFFFF" stroke="#D8CCB7" stroke-width="1"/>
+  <text x="416.5" y="173" text-anchor="middle" fill="#2B251E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500">Floci Wire Tests</text>
+  <rect x="499" y="156" width="159" height="26" rx="6" fill="#FFFFFF" stroke="#D8CCB7" stroke-width="1"/>
+  <text x="578.5" y="173" text-anchor="middle" fill="#2B251E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500">Coding-Agent Fleet</text>
+
+  <g transform="translate(1110,105)">
+    <circle cx="0" cy="0" r="46" fill="#F7F0E2" stroke="url(#gold-accent)" stroke-width="1.6"/>
+    <circle cx="0" cy="0" r="33.1" fill="none" stroke="#9A7432" stroke-opacity="0.38" stroke-width="1"/>
+    <circle cx="0" cy="0" r="20.2" fill="none" stroke="#9A7432" stroke-opacity="0.6" stroke-width="1"/>
+    <rect x="-4.1" y="-17.5" width="8.3" height="35.0" rx="4.1" fill="url(#gold-accent)"/>
+    <circle cx="-13.8" cy="-8.3" r="3.4" fill="#9A7432"/>
+    <circle cx="13.8" cy="-8.3" r="3.4" fill="#9A7432"/>
+  </g>
 </svg>

@@ -1,16 +1,26 @@
 # Hosting and lifecycle
 
 [Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)  
-**Status:** `Live` (`hussh` Confidential Sandbox on Dev & UAT; BYOC GCP/Azure & Local Puppy; current verified Cloud Run runtime on Prod) · **Intent:** Explanation & lifecycle reference
+**Status:** `Live` (`hussh` Confidential Sandbox on Dev & UAT; BYOC GCP/Azure & Local Puppy; `0%` Dark Staging + verified live baseline on Prod) · **Intent:** Explanation & lifecycle reference
 
-People run `One` on one unified single-owner runtime across three placements: **`hussh` Confidential Sandbox** (Google Cloud default at `$0` idle compute, active across Dev and UAT), **Bring Your Own Cloud** (Google Cloud or Microsoft Azure with customer KMS and customer-bucket ciphertext residency), and **Local Puppy** (owner silicon). For `hussh` `One` accounts, the Zero-Knowledge Central Encrypted PKM Mirror stores owner-encrypted ciphertext (`hussh` holds zero keys) so devices, Scope Paid Sharing, and MCP read in under `50ms` without waking sleeping pods, while active compute runs inside a single `2 vCPU / 4 GiB` container paired with the shared out-of-sandbox Sentinel egress gate. Every placement transition, upgrade, wake, and removal stays strictly accountable to the owner.
+People run **One** on one unified single-owner runtime across three placements: **`hussh` Confidential Sandbox** (Google Cloud GKE Autopilot default at `$0` idle compute, live across Dev and UAT and dark-staged at `0%` traffic on Production), **Bring Your Own Cloud** (Google Cloud or Microsoft Azure with customer KMS and customer-bucket ciphertext residency), and **Local Puppy** (owner silicon).
+
+For `hussh` **One** accounts, the Zero-Knowledge Central Encrypted PKM Mirror stores owner-encrypted ciphertext (`hussh` holds zero decryption keys) so devices, Scope Paid Sharing, and MCP serve standing reads in under `50ms` without waking sleeping pods, while active compute runs inside a single `2 vCPU / 4 GiB` container paired with the shared multi-replica stateless `Sentinel` egress gate. Every placement transition, upgrade, wake, and removal stays strictly accountable to the owner.
 
 ## Visual Map
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/confidential-sandbox-flow-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="../../assets/brand/confidential-sandbox-flow-light.svg" />
+    <img alt="hussh Confidential Sandbox on GKE Autopilot and Google ACE Alignment" src="../../assets/brand/confidential-sandbox-flow-light.svg" width="100%" />
+  </picture>
+</p>
 
 ```mermaid
 stateDiagram-v2
   [*] --> Unplaced: New account
-  Unplaced --> ConfidentialSandbox: Default Confidential Sandbox (Google Cloud, Dev)
+  Unplaced --> ConfidentialSandbox: Default Confidential Sandbox (GKE Autopilot)
   Unplaced --> Provisioning: Choose BYOC (GCP or Azure)
   Unplaced --> LocalPuppy: Pair Local Puppy
   Provisioning --> ByocActive: Verified direct TLS & custody
@@ -24,25 +34,26 @@ stateDiagram-v2
 
 ## Owner journey
 
-1. **Choose deliberately across 3 placements:** New accounts select among **Hussh Confidential Sandbox** (Google Cloud default, Dev preview), **Bring Your Own Cloud** (Google Cloud or Azure), and **Local Puppy** (`Hussh Shared` is retired on Dev cutover lanes; `unknown`, `unplaced`, and `pending` never collapse into Shared).
-2. **Switch without data loss (Dev preview):** Moving from BYOC or legacy placement into Confidential Sandbox exports and verifies the sealed commit log head (with clean-shutdown compacted `OwnerRecoveryProjection` checkpoint flushes) and preserves a 3-day safety window on the prior cloud. Legacy hosted-pod GCP-to-Azure migration UI is retired on Dev cutover lanes.
-3. **Wake quietly and read immediately (Dev preview):** One cloud-neutral Zero-Content Wake Coalescer wakes `ace` (`Hussh Confidential Sandbox`), `user_gcp`, and `user_azure` identically (~3s fast path for Circle/goal triggers; 15-minute quiet batching for routine connectors; bounded daily wake caps). Returning clients reuse 12-hour `pst1.` placement-bound sessions across wakes while rendering Chats, Files, and Personal Wiki in `0ms - 150ms` (`<100ms` target) from the device's encrypted IndexedDB replica (`hushh-owner-ui-cache`).
-4. **Relay, upgrade, or remove transparently:** Puppy pairs through the Edge Gateway WebSocket relay (`/u/{hushh_id}/api/one/puppy/relay`) across both Confidential Sandbox and BYOC placements; BYOC updates require owner approval for the exact release; removal reconciles only deployment-owned resources and warns before cloud-only data loss.
+1. **Choose deliberately across 3 placements:** New accounts select among **`hussh` Confidential Sandbox** (Google Cloud default across Dev and UAT), **Bring Your Own Cloud** (Google Cloud or Azure), and **Local Puppy**. Legacy `Shared` is retired on Dev and UAT cutover lanes, and `unknown`, `unplaced`, and `pending` states never collapse into Shared.
+2. **Switch without data loss:** Moving from BYOC or legacy placement into Confidential Sandbox exports and verifies the sealed commit log head (with clean-shutdown compacted recovery checkpoint flushes) and preserves a 3-day safety window on the prior cloud.
+3. **Wake quietly and read immediately:** One cloud-neutral Zero-Content Wake Coalescer wakes Confidential Sandbox (`ace`), `user_gcp`, and `user_azure` identically (~3s fast path for Circle/goal triggers; 15-minute quiet batching for routine connectors; bounded daily wake caps). Returning clients reuse 12-hour placement-bound sessions across wakes while rendering Chats, Files, and Personal Wiki in `0ms to 150ms` (`<100ms` target) from the device's encrypted IndexedDB replica.
+4. **Relay, upgrade, or remove transparently:** Puppy pairs through the Edge Gateway WebSocket relay across both Confidential Sandbox and BYOC placements; BYOC updates require owner approval for the exact release; removal reconciles only deployment-owned resources and warns before cloud-only data loss.
 
 ## Trust boundary and limits
 
 > [!IMPORTANT]
-> **Distinct Placement States & Hard Sandbox Isolation:** `unknown`, `unplaced`, and `pending` are distinct states that never collapse into Shared. Hussh Confidential Sandboxes on Dev run single-use Google Cloud gVisor-isolated containers (no Azure sandbox pool claim) with zero mounted service-account tokens, stateless Edge Gateway TLS routing, `<2s` Kubernetes pod-termination inspection (`SANDBOX_HYDRATION_FAILED` plus automatic dead-standby replacement), compacted shutdown recovery checkpoints, and an out-of-sandbox Sentinel default-deny egress proxy.
+> **Distinct Placement States & Hard Sandbox Isolation:** `unknown`, `unplaced`, and `pending` are distinct states that never collapse into Shared. `hussh` Confidential Sandboxes run single-use Google Cloud GKE Autopilot `gVisor`-isolated containers (`1.36.4`, `us-central1`) with zero mounted service-account tokens, stateless Edge Gateway TLS routing, `<2s` Kubernetes pod-termination inspection with automatic dead-standby replacement, compacted shutdown recovery checkpoints, and a multi-replica stateless out-of-sandbox `Sentinel` default-deny egress proxy.
 
-- Managed Hussh Confidential Sandbox warm-pool claims and lossless multi-cloud cutover remain **Dev Preview** until UAT acceptance passes ([#9744](https://github.com/hushh-labs/hushh-research/issues/9744)).
+- **Environment progression:** Dev and UAT run `hussh` Confidential Sandbox live (Web and iOS TestFlight). Production runs the Confidential Sandbox cluster and dark stage candidates at `0%` public traffic while `100%` of live Production traffic remains held on the verified serving baseline pending explicit founder cutover sign-off ([#9744](https://github.com/hushh-labs/hushh-research/issues/9744)).
 - `Session-only lockdown` in Hosting immediately refuses offline background wakes on private pods.
 
 ## Implementation and operation
 
+- [Agent Sandbox microVM pool and Google ACE alignment](../../roadmap/personal-agent/agent-sandbox-microvm-plan.md)
+- [Portable Kubernetes manifests](../../../deploy/agent-sandbox/README.md)
 - [Private deployment operations](../../operations/hosting/dev-pod-first-light-runbook.md)
 - [Deployment standard](../deployment-standard.md)
 - [Moving a private agent between clouds](../pod-migration.md)
-- [Agent Sandbox pool and Terminal plan](../../roadmap/personal-agent/agent-sandbox-microvm-plan.md)
 - [Floci multi-cloud wire verification](../../development/quality/floci-multicloud-wire-verification.md)
 - Tracking issues: [#9744](https://github.com/hushh-labs/hushh-research/issues/9744) · [#9511](https://github.com/hushh-labs/hushh-research/issues/9511) · [#9736](https://github.com/hushh-labs/hushh-research/issues/9736) · [#9517](https://github.com/hushh-labs/hushh-research/issues/9517) · [#9370](https://github.com/hushh-labs/hushh-research/issues/9370) · [#5507](https://github.com/hushh-labs/hushh-research/issues/5507)
 

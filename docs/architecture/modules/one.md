@@ -53,7 +53,7 @@ flowchart TB
 > **No Privilege Escalation Through Delegation:** Calling a specialist never widens data access, consent scope, or model authority. The runtime product specialists are completely separate from the `.agents/` engineering fleet used to build this repository.
 
 - Pod-mode sessions expose Browser and stateful Terminal tools only when an admitted sandbox invocation binds their isolated runtime hands.
-- Background autonomous wakes (Dev preview) run under a hard 6-surface tool quarantine that structurally strips outbound send, delete, share, payment, and Vault-write tools at the runtime boundary.
+- Background autonomous wakes (live on Dev and UAT; dark-staged for Production) run under a hard 6-surface tool quarantine that structurally strips outbound send, delete, share, payment, and Vault-write tools at the runtime boundary.
 - **Offline `pod_mode()` Goals custody parity ([#9517](https://github.com/hushh-labs/hushh-research/issues/9517)):** Scheduled background Goals (`scheduled_goal` wake trigger via `pod_scheduled_runtime.py`) execute inside the owner's DEK-sealed `pod_mode()` custody boundary without requiring an interactive browser `X-Hussh-Chat-Key` or exposing plaintext to central Hub or disk, while keeping the 6-surface external-read quarantine intact.
 
 ## Implementation and operation

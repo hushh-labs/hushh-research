@@ -3,7 +3,7 @@
 [Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)  
 **Status:** `Live` · **Intent:** Explanation & module reference
 
-Hussh delivers one unified experience across **Web, iOS, and Android** where the owner's device remains the sole home of the Master Vault Key, local biometric unlock, deterministic Back navigation, and explicit action review.
+`hussh` delivers one unified experience across **Web, iOS, and Android** on `one.hussh.si` where the owner's device remains the sole home of the Master Vault Key, local biometric unlock, deterministic Back navigation, and explicit action review.
 
 ## Visual Map
 
