@@ -1,37 +1,57 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 220" width="1200" height="220" role="img" aria-label="Hussh One Documentation Hub hero banner">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 210" width="1200" height="210" role="img" aria-label="Private Agent One Documentation">
   <defs>
-    <linearGradient id="hub-bg-light" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#EFF6FF"/>
+    <linearGradient id="docs-hub-hero-light-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FCFBF8"/>
+      <stop offset="55%" stop-color="#F5EFE4"/>
+      <stop offset="100%" stop-color="#EFE8DA"/>
     </linearGradient>
-    <pattern id="hub-grid-light" width="28" height="28" patternUnits="userSpaceOnUse">
-      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#CBD5E1" stroke-width="0.7" stroke-opacity="0.4"/>
+    <radialGradient id="docs-hub-hero-light-glow" cx="80%" cy="42%" r="48%">
+      <stop offset="0%" stop-color="#C9A86A" stop-opacity="0.22"/>
+      <stop offset="65%" stop-color="#C9A86A" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FCFBF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold-accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#C9A86A"/>
+      <stop offset="100%" stop-color="#8A672B"/>
+    </linearGradient>
+    <pattern id="docs-hub-hero-light-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#E7DFCF" stroke-width="0.7" stroke-opacity="0.5"/>
     </pattern>
+    <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#9A7432"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#9E9383"/>
+    </marker>
   </defs>
-  <rect width="1200" height="220" rx="18" fill="url(#hub-bg-light)"/>
-  <rect width="1200" height="220" rx="18" fill="url(#hub-grid-light)"/>
-  <rect x="0.75" y="0.75" width="1198.5" height="218.5" rx="17.25" fill="none" stroke="#E2E8F0" stroke-width="1.5"/>
+  <rect width="1200" height="210" rx="18" fill="url(#docs-hub-hero-light-bg)"/>
+  <rect width="1200" height="210" rx="18" fill="url(#docs-hub-hero-light-grid)"/>
+  <rect width="1200" height="210" rx="18" fill="url(#docs-hub-hero-light-glow)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="208.5" rx="17.25" fill="none" stroke="#DFD5C3" stroke-width="1.5"/>
 
-  <text x="48" y="54" fill="#2563EB" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.1em">HUSSH DOCUMENTATION ATLAS</text>
-  <text x="48" y="102" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="36" font-weight="700" letter-spacing="-0.025em">Built for Humans First. Exact for Coding Agents.</text>
-  <text x="48" y="136" fill="#475569" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="15.5">Five canonical pillars with living trust-boundary diagrams, Diataxis reader intent, and one-hop machine discovery.</text>
+  <rect x="52" y="30" width="223" height="24" rx="12" fill="#F7F0E2" stroke="#C9A86A" stroke-width="1"/>
+  <circle cx="66" cy="42" r="3" fill="#A67F38"/>
+  <text x="77" y="45.5" fill="#7A5B25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="600" letter-spacing="0.11em">HUSSH DOCUMENTATION ATLAS</text>
 
-  <!-- Five pillar chips -->
-  <rect x="48" y="162" width="112" height="30" rx="8" fill="#EFF6FF" stroke="#93C5FD"/>
-  <text x="76" y="182" fill="#1D4ED8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="12.5" font-weight="600">Product</text>
+  <text x="52" y="96" fill="#14110E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.02em">Private Agent One Documentation</text>
+  <rect x="52" y="108" width="84" height="2.8" rx="1.4" fill="url(#gold-accent)"/>
+  <text x="52" y="136" fill="#443D34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="400">Human clarity up front, exact engineering and coding-agent contracts cleanly separated underneath.</text>
 
-  <rect x="172" y="162" width="132" height="30" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="197" y="182" fill="#1E293B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="12.5" font-weight="600">Architecture</text>
+  <rect x="52" y="156" width="188" height="26" rx="6" fill="#FFFFFF" stroke="#D8CCB7" stroke-width="1"/>
+  <text x="146.0" y="173" text-anchor="middle" fill="#2B251E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500">Five Canonical Pillars</text>
+  <rect x="250" y="156" width="195" height="26" rx="6" fill="#FFFFFF" stroke="#D8CCB7" stroke-width="1"/>
+  <text x="347.5" y="173" text-anchor="middle" fill="#2B251E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500">12 Architecture Modules</text>
+  <rect x="455" y="156" width="174" height="26" rx="6" fill="#FFFFFF" stroke="#D8CCB7" stroke-width="1"/>
+  <text x="542.0" y="173" text-anchor="middle" fill="#2B251E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500">Hybrid Tiered Layout</text>
+  <rect x="639" y="156" width="188" height="26" rx="6" fill="#FFFFFF" stroke="#D8CCB7" stroke-width="1"/>
+  <text x="733.0" y="173" text-anchor="middle" fill="#2B251E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500">llms.txt Machine Index</text>
 
-  <rect x="316" y="162" width="136" height="30" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="342" y="182" fill="#1E293B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="12.5" font-weight="600">Development</text>
-
-  <rect x="464" y="162" width="124" height="30" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="489" y="182" fill="#1E293B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="12.5" font-weight="600">Operations</text>
-
-  <rect x="600" y="162" width="116" height="30" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="627" y="182" fill="#1E293B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="12.5" font-weight="600">Roadmap</text>
-
-  <rect x="974" y="162" width="178" height="30" rx="8" fill="#E0F2FE" stroke="#38BDF8"/>
-  <text x="994" y="182" fill="#0369A1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="12" font-weight="600">Coding Agents · llms.txt</text>
+  <g transform="translate(1110,105)">
+    <circle cx="0" cy="0" r="46" fill="#F7F0E2" stroke="url(#gold-accent)" stroke-width="1.6"/>
+    <circle cx="0" cy="0" r="33.1" fill="none" stroke="#9A7432" stroke-opacity="0.38" stroke-width="1"/>
+    <circle cx="0" cy="0" r="20.2" fill="none" stroke="#9A7432" stroke-opacity="0.6" stroke-width="1"/>
+    <rect x="-4.1" y="-17.5" width="8.3" height="35.0" rx="4.1" fill="url(#gold-accent)"/>
+    <circle cx="-13.8" cy="-8.3" r="3.4" fill="#9A7432"/>
+    <circle cx="13.8" cy="-8.3" r="3.4" fill="#9A7432"/>
+  </g>
 </svg>
