@@ -235,6 +235,26 @@ describe("VaultLockGuard", () => {
     expect(mocks.signOut).toHaveBeenCalledWith({ skipFcmCleanup: true });
   });
 
+  it("syncs cached positive vault presence when hydrated between authLoading passes instead of hanging on boot", async () => {
+    mocks.authState.loading = true;
+    mocks.peekVaultPresence.mockReturnValue(null);
+    const view = render(
+      <VaultLockGuard>
+        <div>Protected route</div>
+      </VaultLockGuard>,
+    );
+    expect(screen.queryByTestId("vault-unlock-dialog")).toBeNull();
+    mocks.peekVaultPresence.mockReturnValue(true);
+    mocks.authState.loading = false;
+    view.rerender(
+      <VaultLockGuard>
+        <div>Protected route</div>
+      </VaultLockGuard>,
+    );
+    expect(await screen.findByTestId("vault-unlock-dialog")).toBeInTheDocument();
+    expect(mocks.checkVault).not.toHaveBeenCalled();
+  });
+
   it("automatically retries a failed Vault read without revealing protected content", async () => {
     vi.useFakeTimers();
     mocks.peekVaultPresence.mockReturnValue(null);
