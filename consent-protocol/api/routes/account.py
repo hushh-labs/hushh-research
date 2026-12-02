@@ -49,6 +49,7 @@ from api.middleware import (
     require_vault_owner_token,
 )
 from api.middlewares.observability import request_trace_span
+from api.middlewares.rate_limit import get_trusted_forwarded_client_ip, limiter
 from api.routes.account_cloud_cleanup import AccountCloudCleanupRequest, account_cloud_cleanup
 from api.routes.account_legal_acceptance import router as legal_acceptance_router
 from api.routes.account_lost_vault import router as lost_vault_router
@@ -120,17 +121,18 @@ from hushh_mcp.services.phone_test_transport import (
 from hushh_mcp.services.phone_test_transport import (
     _phone_test_expected_code as _phone_test_expected_code,
 )
-from hushh_mcp.services.support_email_service import (
-    SupportEmailDeliveryUncertainError,
-    SupportEmailNotConfiguredError,
-    SupportEmailSendError,
-    get_support_email_service,
+from hushh_mcp.services.signup_welcome_email_service import (
+    deliver_first_account_welcome,
+    unsubscribe_welcome_followups,
 )
+from hushh_mcp.services.support_email_service import get_support_email_service
 from hushh_mcp.services.trusted_device_service import (
     TrustedDeviceError,
     TrustedDeviceService,
     trusted_devices_enabled,
 )
+
+_DEFAULT_GET_SUPPORT_EMAIL_SERVICE = get_support_email_service
 
 logger = logging.getLogger(__name__)
 
@@ -211,74 +213,165 @@ async def continue_account_deletion_cleanup(
     }
 
 
+_WELCOME_NO_STORE_HEADERS = {
+    "Cache-Control": "private, no-store, max-age=0",
+    "Pragma": "no-cache",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
+}
+
+
+def _validate_welcome_unsubscribe_body(content_type: str, raw_body: bytes) -> tuple[bool, int]:
+    """Validate RFC 8058 or explicit JSON unsubscribe POST payload.
+
+    Returns `(is_valid, error_status)`.
+    """
+    import json
+    from urllib.parse import parse_qsl
+
+    if "\r" in content_type or "\n" in content_type:
+        return False, 400
+    normalized_type = content_type.split(";", 1)[0].strip().lower()
+    if not raw_body:
+        return False, 400
+
+    if normalized_type == "application/json":
+        try:
+            text = raw_body.decode("utf-8")
+            parsed = json.loads(text)
+        except (UnicodeDecodeError, ValueError):
+            return False, 400
+        if (
+            not isinstance(parsed, dict)
+            or set(parsed.keys()) != {"action"}
+            or parsed.get("action") != "unsubscribe"
+        ):
+            return False, 400
+        return True, 200
+
+    if normalized_type == "application/x-www-form-urlencoded":
+        try:
+            text = raw_body.decode("utf-8")
+        except UnicodeDecodeError:
+            return False, 400
+        pairs = parse_qsl(text, keep_blank_values=True)
+        if len(pairs) != 1:
+            return False, 400
+        key, val = pairs[0]
+        if (key == "List-Unsubscribe" and val == "One-Click") or (
+            key == "action" and val == "unsubscribe"
+        ):
+            return True, 200
+        return False, 400
+
+    if normalized_type == "multipart/form-data":
+        from email.parser import BytesParser
+        from email.policy import HTTP
+
+        try:
+            header_bytes = f"Content-Type: {content_type}\r\n\r\n".encode("latin-1")
+            msg = BytesParser(policy=HTTP).parsebytes(header_bytes + raw_body)
+            if not msg.is_multipart():
+                return False, 400
+            parts = list(msg.iter_parts())
+            if len(parts) != 1:
+                return False, 400
+            part = parts[0]
+            if part.is_multipart() or part.get_content_maintype() != "text":
+                return False, 400
+            if part.get_param("name", header="content-disposition") != "List-Unsubscribe":
+                return False, 400
+            raw_value = part.get_content()
+            if not isinstance(raw_value, str):
+                return False, 400
+            return (True, 200) if raw_value.strip() == "One-Click" else (False, 400)
+        except Exception:
+            return False, 400
+
+    return False, 415
+
+
 @router.post("/welcome")
+@limiter.limit("6/minute")
 async def send_first_account_welcome(
+    request: Request,
+    response: Response,
     firebase_uid: str = Depends(require_firebase_auth),
 ):
-    """Best-effort first-account welcome; routine sign-ins never qualify."""
+    """Best-effort first-account welcome from one@hushh.ai; routine sign-ins skip."""
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
     app = get_firebase_auth_app()
     if app is None:
-        raise HTTPException(status_code=503, detail={"code": "ACCOUNT_LOOKUP_UNAVAILABLE"})
-    from firebase_admin import auth as firebase_auth
-
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "ACCOUNT_LOOKUP_UNAVAILABLE"},
+            headers=_WELCOME_NO_STORE_HEADERS,
+        )
+    legacy_sender = (
+        get_support_email_service()
+        if get_support_email_service is not _DEFAULT_GET_SUPPORT_EMAIL_SERVICE
+        else None
+    )
     try:
-        identity_uid = firebase_uid
-        if re.fullmatch(r"acct_[0-9a-f]{32}", firebase_uid):
-            identity_uid = await run_in_threadpool(
-                AccountGenerationService.firebase_identity_for_owner, firebase_uid
-            )
-        user = await run_in_threadpool(firebase_auth.get_user, identity_uid, app=app)
+        return await deliver_first_account_welcome(
+            firebase_uid,
+            app=app,
+            legacy_notice_sender=legacy_sender,
+            mutation_runner=account_firebase_mutations.run,
+            set_welcome_claims_fn=account_firebase_mutations.set_welcome_claims,
+        )
     except Exception as exc:
         logger.warning("account_welcome.identity_unavailable")
-        raise HTTPException(status_code=503, detail={"code": "ACCOUNT_LOOKUP_UNAVAILABLE"}) from exc
-    metadata = getattr(user, "user_metadata", None)
-    created = getattr(metadata, "creation_timestamp", None)
-    signed_in = getattr(metadata, "last_sign_in_timestamp", None)
-    claims = getattr(user, "custom_claims", None) or {}
-    if (
-        claims.get("hushhWelcomeMailAt")
-        or not created
-        or (signed_in and signed_in - created > 60_000)
-    ):
-        return {"status": "skipped", "reason": "not_first_sign_in"}
-    if not getattr(user, "email_verified", False) or not getattr(user, "email", None):
-        return {"status": "skipped", "reason": "verified_email_required"}
-    try:
-        await run_in_threadpool(
-            get_support_email_service().send_account_notice,
-            kind="welcome",
-            to_email=str(user.email),
-        )
-    except SupportEmailDeliveryUncertainError:
-        logger.warning("account_welcome.delivery_uncertain")
-        return {"status": "uncertain"}
-    except (SupportEmailNotConfiguredError, SupportEmailSendError):
-        logger.error("account_welcome.delivery_failed")
-        return {"status": "failed"}
-    try:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "ACCOUNT_LOOKUP_UNAVAILABLE"},
+            headers=_WELCOME_NO_STORE_HEADERS,
+        ) from exc
 
-        def mark_welcome(identity_uid: str) -> None:
-            # Merge from the current claims inside the serialized remote write,
-            # not the snapshot read before email delivery.
-            current = firebase_auth.get_user(identity_uid, app=app)
-            account_firebase_mutations.set_welcome_claims(
-                app,
-                identity_uid,
-                {
-                    **(getattr(current, "custom_claims", None) or {}),
-                    "hushhWelcomeMailAt": int(time.time()),
-                },
+
+@router.post("/welcome/unsubscribe", include_in_schema=False)
+@limiter.limit("20/minute", key_func=get_trusted_forwarded_client_ip)
+async def unsubscribe_welcome_email(request: Request, token: str = ""):
+    """RFC 8058 & One-domain 1-click opt-out for welcome follow-up preferences."""
+    if not token or len(token) > 220:
+        raise HTTPException(
+            status_code=400, detail="Invalid unsubscribe link", headers=_WELCOME_NO_STORE_HEADERS
+        )
+    declared_len = request.headers.get("content-length")
+    if declared_len is not None:
+        if not declared_len.isdigit() or int(declared_len) > 512:
+            raise HTTPException(
+                status_code=413, detail="Request too large", headers=_WELCOME_NO_STORE_HEADERS
             )
-
-        await account_firebase_mutations.run(
-            firebase_uid,
-            purpose="welcome_marker",
-            authority_project=str(getattr(app, "project_id", "")),
-            operation=mark_welcome,
+    chunks = bytearray()
+    async for chunk in request.stream():
+        chunks.extend(chunk)
+        if len(chunks) > 512:
+            raise HTTPException(
+                status_code=413, detail="Request too large", headers=_WELCOME_NO_STORE_HEADERS
+            )
+    valid_body, err_status = _validate_welcome_unsubscribe_body(
+        request.headers.get("content-type", ""), bytes(chunks)
+    )
+    if not valid_body:
+        raise HTTPException(
+            status_code=err_status,
+            detail="Unsupported media type" if err_status == 415 else "Invalid unsubscribe request",
+            headers=_WELCOME_NO_STORE_HEADERS,
         )
+    try:
+        result = await asyncio.wait_for(unsubscribe_welcome_followups(token), timeout=10)
+    except ValueError:
+        raise HTTPException(
+            status_code=400, detail="Invalid unsubscribe link", headers=_WELCOME_NO_STORE_HEADERS
+        ) from None
     except Exception:
-        logger.warning("account_welcome.marker_failed")
-    return {"status": "sent", "kind": "welcome"}
+        raise HTTPException(
+            status_code=503, detail="Unsubscribe not confirmed", headers=_WELCOME_NO_STORE_HEADERS
+        ) from None
+    return JSONResponse(result, headers=_WELCOME_NO_STORE_HEADERS)
 
 
 _FIREBASE_PHONE_LOOKUP_TIMEOUT_SECONDS = 3.0
