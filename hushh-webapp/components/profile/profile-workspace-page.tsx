@@ -2955,6 +2955,44 @@ function ProfilePageContent({
     vaultAccess.needsUnlock,
   ]);
 
+  useEffect(() => {
+    if (
+      authLoading ||
+      !user ||
+      !applicationOwnerId ||
+      vaultAccess.needsUnlock ||
+      activePanel !== "account" ||
+      activeDetail !== null ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+    const scrollEmailAnchor = () => {
+      const rawHash = window.location.hash.replace(/^#/, "");
+      if (rawHash !== "email-updates" && rawHash !== "activity-emails") {
+        return;
+      }
+      const element = document.getElementById(rawHash);
+      if (element && typeof element.scrollIntoView === "function") {
+        element.scrollIntoView({ block: "start" });
+      }
+    };
+    scrollEmailAnchor();
+    const rafId = window.requestAnimationFrame(scrollEmailAnchor);
+    window.addEventListener("hashchange", scrollEmailAnchor);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("hashchange", scrollEmailAnchor);
+    };
+  }, [
+    activeDetail,
+    activePanel,
+    applicationOwnerId,
+    authLoading,
+    user,
+    vaultAccess.needsUnlock,
+  ]);
+
   if (authLoading || !user || !applicationOwnerId) {
     return null;
   }
