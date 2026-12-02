@@ -12236,8 +12236,7 @@ export function AgentChatWorkspace({
                 ) : null
               ) : null}
 
-              {!hasStartedConversation &&
-              isOneStreamActive &&
+              {isOneStreamActive &&
               !isPuppySurface &&
               !voiceActive &&
               !chatOnboarding.turns.length &&
