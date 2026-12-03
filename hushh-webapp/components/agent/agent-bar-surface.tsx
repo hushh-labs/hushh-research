@@ -18,7 +18,7 @@ export const AGENT_DOCK_ROW_CLASSNAME =
 export const AGENT_DOCK_TARGET_CLASSNAME =
   "group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full transition-colors duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
 export const AGENT_DOCK_ORB_BASE_CLASSNAME =
-  "pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] group-active:scale-[0.94] motion-reduce:transition-none";
+  "pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,color,opacity] duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] group-active:opacity-85 motion-reduce:transition-none";
 export const AGENT_DOCK_ORB_ACCENT_CLASSNAME = cn(
   AGENT_DOCK_ORB_BASE_CLASSNAME,
   "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]",
