@@ -20,8 +20,10 @@ own answer (and its one-line reason as the response comment); it sends no email 
 
 from __future__ import annotations
 
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -65,6 +67,10 @@ class InvitationWindow(BaseModel):
 
     @model_validator(mode="after")
     def bounded(self) -> InvitationWindow:
+        try:
+            ZoneInfo(self.time_zone)
+        except (ValueError, KeyError, OSError):
+            raise ValueError("Choose a valid time zone") from None
         if (self.start_at is None) != (self.end_at is None):
             raise ValueError("Give both ends of the window or neither")
         if self.start_at and self.end_at:
@@ -90,6 +96,46 @@ class InvitationReply(InvitationRef):
     reason: str = Field(default="", max_length=500)
     accept_conflicts: StrictBool = False
     expected_account_email: str | None = Field(default=None, max_length=512)
+
+
+class _OfferedTime(BaseModel):
+    """An exact time the owner offers instead, in full instants."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    offer_start: str = Field(min_length=20, max_length=40)
+    offer_end: str = Field(min_length=20, max_length=40)
+
+
+class InvitationDraft(InvitationRef):
+    """One line from the owner, turned into the email the owner will review and edit."""
+
+    reason: str = Field(min_length=1, max_length=500)
+    offer_start: str | None = Field(default=None, min_length=20, max_length=40)
+    offer_end: str | None = Field(default=None, min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def whole_offer(self) -> InvitationDraft:
+        if (self.offer_start is None) != (self.offer_end is None):
+            raise ValueError("Give both ends of the offered time or neither")
+        return self
+
+
+class InvitationOffer(InvitationRef, _OfferedTime):
+    """Decline an invitation by offering one exact time, held on the owner's calendar meanwhile."""
+
+    reason: str = Field(default="", max_length=500)
+    expected_account_email: str | None = Field(default=None, max_length=512)
+
+
+class HoldsRead(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class HoldRelease(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    hold_id: str = Field(pattern=r"^[0-9a-v]{32}$")
 
 
 def _bounds(window: InvitationWindow) -> tuple[str, str]:
@@ -135,9 +181,8 @@ async def _snapshot(schedule: Any, owner: str, window: InvitationWindow) -> dict
     )
 
 
-def _provider_ids(
-    snapshot: dict[str, Any], owner: str, account: str, digest: str
-) -> tuple[str, str]:
+def _find(snapshot: dict[str, Any], owner: str, account: str, digest: str) -> dict[str, Any]:
+    """The invitation a list read named by this digest, or 404: nothing else can be acted on."""
     for item in snapshot.get("events") or []:
         if (
             isinstance(item, dict)
@@ -145,8 +190,15 @@ def _provider_ids(
             and isinstance(item.get("calendar_id"), str)
             and _key(owner, account, f"{item['calendar_id']}:{item['id']}") == digest
         ):
-            return item["calendar_id"], item["id"]
+            return item
     raise _refuse(404, "CALENDAR_EVENT_NOT_FOUND")
+
+
+def _provider_ids(
+    snapshot: dict[str, Any], owner: str, account: str, digest: str
+) -> tuple[str, str]:
+    item = _find(snapshot, owner, account, digest)
+    return str(item["calendar_id"]), str(item["id"])
 
 
 async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, Any]:
@@ -300,6 +352,226 @@ async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str,
         raise _failure(exc) from None
 
 
+_OFFER_HORIZON = timedelta(days=60)
+
+
+def _span(item: dict[str, Any]) -> tuple[datetime, datetime]:
+    try:
+        return (
+            _instant(str((item.get("start") or {}).get("dateTime"))),
+            _instant(str((item.get("end") or {}).get("dateTime"))),
+        )
+    except ValueError:
+        raise _refuse(422, "CALENDAR_OFFER_INVALID") from None
+
+
+def _offered(item: dict[str, Any], start: str, end: str) -> tuple[datetime, datetime]:
+    """The offered instants. Same length as the request, in the future, within the horizon."""
+    try:
+        first, last = _instant(start), _instant(end)
+    except ValueError:
+        raise _refuse(422, "CALENDAR_OFFER_INVALID") from None
+    original_start, original_end = _span(item)
+    now = datetime.now(UTC)
+    if (
+        last - first != original_end - original_start
+        or first <= now
+        or first > now + _OFFER_HORIZON
+    ):
+        raise _refuse(422, "CALENDAR_OFFER_INVALID")
+    return first, last
+
+
+def _organizer(item: dict[str, Any]) -> tuple[str, str]:
+    raw = item.get("organizer")
+    organizer: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    email = str(organizer.get("email") or "")
+    if not email:
+        raise _refuse(422, "CALENDAR_ORGANIZER_MISSING")
+    return email, str(organizer.get("displayName") or organizer.get("display_name") or "")
+
+
+async def run_invitation_draft(draft: InvitationDraft, **door: Any) -> dict[str, Any]:
+    """The email One would send the organizer, written from the owner's one line. Sends nothing."""
+    from hushh_mcp.services.calendar_holds import hold_hours, holds_enabled
+    from hushh_mcp.services.calendar_response_writer import compose_calendar_response
+    from hushh_mcp.services.calendar_schedule_service import proposed_time_paragraph
+
+    owner = await _admit(door)
+    calendar, schedule = _schedule()
+    try:
+        held = calendar.connections.require_current()
+        snapshot = await _snapshot(schedule, owner, draft)
+        item = _find(snapshot, owner, held.account_subject, draft.id)
+        email, name = _organizer(item)
+        offered = None
+        if draft.offer_start and draft.offer_end:
+            offered = _offered(item, draft.offer_start, draft.offer_end)
+        composed = await compose_calendar_response(
+            user_id=owner,
+            operation_id=secrets.token_hex(12),
+            reason=draft.reason,
+            title=str(item.get("title") or "our meeting"),
+            organizer_name=name,
+            offer_times=offered is not None,
+        )
+        body = composed.body.strip()
+        if offered is not None:
+            start, end = _span(item)
+            body += proposed_time_paragraph(
+                offered[0].isoformat(),
+                offered[1].isoformat(),
+                int((end - start).total_seconds() // 60),
+                draft.time_zone,
+                hold=holds_enabled(),
+            )
+        await _admit(door)
+        calendar.connections.require_current()
+        return {
+            "recipient": email,
+            "subject": composed.subject,
+            "body": body,
+            "reason": composed.reason,
+            "hold_hours": hold_hours() if offered is not None and holds_enabled() else None,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
+async def run_invitation_offer(offer: InvitationOffer, **door: Any) -> dict[str, Any]:
+    """Offer one exact time: hold it on the owner's calendar, then decline with their reason.
+
+    The time must be free on every checked calendar and the same length as the request. The hold
+    is placed first and read back; if the decline then fails, the hold is released so nothing is
+    left reserved for an offer that was never made. The email is a separate, reviewed send.
+    """
+    from hushh_mcp.services.pod_calendar_holds import PodCalendarHolds
+
+    owner = await _admit_act(door)
+    calendar, schedule = _schedule()
+    try:
+        held = calendar.connections.require_current()
+        snapshot = await _snapshot(schedule, owner, offer)
+        item = _find(snapshot, owner, held.account_subject, offer.id)
+        if item.get("response_status") != "needsAction" or item.get("can_respond") is not True:
+            raise _refuse(409, "CALENDAR_INVITATION_NOT_OPEN")
+        first, last = _offered(item, offer.offer_start, offer.offer_end)
+        email, _name = _organizer(item)
+        zone = ZoneInfo(offer.time_zone)
+        local_first, local_last = first.astimezone(zone), last.astimezone(zone)
+        if local_first.date() != local_last.date():
+            raise _refuse(422, "CALENDAR_OFFER_INVALID")
+        proposed = await schedule._proposed_time(
+            user_id=owner,
+            date=local_first.date().isoformat(),
+            time_zone=offer.time_zone,
+            start_time=local_first.strftime("%H:%M"),
+            end_time=local_last.strftime("%H:%M"),
+        )
+        if proposed["conflicts"]:
+            raise _refuse(409, "CALENDAR_HOLD_CONFLICT")
+        binding = await schedule._read_binding(owner)
+        holds = PodCalendarHolds(calendar=calendar, account=held.account_subject)
+        hold = await holds.place(
+            user_id=owner,
+            invitation=offer.id,
+            source_calendar_id=str(item["calendar_id"]),
+            source_event_id=str(item["id"]),
+            organizer_email=email,
+            title=str(item.get("title") or "our meeting"),
+            start_at=proposed["start_at"],
+            end_at=proposed["end_at"],
+            time_zone=offer.time_zone,
+            binding=binding,
+        )
+        try:
+            result = await schedule.respond_direct(
+                user_id=owner,
+                event_id=str(item["id"]),
+                calendar_id=str(item["calendar_id"]),
+                response_status="declined",
+                time_zone=offer.time_zone,
+                reason=offer.reason,
+                expected_account_email=offer.expected_account_email,
+            )
+        except Exception:
+            await _release_unoffered(holds, owner, hold, binding)
+            raise
+        if result.get("calendar") == "failed":
+            # The decline did not happen, so nothing was offered. Do not keep the time.
+            hold = await _release_unoffered(holds, owner, hold, binding)
+        await _admit_act(door)
+        calendar.connections.require_current()
+        return {
+            "calendar": result.get("calendar"),
+            "email": "not_sent",
+            "calendar_error": result.get("calendar_error"),
+            "email_error": None,
+            "hold": hold,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
+async def _release_unoffered(
+    holds: Any, owner: str, hold: dict[str, Any], binding: Any
+) -> dict[str, Any]:
+    try:
+        released: dict[str, Any] = await holds.release(
+            user_id=owner, hold_id=hold["hold_id"], reason="not_declined", binding=binding
+        )
+        return released
+    except Exception:  # noqa: BLE001 - the owner is told the hold is still listed
+        return hold
+
+
+async def run_holds(_read: HoldsRead, **door: Any) -> dict[str, Any]:
+    """The owner's open holds, brought up to date: what is over is removed first."""
+    from hushh_mcp.services.calendar_holds import hold_hours, holds_enabled
+    from hushh_mcp.services.pod_calendar_holds import PodCalendarHolds
+
+    owner = await _admit_act(door)
+    calendar, schedule = _schedule()
+    try:
+        held = calendar.connections.require_current()
+        binding = await schedule._read_binding(owner)
+        open_holds = await PodCalendarHolds(
+            calendar=calendar, account=held.account_subject
+        ).reconcile(user_id=owner, binding=binding)
+        await _admit_act(door)
+        calendar.connections.require_current()
+        return {"holds": open_holds, "hold_hours": hold_hours(), "enabled": holds_enabled()}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
+async def run_hold_release(release: HoldRelease, **door: Any) -> dict[str, Any]:
+    """Take an offer back: remove the hold. The invitation itself still needs a reply."""
+    from hushh_mcp.services.pod_calendar_holds import PodCalendarHolds
+
+    owner = await _admit_act(door)
+    calendar, schedule = _schedule()
+    try:
+        held = calendar.connections.require_current()
+        binding = await schedule._read_binding(owner)
+        hold = await PodCalendarHolds(calendar=calendar, account=held.account_subject).release(
+            user_id=owner, hold_id=release.hold_id, reason="withdrawn", binding=binding
+        )
+        await _admit_act(door)
+        calendar.connections.require_current()
+        return {"hold": hold}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
 async def _body(request: Request, model: type[BaseModel]) -> Any:
     raw = bytearray()
     async for chunk in request.stream():
@@ -327,20 +599,41 @@ def _read_route(path: str, model: type[BaseModel], run: Any) -> None:
     router.post(path)(handler)
 
 
+def _act_route(path: str, model: type[BaseModel], run: Any) -> None:
+    """An owner action: the owner's own held ``pod.act`` session, admitted before the body is read."""
+
+    async def handler(
+        request: Request,
+        x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
+        authorization: str | None = Header(default=None),
+    ) -> JSONResponse:
+        door = await owner_local_door(
+            x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True
+        )
+        await _admit_act(door)
+        body = await _body(request, model)
+        return JSONResponse(await run(body, **door), headers=_HEADERS)
+
+    handler.__name__ = "pod_" + path.strip("/").replace("/", "_").replace("-", "_")
+    router.post(path)(handler)
+
+
 _read_route("/calendar/invitations", InvitationWindow, run_invitations)
 _read_route("/calendar/invitations/decision", InvitationRef, run_invitation_decision)
+_read_route("/calendar/invitations/draft", InvitationDraft, run_invitation_draft)
+_act_route("/actions/calendar/invitation-response", InvitationReply, run_invitation_reply)
+_act_route("/actions/calendar/invitation-offer", InvitationOffer, run_invitation_offer)
+_act_route("/actions/calendar/holds", HoldsRead, run_holds)
+_act_route("/actions/calendar/holds/release", HoldRelease, run_hold_release)
 
 
-@router.post("/actions/calendar/invitation-response")
-async def pod_calendar_invitation_response_route(
-    request: Request,
-    x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
-    authorization: str | None = Header(default=None),
-) -> JSONResponse:
-    door = await owner_local_door(x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True)
-    await _admit_act(door)
-    body = await _body(request, InvitationReply)
-    return JSONResponse(await run_invitation_reply(body, **door), headers=_HEADERS)
-
-
-__all__ = ["router", "run_invitation_decision", "run_invitation_reply", "run_invitations"]
+__all__ = [
+    "router",
+    "run_hold_release",
+    "run_holds",
+    "run_invitation_decision",
+    "run_invitation_draft",
+    "run_invitation_offer",
+    "run_invitation_reply",
+    "run_invitations",
+]

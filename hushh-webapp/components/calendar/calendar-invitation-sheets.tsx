@@ -3,8 +3,8 @@
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
-import type { CalendarAttendanceReview, CalendarInvitation } from "@/lib/services/google-calendar-service";
-import { MAX_REASON } from "@/lib/calendar/calendar-invitation-replies";
+import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
+import { MAX_REASON, type MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { compactRange, dayLabel, intervalOf, openingLabel, organizerName, type InvitationClash, type InvitationOpening } from "@/lib/calendar/calendar-invitation-model";
 import { calendarTimeZoneOffset } from "@/lib/calendar/calendar-time-zone";
 import { CalendarJoinLink } from "./calendar-join-link";
@@ -74,60 +74,69 @@ export function AcceptSheet({ clashes, unchecked, zone, busy, onConfirm, onClose
   </Sheet>;
 }
 
-export function DeclineReasonSheet({ title, organizer, emails, initial, busy, onDraft, onDeclineOnly, onClose }: {
-  title: string; organizer: string; /** Shared owners email the organizer; a private agent only answers on Calendar. */ emails: boolean;
-  initial: string; busy: boolean; onDraft: (reason: string) => void; onDeclineOnly: (reason: string) => void; onClose: () => void;
+function Notice({ text }: { text: string | null }) {
+  return text ? <p role="alert" className={styles.notice}>{text}</p> : null;
+}
+
+export function DeclineReasonSheet({ title, organizer, initial, busy, notice, onDraft, onDeclineOnly, onClose }: {
+  title: string; organizer: string; initial: string; busy: boolean; notice: string | null;
+  onDraft: (reason: string) => void; onDeclineOnly: (reason: string) => void; onClose: () => void;
 }) {
   const field = useId();
   const [reason, setReason] = useState(initial);
   const line = reason.trim();
-  const submit = (event: FormEvent) => { event.preventDefault(); if (emails ? line : true) (emails ? onDraft : onDeclineOnly)(line); };
+  const submit = (event: FormEvent) => { event.preventDefault(); if (line) onDraft(line); };
   return <Sheet title={`Decline ${title}`} onClose={onClose} busy={busy}
     footer={<>
-      <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || (emails && !line)}>{emails ? "Draft reply" : busy ? "Declining…" : "Decline"}</button>
-      {emails ? <button type="button" className={styles.link} disabled={busy} onClick={() => onDeclineOnly(line)}>Decline without email</button> : null}
+      <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !line}>{busy ? "Drafting…" : "Draft reply"}</button>
+      <button type="button" className={styles.link} disabled={busy} onClick={() => onDeclineOnly(line)}>Decline without email</button>
     </>}>
     <div className={styles.paper}><Stamp text={`Reply to ${organizer}`} /></div>
     <form id={`${field}-form`} className={styles.form} onSubmit={submit}>
-      <label htmlFor={field}>Reason (one line){emails ? "" : " · optional"}</label>
-      <input id={field} name="reason" maxLength={emails ? 240 : MAX_REASON} required={emails} autoComplete="off" placeholder="I have another commitment." value={reason} onChange={event => setReason(event.target.value)} />
-      <p className={styles.hint}>{emails ? "Only the organizer gets your email." : "Your reason goes to the organizer with your answer. No email is sent."}</p>
+      <label htmlFor={field}>Reason (one line)</label>
+      <input id={field} name="reason" maxLength={Math.min(240, MAX_REASON)} required autoComplete="off" placeholder="I have another commitment." value={reason} onChange={event => setReason(event.target.value)} />
+      <p className={styles.hint}>Only the organizer gets your email.</p>
     </form>
+    <Notice text={notice} />
   </Sheet>;
 }
 
-export function DraftReplySheet({ draft, organizerFirst, busy, onSend, onEditReason, onClose }: {
-  draft: CalendarAttendanceReview; organizerFirst: string; busy: boolean; onSend: (body: string) => void; onEditReason: () => void; onClose: () => void;
+/** The email One wrote, for the owner to read and edit before anything is sent. A decline or an offered time. */
+export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, onSend, onBack, onClose }: {
+  draft: MailDraft; offer: boolean; organizerFirst: string; busy: boolean; notice: string | null;
+  onSend: (body: string) => void; onBack: () => void; onClose: () => void;
 }) {
   const field = useId();
-  const [body, setBody] = useState(draft.message ?? "");
+  const [body, setBody] = useState(draft.body);
   return <Sheet title="Review your reply" onClose={onClose} busy={busy}
     footer={<>
-      <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : "Decline & send"}</button>
-      <button type="button" className={styles.link} disabled={busy} onClick={onEditReason}>Edit reason</button>
+      <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : offer ? "Send suggestion" : "Decline & send"}</button>
+      <button type="button" className={styles.link} disabled={busy} onClick={onBack}>{offer ? "Change time" : "Edit reason"}</button>
     </>}>
     <dl className={styles.envelope}>
-      {draft.sender_label ? <div><dt>From</dt><dd>{draft.sender_label}</dd></div> : null}
+      {draft.senderLabel ? <div><dt>From</dt><dd>{draft.senderLabel}</dd></div> : null}
       <div><dt>To</dt><dd>{draft.recipient}</dd></div>
       <div><dt>Subject</dt><dd>{draft.subject}</dd></div>
     </dl>
     <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (body.trim()) onSend(body); }}>
       <label htmlFor={field}>Message</label>
-      <textarea id={field} name="message" rows={8} maxLength={4000} required value={body} onChange={event => setBody(event.target.value)} />
-      <p className={styles.hint}>{`One will decline the invite and email this reply to ${organizerFirst}.`}</p>
+      <textarea id={field} name="message" rows={8} maxLength={6000} required value={body} onChange={event => setBody(event.target.value)} />
+      <p className={styles.hint}>{offer ? `One will decline the invite, hold the time for you and email this to ${organizerFirst}.` : `One will decline the invite and email this reply to ${organizerFirst}.`}</p>
     </form>
+    <Notice text={notice} />
   </Sheet>;
 }
 
-export function SuggestSheet({ title, organizer, when, openings, zone, busy, onSend, onClose }: {
-  title: string; organizer: string; when: string; openings: InvitationOpening[]; zone: string; busy: boolean; onSend: (opening: InvitationOpening) => void; onClose: () => void;
+export function SuggestSheet({ title, organizer, when, openings, zone, busy, notice, onSend, onClose }: {
+  title: string; organizer: string; when: string; openings: InvitationOpening[]; zone: string; busy: boolean; notice: string | null;
+  onSend: (opening: InvitationOpening) => void; onClose: () => void;
 }) {
   const field = useId();
   const [choice, setChoice] = useState(openings[0]?.start_at ?? "");
   const chosen = openings.find(opening => opening.start_at === choice) ?? null;
   const dayOf = (opening: InvitationOpening) => { const span = intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at }); return span ? dayLabel(span.start, zone) : ""; };
   return <Sheet title="Suggest a time" onClose={onClose} busy={busy}
-    footer={<button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !chosen}>{busy ? "Sending…" : "Send suggestion"}</button>}>
+    footer={<button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !chosen}>{busy ? "Drafting…" : "Review suggestion"}</button>}>
     <div className={`${styles.paper} ${styles.offerEvent}`}><InvitationGlyph name="invite" size={20} /><div><strong>{title}</strong><p>{organizer} · {when}</p></div></div>
     <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (chosen) onSend(chosen); }}>
       <label htmlFor={field}>{`Time (${calendarTimeZoneOffset(zone)})`}</label>
@@ -136,6 +145,7 @@ export function SuggestSheet({ title, organizer, when, openings, zone, busy, onS
       </select>
       <p className={styles.hint} role="status">{openings.length ? `Free on your calendars. ${organizer} confirms after you send.` : "No opening fits the full length on every calendar."}</p>
     </form>
+    <Notice text={notice} />
   </Sheet>;
 }
 

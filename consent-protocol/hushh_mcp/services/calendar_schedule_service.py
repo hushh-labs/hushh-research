@@ -106,6 +106,32 @@ def _recipient_origin(value: str | None) -> str:
     return (value or "").rstrip("/")
 
 
+def proposed_time_paragraph(
+    start_at: str, end_at: str, minutes: int, time_zone: str, *, hold: bool
+) -> str:
+    """The exact time an owner offers, as the organizer's email states it.
+
+    One wording for a shared owner's reviewed email and a private agent's draft, so the
+    owner reviews the same sentence whichever cloud holds their Google login.
+    """
+    display_zone = ZoneInfo(time_zone)
+
+    def label(value: str) -> str:
+        return (
+            datetime.fromisoformat(value.replace("Z", "+00:00"))
+            .astimezone(display_zone)
+            .strftime("%d %b %Y, %H:%M")
+        )
+
+    text = (
+        f"\n\nProposed time: {label(start_at)} – {label(end_at)} ({time_zone}), {minutes} minutes. "
+        "Please confirm and update your invitation."
+    )
+    if hold:
+        text += f"\nI am holding this time for {hold_hours()} hours."
+    return text
+
+
 def day_window(
     date: str, time_zone: str, start_time: str = "00:00", end_time: str = "24:00"
 ) -> tuple[datetime, datetime]:
@@ -1295,20 +1321,13 @@ class CalendarScheduleService:
                 or "I can't attend our meeting. Please choose an alternative time using the link below and update the invitation."
             )
             if proposed:
-                display_zone = ZoneInfo(time_zone)
-                start_label = (
-                    datetime.fromisoformat(proposed["start_at"].replace("Z", "+00:00"))
-                    .astimezone(display_zone)
-                    .strftime("%d %b %Y, %H:%M")
+                body += proposed_time_paragraph(
+                    proposed["start_at"],
+                    proposed["end_at"],
+                    proposed["duration_minutes"],
+                    time_zone,
+                    hold=bool(hold),
                 )
-                end_label = (
-                    datetime.fromisoformat(proposed["end_at"].replace("Z", "+00:00"))
-                    .astimezone(display_zone)
-                    .strftime("%d %b %Y, %H:%M")
-                )
-                body += f"\n\nProposed time: {start_label} – {end_label} ({time_zone}), {proposed['duration_minutes']} minutes. Please confirm and update your invitation."
-                if hold:
-                    body += f"\nI am holding this time for {hold_hours()} hours."
             # The sealed plan binds the exact recipient and message to confirmation.
             draft = {
                 "to": organizer_email,

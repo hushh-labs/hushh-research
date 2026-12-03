@@ -120,7 +120,7 @@ export type CalendarInvitationAvailability = {
   accounts: { account_id: string; account_email: string | null; invited: boolean; status: "checked" | "incomplete" | "unavailable"; reason_code?: string; calendars: { id: string; name: string }[]; unchecked_calendars: { id: string; name: string }[] }[];
   suggested_openings: { start_at: string; end_at: string }[];
 };
-export type CalendarHold = { hold_id: string; state: "creating" | "active" | "releasing" | "uncertain" | "released" | "expired" | "confirmed" | "failed"; reason: string | null; calendar_id: string; start_at: string; end_at: string; expires_at: string; /** The invitation this time was offered for, when it was offered for one. */ invitation?: { calendar_id: string; event_id: string } | null };
+export type CalendarHold = { hold_id: string; state: "creating" | "active" | "releasing" | "uncertain" | "released" | "expired" | "confirmed" | "failed"; reason: string | null; calendar_id: string; start_at: string; end_at: string; expires_at: string; /** The invitation this time was offered for: the hub names its calendar and event, a private agent its keyed digest. */ invitation?: { calendar_id?: string; event_id?: string; id?: string } | null };
 /** One change after a position: identifiers, status and times only. Event content is never in the feed. */
 export type CalendarSyncChange = { event_id: string; status: string; start_at: string | null; end_at: string | null; all_day: boolean; recurring_event_id: string | null; is_recurring_master: boolean; change_seq: number };
 export type CalendarSyncResult = { sync: { state: "ready" | "busy" | "failed" | "gone"; changed: number; full: boolean; reason?: string } | null; change_seq: number; changes: CalendarSyncChange[]; complete: boolean };
