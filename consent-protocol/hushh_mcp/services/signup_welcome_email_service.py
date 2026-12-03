@@ -13,7 +13,6 @@ import asyncio
 import base64
 import hashlib
 import hmac
-import html
 import logging
 import os
 import re
@@ -23,7 +22,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from datetime import datetime, timezone
 from email.message import EmailMessage
-from typing import Any
+from typing import Any, Literal
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -34,6 +33,7 @@ from hushh_mcp.services.account_deletion_lifecycle_service import (
     AccountDeletionLifecycleService,
     account_deletion_user_hash,
 )
+from hushh_mcp.services.one_email_collection_templates import render_collection_email
 from hushh_mcp.services.plg_read_secrets import secret_in_use
 from hushh_mcp.services.support_email_service import (
     SupportEmailConfig,
@@ -42,7 +42,21 @@ from hushh_mcp.services.support_email_service import (
     SupportEmailSendError,
 )
 
+WelcomeVariant = Literal["welcome_option_a", "welcome_option_b"]
 _CANONICAL_DB_MUTATION_RUNNER = _afm_module.run
+_FALLBACK_SEQ_LOCK = threading.Lock()
+_FALLBACK_WELCOME_SEQ = 0
+
+
+def _next_fallback_welcome_variant() -> WelcomeVariant:
+    global _FALLBACK_WELCOME_SEQ
+    with _FALLBACK_SEQ_LOCK:
+        variant: WelcomeVariant = (
+            "welcome_option_a" if (_FALLBACK_WELCOME_SEQ % 2 == 0) else "welcome_option_b"
+        )
+        _FALLBACK_WELCOME_SEQ += 1
+        return variant
+
 
 logger = logging.getLogger(__name__)
 
@@ -184,13 +198,26 @@ async def unsubscribe_welcome_followups(token: str) -> dict[str, Any]:
     from db.connection import get_pool
 
     owner_hash, issued_at = verify_welcome_unsubscribe_token(token)
+    owner_hash_prefixed = f"sha256:{owner_hash}"
     pool = await get_pool()
     async with pool.acquire(timeout=5) as conn, conn.transaction():
         row = await conn.fetchrow(
             "SELECT user_id FROM one_marketing_preferences WHERE user_hash=$1",
-            f"sha256:{owner_hash}",
+            owner_hash_prefixed,
             timeout=5,
         )
+        has_attempt_prefs = bool(
+            await conn.fetchval(
+                "SELECT to_regclass('public.one_attempt_email_preferences') IS NOT NULL",
+                timeout=5,
+            )
+        )
+        if (not row or not row["user_id"]) and has_attempt_prefs:
+            row = await conn.fetchrow(
+                "SELECT user_id FROM one_attempt_email_preferences WHERE user_hash=$1",
+                owner_hash_prefixed,
+                timeout=5,
+            )
         if not row or not row["user_id"]:
             return {"version": 1, "unsubscribed": True, "revoked": False}
         uid = str(row["user_id"])
@@ -204,7 +231,7 @@ async def unsubscribe_welcome_followups(token: str) -> dict[str, Any]:
             uid,
             timeout=5,
         )
-        changed = await conn.fetchrow(
+        changed_mkt = await conn.fetchrow(
             """UPDATE one_marketing_preferences
                SET enabled=FALSE, revision=revision+1, chosen_at=NOW(), surface='email_link'
                WHERE user_id=$1 AND enabled AND consent_at <= $2
@@ -213,7 +240,27 @@ async def unsubscribe_welcome_followups(token: str) -> dict[str, Any]:
             issued_at,
             timeout=5,
         )
-    return {"version": 1, "unsubscribed": True, "revoked": changed is not None}
+        changed_attempt = None
+        if has_attempt_prefs:
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1,448))",
+                uid,
+                timeout=5,
+            )
+            changed_attempt = await conn.fetchrow(
+                """UPDATE one_attempt_email_preferences
+                   SET enabled=FALSE, revision=revision+1, chosen_at=NOW()
+                   WHERE user_id=$1 AND enabled AND (consent_at IS NULL OR consent_at <= $2)
+                   RETURNING revision""",
+                uid,
+                issued_at,
+                timeout=5,
+            )
+    return {
+        "version": 1,
+        "unsubscribed": True,
+        "revoked": (changed_mkt is not None) or (changed_attempt is not None),
+    }
 
 
 def resolve_verified_welcome_recipient(user_record: Any) -> tuple[str | None, str | None]:
@@ -264,45 +311,16 @@ def render_welcome_email_text(
     display_name: str | None,
     one_origin: str,
     unsubscribe_url: str,
+    variant: WelcomeVariant = "welcome_option_a",
 ) -> str:
-    first_name = _extract_first_name(display_name)
-    greeting = f"Welcome to One, {first_name}." if first_name else "Welcome to One."
-    open_url = f"{one_origin}/one"
-    location_url = f"{one_origin}/one/location"
-    mail_url = f"{one_origin}/one/email"
-    finance_url = f"{one_origin}/one/kai"
-    privacy_url = f"{one_origin}/privacy"
-    manage_url = f"{one_origin}/one/profile/account#email-updates"
-
-    social_lines = [f"- {name}: {url}" for name, _cta, url in SOCIAL_LINKS]
-
-    return "\n".join(
-        [
-            greeting,
-            "Your private Agent, here for you.",
-            "",
-            "One helps with your mail, money, and more.",
-            f"Open One: {open_url}",
-            "",
-            "A few things to try:",
-            f"- Location — Share with people you trust: {location_url}",
-            f"- Mail — Read and reply: {mail_url}",
-            f"- Finance — Understand your money: {finance_url}",
-            "",
-            "Happy to have you with us,",
-            "The One team",
-            "",
-            "Join us on Discord & follow Hussh:",
-            *social_lines,
-            "",
-            "---",
-            f"Privacy: {privacy_url}",
-            f"Manage emails: {manage_url}",
-            f"Unsubscribe: {unsubscribe_url}",
-            "You're receiving this because you signed up for One.",
-            "Hussh · one@hushh.ai",
-        ]
+    del display_name
+    rendered = render_collection_email(
+        variant,
+        one_origin=one_origin,
+        manage_url=f"{one_origin.rstrip('/')}/one/profile/account#email-updates",
+        unsubscribe_url=unsubscribe_url,
     )
+    return rendered.text_body
 
 
 def render_welcome_email_html(
@@ -310,224 +328,16 @@ def render_welcome_email_html(
     display_name: str | None,
     one_origin: str,
     unsubscribe_url: str,
+    variant: WelcomeVariant = "welcome_option_a",
 ) -> str:
-    del display_name  # Visual layout intentionally preserves the exact minimalist brand hero.
-    mark_url = html.escape(f"{one_origin}/brand/hushh-mark.png", quote=True)
-    hero_url = html.escape(f"{one_origin}/brand/welcome/hero.png", quote=True)
-    icon_location_url = html.escape(f"{one_origin}/brand/welcome/icon-location.png", quote=True)
-    icon_mail_url = html.escape(f"{one_origin}/brand/welcome/icon-mail.png", quote=True)
-    icon_finance_url = html.escape(f"{one_origin}/brand/welcome/icon-finance.png", quote=True)
-    icon_discord_url = html.escape(f"{one_origin}/brand/welcome/icon-discord.png", quote=True)
-    icon_x_url = html.escape(f"{one_origin}/brand/welcome/icon-x.png", quote=True)
-    icon_linkedin_url = html.escape(f"{one_origin}/brand/welcome/icon-linkedin.png", quote=True)
-    icon_instagram_url = html.escape(f"{one_origin}/brand/welcome/icon-instagram.png", quote=True)
-
-    open_url = html.escape(f"{one_origin}/one", quote=True)
-    location_url = html.escape(f"{one_origin}/one/location", quote=True)
-    mail_url = html.escape(f"{one_origin}/one/email", quote=True)
-    finance_url = html.escape(f"{one_origin}/one/kai", quote=True)
-    privacy_url = html.escape(f"{one_origin}/privacy", quote=True)
-    manage_url = html.escape(f"{one_origin}/one/profile/account#email-updates", quote=True)
-    safe_unsub_url = html.escape(unsubscribe_url, quote=True)
-
-    social_map = {name: url for name, _cta, url in SOCIAL_LINKS}
-    discord_url = html.escape(social_map["Discord"], quote=True)
-    x_url = html.escape(social_map["X"], quote=True)
-    linkedin_url = html.escape(social_map["LinkedIn"], quote=True)
-    instagram_url = html.escape(social_map["Instagram"], quote=True)
-
-    starter_rows: tuple[tuple[str, str, str, str, bool], ...] = (
-        ("Location", "Share with people you trust", location_url, icon_location_url, True),
-        ("Mail", "Read and reply", mail_url, icon_mail_url, True),
-        ("Finance", "Understand your money", finance_url, icon_finance_url, False),
+    del display_name
+    rendered = render_collection_email(
+        variant,
+        one_origin=one_origin,
+        manage_url=f"{one_origin.rstrip('/')}/one/profile/account#email-updates",
+        unsubscribe_url=unsubscribe_url,
     )
-
-    starter_rows_html = "".join(
-        f"<tr>"
-        f'<td style="padding:13px 0;{("border-bottom:1px solid #ededf0;" if has_divider else "")}">'
-        f'<a href="{url}" style="text-decoration:none;display:block;color:#1d1d1f;">'
-        f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">'
-        f"<tr>"
-        f'<td width="38" valign="middle" style="padding-right:4px;">'
-        f'<img src="{icon_url}" alt="{html.escape(title)}" width="24" height="24" '
-        f'style="display:block;border:0;" />'
-        f"</td>"
-        f'<td width="94" valign="middle" style="font-size:15px;font-weight:700;'
-        f'letter-spacing:-0.01em;color:#1d1d1f;white-space:nowrap;">'
-        f"{html.escape(title)}"
-        f"</td>"
-        f'<td valign="middle" style="font-size:14.5px;font-weight:400;line-height:1.4;'
-        f'color:#6e6e73;">'
-        f"{html.escape(subtitle)}"
-        f"</td>"
-        f"</tr>"
-        f"</table>"
-        f"</a>"
-        f"</td>"
-        f"</tr>"
-        for title, subtitle, url, icon_url, has_divider in starter_rows
-    )
-
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="x-apple-disable-message-reformatting" />
-  <title>Welcome to One</title>
-  <style>
-    @media only screen and (max-width: 560px) {{
-      .outer-pad {{ padding: 0 !important; }}
-      .card-shell {{ border: 0 !important; border-radius: 0 !important; }}
-      .content-pad {{ padding-left: 24px !important; padding-right: 24px !important; }}
-      .one-wordmark {{ font-size: 50px !important; }}
-    }}
-  </style>
-</head>
-<body style="margin:0;padding:0;background-color:#f5f5f7;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
-  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">
-    A little help for everyday life.
-  </div>
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#f5f5f7;">
-    <tr>
-      <td align="center" class="outer-pad" style="padding:24px 16px 20px;">
-        <table role="presentation" class="card-shell" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background-color:#ffffff;border:1px solid #e8e8ed;border-radius:16px;overflow:hidden;">
-          <!-- Centered Hero Header -->
-          <tr>
-            <td align="center" class="content-pad" style="padding:32px 36px 0;">
-              <a href="{open_url}" style="text-decoration:none;display:inline-block;">
-                <img src="{mark_url}" alt="Hussh" width="38" height="38" style="display:block;margin:0 auto;border:0;" />
-              </a>
-              <p style="margin:10px 0 4px;font-size:14.5px;font-weight:400;line-height:1.35;color:#6e6e73;">
-                Welcome to
-              </p>
-              <h1 class="one-wordmark" style="margin:0;font-size:58px;line-height:1.02;font-weight:800;letter-spacing:-0.04em;color:#1d1d1f;">
-                One
-              </h1>
-              <p style="margin:12px 0 0;font-size:16.5px;font-weight:400;line-height:1.45;color:#626269;">
-                Your private Agent, here for you.
-              </p>
-            </td>
-          </tr>
-
-          <!-- Centered Companion Illustration -->
-          <tr>
-            <td align="center" class="content-pad" style="padding:18px 24px 14px;">
-              <a href="{open_url}" style="text-decoration:none;display:inline-block;">
-                <img src="{hero_url}" alt="One sitting with a silver laptop and blue-silver headphones." width="184" style="display:block;width:184px;max-width:100%;height:auto;margin:0 auto;border:0;" />
-              </a>
-            </td>
-          </tr>
-
-          <!-- Value Line + Primary Pill CTA -->
-          <tr>
-            <td align="center" class="content-pad" style="padding:0 36px 34px;">
-              <p style="margin:0 0 20px;font-size:15.5px;font-weight:400;line-height:1.45;color:#626269;">
-                One helps with your mail, money, and more.
-              </p>
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
-                <tr>
-                  <td align="center" bgcolor="#0071e3" style="border-radius:999px;background-color:#0071e3;">
-                    <a href="{open_url}" style="display:inline-block;padding:14px 60px;font-size:16px;font-weight:700;letter-spacing:-0.01em;line-height:1.2;color:#ffffff;text-decoration:none;border-radius:999px;">
-                      Open One &nbsp;&rarr;
-                    </a>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-
-          <!-- A Few Things To Try -->
-          <tr>
-            <td align="left" class="content-pad" style="padding:0 36px 6px;">
-              <p style="margin:0 0 8px;font-size:13.5px;font-weight:400;line-height:1.4;color:#6e6e73;">
-                A few things to try
-              </p>
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
-                {starter_rows_html}
-              </table>
-            </td>
-          </tr>
-
-          <!-- Warm Sign-off -->
-          <tr>
-            <td align="center" class="content-pad" style="padding:26px 36px 24px;">
-              <p style="margin:0 0 3px;font-size:14.5px;font-weight:400;line-height:1.5;color:#6e6e73;">
-                Happy to have you with us,
-              </p>
-              <p style="margin:0;font-size:14.5px;font-weight:700;line-height:1.5;color:#38383e;">
-                The One team
-              </p>
-            </td>
-          </tr>
-
-          <!-- Subtle Divider + Join Discord -->
-          <tr>
-            <td align="center" class="content-pad" style="padding:0 36px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
-                <tr>
-                  <td style="border-top:1px solid #ededf0;font-size:1px;line-height:1px;">&nbsp;</td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-          <tr>
-            <td align="center" class="content-pad" style="padding:22px 36px 28px;">
-              <a href="{discord_url}" style="display:inline-block;text-decoration:none;color:#38383e;">
-                <img src="{icon_discord_url}" alt="Discord" width="22" height="22" style="display:inline-block;vertical-align:middle;border:0;margin-right:8px;" />
-                <span style="display:inline-block;vertical-align:middle;font-size:14.5px;font-weight:700;letter-spacing:-0.01em;color:#38383e;">Join us on Discord</span>
-                <span style="display:inline-block;vertical-align:middle;margin-left:6px;font-size:14.5px;font-weight:700;color:#38383e;">&rarr;</span>
-              </a>
-            </td>
-          </tr>
-        </table>
-
-        <!-- Soft Gray Footer Band -->
-        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background-color:#f5f5f7;">
-          <tr>
-            <td align="center" class="content-pad" style="padding:24px 32px 28px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto 16px;">
-                <tr>
-                  <td style="padding:0 15px;">
-                    <a href="{x_url}" style="text-decoration:none;display:inline-block;">
-                      <img src="{icon_x_url}" alt="X" width="20" height="20" style="display:block;border:0;" />
-                    </a>
-                  </td>
-                  <td style="padding:0 15px;">
-                    <a href="{linkedin_url}" style="text-decoration:none;display:inline-block;">
-                      <img src="{icon_linkedin_url}" alt="LinkedIn" width="20" height="20" style="display:block;border:0;" />
-                    </a>
-                  </td>
-                  <td style="padding:0 15px;">
-                    <a href="{instagram_url}" style="text-decoration:none;display:inline-block;">
-                      <img src="{icon_instagram_url}" alt="Instagram" width="20" height="20" style="display:block;border:0;" />
-                    </a>
-                  </td>
-                </tr>
-              </table>
-
-              <p style="margin:0 0 10px;font-size:12.5px;line-height:1.5;color:#6e6e73;">
-                <a href="{privacy_url}" style="color:#6e6e73;text-decoration:underline;">Privacy</a>
-                &nbsp;&nbsp;&middot;&nbsp;&nbsp;
-                <a href="{manage_url}" style="color:#6e6e73;text-decoration:underline;">Manage emails</a>
-                &nbsp;&nbsp;&middot;&nbsp;&nbsp;
-                <a href="{safe_unsub_url}" style="color:#6e6e73;text-decoration:underline;">Unsubscribe</a>
-              </p>
-
-              <p style="margin:0 0 3px;font-size:12px;line-height:1.5;color:#6e6e73;">
-                You&rsquo;re receiving this because you signed up for One.
-              </p>
-              <p style="margin:0;font-size:12px;line-height:1.5;color:#6e6e73;">
-                Hussh
-              </p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>"""
+    return rendered.html_body
 
 
 class SignupWelcomeEmailService:
@@ -560,6 +370,7 @@ class SignupWelcomeEmailService:
         issued_at: int | None = None,
         delivery_mode: str | None = None,
         test_to_email: str | None = None,
+        variant: WelcomeVariant = "welcome_option_a",
     ) -> EmailMessage:
         recipient = str(to_email or "").strip()
         if not recipient or "@" not in recipient:
@@ -583,37 +394,32 @@ class SignupWelcomeEmailService:
                     "SUPPORT_EMAIL_TEST_TO is required when SUPPORT_EMAIL_MODE=test."
                 )
             envelope_to = effective_test_to
-            subject = "[TEST] Welcome to Hussh One — your private AI workspace is ready"
         else:
             if lane not in {"production", "uat"}:
                 raise SupportEmailNotConfiguredError(
                     "Live welcome email delivery is restricted to UAT and Production."
                 )
             envelope_to = recipient
-            subject = "Welcome to Hussh One — your private AI workspace is ready"
 
         unsubscribe_url = f"{one_origin}/email/unsubscribe/{unsub_token}"
+        manage_url = f"{one_origin}/one/profile/account#email-updates"
+        rendered = render_collection_email(
+            variant,
+            one_origin=one_origin,
+            manage_url=manage_url,
+            unsubscribe_url=unsubscribe_url,
+        )
+        del display_name
 
         msg = EmailMessage()
         msg["To"] = envelope_to
         msg["From"] = f"Hussh One <{_ONE_SENDER_EMAIL}>"
         msg["Reply-To"] = _ONE_SENDER_EMAIL
-        msg["Subject"] = subject
+        msg["Subject"] = rendered.subject
         msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
         msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-
-        plain_body = render_welcome_email_text(
-            display_name=display_name,
-            one_origin=one_origin,
-            unsubscribe_url=unsubscribe_url,
-        )
-        html_body = render_welcome_email_html(
-            display_name=display_name,
-            one_origin=one_origin,
-            unsubscribe_url=unsubscribe_url,
-        )
-        msg.set_content(plain_body)
-        msg.add_alternative(html_body, subtype="html")
+        msg.set_content(rendered.text_body)
+        msg.add_alternative(rendered.html_body, subtype="html")
         return msg
 
     def prepare_delivery(
@@ -623,6 +429,7 @@ class SignupWelcomeEmailService:
         user_id: str,
         display_name: str | None = None,
         issued_at: int | None = None,
+        variant: WelcomeVariant = "welcome_option_a",
     ) -> tuple[str, str]:
         """Validate secret/lane/sender configuration and return `(encoded_raw, access_token)`."""
         email_message = self.build_message(
@@ -630,6 +437,7 @@ class SignupWelcomeEmailService:
             user_id=user_id,
             display_name=display_name,
             issued_at=issued_at,
+            variant=variant,
         )
         encoded = base64.urlsafe_b64encode(email_message.as_bytes()).decode("utf-8")
         try:
@@ -640,6 +448,42 @@ class SignupWelcomeEmailService:
             logger.error("welcome_email.token_failed error_type=%s", type(exc).__name__)
             raise SupportEmailNotConfiguredError("One welcome email token unavailable") from exc
         return encoded, access_token
+
+    def prepare_variant_deliveries(
+        self,
+        *,
+        to_email: str,
+        user_id: str,
+        display_name: str | None = None,
+        issued_at: int | None = None,
+    ) -> tuple[dict[WelcomeVariant, str], str]:
+        """Pre-render both Welcome Option A and Option B before claiming the DB sequence."""
+        msg_a = self.build_message(
+            to_email=to_email,
+            user_id=user_id,
+            display_name=display_name,
+            issued_at=issued_at,
+            variant="welcome_option_a",
+        )
+        msg_b = self.build_message(
+            to_email=to_email,
+            user_id=user_id,
+            display_name=display_name,
+            issued_at=issued_at,
+            variant="welcome_option_b",
+        )
+        encoded_map: dict[WelcomeVariant, str] = {
+            "welcome_option_a": base64.urlsafe_b64encode(msg_a.as_bytes()).decode("utf-8"),
+            "welcome_option_b": base64.urlsafe_b64encode(msg_b.as_bytes()).decode("utf-8"),
+        }
+        try:
+            access_token = self._get_access_token()
+        except SupportEmailNotConfiguredError:
+            raise
+        except Exception as exc:
+            logger.error("welcome_email.token_failed error_type=%s", type(exc).__name__)
+            raise SupportEmailNotConfiguredError("One welcome email token unavailable") from exc
+        return encoded_map, access_token
 
     def send_prepared_raw(self, *, encoded_raw: str, access_token: str) -> str:
         """Submit a pre-validated RFC822 payload over a redirect-free, env-isolated session."""
@@ -692,12 +536,14 @@ class SignupWelcomeEmailService:
         user_id: str,
         display_name: str | None = None,
         issued_at: int | None = None,
+        variant: WelcomeVariant = "welcome_option_a",
     ) -> str:
         encoded, access_token = self.prepare_delivery(
             to_email=to_email,
             user_id=user_id,
             display_name=display_name,
             issued_at=issued_at,
+            variant=variant,
         )
         return self.send_prepared_raw(encoded_raw=encoded, access_token=access_token)
 
@@ -815,7 +661,7 @@ async def deliver_first_account_welcome(
         if not resolved_email:
             return {"status": "skipped", "reason": "verified_email_required"}
 
-        prepared_raw: str | None = None
+        prepared_variants: dict[WelcomeVariant, str] | None = None
         prepared_token: str | None = None
         if legacy_notice_sender is None:
             lane = _resolve_lane()
@@ -823,8 +669,8 @@ async def deliver_first_account_welcome(
             if cfg.delivery_mode != "test" and lane not in {"production", "uat"}:
                 return {"status": "skipped", "reason": "lane_disabled"}
             try:
-                prepared_raw, prepared_token = await run_in_threadpool(
-                    get_signup_welcome_email_service().prepare_delivery,
+                prepared_variants, prepared_token = await run_in_threadpool(
+                    get_signup_welcome_email_service().prepare_variant_deliveries,
                     to_email=resolved_email,
                     user_id=cleaned_owner,
                     display_name=display_name,
@@ -834,19 +680,27 @@ async def deliver_first_account_welcome(
                 logger.error("account_welcome.prepare_failed")
                 return {"status": "failed"}
 
+        chosen_variant: WelcomeVariant = "welcome_option_a"
+
         def claim_welcome(target_uid: str) -> None:
+            nonlocal chosen_variant
             current = firebase_auth.get_user(target_uid, app=app)
             if getattr(current, "disabled", False):
                 raise account_firebase_mutations.FirebaseMutationRejected("account_disabled")
             current_claims = getattr(current, "custom_claims", None) or {}
             if current_claims.get("hushhWelcomeMailAt"):
                 raise account_firebase_mutations.FirebaseMutationRejected("welcome_already_claimed")
+            db_variant = account_firebase_mutations.current_welcome_variant()
+            chosen_variant = (
+                db_variant if db_variant is not None else _next_fallback_welcome_variant()
+            )
             effective_set_claims(
                 app,
                 target_uid,
                 {
                     **current_claims,
                     "hushhWelcomeMailAt": max(1, current_now_ms // 1000),
+                    "hushhWelcomeVariant": "A" if chosen_variant == "welcome_option_a" else "B",
                 },
             )
 
@@ -876,6 +730,19 @@ async def deliver_first_account_welcome(
             logger.warning("account_welcome.claim_failed error_type=%s", type(exc).__name__)
             return {"status": "uncertain"}
 
+        if uses_canonical_db_runner:
+            try:
+                from hushh_mcp.services.subagent_discovery_email_service import (
+                    ensure_default_subagent_email_enrollment,
+                )
+
+                await ensure_default_subagent_email_enrollment(
+                    cleaned_owner,
+                    verified_email=resolved_email,
+                )
+            except Exception:  # noqa: BLE001
+                logger.debug("account_welcome.default_enrollment_skipped", exc_info=True)
+
         try:
             if legacy_notice_sender is not None:
                 await run_in_threadpool(
@@ -884,11 +751,14 @@ async def deliver_first_account_welcome(
                     to_email=resolved_email,
                 )
             else:
-                if prepared_raw is None or prepared_token is None:
+                if prepared_variants is None or prepared_token is None:
+                    return {"status": "failed"}
+                selected_raw = prepared_variants.get(chosen_variant)
+                if not selected_raw:
                     return {"status": "failed"}
                 await run_in_threadpool(
                     get_signup_welcome_email_service().send_prepared_raw,
-                    encoded_raw=prepared_raw,
+                    encoded_raw=selected_raw,
                     access_token=prepared_token,
                 )
         except SupportEmailDeliveryUncertainError:
@@ -898,4 +768,4 @@ async def deliver_first_account_welcome(
             logger.error("account_welcome.delivery_failed")
             return {"status": "failed"}
 
-        return {"status": "sent", "kind": "welcome"}
+        return {"status": "sent", "kind": "welcome", "variant": chosen_variant}

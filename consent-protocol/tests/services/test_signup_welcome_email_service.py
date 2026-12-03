@@ -96,70 +96,88 @@ def test_welcome_email_message_renders_one_brand_mark_social_links_and_one_domai
     service = SignupWelcomeEmailService(
         token_provider=SimpleNamespace(_get=lambda: "fake-oauth-token")
     )
-    msg = service.build_message(
+    msg_a = service.build_message(
         to_email="teammate@hushh.ai",
         user_id="acct_0123456789abcdef0123456789abcdef",
         display_name="Neelesh Damria",
         issued_at=1_700_000_000,
+        variant="welcome_option_a",
     )
 
-    assert msg["From"] == "Hussh One <one@hushh.ai>"
-    assert msg["Reply-To"] == "one@hushh.ai"
-    assert msg["To"] == "teammate@hushh.ai"
-    assert msg["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
-    assert msg["List-Unsubscribe"].startswith("<https://one.hussh.ai/email/unsubscribe/welcome.")
-    assert "metrics.hussh" not in msg["List-Unsubscribe"]
+    assert msg_a["From"] == "Hussh One <one@hushh.ai>"
+    assert msg_a["Reply-To"] == "one@hushh.ai"
+    assert msg_a["To"] == "teammate@hushh.ai"
+    assert msg_a["Subject"] == "Welcome to One. We’re glad you’re here."
+    assert msg_a["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+    assert msg_a["List-Unsubscribe"].startswith("<https://one.hussh.ai/email/unsubscribe/welcome.")
+    assert "metrics.hussh" not in msg_a["List-Unsubscribe"]
 
-    parsed = message_from_bytes(msg.as_bytes(), policy=email_default_policy)
-    parts = {
+    parsed_a = message_from_bytes(msg_a.as_bytes(), policy=email_default_policy)
+    parts_a = {
         part.get_content_type(): part.get_content()
-        for part in parsed.walk()
+        for part in parsed_a.walk()
         if not part.is_multipart()
     }
-    plain_body = parts["text/plain"]
-    html_body = parts["text/html"]
+    plain_a = parts_a["text/plain"]
+    html_a = parts_a["text/html"]
 
-    assert "Welcome to One, Neelesh." in plain_body
-    assert "Your private Agent, here for you." in plain_body
-    assert "One helps with your mail, money, and more." in plain_body
-    assert "Welcome to" in html_body
-    assert "Your private Agent, here for you." in html_body
-    assert "One helps with your mail, money, and more." in html_body
-    assert "Open One" in html_body
-    assert "A few things to try" in html_body
-    assert "Happy to have you with us," in html_body
-    assert "The One team" in html_body
-    assert "Join us on Discord" in html_body
-    assert "You&rsquo;re receiving this because you signed up for One." in html_body
-    for row_title, row_sub, row_path in (
-        ("Location", "Share with people you trust", "/one/location"),
-        ("Mail", "Read and reply", "/one/email"),
-        ("Finance", "Understand your money", "/one/kai"),
-    ):
-        assert row_title in html_body
-        assert row_sub in html_body
-        assert f"https://one.hussh.ai{row_path}" in html_body
+    assert "Welcome to One" in plain_a
+    assert "A little help for everyday life." in plain_a
+    assert "Your private Agent, here for you." in plain_a
+    assert "One helps with your mail, money, and more." in plain_a
+    assert "Start with a question:" in plain_a
+    assert "“Help me reply to an email.”" in plain_a
+
+    assert "Welcome to" in html_a
+    assert "A little help for<br />everyday life." in html_a
+    assert "Your private Agent, here for you." in html_a
+    assert "One helps with your mail, money, and more." in html_a
+    assert "Open One" in html_a
+    assert "Start with a question." in html_a
+    assert "&ldquo;Help me reply to an email.&rdquo;" in html_a
+    assert "Join us on Discord" in html_a
+    assert "You&rsquo;re receiving this because you signed up for One." in html_a
     for asset_path in (
         "/brand/hushh-mark.png",
-        "/brand/welcome/hero.png",
-        "/brand/welcome/icon-location.png",
-        "/brand/welcome/icon-mail.png",
-        "/brand/welcome/icon-finance.png",
+        "/brand/welcome/pose-01-orbit-welcome.png",
         "/brand/welcome/icon-discord.png",
         "/brand/welcome/icon-x.png",
         "/brand/welcome/icon-linkedin.png",
         "/brand/welcome/icon-instagram.png",
     ):
-        assert f"https://one.hussh.ai{asset_path}" in html_body
-    assert "https://one.hussh.ai/privacy" in html_body
-    assert "metrics.hussh" not in html_body
-    assert "metrics.hussh" not in plain_body
-    assert "https://one.hussh.ai/one/profile/account#email-updates" in html_body
-    assert "https://one.hussh.ai/email/unsubscribe/welcome." in html_body
+        assert f"https://one.hussh.ai{asset_path}" in html_a
+    assert "https://one.hussh.ai/privacy" in html_a
+    assert "metrics.hussh" not in html_a
+    assert "metrics.hussh" not in plain_a
+    assert "https://one.hussh.ai/one/profile/account#email-updates" in html_a
+    assert "https://one.hussh.ai/email/unsubscribe/welcome." in html_a
+
+    msg_b = service.build_message(
+        to_email="teammate2@hushh.ai",
+        user_id="acct_fedcba9876543210fedcba9876543210",
+        display_name="Second Member",
+        issued_at=1_700_000_000,
+        variant="welcome_option_b",
+    )
+    assert msg_b["Subject"] == "Good to have you here."
+    parsed_b = message_from_bytes(msg_b.as_bytes(), policy=email_default_policy)
+    parts_b = {
+        part.get_content_type(): part.get_content()
+        for part in parsed_b.walk()
+        if not part.is_multipart()
+    }
+    plain_b = parts_b["text/plain"]
+    html_b = parts_b["text/html"]
+    assert "Good to have you here." in html_b
+    assert "Meet One, your private Agent for everyday life." in html_b
+    assert "Ask for help with an email or a money question." in html_b
+    assert "Happy to have you with us," in html_b
+    assert "The One team" in html_b
+    assert "https://one.hussh.ai/brand/welcome/pose-02-sincere.png" in html_b
 
     for _name, _cta, url in SOCIAL_LINKS:
-        assert url in plain_body
-        assert url in html_body
+        assert url in plain_a and url in html_a
+        assert url in plain_b and url in html_b
 
 
 def test_welcome_token_cross_lane_isolation_and_uat_origin(
@@ -447,7 +465,64 @@ def test_welcome_delivery_guards_disabled_historical_test_mode_and_concurrent_de
 
     mime = message_from_bytes(sent_envelopes[0], policy=email_default_policy)
     assert mime["To"] == "qa-sink@hushh.ai"
-    assert mime["Subject"].startswith("[TEST] Welcome to Hussh One")
+    assert mime["Subject"] in {
+        "Welcome to One. We’re glad you’re here.",
+        "Good to have you here.",
+    }
+    assert "[TEST]" not in mime["Subject"]
+
+    # 5. Second new user alternates to the opposite Welcome option (Option A <-> Option B)
+    second_owner = "acct_33333333333333333333333333333333"
+    second_fb_uid = "firebase-uid-3333"
+    second_claims: dict[str, object] = {}
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_owner_admission.firebase_uid_for_owner_read",
+        lambda uid: second_fb_uid if uid == second_owner else firebase_uid,
+    )
+    monkeypatch.setattr(
+        firebase_auth,
+        "get_user",
+        lambda uid, **_kw: SimpleNamespace(
+            uid=uid,
+            disabled=False,
+            user_metadata=SimpleNamespace(
+                creation_timestamp=now_ms - 3_000,
+                last_sign_in_timestamp=None,
+            ),
+            custom_claims=second_claims if uid == second_fb_uid else claims,
+            email_verified=True,
+            email="secondmember@hushh.ai",
+            display_name="Second Member",
+            provider_data=[],
+        ),
+    )
+
+    async def second_mutation_runner(target_owner: str, *, operation, **_kwargs):
+        assert target_owner == second_owner
+        return account.account_firebase_mutations.FirebaseMutationResult(
+            operation(second_fb_uid), settled=True
+        )
+
+    second_res = asyncio.run(
+        deliver_first_account_welcome(
+            second_owner,
+            app=fake_app,
+            mutation_runner=second_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: second_claims.update(val),
+            now_ms_fn=lambda: now_ms,
+        )
+    )
+    assert second_res["status"] == "sent"
+    first_sent = next(item for item in outcomes if item.get("status") == "sent")
+    assert {first_sent["variant"], second_res["variant"]} == {
+        "welcome_option_a",
+        "welcome_option_b",
+    }
+    mime2 = message_from_bytes(sent_envelopes[1], policy=email_default_policy)
+    assert {mime["Subject"], mime2["Subject"]} == {
+        "Welcome to One. We’re glad you’re here.",
+        "Good to have you here.",
+    }
 
 
 def test_welcome_unsubscribe_multipart_form_data_and_plg_isolation_controls(
