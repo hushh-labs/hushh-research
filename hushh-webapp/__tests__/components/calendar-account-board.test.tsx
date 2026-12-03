@@ -1,16 +1,18 @@
-import { cloneElement, useState } from "react";
+import { cloneElement, useEffect, useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
 import { calendarDate } from "@/components/calendar/calendar-schedule-presentation";
+import { clearScheduleBriefAnswers } from "@/components/calendar/use-schedule-brief";
 
 const mocks = vi.hoisted(() => ({
-  readRange: vi.fn(), readLibrary: vi.fn(),
+  readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
+  taskActions: { recordFocusBlock: vi.fn(), trackFollowup: vi.fn(), completeFollowup: vi.fn() },
   boardDay: vi.fn(), reviewBoardBooking: vi.fn(), executeProposal: vi.fn(), reviewWorkspaceConflict: vi.fn(), confirmWorkspaceConflict: vi.fn(),
   reviewWorkspaceAttendance: vi.fn(), confirmWorkspaceAttendance: vi.fn(),
-  onChat: vi.fn(), onMailConnect: vi.fn(),
+  onChat: vi.fn(), onMailConnect: vi.fn(), onDisconnect: vi.fn(),
   nativeEnabled: false, nativeProjection: vi.fn(), openBrowser: vi.fn(),
 }));
 vi.mock("@capacitor/browser", () => ({ Browser: { open: mocks.openBrowser } }));
@@ -38,8 +40,8 @@ vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
   },
 }));
 vi.mock("@/lib/one/connector-custody", () => ({ sessionUsesPrivateConnectorCustody: async () => false, knownConnectorCustody: () => false, ownerUsesPrivateConnectorCustody: async () => false, hasPrivateConnectorCustody: () => false, rememberPrivateConnectorCustody: vi.fn() }));
-vi.mock("@/lib/calendar/calendar-schedule-reads", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/calendar/calendar-schedule-reads")>(), readScheduleRange: mocks.readRange }));
-vi.mock("@/components/calendar/calendar-meeting-files", async importOriginal => ({ ...await importOriginal<typeof import("@/components/calendar/calendar-meeting-files")>(), readLibrary: mocks.readLibrary, CalendarMeetingFiles: () => <div data-testid="meeting-files" /> }));
+vi.mock("@/lib/calendar/calendar-schedule-reads", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/calendar/calendar-schedule-reads")>(), readScheduleRange: mocks.readRange, readScheduleBrief: mocks.readBrief, readMeetingWorkspace: mocks.readWorkspace }));
+vi.mock("@/components/calendar/calendar-meeting-files", async importOriginal => ({ ...await importOriginal<typeof import("@/components/calendar/calendar-meeting-files")>(), readLibrary: mocks.readLibrary, CalendarMeetingFiles: ({ onFiles }: { onFiles?: (files: { notes: string; recording: string; done: boolean }) => void }) => { useEffect(() => { onFiles?.({ ...mocks.fileStates, done: true }); }, [onFiles]); return <div data-testid="meeting-files" />; } }));
 vi.mock("@/lib/perf/use-periodic-task", () => ({ usePeriodicTask: vi.fn(), useCoarseClock: () => Date.now() }));
 vi.mock("@/components/calendar/calendar-invitations", () => ({ CalendarInvitations: () => <div /> }));
 vi.mock("@/components/calendar/calendar-insights", () => ({
@@ -78,10 +80,11 @@ const status = {
   accounts: board.accounts.map(account => ({ account_id: account.account_id, google_email: account.google_email, google_email_verified: account.account_id === "default", status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true })),
 } satisfies GoogleCalendarStatus;
 
-function page(currentStatus: GoogleCalendarStatus = status, calendarPeople = new Map()) {
+function page(currentStatus: GoogleCalendarStatus = status, calendarPeople = new Map(), tasks: { tasks?: { id: string; title: string; dueDate: string; dueTime?: string | null }[]; followups?: never[] } = {}) {
   return <CalendarAccountBoard userId="owner" status={currentStatus} calendarPeople={calendarPeople} busy={false} token="owner-token"
+    scheduleTasks={{ tasks: tasks.tasks ?? [], followups: tasks.followups ?? [], refresh: vi.fn() }} taskActions={mocks.taskActions}
     getIdToken={async () => "firebase-token"} onAddAccount={vi.fn()} onReconnectAccount={vi.fn()}
-    onDisconnectAccount={vi.fn()} onConnect={vi.fn()} onMailConnect={mocks.onMailConnect}
+    onDisconnectAccount={mocks.onDisconnect} onConnect={vi.fn()} onMailConnect={mocks.onMailConnect}
     onChat={mocks.onChat} />;
 }
 
@@ -114,6 +117,11 @@ describe("three-account Calendar board", () => {
     mocks.readRange.mockImplementation(async ({ startDate, endDate, timeZone }: { startDate: string; endDate: string; timeZone: string }) => ({ start_date: startDate, end_date: endDate, time_zone: timeZone, complete: true, checked_at: board.checked_at,
       accounts: board.accounts.map(account => ({ account_id: account.account_id, google_email: account.google_email, connection_status: "connected", status: "complete", events: account.events, unreadable_calendars: [] })) }));
     mocks.readLibrary.mockRejectedValue(new Error("Meeting files are checked in their own tests"));
+    clearScheduleBriefAnswers();
+    mocks.readBrief.mockResolvedValue({ model_ran: true, items: [] });
+    mocks.readWorkspace.mockRejectedValue(new Error("Notes are read in their own tests"));
+    mocks.fileStates.notes = "unavailable"; mocks.fileStates.recording = "unavailable";
+    mocks.taskActions.recordFocusBlock.mockResolvedValue(undefined); mocks.taskActions.trackFollowup.mockResolvedValue(undefined); mocks.taskActions.completeFollowup.mockResolvedValue(undefined);
     mocks.reviewBoardBooking.mockImplementation(async (input: { accountId: string; title: string; startAt: string; endAt: string; timeZone: string; attendees: string[]; meetingType: string }) => ({
       proposal_id: "gcal_reviewed_booking", expires_at: "2999-01-01T00:00:00Z", confirmation_required: true,
       plan: { account_id: input.accountId, title: input.title, start_at: input.startAt, end_at: input.endAt, time_zone: input.timeZone, attendees: input.attendees, meeting_type: input.meetingType, description: "", location: "", board_conflicts: [], board_accounts: status.accounts.map(account => ({ account_id: account.account_id, account_email: account.google_email, binding: [account.account_id], calendar_ids: ["primary"] })) },
@@ -133,19 +141,54 @@ describe("three-account Calendar board", () => {
 
   afterEach(() => vi.useRealTimers());
 
-  it("admits accounts up to the runtime's advertised limit instead of a fixed three", async () => {
-    const extra = (account_id: string) => ({ ...status.accounts[0], account_id, google_email: `${account_id}@example.com`, google_email_verified: false });
-    const five = [...status.accounts, extra("fourth"), extra("fifth")];
-    const addAccount = async () => { openMenu(/Show schedule for/); return await screen.findByRole("menuitem", { name: "Add account" }); };
-    const view = render(page({ ...status, accounts: five.slice(0, 4) }));
+  it("offers Add account in the top-right account menu only while another of at most three accounts fits", async () => {
+    // Like Mail's mailbox menu: one or two accounts can add another, three cannot, and a runtime that
+    // admits fewer (a private agent holds one Calendar login) is never offered a second.
+    const openAccounts = async () => { openMenu(/Show schedule for/); await screen.findByRole("menuitem", { name: "Manage calendars" }); };
+    const close = async () => { fireEvent.keyDown(document.activeElement || document.body, { key: "Escape" }); await waitFor(() => expect(screen.queryByRole("menu")).toBeNull()); };
+    const view = render(page({ ...status, accounts: status.accounts.slice(0, 1) }));
     await screen.findByRole("heading", { level: 2 });
-    expect((await addAccount()).getAttribute("aria-disabled")).not.toBe("true");
-    fireEvent.keyDown(document.activeElement || document.body, { key: "Escape" });
-    view.rerender(page({ ...status, accounts: five }));
-    expect((await addAccount()).getAttribute("aria-disabled")).toBe("true");
-    fireEvent.keyDown(document.activeElement || document.body, { key: "Escape" });
+    await openAccounts();
+    expect(screen.getByRole("menuitemradio", { name: /default@example\.com/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("menuitem", { name: "Add account" })).toBeInTheDocument();
+    await close();
+    view.rerender(page({ ...status, accounts: status.accounts.slice(0, 2) }));
+    await openAccounts();
+    expect(screen.getByRole("menuitem", { name: "Add account" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: /All connected calendars/ })).toBeInTheDocument();
+    await close();
+    view.rerender(page(status));
+    await openAccounts();
+    expect(screen.queryByRole("menuitem", { name: "Add account" })).toBeNull();
+    await close();
     view.rerender(page({ ...status, accounts: status.accounts.slice(0, 1), account_limit: 1 }));
-    expect((await addAccount()).getAttribute("aria-disabled")).toBe("true");
+    await openAccounts();
+    expect(screen.queryByRole("menuitem", { name: "Add account" })).toBeNull();
+    expect(screen.getByRole("menuitemradio", { name: /default@example\.com/ })).toBeInTheDocument();
+  });
+
+  it("lists the accounts under \"Show schedule for\" and manages them in \"Your calendars\"", async () => {
+    render(page());
+    await screen.findByRole("heading", { level: 2 });
+    openMenu(/Show schedule for/);
+    expect(await screen.findByText("Show schedule for", { selector: "[role=\"menu\"] *" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: /All connected calendars/ })).toHaveTextContent("3 accounts");
+    expect(screen.getByRole("menuitemradio", { name: /second@example\.com/ })).toHaveTextContent("Example");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Manage calendars" }));
+    const dialog = await screen.findByRole("dialog", { name: "Your calendars" });
+    expect(within(dialog).getAllByRole("button", { name: /^Disconnect / })).toHaveLength(3);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect second@example.com" }));
+    expect(mocks.onDisconnect).toHaveBeenCalledWith("second");
+  });
+
+  it("keeps the same account menu beside the profile on Invitations and Insights, choosing that tab's account", async () => {
+    render(page());
+    await screen.findByRole("heading", { level: 2 });
+    fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
+    openMenu(/Manage accounts, default@example.com/);
+    expect(screen.queryByRole("menuitemradio", { name: /All connected calendars/ })).toBeNull();
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /second@example\.com/ }));
+    expect(await screen.findByTestId("insights-account")).toHaveTextContent("second");
   });
 
   it("shows all three accounts, shared free time, and resolves a cross-account overlap inline", async () => {
@@ -678,5 +721,109 @@ describe("three-account Calendar board", () => {
     expect(within(dialog).getByRole("button", { name: "Accept" })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Decline", exact: true })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Decline & offer another time" })).toBeInTheDocument();
+  });
+
+  describe("From One and the meeting workspace", () => {
+    const patient = { timeout: 4000 };
+    const shown = (name: RegExp | string) => screen.findByRole("heading", { name }, patient);
+
+    it("shows what One chose only after checking it, and drops anything it was never asked about", async () => {
+      mocks.readBrief.mockResolvedValue({ model_ran: true, items: [
+        { kind: "overlap", headline: "Decide which meeting to keep", detail: "Both want you there.", meeting_refs: ["m1", "m2"] },
+        { kind: "focus", headline: "Invented", detail: "", task_ref: "t9", slot: { start_at: "2026-10-21T12:00:00.000Z", end_at: "2026-10-21T12:30:00.000Z" } },
+      ] });
+      render(page());
+      expect(await shown("Decide which meeting to keep")).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: "From One" })).toBeInTheDocument();
+      expect(screen.getByText("Both want you there.")).toBeInTheDocument();
+      expect(screen.queryByText("Invented")).toBeNull();
+      const request = mocks.readBrief.mock.calls[0]![0].facts;
+      expect(request.overlaps).toEqual([["m1", "m2"]]);
+      expect(JSON.stringify(request)).not.toContain("organizer-one");
+    });
+
+    it("shows the schedule at once and never holds it for One", async () => {
+      mocks.readBrief.mockReturnValue(new Promise(() => undefined));
+      render(page());
+      expect(await screen.findByText("Planning review")).toBeInTheDocument();
+      expect(await screen.findByText("Reading your day…", {}, patient)).toBeInTheDocument();
+    });
+
+    it("shows only plain calendar facts, not under From One, when One is unavailable", async () => {
+      mocks.readBrief.mockRejectedValue(new Error("model unavailable"));
+      render(page());
+      expect(await screen.findByText("Two meetings overlap", {}, patient)).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: "On your calendar" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "From One" })).toBeNull();
+    });
+
+    it("remembers which task a Focus block is for only after Google confirms the booking", async () => {
+      const task = { id: "task-1", title: "Invite customers", dueDate: date };
+      mocks.readBrief.mockImplementation(async ({ facts }: { facts: { tasks: { slots: { start_at: string; end_at: string }[] }[] } }) => ({ model_ran: true, items: [
+        { kind: "focus", headline: "Protect time for the invites", detail: "", task_ref: "t1", slot: facts.tasks[0]!.slots[0]! },
+      ] }));
+      mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => ({ ...board, date: day, time_zone: timeZone, accounts: [{ ...board.accounts[0], events: [], free_windows: board.shared_free_windows }], conflicts: [] }));
+      mocks.executeProposal.mockResolvedValue({ action: "create", event: { id: "created-event", event_ref: "ref-1", title: "Invite customers", start: { dateTime: "2026-10-21T12:00:00Z" }, end: { dateTime: "2026-10-21T12:30:00Z" } } });
+      render(page({ ...status, accounts: status.accounts.slice(0, 1) }, new Map(), { tasks: [task] }));
+      await shown("Protect time for the invites");
+      fireEvent.click(screen.getByRole("button", { name: "Review time" }));
+      const dialog = await screen.findByRole("dialog", { name: "Schedule meeting" }, patient);
+      expect(mocks.taskActions.recordFocusBlock).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Schedule meeting" }));
+      await waitFor(() => expect(mocks.taskActions.recordFocusBlock).toHaveBeenCalledOnce(), patient);
+      expect(mocks.taskActions.recordFocusBlock).toHaveBeenCalledWith("task-1", expect.objectContaining({ eventRef: "ref-1", start: "2026-10-21T12:00:00Z", end: "2026-10-21T12:30:00Z", status: "confirmed" }));
+    });
+
+    it("remembers nothing when the booking was not confirmed", async () => {
+      mocks.readBrief.mockImplementation(async ({ facts }: { facts: { tasks: { slots: { start_at: string; end_at: string }[] }[] } }) => ({ model_ran: true, items: [
+        { kind: "focus", headline: "Protect time for the invites", detail: "", task_ref: "t1", slot: facts.tasks[0]!.slots[0]! },
+      ] }));
+      mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => ({ ...board, date: day, time_zone: timeZone, accounts: [{ ...board.accounts[0], events: [], free_windows: board.shared_free_windows }], conflicts: [] }));
+      mocks.executeProposal.mockRejectedValue(new Error("Google refused"));
+      render(page({ ...status, accounts: status.accounts.slice(0, 1) }, new Map(), { tasks: [{ id: "task-1", title: "Invite customers", dueDate: date }] }));
+      await shown("Protect time for the invites");
+      fireEvent.click(screen.getByRole("button", { name: "Review time" }));
+      const dialog = await screen.findByRole("dialog", { name: "Schedule meeting" }, patient);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Schedule meeting" }));
+      await waitFor(() => expect(mocks.executeProposal).toHaveBeenCalled(), patient);
+      expect(mocks.taskActions.recordFocusBlock).not.toHaveBeenCalled();
+    });
+
+    it("offers Notes and Recording on a card only for a completed meeting, and only for a file that is really available", async () => {
+      const row = { calendar_id: "primary", id: "one", sources: [], occurrence_id: "o".repeat(64), grant_id: "g".repeat(64), artifact_kinds: ["notes"], availability: { notes: "available", recording: "access_required" }, file_state: "available" };
+      mocks.readLibrary.mockResolvedValue({ meetings: [row], complete: true, calendar_complete: true, next_cursor: null, limitations: [], date, time_zone: "UTC", account_id: "default", checked_events: 1, meeting_file_access: "ready" });
+      mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => ({ ...board, date: day, time_zone: timeZone, conflicts: [], accounts: [{ ...board.accounts[0], events: [meetingA] }] }));
+      const view = render(page({ ...status, accounts: status.accounts.slice(0, 1) }));
+      await screen.findByText("Planning review");
+      // Upcoming at 08:00 and live at 10:30: no file actions, whatever the provider lists.
+      expect(screen.queryByRole("button", { name: /Open notes for Planning review/ })).toBeNull();
+      vi.setSystemTime(new Date("2026-10-21T10:30:00Z")); view.rerender(page({ ...status, accounts: status.accounts.slice(0, 1) }));
+      expect(screen.queryByRole("button", { name: /Open notes for Planning review/ })).toBeNull();
+      vi.setSystemTime(new Date("2026-10-21T11:30:00Z")); view.rerender(page({ ...status, accounts: status.accounts.slice(0, 1) }));
+      expect(await screen.findByRole("button", { name: "Open notes for Planning review" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Play recording/ })).toBeNull();
+    });
+
+    it("opens the notes workspace with One's cited findings, and Mark done keeps the owner's own follow-up", async () => {
+      vi.setSystemTime(new Date("2026-10-21T11:30:00Z"));
+      mocks.fileStates.notes = "available";
+      mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => ({ ...board, date: day, time_zone: timeZone, conflicts: [], accounts: [{ ...board.accounts[0], events: [meetingA] }] }));
+      const row = { calendar_id: "primary", id: "one", sources: [], occurrence_id: "o".repeat(64), grant_id: "g".repeat(64), artifact_kinds: ["notes"], availability: { notes: "available" }, file_state: "available" };
+      mocks.readLibrary.mockResolvedValue({ meetings: [row], complete: true, calendar_complete: true, next_cursor: null, limitations: [], date, time_zone: "UTC", account_id: "default", checked_events: 1, meeting_file_access: "ready" });
+      const source = { occurrence_ref: "occ", artifact_ref: "art", revision: "3:2026", passage_id: "art.2", start: 0, end: 10, date };
+      mocks.readWorkspace.mockResolvedValue({ event: { title: "Planning review" }, availability: { notes: "available" }, discovery: "checked", complete: true, has_notes: true, occurrence_ref: "occ", earlier_dates: [],
+        original: { text: "The pilot can start.\n\nOwner will send invites by Friday." },
+        developments: { model_ran: true, lead: { text: "The pilot can start.", quote: "The pilot can start.", source }, changes: [],
+          followups: [{ ref: "abc", known: false, text: "Send customer invites by Friday", quote: "Owner will send invites by Friday.", due_wording: "by Friday", owner_quote: "Owner", source }] } });
+      render(page({ ...status, accounts: status.accounts.slice(0, 1) }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText("Your follow-up", {}, patient)).toBeInTheDocument();
+      expect(within(dialog).getAllByText("The pilot can start.").length).toBeGreaterThan(0);
+      expect(within(dialog).getByText("Original notes")).toBeInTheDocument();
+      await waitFor(() => expect(mocks.taskActions.trackFollowup).toHaveBeenCalledWith(expect.objectContaining({ id: "calendar_followup_abc", title: "Send customer invites by Friday" })));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Mark done" }));
+      await waitFor(() => expect(mocks.taskActions.completeFollowup).toHaveBeenCalledWith(expect.objectContaining({ id: "calendar_followup_abc" })));
+    });
   });
 });

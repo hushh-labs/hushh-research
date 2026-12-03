@@ -1,0 +1,42 @@
+/* The meeting workspace inside the meeting detail: notes and recording for one exact occurrence.
+   It follows the approved Schedule design on the app's own tokens, so light and dark come from the theme. */
+.workspace { display: grid; gap: .85rem; min-width: 0; font-family: var(--font-app-body), Inter, system-ui, sans-serif; }
+.when { margin: 0; padding: .85rem 1rem; border-radius: 14px; background: color-mix(in srgb, var(--app-accent) 11%, transparent); color: var(--app-label, inherit); font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); overflow-wrap: anywhere; }
+.switch { display: flex; gap: 1.1rem; border-bottom: 1px solid color-mix(in srgb, var(--app-secondary-label) 28%, transparent); }
+.switch button { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: 0 .1rem; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--app-secondary-label); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
+.switch button[aria-pressed="true"] { color: var(--app-accent); border-bottom-color: var(--app-accent); }
+.switch svg { width: 1rem; height: 1rem; flex: none; }
+.dates { display: flex; flex-wrap: wrap; gap: .4rem; }
+.dateChip { min-height: 44px; padding: 0 .85rem; border: 0; border-radius: 13px; background: transparent; color: var(--app-secondary-label); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 500; }
+.dateChip[aria-pressed="true"] { background: color-mix(in srgb, var(--app-accent) 14%, transparent); color: var(--app-accent); }
+.older, .thread, .source { border: 0; }
+.older summary, .thread summary, .source summary { list-style: none; display: flex; align-items: center; gap: .4rem; min-height: 44px; color: var(--app-accent); font-size: var(--profile-type-label-size, 14px); font-weight: 600; cursor: pointer; }
+.older summary { color: var(--app-secondary-label); }
+.older[open] > .dates { padding-bottom: .4rem; }
+.panel { display: grid; gap: .8rem; min-width: 0; }
+.summary { display: grid; gap: .75rem; border-top: 1px solid color-mix(in srgb, var(--app-secondary-label) 28%, transparent); padding-top: .8rem; }
+.summaryLabel { display: flex; align-items: center; gap: .45rem; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
+.summaryLabel svg { width: 1rem; height: 1rem; flex: none; }
+.decision { margin: 0; padding: .85rem 1rem; border-inline-start: 3px solid #5fb88a; border-radius: 4px 14px 14px 4px; background: color-mix(in srgb, #5fb88a 16%, transparent); font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); overflow-wrap: anywhere; }
+.task { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; min-width: 0; }
+.task > div { min-width: 0; }
+.fieldLabel { display: block; color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); }
+.task p { margin: 0; font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); overflow-wrap: anywhere; }
+.task button { flex: none; min-height: 44px; padding: 0 .1rem; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
+.task button:disabled { opacity: .6; }
+.thread ol { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.thread li { display: grid; gap: .1rem; }
+.thread li button { justify-self: start; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-size: var(--profile-type-description-size, 12px); font-weight: 600; }
+.thread li p { margin: 0; font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); overflow-wrap: anywhere; }
+.document { display: grid; gap: .5rem; padding: .25rem 0 .5rem; }
+.document p { margin: 0; font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); overflow-wrap: anywhere; white-space: pre-wrap; }
+.empty { margin: 0; padding: .35rem 0; color: var(--app-secondary-label); font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); }
+.fileStack { display: grid; gap: .6rem; }
+.upcoming { display: grid; gap: .35rem; }
+.next { display: flex; align-items: center; justify-content: space-between; gap: .75rem; width: 100%; min-height: 48px; padding: 0 1rem; border: 0; border-radius: 14px; background: color-mix(in srgb, var(--app-accent) 11%, transparent); color: var(--app-accent); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
+.next span:last-child { display: inline-flex; align-items: center; gap: .25rem; font-weight: 600; }
+.next svg { width: 1rem; height: 1rem; }
+.older summary::-webkit-details-marker, .thread summary::-webkit-details-marker, .source summary::-webkit-details-marker { display: none; }
+.older summary::before, .thread summary::before, .source summary::before { content: ""; flex: none; width: 0; height: 0; border-block: 4.5px solid transparent; border-inline-start: 7px solid currentColor; transition: transform 140ms ease; }
+.older[open] > summary::before, .thread[open] > summary::before, .source[open] > summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .older summary::before, .thread summary::before, .source summary::before { transition: none; } }

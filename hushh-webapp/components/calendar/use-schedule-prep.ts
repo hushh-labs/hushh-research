@@ -2,58 +2,58 @@
 
 import { useEffect, useRef, useState } from "react";
 import { bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
-import type { SchedulePrep } from "@/lib/calendar/calendar-schedule-brief";
+import type { PrepSource } from "@/lib/calendar/calendar-schedule-brief";
 import { readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
 import { eventInterval, isBusyMeeting, meetingPhase, occurrenceKey, seriesKey, shiftDate } from "@/lib/calendar/calendar-schedule-model";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
-import { meetingFor, readLibrary } from "./calendar-meeting-files";
 
 const HISTORY_DAYS = 14;
+const MAX_PREP = 2;
 
-/** The next upcoming meeting of a recurring series: the only kind that has an earlier occurrence to prepare from. */
-export function prepCandidate(events: CalendarEventSummary[], now: number): CalendarEventSummary | null {
-  return events.find(event => isBusyMeeting(event) && seriesKey(event) && ["scheduled", "soon"].includes(meetingPhase(event, now))) ?? null;
+/** The next upcoming meetings of recurring series: the only kind that has an earlier occurrence to prepare from. */
+export function prepCandidates(events: CalendarEventSummary[], now: number): CalendarEventSummary[] {
+  return events.filter(event => isBusyMeeting(event) && seriesKey(event) && ["scheduled", "soon"].includes(meetingPhase(event, now))).slice(0, MAX_PREP);
 }
 
 /**
- * Meeting prep from the person's own earlier notes. The suggestion exists only when the most recent
- * earlier occurrence of this exact series has notes the person's Google account can read, and it
- * names that occurrence. Nothing about the earlier discussion is written here: One reads the
- * exact notes when asked, with their source.
+ * The most recent earlier occurrence of each candidate's exact series, from one bounded calendar
+ * read. Whether that occurrence has notes the owner can read is not decided here: the server reads
+ * them, and One only ever hears of notes that were really read.
  */
-export function useSchedulePrep({ userId, event, zone, enabled, getIdToken }: {
-  userId: string; event: CalendarEventSummary | null; zone: string; enabled: boolean; getIdToken: () => Promise<string>;
-}): SchedulePrep | null {
-  const key = event && enabled ? `${userId}:${occurrenceKey(event)}:${zone}` : "";
-  const [found, setFound] = useState<{ key: string; prep: SchedulePrep | null }>({ key: "", prep: null });
-  const token = useRef(getIdToken); token.current = getIdToken;
+export function usePrepSources({ enabled, date, zone, candidates, getIdToken }: {
+  enabled: boolean; date: string; zone: string; candidates: CalendarEventSummary[]; getIdToken: () => Promise<string>;
+}): PrepSource[] {
+  const key = enabled && candidates.length ? `${date}:${zone}:${candidates.map(occurrenceKey).join("|")}` : "";
+  const [found, setFound] = useState<{ key: string; sources: PrepSource[] }>({ key: "", sources: [] });
+  const token = useRef(getIdToken);
+  useEffect(() => { token.current = getIdToken; });
+  const held = useRef(candidates);
+  useEffect(() => { held.current = candidates; });
   useEffect(() => {
-    if (!key || !event) return;
+    if (!key) return;
     const controller = new AbortController();
     const owner = snapshotValidatedAuthSessionOwner();
     const isCurrent = () => !controller.signal.aborted && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
-    const series = seriesKey(event), start = eventInterval(event)!.start;
-    const day = bookingLocalFields(new Date(start).toISOString(), zone).date;
     void (async () => {
       try {
         const firebaseIdToken = await token.current();
         if (!isCurrent()) return;
-        const range = await readScheduleRange({ firebaseIdToken, startDate: shiftDate(day, -HISTORY_DAYS), endDate: day, timeZone: zone, accountId: event.account_id, accountEmail: event.account_email, signal: controller.signal, isEffectCurrent: isCurrent });
-        const earlier = range.accounts.flatMap(account => account.events)
-          .filter(item => seriesKey(item) === series && item.account_id === event.account_id && (eventInterval(item)?.end ?? Infinity) <= start && isBusyMeeting(item))
-          .sort((a, b) => eventInterval(b)!.start - eventInterval(a)!.start)[0];
-        if (!earlier || !isCurrent()) { if (isCurrent()) setFound({ key, prep: null }); return; }
-        const earlierDate = bookingLocalFields(new Date(eventInterval(earlier)!.start).toISOString(), zone).date;
-        const library = await readLibrary(userId, earlier.account_id || "default", earlierDate, zone, () => token.current(), controller.signal);
-        const notes = meetingFor(library, earlier)?.artifact_kinds.includes("notes");
-        if (!isCurrent()) return;
-        const label = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${earlierDate}T12:00:00Z`));
-        setFound({ key, prep: notes ? { eventKey: occurrenceKey(event), eventTitle: event.title, startAt: start, sourceDate: earlierDate, sourceLabel: label, summary: `Your notes from ${label} are ready to prepare from.` } : null });
-      } catch { if (isCurrent()) setFound({ key, prep: null }); }
+        const first = held.current[0]!;
+        const range = await readScheduleRange({ firebaseIdToken, startDate: shiftDate(date, -HISTORY_DAYS), endDate: date, timeZone: zone, accountId: first.account_id, accountEmail: first.account_email, signal: controller.signal, isEffectCurrent: isCurrent });
+        const past = range.accounts.flatMap(account => account.events);
+        const sources = held.current.flatMap(meeting => {
+          const start = eventInterval(meeting)!.start, series = seriesKey(meeting);
+          const earlier = past.filter(item => seriesKey(item) === series && item.account_id === meeting.account_id && isBusyMeeting(item) && (eventInterval(item)?.end ?? Infinity) <= start)
+            .sort((a, b) => eventInterval(b)!.start - eventInterval(a)!.start)[0];
+          return earlier ? [{ meeting, earlier, sourceDate: bookingLocalFields(new Date(eventInterval(earlier)!.start).toISOString(), zone).date }] : [];
+        });
+        if (isCurrent()) setFound({ key, sources });
+      } catch { if (isCurrent()) setFound({ key, sources: [] }); }
     })();
     return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  return found.key === key ? found.prep : null;
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return found.key === key ? found.sources : NO_SOURCES;
 }
+
+const NO_SOURCES: PrepSource[] = [];

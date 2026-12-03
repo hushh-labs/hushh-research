@@ -22,7 +22,7 @@ const getVaultOwnerToken = () => vaultSnapshot.vaultOwnerToken;
 
 export function useVault() {
   const snapshot = useSyncExternalStore(listener => { listeners.add(listener); return () => listeners.delete(listener); }, () => vaultSnapshot);
-  return { ...snapshot, getVaultOwnerToken, getVaultKey: () => null as string | null, isVaultUnlocked: Boolean(snapshot.vaultOwnerToken), retryOwnerTokenRenewal: async () => authorizeSyntheticVault() };
+  return { ...snapshot, getVaultOwnerToken, getVaultKey: () => (typeof location !== "undefined" && new URLSearchParams(location.search).has("vault") ? "synthetic-vault-key" : null) as string | null, isVaultUnlocked: Boolean(snapshot.vaultOwnerToken), retryOwnerTokenRenewal: async () => authorizeSyntheticVault() };
 }
 export function useRouter() {
   return { push: () => {}, replace: () => {}, prefetch: () => {} };

@@ -46,6 +46,11 @@ def _normal(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
+def normalize_text(value: str) -> str:
+    """Whitespace and case folded, for checking a quote against its passage."""
+    return _normal(value)
+
+
 def passages_from_text(text: str, artifact: str) -> list[dict[str, Any]]:
     """Cut text into passages of whole paragraphs, or whole sentences when a paragraph is long.
 

@@ -56,6 +56,7 @@ from api.routes.one.pod_agent_chat import router as pod_agent_chat_router
 from api.routes.one.pod_ai_selection import router as pod_ai_selection_router
 from api.routes.one.pod_answer_composition import router as pod_answer_composition_router
 from api.routes.one.pod_browser import router as pod_browser_router
+from api.routes.one.pod_calendar_meetings import router as pod_calendar_meetings_router
 from api.routes.one.pod_calendar_schedule import router as pod_calendar_schedule_router
 from api.routes.one.pod_calendar_sync import router as pod_calendar_sync_router
 from api.routes.one.pod_capabilities import (
@@ -151,6 +152,7 @@ _POD_ROUTERS = (
     pod_ai_selection_router,  # the owner's sealed "Bring your own AI"; same two doors
     pod_connectors_router,
     pod_todo_sources_router,
+    pod_calendar_meetings_router,
     pod_calendar_schedule_router,
     pod_calendar_sync_router,
     pod_mail_followups_router,
