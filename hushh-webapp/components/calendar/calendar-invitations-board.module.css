@@ -163,3 +163,17 @@
 .envelope div { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: .5rem; }
 .envelope dt { color: var(--iv-muted); font-size: .875rem; }
 .envelope dd { margin: 0; color: var(--iv-ink); overflow-wrap: anywhere; }
+
+/* A meeting an email suggested */
+.mailCard { min-width: 0; overflow: clip; border: 1px solid var(--iv-line); border-radius: 17px; background: var(--iv-paper); }
+.mailRow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .2rem .7rem; align-items: center; width: 100%; padding: .85rem var(--iv-inset); border: 0; background: transparent; color: var(--iv-ink); text-align: start; }
+.mailIcon { display: grid; place-items: center; grid-row: 1 / span 2; width: 44px; height: 44px; border-radius: 12px; background: var(--iv-tint); color: var(--iv-link); }
+.mailCopy { display: grid; gap: .1rem; min-width: 0; }
+.mailCopy strong { font-size: 1rem; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.mailCopy span, .mailCopy small { color: var(--iv-muted); font-size: .9375rem; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.mailCopy small::before { content: "· "; }
+.mailCopy small { display: inline; }
+.mailAction { grid-column: 2; display: inline-flex; align-items: center; gap: .15rem; min-height: 44px; color: var(--iv-link); font-size: .9375rem; font-weight: 600; }
+.mailRow:hover .mailCopy strong { text-decoration: underline; text-underline-offset: 3px; }
+.quote { margin: 0; padding: 15px 17px; border-inline-start: 3px solid var(--iv-link); border-radius: 0 10px 10px 0; background: var(--iv-tint); color: var(--iv-ink); line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
+.group h2.mailTitle { color: var(--iv-muted); font-size: 1rem; }

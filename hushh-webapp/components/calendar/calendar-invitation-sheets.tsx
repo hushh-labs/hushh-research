@@ -5,15 +5,17 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON, type MailDraft } from "@/lib/calendar/calendar-invitation-replies";
+import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { compactRange, dayLabel, intervalOf, openingLabel, organizerName, type InvitationClash, type InvitationOpening } from "@/lib/calendar/calendar-invitation-model";
 import { calendarTimeZoneOffset } from "@/lib/calendar/calendar-time-zone";
+import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
 
 /** One modal frame for every Invitations sheet, so each reads the same and closes the same way. */
-function Sheet({ title, onClose, busy, footer, children }: { title: string; onClose: () => void; busy?: boolean; footer?: ReactNode; children: ReactNode }) {
+export function Sheet({ title, onClose, busy, footer, children }: { title: string; onClose: () => void; busy?: boolean; footer?: ReactNode; children: ReactNode }) {
   return <Dialog modal open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface} ${styles.sheet}`} data-connect-type-scale="page" srDescription={title}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
@@ -154,5 +156,36 @@ export function WithdrawSheet({ organizerFirst, label, busy, onWithdraw, onClose
     footer={<><button type="button" className={styles.primary} disabled={busy} onClick={onWithdraw}>{busy ? "Withdrawing…" : "Withdraw offer"}</button><button type="button" className={styles.link} disabled={busy} onClick={onClose}>Keep offer</button></>}>
     <p className={styles.sheetCopy}>{label}</p>
     <p className={styles.sheetCopy}>{`One will release this hold. ${organizerFirst}’s original invitation will still need a reply.`}</p>
+  </Sheet>;
+}
+
+/** A meeting an email suggested: the original words, and a reviewed way to add it or let it go. */
+export function EmailMeetingSheet({ meeting, zone, busy, notice, onAdd, onDismiss, onClose }: {
+  meeting: EmailMeeting; zone: string; busy: boolean; notice: string | null;
+  onAdd: (minutes: number) => void; onDismiss: () => void; onClose: () => void;
+}) {
+  const field = useId();
+  const start = Date.parse(meeting.startAt);
+  const [minutes, setMinutes] = useState(meeting.durationMinutes ? String(meeting.durationMinutes) : "");
+  return <Sheet title="Meeting from email" onClose={onClose} busy={busy}
+    footer={<>
+      <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !minutes}>Add to Schedule</button>
+      <button type="button" className={styles.link} disabled={busy} onClick={onDismiss}>Dismiss</button>
+    </>}>
+    <div className={styles.paper}>
+      <Stamp text="Original email" />
+      <h3>{meeting.subject || meeting.request.title}</h3>
+      <p>{senderName(meeting.sender)} · {dayLabel(start, meeting.timeZone)} · {clockLabel(start, meeting.timeZone)} {calendarTimeZoneOffset(meeting.timeZone, start)}</p>
+    </div>
+    {meeting.request.source_excerpt ? <blockquote className={styles.quote}>{meeting.request.source_excerpt}</blockquote> : null}
+    <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (minutes) onAdd(Number(minutes)); }}>
+      <label htmlFor={field}>Length</label>
+      <select id={field} required disabled={busy} value={minutes} onChange={event => setMinutes(event.target.value)}>
+        {meeting.durationMinutes ? null : <option value="">Choose</option>}
+        <option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option>
+      </select>
+      <p className={styles.hint}>{`${zone === meeting.timeZone ? "" : `The email says ${meeting.timeZone}. `}Adding it opens a review that checks every connected calendar before anything is booked.`}</p>
+    </form>
+    <Notice text={notice} />
   </Sheet>;
 }

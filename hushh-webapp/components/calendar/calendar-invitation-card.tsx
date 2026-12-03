@@ -7,6 +7,7 @@ import {
   type InvitationCheck, type InvitationHold, type InvitationOpening, type InvitationStatus,
 } from "@/lib/calendar/calendar-invitation-model";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
+import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import { calendarTimeZoneOffset } from "@/lib/calendar/calendar-time-zone";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { meetingProvider } from "./calendar-schedule-presentation";
@@ -119,4 +120,20 @@ function sameDay(opening: InvitationOpening, interval: { start: number } | null,
   if (!interval) return false;
   const civil = (instant: number) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(instant);
   return civil(Date.parse(opening.start_at)) === civil(interval.start);
+}
+
+/** A meeting an email suggested. Its own row: it is not an invitation and is never mixed into them. */
+export function EmailMeetingRow({ meeting, onOpen }: { meeting: EmailMeeting; onOpen: () => void }) {
+  const start = Date.parse(meeting.startAt);
+  return <article className={styles.mailCard}>
+    <button type="button" className={styles.mailRow} aria-haspopup="dialog" onClick={onOpen}>
+      <span className={styles.mailIcon}><InvitationGlyph name="invite" size={20} /></span>
+      <span className={styles.mailCopy}>
+        <strong>{meeting.request.title || meeting.subject}</strong>
+        <span>{dayLabel(start, meeting.timeZone)} · {clockLabel(start, meeting.timeZone)}</span>
+        <small>From {senderName(meeting.sender)}</small>
+      </span>
+      <span className={styles.mailAction}>Review<InvitationGlyph name="chevron" size={16} /></span>
+    </button>
+  </article>;
 }
