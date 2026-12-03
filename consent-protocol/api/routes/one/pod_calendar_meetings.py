@@ -284,7 +284,7 @@ async def run_meeting_workspace(read: MeetingWorkspaceRead, **door: Any) -> dict
             earlier=earlier,
             known=[known.model_dump() for known in read.known],
             operation_id=hashlib.sha256(f"{owner}:{read.id}:{read.date}".encode()).hexdigest()[:24],
-            include_text=True,
+            include_text=False,
         )
         await _admit(door)
         calendar.connections.require_current()

@@ -80,9 +80,9 @@ const status = {
   accounts: board.accounts.map(account => ({ account_id: account.account_id, google_email: account.google_email, google_email_verified: account.account_id === "default", status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true })),
 } satisfies GoogleCalendarStatus;
 
-function page(currentStatus: GoogleCalendarStatus = status, calendarPeople = new Map(), tasks: { tasks?: { id: string; title: string; dueDate: string; dueTime?: string | null }[]; followups?: never[] } = {}) {
+function page(currentStatus: GoogleCalendarStatus = status, calendarPeople = new Map(), tasks: { tasks?: { id: string; title: string; dueDate: string; dueTime?: string | null }[]; followups?: never[]; settled?: boolean } = {}) {
   return <CalendarAccountBoard userId="owner" status={currentStatus} calendarPeople={calendarPeople} busy={false} token="owner-token"
-    scheduleTasks={{ tasks: tasks.tasks ?? [], followups: tasks.followups ?? [], refresh: vi.fn() }} taskActions={mocks.taskActions}
+    scheduleTasks={{ tasks: tasks.tasks ?? [], followups: tasks.followups ?? [], refresh: vi.fn(), settled: tasks.settled }} taskActions={mocks.taskActions}
     getIdToken={async () => "firebase-token"} onAddAccount={vi.fn()} onReconnectAccount={vi.fn()}
     onDisconnectAccount={mocks.onDisconnect} onConnect={vi.fn()} onMailConnect={mocks.onMailConnect}
     onChat={mocks.onChat} />;
@@ -141,10 +141,10 @@ describe("three-account Calendar board", () => {
 
   afterEach(() => vi.useRealTimers());
 
-  it("offers Add account in the top-right account menu only while another account fits under what the runtime admits", async () => {
-    // Like Mail's mailbox menu: the limit is the runtime's own (shared ceiling five), not a menu rule.
-    // Three connected accounts can add a fourth; a runtime that admits fewer (a private agent holds one
-    // Calendar login) is never offered one beyond it.
+  it("offers Add account in the top-right account menu only while fewer than three accounts are connected and the runtime admits another", async () => {
+    // Like Mail's mailbox menu. Three is a menu rule, not the capacity: the backend keeps five, nothing
+    // already connected is hidden, and a runtime that admits fewer (a private agent holds one Calendar
+    // login) is never offered a second.
     const openAccounts = async () => { openMenu(/Show schedule for/); await screen.findByRole("menuitem", { name: "Manage calendars" }); };
     const close = async () => { fireEvent.keyDown(document.activeElement || document.body, { key: "Escape" }); await waitFor(() => expect(screen.queryByRole("menu")).toBeNull()); };
     const withAccounts = (count: number, limit?: number): GoogleCalendarStatus => ({
@@ -156,21 +156,23 @@ describe("three-account Calendar board", () => {
     await openAccounts();
     expect(screen.getByRole("menuitemradio", { name: /default@example\.com/ })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("menuitem", { name: "Add account" })).toBeInTheDocument();
+    // Order: the accounts, then Add account, then Manage calendars at the bottom.
+    const order = screen.getAllByRole("menuitem").map(item => item.textContent ?? "");
+    expect(order.at(-1)).toBe("Manage calendars");
+    expect(order.at(-2)).toBe("Add account");
     await close();
-    for (const connected of [2, 3, 4]) {
+    view.rerender(page(withAccounts(2)));
+    await openAccounts();
+    expect(screen.getByRole("menuitem", { name: "Add account" })).toBeInTheDocument();
+    await close();
+    for (const connected of [3, 4, 5]) {
       view.rerender(page(withAccounts(connected)));
       await openAccounts();
-      expect(screen.getByRole("menuitem", { name: "Add account" })).toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "Add account" })).toBeNull();
+      expect(screen.getAllByRole("menuitemradio").length).toBeGreaterThanOrEqual(connected);
+      expect(screen.getByRole("menuitem", { name: "Manage calendars" })).toBeInTheDocument();
       await close();
     }
-    view.rerender(page(withAccounts(5)));
-    await openAccounts();
-    expect(screen.queryByRole("menuitem", { name: "Add account" })).toBeNull();
-    await close();
-    view.rerender(page(withAccounts(3, 3)));
-    await openAccounts();
-    expect(screen.queryByRole("menuitem", { name: "Add account" })).toBeNull();
-    await close();
     view.rerender(page(withAccounts(1, 1)));
     await openAccounts();
     expect(screen.queryByRole("menuitem", { name: "Add account" })).toBeNull();
@@ -187,6 +189,8 @@ describe("three-account Calendar board", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Manage calendars" }));
     const dialog = await screen.findByRole("dialog", { name: "Your calendars" });
     expect(within(dialog).getAllByRole("button", { name: /^Disconnect / })).toHaveLength(3);
+    // The dialog lists accounts and disconnects; refreshing is automatic and has no button here.
+    expect(within(dialog).queryByRole("button", { name: /Refresh calendars/ })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect second@example.com" }));
     expect(mocks.onDisconnect).toHaveBeenCalledWith("second");
   });
@@ -598,7 +602,7 @@ describe("three-account Calendar board", () => {
     const join = await screen.findByRole("link", { name: "Join meeting" });
     expect(join).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=default%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Ddefault%2540example.com");
     expect(join.closest("button")).toBeNull();
-    expect(screen.getByText("Google Meet")).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByText("Google Meet")).toBeInTheDocument();
     expect(screen.queryByText(/Awaiting your response/i)).toBeNull();
   });
 
@@ -722,8 +726,10 @@ describe("three-account Calendar board", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "Planning review" })).toBeInTheDocument();
     expect(within(dialog).getAllByText(/default@example\.com/)).toHaveLength(1);
-    expect(within(dialog).getByText("Organized by")).toBeInTheDocument();
-    expect(within(dialog).getByText("organizer-one@example.com")).toBeInTheDocument();
+    // The compact detail of a one-time meeting: when, where, with whom, which calendar.
+    for (const label of ["When", "Where", "With", "Calendar"]) expect(within(dialog).getByText(label)).toBeInTheDocument();
+    expect(within(dialog).getByText(/organizer-one/)).toBeInTheDocument();
+    expect(within(dialog).queryByText("Meeting workspace")).toBeNull();
     const join = within(dialog).getByRole("link", { name: "Join meeting" });
     expect(join).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=default%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Ddefault%2540example.com");
     expect(dialog.querySelector('[data-slot="dialog-header"]')).toContainElement(join);
@@ -750,6 +756,35 @@ describe("three-account Calendar board", () => {
       const request = mocks.readBrief.mock.calls[0]![0].facts;
       expect(request.overlaps).toEqual([["m1", "m2"]]);
       expect(JSON.stringify(request)).not.toContain("organizer-one");
+    });
+
+    it("asks One once for the same facts, however often the schedule refreshes", async () => {
+      mocks.readBrief.mockResolvedValue({ model_ran: true, items: [{ kind: "overlap", headline: "Decide which meeting to keep", detail: "Both want you there.", meeting_refs: ["m1", "m2"] }] });
+      render(page());
+      expect(await shown("Decide which meeting to keep")).toBeInTheDocument();
+      expect(mocks.readBrief).toHaveBeenCalledTimes(1);
+      const reads = mocks.boardDay.mock.calls.length;
+      // The page re-reads the day every minute and after any change; that is not a new question for One.
+      act(() => notifyCalendarChanged("owner"));
+      await waitFor(() => expect(mocks.boardDay.mock.calls.length).toBeGreaterThan(reads), patient);
+      await new Promise(resolve => setTimeout(resolve, 900));
+      expect(mocks.readBrief).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("heading", { name: "Decide which meeting to keep" })).toBeInTheDocument();
+      expect(screen.queryByText("Reading your day…")).toBeNull();
+    });
+
+    it("does not ask One until the owner's tasks are known, then asks once with them", async () => {
+      // The day already has an overlap, so there is something to ask about before the tasks arrive.
+      mocks.readBrief.mockResolvedValue({ model_ran: true, items: [] });
+      const view = render(page(status, new Map(), { tasks: [], settled: false }));
+      await screen.findByRole("heading", { level: 2 });
+      await new Promise(resolve => setTimeout(resolve, 900));
+      expect(mocks.readBrief).not.toHaveBeenCalled();
+      view.rerender(page(status, new Map(), { tasks: [{ id: "task-1", title: "Invite customers", dueDate: date }], settled: true }));
+      await waitFor(() => expect(mocks.readBrief).toHaveBeenCalled(), patient);
+      await new Promise(resolve => setTimeout(resolve, 900));
+      expect(mocks.readBrief).toHaveBeenCalledTimes(1);
+      expect(mocks.readBrief.mock.calls[0]![0].facts.tasks).toHaveLength(1);
     });
 
     it("shows the schedule at once and never holds it for One", async () => {
@@ -830,7 +865,9 @@ describe("three-account Calendar board", () => {
       const dialog = await screen.findByRole("dialog");
       expect(await within(dialog).findByText("Your follow-up", {}, patient)).toBeInTheDocument();
       expect(within(dialog).getAllByText("The pilot can start.").length).toBeGreaterThan(0);
-      expect(within(dialog).getByText("Original notes")).toBeInTheDocument();
+      // No dropdown of earlier changes or earlier dates: the summary is a line or two, and the follow-up.
+      expect(within(dialog).queryByText("How this changed")).toBeNull();
+      expect(within(dialog).queryByText("Earlier dates")).toBeNull();
       await waitFor(() => expect(mocks.taskActions.trackFollowup).toHaveBeenCalledWith(expect.objectContaining({ id: "calendar_followup_abc", title: "Send customer invites by Friday" })));
       fireEvent.click(within(dialog).getByRole("button", { name: "Mark done" }));
       await waitFor(() => expect(mocks.taskActions.completeFollowup).toHaveBeenCalledWith(expect.objectContaining({ id: "calendar_followup_abc" })));

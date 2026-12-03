@@ -5,7 +5,7 @@ import { shiftCalendarDate } from "./calendar-schedule-presentation";
 import { Browser } from "@capacitor/browser";
 import presentationStyles from "./calendar-presentation.module.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, Clock } from "@/components/icons";
+import { AlertTriangle, ChevronDown } from "@/components/icons";
 import { Cake, Confetti } from "@/components/icons/ui/calendar-occasion-icons";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
@@ -41,12 +41,13 @@ import type { BriefItem } from "@/lib/calendar/calendar-schedule-brief";
 import { eventIdentity as focusEventIdentity } from "@/lib/calendar/calendar-focus-blocks";
 import type { ScheduleTaskActions, ScheduleTasks } from "@/lib/calendar/use-schedule-tasks";
 import { CalendarMeetingWorkspace } from "./calendar-meeting-workspace";
-import { MeetingPeople, useMeetingExtras } from "./calendar-meeting-detail";
-import { prepCandidates, usePrepSources } from "./use-schedule-prep";
-import { useFocusBlockEvents, useScheduleBrief } from "./use-schedule-brief";
+import { CalendarMeetingInfo } from "./calendar-meeting-info";
+import { useMeetingExtras } from "./calendar-meeting-detail";
+import { prepCandidates, usePrepSourcesState } from "./use-schedule-prep";
+import { useFocusBlockState, useScheduleBrief } from "./use-schedule-brief";
 import { useScheduleFiles } from "./use-schedule-files";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
-import { eventInterval, monthGrid, occurrenceKey, overlappingEvents, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
+import { eventInterval, monthGrid, occurrenceKey, overlappingEvents, seriesKey, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
 import { CalendarBookingDialog, type BookingOpening } from "./calendar-booking-dialog";
 import { CalendarFollowupsService } from "@/lib/services/calendar-followups-service";
 import { CalendarJoinLink, calendarJoinHref } from "./calendar-join-link";
@@ -306,7 +307,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   };
   const selectedAccount = selected ? accounts.find(account => account.account_id === selected.accountId) : null;
   const selectedEvent = selectedAccount?.events.find(event => eventIdentity(event) === identity(selected!));
-  const organizerEmail = selectedEvent?.organizer?.email;
+  // Recurrence is the provider's own series identity, never a matching title.
+  const selectedSeries = selectedEvent ? seriesKey(selectedEvent) : null;
   const selectedDeclines = (() => {
     if (!selectedEvent || !selectedAccount) return null;
     const email = selectedAccount.google_email;
@@ -322,9 +324,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     }
     return main || others.length ? { main, others } : null;
   })();
-  const organizerPerson = calendarHusshPerson(people, organizerEmail);
-  const selectedOrganizer = organizerPerson?.displayName?.trim() || selectedEvent?.organizer?.displayName?.trim()
-    || (organizerEmail && organizerEmail.toLowerCase() === selectedAccount?.google_email?.toLowerCase() ? "you" : organizerEmail);
   const overlaps = selected && board ? board.conflicts.filter(pair => pairIncludes(pair, selected)) : [];
   const findEvent = (item: Selection) => accounts.find(account => account.account_id === item.accountId)?.events.find(event => eventIdentity(event) === identity(item));
   const open = (event: CalendarEventSummary, button: HTMLButtonElement | null) => {
@@ -368,11 +367,13 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const scheduleEvents = useMemo(() => scopedDayEvents(board, scope), [board, scope]);
   const privateOwner = knownConnectorCustody(userId) === true;
   const briefOn = tab === "board" && period === "day" && date >= today && Boolean(board);
-  const prepSources = usePrepSources({ enabled: briefOn && !board?.accounts.some(account => account.status !== "complete"), date, zone, candidates: useMemo(() => briefOn ? prepCandidates(scheduleEvents, now) : [], [briefOn, scheduleEvents, now]), getIdToken });
-  const focusEvents = useFocusBlockEvents({ enabled: tab === "board", tasks: scheduleTasks.tasks, today, zone, getIdToken, revision });
+  const prep = usePrepSourcesState({ enabled: briefOn && !board?.accounts.some(account => account.status !== "complete"), date, zone, candidates: useMemo(() => briefOn ? prepCandidates(scheduleEvents, now) : [], [briefOn, scheduleEvents, now]), getIdToken });
+  const focus = useFocusBlockState({ enabled: tab === "board", tasks: scheduleTasks.tasks, today, zone, getIdToken, revision });
   const brief = useScheduleBrief({
-    enabled: briefOn, userId, scopeKey: `${date}:${scope}:${zone}:${ownerKey}:${accountGeneration}:${revision}`, tasksKey: scheduleTasks.tasks.map(task => `${task.id}:${task.focusBlock?.eventRef ?? ""}`).join("|"), getIdToken,
-    date, zone, now, privateOwner, events: scheduleEvents, openings: board?.complete ? board.shared_free_windows : [], tasks: scheduleTasks.tasks, prep: prepSources, blockEvents: focusEvents,
+    // The refresh counter is not part of the key: a refresh re-reads data, and One is asked again only when the facts differ.
+    enabled: briefOn, userId, scopeKey: `${date}:${scope}:${zone}:${ownerKey}:${accountGeneration}`, tasksKey: scheduleTasks.tasks.map(task => `${task.id}:${task.focusBlock?.eventRef ?? ""}`).join("|"), getIdToken,
+    settled: scheduleTasks.settled !== false && prep.settled && focus.settled,
+    date, zone, now, privateOwner, events: scheduleEvents, openings: board?.complete ? board.shared_free_windows : [], tasks: scheduleTasks.tasks, prep: prep.sources, blockEvents: focus.events,
   });
   const openBriefAction = (item: BriefItem, button: HTMLButtonElement) => {
     const action = item.action;
@@ -416,7 +417,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       <CalendarAccountSwitcher accounts={status.accounts || []} includeAll={tab === "board"} disabled={busy || actionBusy} status={status}
         value={tab === "board" ? scope : tab === "invitations" ? invitationAccount : insightsAccount}
         onSelect={tab === "board" ? setScope : tab === "invitations" ? setInvitationAccount : setInsightsAccount}
-        manage={{ onAddAccount, onRefresh: refreshCurrentView, onDisconnect: onDisconnectAccount, onReconnect: onReconnectAccount, busy: busy || actionBusy }} />
+        manage={{ onAddAccount, onDisconnect: onDisconnectAccount, onReconnect: onReconnectAccount, busy: busy || actionBusy }} />
       {connectionNotice}
       <div className={styles.topTabs}><TopShellTabs tabSet={{ id: "calendar", label: "Calendar sections", queryParam: null, activeValue: tab,
         tabs: [{ value: "board", label: "Schedule", href: ROUTES.CALENDAR }, { value: "invitations", label: "Invitations", href: ROUTES.CALENDAR }, { value: "insights", label: "Insights", href: ROUTES.CALENDAR }] }} onValueChange={value => setTab(value as typeof tab)} /></div>
@@ -479,11 +480,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
                 <DialogTitle className={styles.detailTitle}>{resolving ? "Resolve overlapping meetings" : selectedEvent.title}</DialogTitle>
                 {!resolving && !isCalendarEventEnded(selectedEvent, now, zone) && safeMeetingUrl(selectedEvent.conference_url) ? <CalendarJoinLink className={styles.join} url={selectedEvent.conference_url} accountEmail={selectedAccount.google_email} /> : null}
               </div>
-              <DialogDescription>{accountLabel(selectedAccount.google_email)} · {eventTime(selectedEvent, zone)}</DialogDescription>{!resolving && isCalendarEventEnded(selectedEvent, now, zone) ? <span className={styles.detailEnded}><Clock aria-hidden className="size-3" />Ended</span> : null}{!resolving && selectedOrganizer ? <p className={`${styles.detailSource} ${styles.detailOrganizer}`}><span>Organized by</span><span className={styles.detailPerson}><CalendarPersonAvatar name={selectedOrganizer} photoUrl={organizerPerson?.photoUrl ?? null} className={styles.inlineAvatar} source="hussh" /><span>{selectedOrganizer}</span></span></p> : null}</DialogHeader>
+              {resolving ? <DialogDescription>{accountLabel(selectedAccount.google_email)} · {eventTime(selectedEvent, zone)}</DialogDescription> : <DialogDescription className="sr-only">Meeting details</DialogDescription>}</DialogHeader>
             {resolving && board ? <CalendarConflictPanel key={identity(selected)} board={board} keep={{ account_id: selected.accountId, calendar_id: selected.calendarId, event_id: selected.eventId }} getIdToken={getIdToken} initialDraft={conflictDraft} onDraftChange={setConflictDraft} onBusyChange={setActionBusy} onChooseKeep={ref => setSelected({ accountId: ref.account_id, calendarId: ref.calendar_id, eventId: ref.event_id })} onMailConnect={onMailConnect} onConfirmed={() => { refreshOnClose.current = true; }} onDone={close} /> : <>
-            {detailEvent?.location ? <p className={styles.detailSource}>Location: {detailEvent.location}</p> : null}
-            {detailEvent?.description ? <p className={styles.detailDescription}>{detailEvent.description}</p> : null}
-            {detailEvent ? <MeetingPeople event={detailEvent} viewerEmail={selectedAccount.google_email} /> : null}
+            {!resolving && !selectedSeries && detailEvent ? <CalendarMeetingInfo event={detailEvent} zone={zone} viewerEmail={selectedAccount.google_email} calendarLabel={detailEvent.calendar_name || accountLabel(selectedAccount.google_email)} ended={isCalendarEventEnded(selectedEvent, now, zone)} /> : null}
             {!resolving && selectedDeclines ? <div className={styles.declinedNote} data-testid="calendar-declined-note">
               {selectedDeclines.main ? <section><strong><CalendarPersonAvatar name={selectedDeclines.main.title} photoUrl={calendarHusshPerson(people, selectedDeclines.main.email)?.photoUrl ?? null} className={styles.inlineAvatar} size="xs" source="hussh" />{selectedDeclines.main.title}</strong>{selectedDeclines.main.detail ? <small>{selectedDeclines.main.detail}</small> : null}<p>{selectedDeclines.main.reason}</p></section> : null}
               {selectedDeclines.others.length ? <section><strong>{selectedDeclines.main ? "Also declined" : `Declined (${selectedDeclines.others.length})`}</strong><ul>{selectedDeclines.others.map(guest => <li key={guest.email}><span><CalendarPersonAvatar name={guest.name} photoUrl={calendarHusshPerson(people, guest.email)?.photoUrl ?? null} className={styles.inlineAvatar} size="xs" source="hussh" />{guest.name}</span>{guest.name !== guest.email ? <small>{guest.email}</small> : null}<p className={!guest.comment?.trim() ? styles.noReason : undefined}>{declineReason(guest.comment)}</p></li>)}</ul></section> : null}
@@ -494,7 +493,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
               const sameAccount = overlappingEvents(selectedEvent, scheduleEvents).filter(other => !named.has(eventIdentity(other)));
               return sameAccount.length ? <div className={styles.overlapDetail}><h3><AlertTriangle aria-hidden className="size-4" />Also overlapping</h3>{sameAccount.map(other => <div key={eventIdentity(other)} className={styles.overlapItem}><strong>{other.title}</strong><p>{accountLabel(other.account_email || selectedAccount.google_email)} · {eventTime(other, zone)}</p></div>)}</div> : null;
             })()}
-            {selectedEvent && (eventInterval(selectedEvent)?.start ?? 0) > now ? null
+            {!selectedSeries && (eventInterval(selectedEvent)?.start ?? 0) > now ? null
               : <div className={styles.detailFiles}>{status.accounts?.find(account => account.account_id === selectedAccount.account_id)
                 ? <CalendarMeetingWorkspace key={eventIdentity(selectedEvent)} userId={userId} account={status.accounts.find(account => account.account_id === selectedAccount.account_id)!}
                   event={selectedEvent} occurrences={extras?.occurrences ?? []} zone={zone} now={now} initialKind={detailFile} scheduleTasks={scheduleTasks} taskActions={taskActions}

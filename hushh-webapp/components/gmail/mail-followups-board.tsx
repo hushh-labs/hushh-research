@@ -1,5 +1,9 @@
 "use client";
 
+import { useState } from "react";
+
+import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
+import { ChevronRight, MoreVertical, Plus } from "@/components/icons";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import {
   mailboxTasks,
@@ -19,6 +23,8 @@ const emptyCopy = {
 
 /** One action per card: what the owner does next. The reason lives behind "Why this?". */
 function nextAction(task: TodoItem, item: MailFollowup, send?: FollowupSend) {
+  // A file that arrived and could not be read is the owner's to check, even after the follow-up was sent.
+  if (task.status !== "done" && item.arrived) return { label: "Review document", kind: "plan" as const };
   // Once the owner approved a send, the card says where it is; a failed send goes back to the draft.
   if (task.status !== "done" && (send?.kind === "sending" || send?.kind === "sent"))
     return { label: send.kind === "sending" ? "View send" : "View sent", kind: "plan" as const };
@@ -45,6 +51,23 @@ function meta(task: TodoItem, item: MailFollowup, send?: FollowupSend) {
   return item.promised_wording ? `Promised ${item.promised_wording}` : "";
 }
 
+const columnClass = { "To Do": "todo", "In Progress": "progress", Done: "done" } as const;
+type Column = (typeof columns)[number];
+type Card = ReturnType<typeof mailboxTasks>[number];
+
+/** What a card says about where the conversation stands. */
+function reasonOf(item: MailFollowup) {
+  return item.received
+    ? item.received.filename
+      ? item.received.review
+        ? "A file arrived. Check it is the right one."
+        : "The requested document arrived."
+      : "The expected reply arrived."
+    : item.arrived
+      ? "A file arrived. Check it is the right one."
+      : item.reason || item.fulfilment;
+}
+
 export function MailFollowupsBoard({
   tasks,
   mailboxes,
@@ -64,21 +87,44 @@ export function MailFollowupsBoard({
   onDraft?: (task: TodoItem) => void;
 }) {
   const cards = mailboxTasks(tasks, mailboxes, sends);
+  // The two lists the column buttons open: every conversation in a column, or all of them; and the
+  // open conversations a follow-up can still be planned for.
+  const [list, setList] = useState<Column | "all" | null>(null);
+  const [planning, setPlanning] = useState(false);
   const conversations = new Set(
     cards.map(({ item }) => JSON.stringify([item.connection, item.thread])),
   ).size;
   const count = (column: string) =>
     cards.filter((card) => card.column === column).length;
+  const listed = list ? cards.filter((card) => list === "all" || card.column === list) : [];
+  const plannable = cards.filter((card) => card.column !== "Done");
+  const row = (card: Card, onPick: () => void) => (
+    <li key={card.task.id}>
+      <button type="button" className={styles.listRow} onClick={onPick}>
+        <span className={styles.listTitle}>{card.task.title}</span>
+        <span className={styles.listLine}>
+          {card.column === "In Progress" ? `Waiting on ${card.item.participant}` : card.item.participant}
+          {" · "}
+          {card.column}
+        </span>
+      </button>
+    </li>
+  );
   return (
     <section className={styles.board} aria-label="Follow-ups">
       <header className={styles.head}>
         <div>
           <div className={styles.title}>
             <h2>Follow-ups</h2>
-            <span>
-              {conversations}{" "}
-              {conversations === 1 ? "conversation" : "conversations"}
-            </span>
+            <button
+              type="button"
+              className={styles.countButton}
+              aria-label={`View all ${conversations} tracked ${conversations === 1 ? "conversation" : "conversations"}`}
+              onClick={() => setList("all")}
+            >
+              {conversations} {conversations === 1 ? "conversation" : "conversations"}
+              <ChevronRight aria-hidden="true" className="size-4" />
+            </button>
           </div>
           <p>
             {count("To Do")} need you · {count("In Progress")} waiting
@@ -90,10 +136,27 @@ export function MailFollowupsBoard({
       </header>
       <div className={styles.columns}>
         {columns.map((column) => (
-          <section key={column} aria-label={column}>
-            <h3 className={styles.columnHead}>
-              {column} <span className={styles.count}>{count(column)}</span>
-            </h3>
+          <section key={column} aria-label={column} className={styles[columnClass[column]]}>
+            <header className={styles.columnHeader}>
+              <h3 className={styles.columnHead}>
+                {column} <span className={styles.count}>{count(column)}</span>
+              </h3>
+              <div className={styles.columnActions}>
+                {column === "To Do" ? (
+                  <button type="button" className={styles.columnIcon} aria-label="Track a conversation in To Do" title="Track a conversation" onClick={onTrack}>
+                    <Plus aria-hidden="true" className="size-5" />
+                  </button>
+                ) : null}
+                {column === "In Progress" ? (
+                  <button type="button" className={styles.columnIcon} aria-label="Plan a follow-up" title="Plan a follow-up" onClick={() => setPlanning(true)}>
+                    <Plus aria-hidden="true" className="size-5" />
+                  </button>
+                ) : null}
+                <button type="button" className={styles.columnIcon} aria-label={`View ${column} conversations`} title={`View ${column}`} onClick={() => setList(column)}>
+                  <MoreVertical aria-hidden="true" className="size-5" />
+                </button>
+              </div>
+            </header>
             <div className={styles.stack}>
               {cards
                 .filter((card) => card.column === column)
@@ -106,17 +169,7 @@ export function MailFollowupsBoard({
                         {column === "In Progress" ? `Waiting on ${item.participant}` : item.participant}
                       </small>
                       <h4 className={styles.cardTitle}>{task.title}</h4>
-                      <p className={styles.reason}>
-                        {item.received
-                          ? item.received.filename
-                            ? item.received.review
-                              ? "A file arrived. Check it is the right one."
-                              : "The requested document arrived."
-                            : "The expected reply arrived."
-                          : item.arrived
-                            ? "A file arrived. Check it is the right one."
-                            : item.reason || item.fulfilment}
-                      </p>
+                      <p className={styles.reason}>{reasonOf(item)}</p>
                       {when && <small className={styles.meta}>{when}</small>}
                       <footer className={styles.actions}>
                         <button
@@ -148,6 +201,35 @@ export function MailFollowupsBoard({
           </section>
         ))}
       </div>
+      <AdaptiveDetailSurface
+        open={list !== null}
+        onOpenChange={(open) => { if (!open) setList(null); }}
+        title={list === "all" || list === null ? "Tracked conversations" : list}
+        mobilePresentation="sheet"
+      >
+        {listed.length ? (
+          <ul className={styles.listRows}>
+            {listed.map((card) => row(card, () => { setList(null); onEvidence(card.item); }))}
+          </ul>
+        ) : (
+          <p className={styles.empty}>No conversations here.</p>
+        )}
+      </AdaptiveDetailSurface>
+      <AdaptiveDetailSurface
+        open={planning}
+        onOpenChange={setPlanning}
+        title="Plan a follow-up"
+        description="Choose the conversation to plan a follow-up for."
+        mobilePresentation="sheet"
+      >
+        {plannable.length ? (
+          <ul className={styles.listRows}>
+            {plannable.map((card) => row(card, () => { setPlanning(false); onAction(card.task); }))}
+          </ul>
+        ) : (
+          <p className={styles.empty}>Nothing to plan a follow-up for.</p>
+        )}
+      </AdaptiveDetailSurface>
     </section>
   );
 }

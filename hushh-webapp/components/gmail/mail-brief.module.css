@@ -253,7 +253,7 @@
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .card { transition: transform 180ms ease-out, box-shadow 180ms ease-out; }
-  .card:hover, .card:focus-within { transform: translateY(-3px); box-shadow: 0 3px 12px var(--app-neutral-fill); }
+  .card:hover, .card:focus-within { transform: translateY(-2px); box-shadow: 0 2px 4px rgb(16 24 40 / 0.06), 0 18px 34px -18px rgb(16 24 40 / 0.32); }
 }
 .cardItem { display: flex; min-width: 0; }
 .card {
@@ -262,11 +262,13 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 6px;
-  padding: 14px;
+  gap: 8px;
+  padding: 18px 18px 14px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 24px;
+  border-radius: 22px;
   background: var(--app-card-surface-default-solid);
+  /* A card sits above the page: a hairline edge and a soft, wide shadow, not a flat outline. */
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -20px rgb(16 24 40 / 0.28);
 }
 .cardLabel {
   margin: 0;
@@ -365,14 +367,15 @@
 .fail { margin: 0; color: var(--app-destructive); font-size: 13px; line-height: 18px; }
 
 /* ── Recent updates and Recently completed ── */
-.lower { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+.lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; align-items: start; }
 .panel {
   margin: 0;
   padding: 4px 20px;
   list-style: none;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 24px;
+  border-radius: 22px;
   background: var(--app-card-surface-default-solid);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -22px rgb(16 24 40 / 0.24);
 }
 .row {
   display: grid;

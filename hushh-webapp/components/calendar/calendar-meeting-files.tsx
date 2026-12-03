@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Download, ExternalLink, FileText } from "@/components/icons";
 import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
 import { buildInviteToOneUrl } from "@/lib/connect/invite-to-one";
 import { coalescedInsightsRead, insightsResourceKey } from "@/lib/calendar/calendar-insights-resource";
@@ -13,7 +14,6 @@ import {
 } from "@/lib/services/calendar-insights-service";
 import type { CalendarEventSummary, GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { Artifact } from "./calendar-insights";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { askedKinds, limitationText, requestStatusText, selectionOf } from "./calendar-insights-presentation";
 import { CalendarRequestSection } from "./calendar-request-section";
@@ -134,37 +134,49 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
     getIdToken: () => tokenGetter.current(), getVaultOwnerToken: () => vaultGetter.current?.() ?? null,
     onSent: (_occurrence, request) => setSent(previous => [...previous.filter(item => item.requestId !== request.requestId), request]),
   });
+  /** The Google link for one file, checked against the account again at the moment it is used. */
+  const resolveLink = useCallback(async (item: MeetingArtifact, action: "open" | "download"): Promise<string> => {
+    const token = await tokenGetter.current(), vaultToken = vaultGetter.current?.() ?? null;
+    let url: string;
+    if (privateOwner) url = await privateMeetingFileLink({ firebaseIdToken: token, id: current.event.id!, date: current.date, timeZone: zone, artifactRef: item.file_id, download: action === "download" });
+    else {
+      const selection = { ...selectionOf(meeting!, account.account_id, current.date, zone), file_id: item.file_id };
+      url = item.provenance === "approved_request" && vaultToken ? await CalendarInsightsService.approvedFileAction(action, selection, token, vaultToken) : await CalendarInsightsService.fileAction(action, selection, token);
+    }
+    const target = new URL(url);
+    if (account.google_email) target.searchParams.set("authuser", account.google_email);
+    return target.toString();
+  }, [meeting, account, current.date, current.event.id, zone, privateOwner]);
   const open = useCallback((item: MeetingArtifact, action: "open" | "download") => {
     if (action === "download" && !item.can_download) return;
     if (!privateOwner && !meeting) return;
     const popup = window.open("about:blank", "_blank");
     if (!popup) return;
     popup.opener = null;
-    void (async () => {
-      try {
-        const token = await tokenGetter.current(), vaultToken = vaultGetter.current?.() ?? null;
-        let url: string;
-        if (privateOwner) url = await privateMeetingFileLink({ firebaseIdToken: token, id: current.event.id!, date: current.date, timeZone: zone, artifactRef: item.file_id, download: action === "download" });
-        else {
-          const selection = { ...selectionOf(meeting!, account.account_id, current.date, zone), file_id: item.file_id };
-          url = item.provenance === "approved_request" && vaultToken ? await CalendarInsightsService.approvedFileAction(action, selection, token, vaultToken) : await CalendarInsightsService.fileAction(action, selection, token);
-        }
-        const target = new URL(url);
-        if (account.google_email) target.searchParams.set("authuser", account.google_email);
-        popup.location.replace(target.toString());
-      } catch { popup.close(); setState(previous => ({ ...previous, error: "Google file access could not be checked." })); }
-    })();
-  }, [meeting, account, current.date, current.event.id, zone, privateOwner]);
+    void resolveLink(item, action).then(url => popup.location.replace(url)).catch(() => { popup.close(); setState(previous => ({ ...previous, error: "Google file access could not be checked." })); });
+  }, [meeting, privateOwner, resolveLink]);
 
   const statusText = meeting ? requestStatusText(outcome, verified.size > 0, false) : null;
   const permissionNeeded = detail?.artifacts.some(item => item.state === "permission_required") || meeting?.file_state === "permission_required";
   const copyText = `Could you share the recording or notes for ${current.event.title} (${current.date}) with ${account.google_email || "my selected Google Calendar account"}?${buildInviteToOneUrl() ? ` If you'd like to review the request in One, join here: ${buildInviteToOneUrl()}` : ""}`;
   const mine = files.filter(item => item.kind === kind);
+  const embeddable = !privateOwner ? Boolean(meeting) : Boolean(current.event.id);
   return <div className={styles.fileStack} data-meeting-files data-kind={kind}>
     {!here?.done ? <p role="status" className={styles.empty}>Checking meeting files…</p> : null}
     {here?.error ? <p role="alert" className={styles.empty}>{here.error}</p> : null}
-    {mine.map(item => <Artifact key={item.file_id} item={item} onOpen={file => open(file, "open")} onDownload={file => open(file, "download")} />)}
-    {here?.done && !here.error && !mine.length ? <p className={styles.empty} role="status" aria-label={`${kind} status`}>{fileStateCopy(kind, kind === "notes" ? notesState : recordingState, ended)}</p> : null}
+    {kind === "notes" && mine.length ? <details className={styles.source}><summary>Original notes</summary>
+      <ul className={styles.fileList}>{mine.map(item => {
+        const download = Boolean(item.can_download);
+        const type = fileTypeLabel(item.mime_type);
+        return <li key={item.file_id}><button type="button" className={styles.fileRow} aria-label={`${download ? "Download" : "Open"} ${item.title || "notes"}`} onClick={() => open(item, download ? "download" : "open")}>
+          <span className={styles.fileIcon} aria-hidden="true"><FileText /></span>
+          <span className={styles.fileName}><strong>{item.title || "Meeting notes"}</strong><small>{type}</small></span>
+          {download ? <Download aria-hidden className={styles.fileAction} /> : <ExternalLink aria-hidden className={styles.fileAction} />}
+        </button></li>;
+      })}</ul></details> : null}
+    {kind === "recording" ? mine.map(item => <RecordingPlayer key={item.file_id} item={item} title={current.event.title} date={current.date} start={eventInterval(current.event)?.start ?? null} zone={zone}
+      accountEmail={account.google_email || null} canEmbed={embeddable} resolve={resolveLink} onOpen={() => open(item, "open")} />) : null}
+    {here?.done && !here.error && !mine.length ? <p className={styles.empty} role="status" aria-label={`${kind} status`}>{fileStateCopy(kind, kind === "notes" ? notesState : recordingState, ended, { organizerEmail: current.event.organizer?.email ?? null, accountEmail: account.google_email || null })}</p> : null}
     {detail && !detail.complete && !mine.length && detail.discovery !== "checked" ? <p role="status" className={styles.empty}>{limitationText[detail.discovery] || "Some files could not be checked. Refresh later."}</p> : null}
     {permissionNeeded && onAllowMeetingFiles ? <SectionCard>
       <p className={styles.empty}>The selected Google account needs permission to check shared file names and metadata. File content stays in Google Drive.</p>
@@ -175,14 +187,80 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
   </div>;
 }
 
-/** Why a file is not offered, in the words of what is actually known. Never a claim it does not exist when that is unknown. */
-export function fileStateCopy(kind: "notes" | "recording", state: string, ended: boolean): string {
+function fileTypeLabel(mime: string | undefined): string {
+  if (mime === "application/pdf") return "PDF";
+  if (mime === "application/vnd.google-apps.document") return "Google Doc";
+  if (mime === "text/plain") return "Text";
+  return "File";
+}
+
+/**
+ * A Drive recording opens only as Google's own embedded player, and only for a file link that really is a
+ * Drive file. Anything else is not framed; the Open recording action is the supported way in.
+ */
+export function recordingEmbedUrl(url: string, accountEmail: string | null): string | null {
+  try {
+    const link = new URL(url);
+    if (link.protocol !== "https:" || link.hostname !== "drive.google.com") return null;
+    const match = link.pathname.match(/^\/file\/d\/([^/]+)\/(?:view|preview)\/?$/);
+    if (!match) return null;
+    const frame = new URL(`https://drive.google.com/file/d/${match[1]}/preview`);
+    if (accountEmail) frame.searchParams.set("authuser", accountEmail);
+    return frame.toString();
+  } catch { return null; }
+}
+
+/** The selected occurrence's real recording in Google's player, with the title and date it belongs to. */
+function RecordingPlayer({ item, title, date, start, zone, accountEmail, canEmbed, resolve, onOpen }: {
+  item: MeetingArtifact; title: string; date: string; start: number | null; zone: string; accountEmail: string | null; canEmbed: boolean;
+  resolve: (item: MeetingArtifact, action: "open" | "download") => Promise<string>; onOpen: () => void;
+}) {
+  const [frame, setFrame] = useState<{ id: string; src: string | null } | null>(null);
+  useEffect(() => {
+    if (!canEmbed) return;
+    let live = true;
+    void resolve(item, "open").then(url => { if (live) setFrame({ id: item.file_id, src: recordingEmbedUrl(url, accountEmail) }); }).catch(() => { if (live) setFrame({ id: item.file_id, src: null }); });
+    return () => { live = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.file_id, canEmbed, accountEmail]);
+  const src = frame?.id === item.file_id ? frame.src : null;
+  // "Wednesday 25 Nov 2026", the same on every engine (some put a comma after the weekday).
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "short", year: "numeric" }).formatToParts(new Date(`${date}T12:00:00Z`));
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? "";
+  const day = `${part("weekday")} ${part("day")} ${part("month")} ${part("year")}`;
+  const time = start === null ? "" : ` · ${new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(new Date(start)).replace(" AM", " am").replace(" PM", " pm")}`;
+  return <figure className={styles.player} data-recording-player>
+    <figcaption><strong>{title}</strong><small>{day}{time}</small></figcaption>
+    {src ? <iframe className={styles.playerFrame} src={src} title={`Recording of ${title}, ${day}`} allow="autoplay; fullscreen" allowFullScreen referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-presentation allow-popups" loading="lazy" />
+      : <div className={styles.playerFrame} data-pending={frame ? "unavailable" : "loading"} role="status">{frame ? "Playback opens in Google." : "Loading the recording…"}</div>}
+    <button type="button" className={styles.openRecording} onClick={onOpen}>Open recording<ExternalLink aria-hidden /></button>
+  </figure>;
+}
+
+/**
+ * Why a file is not offered, in the words of what is actually known. Never a claim it does not exist when
+ * that is unknown. A recording the account cannot open is, in the usual case, one the organizer's
+ * Workspace keeps to itself, and the copy says so only when the two addresses really are on different
+ * organizations.
+ */
+export function fileStateCopy(kind: "notes" | "recording", state: string, ended: boolean, who?: { organizerEmail: string | null; accountEmail: string | null }): string {
   const noun = kind === "recording" ? "recording" : "notes";
   if (!ended) return `The ${noun} ${kind === "notes" ? "appear" : "appears"} after the meeting.`;
   if (state === "processing") return `Preparing the ${noun}.`;
-  if (state === "access_required" || state === "resource_denied") return `The ${noun} ${kind === "notes" ? "haven't" : "hasn't"} been shared with you.`;
+  if (state === "access_required" || state === "resource_denied") {
+    if (kind === "recording" && differentWorkspace(who?.organizerEmail, who?.accountEmail)) return "Only the organizer’s workspace can view this recording.";
+    return `The ${noun} ${kind === "notes" ? "haven't" : "hasn't"} been shared with you.`;
+  }
   if (state === "permission_required") return `Allow recording and notes access to check for the ${noun}.`;
   if (state === "not_generated") return kind === "recording" ? "This meeting was not recorded." : "No notes were generated for this meeting.";
   if (state === "temporarily_unavailable" || state === "unknown" || state === "unverified" || state === "attendee_discovery_limited" || state === "meet_discovery_denied") return `The ${noun} could not be checked right now.`;
   return kind === "recording" ? "No recording is available for this meeting." : "No notes are available for this meeting.";
+}
+
+const PERSONAL_MAIL = new Set(["gmail.com", "googlemail.com"]);
+/** True only when both addresses are known, are on different domains, and the viewer is on a company domain. */
+function differentWorkspace(organizer: string | null | undefined, account: string | null | undefined): boolean {
+  const domain = (email: string | null | undefined) => String(email ?? "").split("@")[1]?.toLowerCase() ?? "";
+  const theirs = domain(organizer), mine = domain(account);
+  return Boolean(theirs && mine && theirs !== mine && !PERSONAL_MAIL.has(theirs));
 }

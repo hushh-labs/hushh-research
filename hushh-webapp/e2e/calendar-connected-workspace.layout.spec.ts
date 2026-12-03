@@ -774,8 +774,9 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
       board.accounts[1]!.events[0]!.title = title;
       await route.fulfill({ json: board });
     });
-    await page.getByRole("button", { name: /^Show schedule for/ }).click();
-    await page.getByRole("menuitem", { name: "Refresh", exact: true }).click();
+    // The account menu no longer carries Refresh; moving off the day and back reads the overridden day again.
+    await page.getByRole("button", { name: "Next day", exact: true }).click();
+    await page.getByRole("button", { name: "Previous day", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(`^${title}`) }).click();
     const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: title }) });
     await page.screenshot({ animations: "disabled" });
@@ -813,10 +814,9 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
       });
       expect(stacked.joinTop).toBeGreaterThanOrEqual(stacked.titleBottom);
     }
-    const organizer = header.locator("p").filter({ hasText: "Organized by" }).locator(":scope > span").last();
-    const avatarBounds = (await organizer.locator('[data-slot="avatar"]').boundingBox())!;
-    const nameBounds = (await organizer.locator(":scope > span").last().boundingBox())!;
-    expect(Math.abs(avatarBounds.y + avatarBounds.height / 2 - nameBounds.y - nameBounds.height / 2)).toBeLessThanOrEqual(1);
+    // The one-time meeting's compact detail: When, Where, With and Calendar rows inside the dialog, one line each.
+    for (const label of ["When", "With", "Calendar"]) await expect(dialog.getByText(label, { exact: true })).toBeVisible();
+    expect((await dialog.getByText("When", { exact: true }).boundingBox())!.x).toBeGreaterThanOrEqual(headerBounds.x);
     const decline = dialog.getByRole("button", { name: "Decline", exact: true });
     const accept = dialog.getByRole("button", { name: "Accept", exact: true });
     const declineBounds = (await decline.boundingBox())!;

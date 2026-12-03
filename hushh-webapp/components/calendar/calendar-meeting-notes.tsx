@@ -21,16 +21,18 @@ function evidence(item: WorkspaceFollowup, series: string): MeetingFollowup {
 function weekday(date: string): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long" }).format(new Date(`${date}T12:00:00Z`));
 }
-function shortDate(date: string): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${date}T12:00:00Z`));
-}
 
 /** Follow-ups from notes this recent are kept as tasks; older notes are shown but only kept once the owner acts on them. */
 const KEEP_WITHIN_DAYS = 30;
 
-export function CalendarMeetingNotes({ workspace, status, series, today, tracked, actions, onOpenDate }: {
+/**
+ * What the selected occurrence's notes say, in a line or two, and the follow-up they assign to the owner.
+ * Both come from One's cited findings and are shown only when the notes support them: with nothing clear
+ * to say, nothing is said, and a follow-up appears only when the notes name the signed-in person.
+ */
+export function CalendarMeetingNotes({ workspace, status, series, today, tracked, actions }: {
   workspace: MeetingWorkspace | null; status: "loading" | "ready" | "unavailable"; series: string; today: string;
-  tracked: FollowupTask[]; actions: ScheduleTaskActions | null; onOpenDate: (date: string) => void;
+  tracked: FollowupTask[]; actions: ScheduleTaskActions | null;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -54,8 +56,10 @@ export function CalendarMeetingNotes({ workspace, status, series, today, tracked
 
   if (status === "loading") return <p className={styles.empty} role="status">Reading the notes…</p>;
   if (!workspace) return status === "unavailable" ? <p className={styles.empty} role="status">These notes could not be read right now.</p> : null;
-  const earliest = findings?.changes.map(change => change.earlier.source.date).sort()[0];
-  const label = earliest ? `Since ${weekday(earliest)}` : "Meeting notes";
+  // A change since an earlier occurrence is the most useful line when there is one; otherwise the decision.
+  const change = findings?.changes[0];
+  const headline = change?.text ?? findings?.lead?.text ?? null;
+  const label = change ? `Since ${weekday(change.earlier.source.date)}` : "Meeting notes";
   const markDone = async (item: WorkspaceFollowup) => {
     if (!actions) return;
     const id = followupTaskId(item);
@@ -65,26 +69,19 @@ export function CalendarMeetingNotes({ workspace, status, series, today, tracked
     finally { setBusy(null); }
   };
   const doneIds = new Set(tracked.filter(task => task.done).map(task => task.id));
+  const open = followups.filter(item => !doneIds.has(followupTaskId(item)));
   return <section className={styles.summary} aria-label="Meeting notes">
-    <div className={styles.summaryLabel}><FileText aria-hidden /><span>{label}</span></div>
-    {findings?.lead ? <p className={styles.decision}>{findings.lead.text}</p> : null}
-    {followups.map(item => {
-      const done = doneIds.has(followupTaskId(item));
-      return <div className={styles.task} key={item.ref}>
-        <div><span className={styles.fieldLabel}>{done ? "Completed" : "Your follow-up"}</span>
-          <p>{item.text}</p>{item.due_wording && !item.text.toLowerCase().includes(item.due_wording.toLowerCase()) ? <span className={styles.fieldLabel}>{item.due_wording}</span> : null}</div>
-        {!done && actions ? <button type="button" disabled={busy === followupTaskId(item)} onClick={() => void markDone(item)}>Mark done</button> : null}
-      </div>;
-    })}
+    {headline ? <>
+      <div className={styles.summaryLabel}><FileText aria-hidden /><span>{label}</span></div>
+      <p className={styles.decision}>{headline}</p>
+    </> : null}
+    {open.map(item => <div className={styles.task} key={item.ref}>
+      <div><span className={styles.fieldLabel}>Your follow-up</span>
+        <p>{item.text}</p>{item.due_wording && !item.text.toLowerCase().includes(item.due_wording.toLowerCase()) ? <span className={styles.fieldLabel}>{item.due_wording}</span> : null}</div>
+      {actions ? <button type="button" disabled={busy === followupTaskId(item)} onClick={() => void markDone(item)}>Mark done</button> : null}
+    </div>)}
     {failed ? <p role="alert" className={styles.empty}>{failed}</p> : null}
-    {workspace.has_notes && workspace.developments === null ? <p className={styles.empty} role="status">One could not read these notes into findings right now.</p> : null}
-    {findings?.changes.length ? <details className={styles.thread}><summary>How this changed</summary><ol>
-      {findings.changes.map((change, index) => <li key={index}>
-        <button type="button" onClick={() => onOpenDate(change.earlier.source.date)}>{shortDate(change.earlier.source.date)}</button><p>{change.earlier.quote}</p>
-        <button type="button" onClick={() => onOpenDate(change.source.date)}>{shortDate(change.source.date)}</button><p>{change.text}</p>
-      </li>)}</ol></details> : null}
-    {workspace.original ? <details className={styles.source}><summary>Original notes</summary>
-      <div className={styles.document}>{workspace.original.text.split(/\n\s*\n/).filter(part => part.trim()).slice(0, 200).map((part, index) => <p key={index}>{part.trim()}</p>)}</div></details> : null}
+    {workspace.has_notes && workspace.developments === null ? <p className={styles.empty} role="status">A summary isn’t available right now.</p> : null}
   </section>;
 }
 
