@@ -120,6 +120,7 @@ const OWNER_POD_ROUTES = new Set([
   "ai-selection/activate",
   "ai-selection/deactivate",
   "actions/gmail/proposals",
+  "actions/calendar/proposals",
   "browser/capability",
   "browser/tasks",
   "browser/sessions/forget",
@@ -130,6 +131,13 @@ const OWNER_POD_ROUTES = new Set([
   "calendar/events",
   "calendar/schedule/today",
   "calendar/schedule/availability",
+  "calendar/schedule/event",
+  "calendar/schedule/brief",
+  "calendar/meetings/library",
+  "calendar/meetings/files",
+  "calendar/meetings/file-link",
+  "calendar/meetings/workspace",
+  "calendar/sync",
   "gmail/todos",
   "gmail/followups/account",
   "gmail/followups/recent",
@@ -164,8 +172,8 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^browser\/tasks\/browser_[a-f0-9]{32}\/captured-login\/(claim|dismiss)$/,
   /^connectors\/(gmail|calendar|drive|contacts)$/,
   /^connectors\/gmail\/accounts(\/[a-f0-9]{32})?$/,
-  /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/(scan|detail|notice|notice-source)$/,
-  /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/state\/(tracking|topics)\/(read|write)$/,
+  /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/(scan|detail|notice|notice-source|resolve|sync-hint)$/,
+  /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/state\/(tracking|topics|receipt_prefs)\/(read|write)$/,
   /^circle-rules\/rule_[a-z0-9][a-z0-9_-]{7,63}(\/toggle)?$/,
   /^agent-chat\/(history|conversations)\/[A-Za-z0-9_-]{1,256}$/,
   /^agent-chat\/history\/[A-Za-z0-9_-]{1,256}\/information-requests$/,
@@ -338,15 +346,22 @@ export async function ownerPodRequest(
       throw new Error("POD_PLAID_VAULT_REQUEST_REFUSED");
     }
   }
-  if (/^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\//.test(route) &&
-      (session.role !== "app" || !session.scopes.includes("pkm.read") || method !== "POST")) {
-    throw new Error("POD_MAIL_RECEIPT_READ_REFUSED");
+  if (/^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\//.test(route)) {
+    const isSyncHint = route.endsWith("/receipts/sync-hint");
+    if (
+      session.role !== "app" ||
+      !session.scopes.includes("pkm.read") ||
+      method !== (isSyncHint ? "GET" : "POST") ||
+      (isSyncHint && body != null)
+    ) {
+      throw new Error("POD_MAIL_RECEIPT_READ_REFUSED");
+    }
   }
   if (/^connectors\/gmail\/accounts\/[a-f0-9]{32}\/state\//.test(route) &&
       (session.role !== "app" || !session.scopes.includes(route.endsWith("/write") ? "pod.act" : "pkm.read") || method !== "POST")) {
     throw new Error("POD_MAIL_STATE_REQUEST_REFUSED");
   }
-  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
+  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "calendar/schedule/event", "calendar/schedule/brief", "calendar/meetings/library", "calendar/meetings/files", "calendar/meetings/file-link", "calendar/meetings/workspace", "calendar/sync", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
     const post = route.startsWith("gmail/followups/") || route.startsWith("calendar/") || route === "todos/suggestions";
     if (session.role !== "app" || !session.scopes.includes("pkm.read") ||
       method !== (post ? "POST" : "GET") || (!post && body != null)) {
@@ -569,10 +584,12 @@ export async function ownerPodRequest(
     : await ports.fetch(`${endpoint.url}/api/one/pod/${path}`, request);
   const staleForgetEpoch =
     route === "browser/sessions/forget" && response.status === 403;
+  const isOptionalCapabilityProbe =
+    /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/sync-hint$/.test(route);
   if (
     response.status === 401 ||
     staleForgetEpoch ||
-    (!chatTurn && method === "GET" && response.status === 404)
+    (!chatTurn && method === "GET" && response.status === 404 && !isOptionalCapabilityProbe)
   ) {
     const refreshed =
       typeof ownerPod.refreshEndpointFromHub === "function"

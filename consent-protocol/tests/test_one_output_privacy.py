@@ -77,6 +77,7 @@ def test_mail_selection_provider_ids_stay_out_of_wire_state():
         "temp:hussh:calendar_guest_recovery",
         "temp:hussh:calendar_request_scope",
         "temp:hussh:turn_started_at",
+        "temp:hussh:calendar_meeting_evidence",
     ],
 )
 def test_calendar_selection_provider_ids_stay_out_of_wire_state(key: str) -> None:

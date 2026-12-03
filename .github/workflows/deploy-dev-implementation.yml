@@ -932,6 +932,9 @@ jobs:
           if [[ "${DEV_TARGET:-shared-dev}" == "shared-dev" ]]; then
             SUBSTITUTIONS="${SUBSTITUTIONS}##_ACCOUNT_DELETION_CLEANUP_AUDIENCE=https://consent-protocol-621416509462.us-central1.run.app##_ACCOUNT_DELETION_CLEANUP_SERVICE_ACCOUNT_EMAIL=account-deletion-cleanup@hushh-pda-dev.iam.gserviceaccount.com"
             SUBSTITUTIONS="${SUBSTITUTIONS}##_SUPPORT_EMAIL_TEST_TO_SECRET=SUPPORT_EMAIL_TEST_TO##_SUPPORT_EMAIL_MODE_SECRET=SUPPORT_EMAIL_MODE##_SUPPORT_EMAIL_DELEGATED_USER_SECRET=SUPPORT_EMAIL_DELEGATED_USER##_SUPPORT_EMAIL_FROM_SECRET=SUPPORT_EMAIL_FROM"
+            # Bind Google Drive connector OAuth and document keys on shared Dev
+            # (parity with UAT and Production; secrets already exist in hushh-pda-dev).
+            SUBSTITUTIONS="${SUBSTITUTIONS}##_GOOGLE_DRIVE_OAUTH_CLIENT_ID_SECRET=GOOGLE_DRIVE_OAUTH_CLIENT_ID##_GOOGLE_DRIVE_OAUTH_CLIENT_SECRET_SECRET=GOOGLE_DRIVE_OAUTH_CLIENT_SECRET##_GOOGLE_DRIVE_PICKER_API_KEY_SECRET=GOOGLE_DRIVE_PICKER_API_KEY##_EXTERNAL_CONNECTOR_CREDENTIAL_KEY_SECRET=EXTERNAL_CONNECTOR_CREDENTIAL_KEY##_DRIVE_DOCUMENT_KEY_V1_SECRET=DRIVE_DOCUMENT_KEY_V1##_DRIVE_SHARING_KEY_V1_SECRET=DRIVE_SHARING_KEY_V1"
           fi
           # Google connections use the normalized OAuth secret names. Keep the
           # dev lane aligned with backend.cloudbuild.yaml so these optional

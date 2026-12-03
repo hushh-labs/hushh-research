@@ -500,3 +500,198 @@ async def test_incomplete_authority_generation_refuses_before_dispatch(agent, mo
         authorization="Bearer oidc", host=HOST, body=_push("renew-watch"), verifier=_verifier()
     )
     assert response.status_code == 404
+
+
+async def test_all_mail_watch_excludes_spam_trash_draft_and_rolls_back_via_kill_switch(
+    agent, monkeypatch
+):
+    _log, _tokens, google, seen = agent
+    google.on("POST", f"{h.GMAIL}/watch", {"historyId": "200", "expiration": "1890000000000"})
+    google.on(
+        "GET",
+        f"{h.GMAIL}/history",
+        {
+            "historyId": "215",
+            "history": [
+                {
+                    "messagesAdded": [
+                        {"message": {"id": "archived-receipt", "labelIds": ["CATEGORY_PURCHASES"]}},
+                        {"message": {"id": "spam-msg", "labelIds": ["SPAM"]}},
+                        {"message": {"id": "trash-msg", "labelIds": ["TRASH"]}},
+                        {"message": {"id": "draft-msg", "labelIds": ["DRAFT"]}},
+                    ]
+                }
+            ],
+        },
+    )
+
+    # Default enabled: watch excludes SPAM/TRASH/DRAFT and history omits INBOX filter.
+    monkeypatch.delenv("POD_GMAIL_WATCH_ALL_MAIL_ENABLED", raising=False)
+    doorbell = bell.PodGmailDoorbell(clock=lambda: 1700000000.0)
+    res = await doorbell.renew_watch()
+    assert res["status"] == "watching" and res["watch_scope"] == "all_mail"
+    watch_body = h.body(google.calls("POST", f"{h.GMAIL}/watch")[-1])
+    assert watch_body["labelFilterAction"] == "exclude"
+    assert watch_body["labelIds"] == ["SPAM", "TRASH", "DRAFT"]
+
+    await doorbell.ring({"emailAddress": h.EMAIL, "historyId": "215"})
+    hist_query = h.query(google.calls("GET", f"{h.GMAIL}/history")[-1])
+    assert "labelId" not in hist_query
+    assert seen == [["archived-receipt"]]
+
+    # Instant rollback via POD_GMAIL_WATCH_ALL_MAIL_ENABLED=false -> INBOX INCLUDE.
+    monkeypatch.setenv("POD_GMAIL_WATCH_ALL_MAIL_ENABLED", "false")
+    res_inbox = await doorbell.renew_if_due()
+    assert res_inbox["status"] == "watching" and res_inbox["watch_scope"] == "inbox"
+    rollback_body = h.body(google.calls("POST", f"{h.GMAIL}/watch")[-1])
+    assert rollback_body["labelIds"] == ["INBOX"]
+    assert rollback_body["labelFilterBehavior"] == "INCLUDE"
+
+
+async def test_multi_account_doorbell_isolation_and_content_free_sync_hint(agent):
+    from dataclasses import replace
+
+    from hushh_mcp.services import pod_connector_credentials as credentials
+    from hushh_mcp.services.pod_mail_accounts import public_account_id
+
+    _log, _tokens, google, _seen = agent
+    first = credentials.active_connector_credential("gmail")
+    second_acct = "b" * 32
+    second = replace(
+        first,
+        account_id=second_acct,
+        account_subject="second-google-sub",
+        credential_id="22222222-2222-4333-8444-555555555555",
+        account_email="second@example.com",
+    )
+    credentials.set_active_connector_credentials({"gmail": first, f"gmail:{second_acct}": second})
+    google.on("POST", f"{h.GMAIL}/watch", {"historyId": "300", "expiration": "1890000000000"})
+
+    doorbell = bell.PodGmailDoorbell(clock=lambda: 1700000000.0)
+    await doorbell.renew_watch()
+    google.on(
+        "GET", f"{h.GMAIL}/profile", {"emailAddress": "second@example.com", "historyId": "500"}
+    )
+    google.on("POST", f"{h.GMAIL}/watch", {"historyId": "500", "expiration": "1890000000000"})
+    await doorbell.renew_watch(account_id=second_acct)
+    google.on(
+        "GET",
+        f"{h.GMAIL}/history",
+        {"historyId": "520", "history": [{"messagesAdded": [{"message": {"id": "sec-m1"}}]}]},
+    )
+    await doorbell.ring({"emailAddress": "second@example.com", "historyId": "520"})
+
+    first_hint = await doorbell.get_receipt_sync_hint(public_account_id(first), first.credential_id)
+    second_hint = await doorbell.get_receipt_sync_hint(second_acct, second.credential_id)
+    assert first_hint == {
+        "pending_count": 0,
+        "latest_history_id": "300",
+        "watch_active": True,
+        "watch_expires_ms": 1890000000000,
+        "recovery_required": False,
+        "watch_scope": "all_mail",
+    }
+    assert second_hint == {
+        "pending_count": 1,
+        "latest_history_id": "520",
+        "watch_active": True,
+        "watch_expires_ms": 1890000000000,
+        "recovery_required": False,
+        "watch_scope": "all_mail",
+    }
+    serialized = json.dumps({"first": first_hint, "second": second_hint})
+    assert "second@example.com" not in serialized and "sec-m1" not in serialized
+
+
+async def test_expired_watch_404_recovery_pending_binding_disconnected_ring_and_multi_renew(
+    agent, monkeypatch
+):
+    from dataclasses import replace
+
+    from hushh_mcp.services import pod_connector_credentials as credentials
+    from hushh_mcp.services.pod_mail_accounts import public_account_id
+
+    _log, _tokens, google, _seen = agent
+    first = credentials.active_connector_credential("gmail")
+    second_acct = "b" * 32
+    second = replace(
+        first,
+        account_id=second_acct,
+        account_subject="second-google-sub",
+        credential_id="22222222-2222-4333-8444-555555555555",
+        account_email="second@example.com",
+    )
+    # Disconnected stale credential sharing second's email must be skipped in ring().
+    stale_acct = "c" * 32
+    stale_disconnected = replace(
+        second,
+        account_id=stale_acct,
+        credential_id="33333333-2222-4333-8444-555555555555",
+        status=credentials.STATUS_NEEDS_REAUTH,
+    )
+    credentials.set_active_connector_credentials(
+        {
+            "gmail": first,
+            f"gmail:{stale_acct}": stale_disconnected,
+            f"gmail:{second_acct}": second,
+        }
+    )
+
+    profile_seq = iter(
+        [
+            {"emailAddress": h.EMAIL, "historyId": "100"},
+            {"emailAddress": "second@example.com", "historyId": "500"},
+            {"emailAddress": "second@example.com", "historyId": "500"},
+            {"emailAddress": h.EMAIL, "historyId": "100"},
+            {"emailAddress": h.EMAIL, "historyId": "100"},
+        ]
+    )
+    google.on("GET", f"{h.GMAIL}/profile", lambda _req: next(profile_seq))
+    google.on("POST", f"{h.GMAIL}/watch", {"historyId": "100", "expiration": "1700000050000"})
+
+    # Multi-account renew_if_due renews BOTH connected accounts (skips disconnected stale_acct).
+    now = [1700000000.0]
+    doorbell = bell.PodGmailDoorbell(clock=lambda: now[0])
+    renewed = await doorbell.renew_if_due()
+    assert renewed["status"] == "watching" and renewed["accounts"] == 2
+    assert len(google.calls("POST", f"{h.GMAIL}/watch")) == 2
+
+    # Expired watch (now_ms >= watchExpiresMs) -> watch_active is False.
+    now[0] = 1700000100.0
+    expired_hint = await doorbell.get_receipt_sync_hint(
+        public_account_id(first), first.credential_id
+    )
+    assert expired_hint["watch_active"] is False
+
+    # ring() skips stale_disconnected and routes to connected second_acct, preserving pending["binding"]
+    # when target > newest!
+    google.on(
+        "GET",
+        f"{h.GMAIL}/history",
+        {"historyId": "510", "history": [{"messagesAdded": [{"message": {"id": "m-sec"}}]}]},
+    )
+    ring_res = await doorbell.ring({"emailAddress": "second@example.com", "historyId": "550"})
+    assert ring_res["status"] == "pending"
+    sec_point = await doorbell.stored_point(account_id=second_acct)
+    assert sec_point is not None
+    assert sec_point["pending"]["target"] == "550"
+    assert sec_point["pending"]["binding"]["credentialId"] == second.credential_id
+
+    # 404 history gap marks recovery_required=True in get_receipt_sync_hint.
+    google.on("GET", f"{h.GMAIL}/history", {"error": "gone"}, status=404)
+    with pytest.raises(bell.GmailDoorbellUnavailable, match="HISTORY_GAP_REQUIRES_RECOVERY"):
+        await doorbell.ring({"emailAddress": h.EMAIL, "historyId": "900"})
+    gap_hint = await doorbell.get_receipt_sync_hint(public_account_id(first), first.credential_id)
+    assert gap_hint["recovery_required"] is True
+
+    # RENEW_WATCH push uses renew_all_watches to cover all connected accounts.
+    before_watches = len(google.calls("POST", f"{h.GMAIL}/watch"))
+    push_resp = await pod_gmail_push.run_gmail_push(
+        authorization="Bearer oidc",
+        host=HOST,
+        body=_push("renew-watch"),
+        doorbell=doorbell,
+        verifier=_verifier(),
+    )
+    assert push_resp.status_code == 204
+    assert len(google.calls("POST", f"{h.GMAIL}/watch")) == before_watches + 2

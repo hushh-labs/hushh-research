@@ -4,6 +4,7 @@ import { detectCadence, merchantKey, merchantSeries } from "./receipt-cadence";
 import { formatMinor, toMinor } from "./receipt-money";
 import { type PriceRise, evaluatePriceRise, priceRiseSentence } from "./receipt-price-rise";
 import { receiptMoneyKind } from "./receipt-month-summary";
+import { resolveReceiptIconHint, type ReceiptIconHint } from "./receipt-category-contract";
 import type { NoticeFinding, NoticeKind } from "./receipt-notice";
 
 export type InsightKind = "duplicate_charge" | "missing_refund" | "price_rise" | "overlapping_plans";
@@ -38,7 +39,13 @@ export interface ReceiptInsight {
 }
 
 const DAY = 86_400_000;
-const SUBSCRIPTION_CATEGORIES = new Set(["Software & Subscriptions", "Subscription"]);
+const SUBSCRIPTION_ICON_HINTS = new Set<ReceiptIconHint>([
+  "software",
+  "entertainment",
+  "cloud",
+  "education",
+  "health",
+]);
 export const OVERLAP_MIN_PLANS = 3;
 export const REFUND_WAIT_DAYS = 7;
 export const DUPLICATE_WINDOW_DAYS = 3;
@@ -119,7 +126,8 @@ function overlappingPlans(rows: readonly RecentReceiptRow[]): ReceiptInsight[] {
   const byCurrency = new Map<string, InsightPlan[]>();
   for (const series of merchantSeries(rows)) {
     const row = rows.find((item) => item.id === series.points.at(-1)!.rowId)!;
-    if (row.recurrence !== "recurring" || !series.category || !SUBSCRIPTION_CATEGORIES.has(series.category)) continue;
+    const hint = resolveReceiptIconHint(row.iconHint, series.category);
+    if (row.recurrence !== "recurring" || !SUBSCRIPTION_ICON_HINTS.has(hint)) continue;
     if (rows.some((item) => !item.archived && merchantKey(item) === series.key.split("|")[0] && receiptMoneyKind(item) === "cancelled" && time(item) > series.points.at(-1)!.at.getTime())) continue;
     const latest = series.points.at(-1)!;
     const plan: InsightPlan = {

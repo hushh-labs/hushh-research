@@ -1,0 +1,15 @@
+/* The two-line account rows and the "Your calendars" dialog, on the app's own tokens so light and dark follow the theme. */
+.stack { display: grid; min-width: 0; gap: 1px; }
+.stack strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.stack small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
+.menuLabel { padding: 6px 14px 4px; color: var(--app-secondary-label); font-size: 14px; line-height: 20px; }
+.link { color: var(--app-accent); font-weight: 600; }
+.dialog { --foundation-title2-size: var(--profile-type-dialog-title-size, 20px); --foundation-title2-line: var(--profile-type-dialog-title-line, 28px); --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600); --foundation-title3-size: var(--profile-type-dialog-title-size, 20px); --foundation-title3-line: var(--profile-type-dialog-title-line, 28px); --foundation-title3-weight: var(--profile-type-dialog-title-weight, 600); display: grid; gap: .5rem; max-width: min(460px, calc(100vw - 32px)); padding: 1.35rem; font-family: var(--font-app-body), Inter, system-ui, sans-serif; }
+.dialogHead { padding-right: 2rem; text-align: left; }
+.list { display: grid; margin: 0; padding: 0; list-style: none; }
+.row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .85rem; min-height: 68px; border-top: 1px solid color-mix(in srgb, var(--app-secondary-label) 26%, transparent); }
+.badge { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: color-mix(in srgb, var(--app-accent) 16%, transparent); color: var(--app-accent); font-size: 17px; font-weight: 700; }
+.row .stack strong { font-size: 17px; line-height: 24px; }
+.action { min-height: 44px; padding: 0 .1rem; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-size: 16px; font-weight: 600; }
+.action:disabled { opacity: .55; }
+.foot { display: flex; justify-content: space-between; gap: 1rem; padding-top: .35rem; border-top: 1px solid color-mix(in srgb, var(--app-secondary-label) 26%, transparent); }

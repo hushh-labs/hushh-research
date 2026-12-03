@@ -34,11 +34,29 @@ from db.connection import DedicatedConnectionCapacityError, dedicated_connection
 from hushh_mcp.agents.email.runtime import (
     EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA,
     EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA,
+    EMAIL_RECEIPT_BATCH_RECONCILER_SCHEMA,
     load_email_gene,
     run_email_gene,
 )
+from hushh_mcp.operons.mail.category_contract import (
+    CATEGORY_EVIDENCE_MAX_CHARS,
+    CATEGORY_EVIDENCE_MIN_CHARS,
+    CATEGORY_MIN_CONFIDENCE,
+    normalize_dynamic_category,
+    normalize_icon_hint,
+    validate_owner_category_vocabulary,
+    validate_owner_merchant_overrides,
+)
 from hushh_mcp.operons.mail.currency import VALID_ISO4217_CODES
-from hushh_mcp.operons.mail.money_normalizer import parse_locale_decimal
+from hushh_mcp.operons.mail.merchant_domain import (
+    merchant_matches_domain,
+    resolve_sender_domain_hint,
+)
+from hushh_mcp.operons.mail.money_normalizer import (
+    format_canonical_decimal,
+    parse_locale_decimal,
+    parse_model_amount_value,
+)
 from hushh_mcp.operons.mail.receipt_grounding_plugin import (
     grounded_money_enabled,
     verify_grounded_money,
@@ -47,11 +65,18 @@ from hushh_mcp.operons.mail.receipt_jsonld import (
     extract_jsonld_from_payload,
     jsonld_evidence_text,
 )
+from hushh_mcp.operons.mail.receipt_reconciler import (
+    ReconcilerOutcome,
+    reconcile_receipt_batch,
+    reconciler_enabled,
+)
+from hushh_mcp.operons.mail.receipt_resolver_tools import compute_resolvable_signals
 from hushh_mcp.operons.mail.receipt_runner import (
     BatchBranchResult,
     batch_extractor_enabled,
     run_receipt_batches,
 )
+from hushh_mcp.operons.mail.text_hygiene import normalize_clean_text
 from hushh_mcp.runtime_settings import get_core_security_settings
 from hushh_mcp.services.calendar_email_followup_account import (
     SelectedMailAccessError,
@@ -68,7 +93,12 @@ from hushh_mcp.services.gmail_receipt_continuity import (
     bootstrap_window,
     should_scan_delta,
 )
-from hushh_mcp.services.gmail_receipt_documents import MAX_PDF_BYTES, html_fallback, pdf_candidates
+from hushh_mcp.services.gmail_receipt_documents import (
+    MAX_PDF_BYTES,
+    html_fallback,
+    pdf_candidates,
+    resolvable_attachments,
+)
 from hushh_mcp.services.gmail_receipt_history import HistoryPorts, scan_history_page
 from hushh_mcp.services.gmail_receipts_service import (
     GmailApiError,
@@ -132,6 +162,10 @@ _BATCH_TIMEOUT_SECONDS = 25.0
 _QUARANTINE_CONCURRENCY = 2
 _QUARANTINE_TIMEOUT_SECONDS = 14.0
 _QUARANTINE_MAX_PER_PAGE = 8
+_GMAIL_403_TRANSIENT_REASONS = frozenset(
+    {"rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "backendError"}
+)
+_MAX_ERROR_BODY_BYTES = 4_096
 _EXTRACTOR_RETRIES = 1
 # Transient model failures and unverifiable answers are asked once more. After
 # that, a transient failure fails the page typed so the device retries it, and
@@ -211,6 +245,10 @@ BatchExtractor = Callable[
     [Sequence[tuple[str, dict[str, Any], dict[str, Any]]], str, str],
     Awaitable[list[BatchBranchResult]],
 ]
+BatchReconciler = Callable[
+    [list[dict[str, Any]], Sequence[str], Sequence[dict[str, str]], str, str],
+    Awaitable[ReconcilerOutcome],
+]
 
 
 @dataclass(frozen=True)
@@ -220,17 +258,15 @@ class _MerchantRule:
     sender_domains: tuple[str, ...]
 
 
-_MERCHANT_RULES = (
-    _MerchantRule("Myntra", "myntra.com", ("myntra.com",)),
-    _MerchantRule("Amazon", "amazon.com", ("amazon.com", "amazon.in", "amazon.co.in")),
-    _MerchantRule("Apple", "apple.com", ("apple.com",)),
-    _MerchantRule("PayPal", "paypal.com", ("paypal.com",)),
-)
-
-# Fulfilment platforms can send mail from a merchant-owned parent domain while
-# describing a purchase from a different seller.  Those role subdomains are
-# evidence about the sender, not verified evidence of the transaction merchant.
-_NON_MERCHANT_SENDER_LABELS = frozenset({"delivery", "shipping", "ship-confirm", "tracking"})
+# Dynamic eTLD+1 sender-domain hint wrapper (replaces hardcoded 4-merchant list
+# while preserving the compatibility surface expected by unit tests).
+def _verified_merchant(
+    sender_domain: str | None, *, from_name: str | None = None
+) -> _MerchantRule | None:
+    hint = resolve_sender_domain_hint(sender_domain, from_name=from_name)
+    if hint.role != "direct_candidate" or not hint.registrable_domain or not hint.display_hint:
+        return None
+    return _MerchantRule(hint.display_hint, hint.registrable_domain, (hint.registrable_domain,))
 
 
 @dataclass
@@ -260,9 +296,7 @@ class _ScanLease:
 
 
 def _text(value: Any, maximum: int) -> str:
-    raw = value if isinstance(value, str) else ""
-    normalized = " ".join(raw.replace("\x00", " ").split())
-    return normalized[:maximum]
+    return normalize_clean_text(value, limit=maximum)
 
 
 def _header_map(message: dict[str, Any]) -> dict[str, str]:
@@ -289,21 +323,6 @@ def _sender(value: str) -> tuple[str | None, str | None, str | None]:
     if not local or not _DOMAIN.fullmatch(domain):
         return _text(name, 200) or None, None, None
     return _text(name, 200) or None, address, domain
-
-
-def _verified_merchant(sender_domain: str | None) -> _MerchantRule | None:
-    if not sender_domain:
-        return None
-    first_label = sender_domain.split(".", 1)[0]
-    if first_label in _NON_MERCHANT_SENDER_LABELS:
-        return None
-    for rule in _MERCHANT_RULES:
-        if any(
-            sender_domain == domain or sender_domain.endswith(f".{domain}")
-            for domain in rule.sender_domains
-        ):
-            return rule
-    return None
 
 
 def _iso_date(message: dict[str, Any], headers: dict[str, str]) -> str | None:
@@ -399,7 +418,8 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
     # model-visible body content at the existing 12 KB privacy boundary.
     combined = "\n".join(part for part in (subject, snippet, body, structured_jsonld_text) if part)
     from_name, from_email, sender_domain = _sender(headers.get("from", ""))
-    merchant = _verified_merchant(sender_domain)
+    sender_hint = resolve_sender_domain_hint(sender_domain, from_name=from_name)
+    merchant = _verified_merchant(sender_domain, from_name=from_name)
 
     receipt_signals: list[dict[str, str]] = []
     labels = {
@@ -578,6 +598,7 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
         "from_name": from_name,
         "from_email": from_email,
         "sender_domain": sender_domain,
+        "sender_domain_role": sender_hint.role,
         "verified_merchant": (
             {
                 "id": "merchant:sender_domain",
@@ -592,6 +613,7 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
         "order_candidates": order_candidates,
         "total_candidates": total_candidates,
         "event_candidates": event_candidates,
+        "resolvable_attachments": resolvable_attachments(message.get("payload")),
     }
 
 
@@ -805,51 +827,34 @@ def _validated_projection(
     category = model.get("category")
     category_confidence = model.get("category_confidence")
     category_evidence = model.get("category_evidence")
-    if category is None:
+    normalized_category = normalize_dynamic_category(category)
+    if normalized_category is None:
         raise GmailApiError(
             "Receipt category could not be verified against the message.",
             status_code=502,
             code="GMAIL_RECEIPT_EXTRACTION_UNVERIFIED",
         )
-    if category is not None:
-        supplied_text = " ".join(
-            str(evidence.get(key) or "")
-            for key in ("subject", "snippet", "body", "structured_jsonld_text")
-        )
-        if (
-            category
-            not in {
-                "Shopping",
-                "Food",
-                "Travel",
-                "Transport",
-                "Software & Subscriptions",
-                "Cloud & Infra",
-                "Bills",
-                "Uncategorized",
-                # Transitional values remain readable while an in-memory scan
-                # from an older bundle is still open.
-                "Subscription",
-                "Other",
-            }
-            or isinstance(category_confidence, bool)
-            or not isinstance(category_confidence, int | float)
-            or not 0.85 <= category_confidence <= 1
-            or not isinstance(category_evidence, str)
-            or not 8 <= len(category_evidence.strip()) <= 240
-            or " ".join(category_evidence.split()) not in " ".join(supplied_text.split())
-        ):
-            raise GmailApiError(
-                "Receipt category could not be verified against the message.",
-                status_code=502,
-                code="GMAIL_RECEIPT_EXTRACTION_UNVERIFIED",
-            )
-    elif category_confidence is not None or category_evidence is not None:
+    supplied_text = " ".join(
+        str(evidence.get(key) or "")
+        for key in ("subject", "snippet", "body", "structured_jsonld_text")
+    )
+    if (
+        isinstance(category_confidence, bool)
+        or not isinstance(category_confidence, int | float)
+        or not CATEGORY_MIN_CONFIDENCE <= category_confidence <= 1
+        or not isinstance(category_evidence, str)
+        or not CATEGORY_EVIDENCE_MIN_CHARS
+        <= len(category_evidence.strip())
+        <= CATEGORY_EVIDENCE_MAX_CHARS
+        or " ".join(category_evidence.split()) not in " ".join(supplied_text.split())
+    ):
         raise GmailApiError(
-            "Receipt extraction returned inconsistent category evidence.",
+            "Receipt category could not be verified against the message.",
             status_code=502,
-            code="GMAIL_RECEIPT_EXTRACTION_INVALID",
+            code="GMAIL_RECEIPT_EXTRACTION_UNVERIFIED",
         )
+    category = normalized_category
+    icon_hint = normalize_icon_hint(model.get("icon_hint"), category=category)
 
     event_type = model.get("event_type")
     event = _selected(evidence["event_candidates"], model.get("event_evidence_id"))
@@ -891,7 +896,7 @@ def _validated_projection(
             for key in ("subject", "snippet", "body", "from_name", "structured_jsonld_text")
         )
         and isinstance(merchant_evidence_id, str)
-        and merchant_evidence_id in {"merchant:document", "merchant:sender_name"}
+        and merchant_evidence_id in {"merchant:jsonld", "merchant:document", "merchant:sender_name"}
     )
     registry_merchant = (
         isinstance(merchant_name, str)
@@ -963,9 +968,17 @@ def _validated_projection(
                 status_code=502,
                 code="GMAIL_RECEIPT_EXTRACTION_UNVERIFIED",
             )
-        amount = float(total["amount"]) if total else None
-        amount_decimal = str(total["amount"]) if total else None
-        currency = str(total["currency"]) if total else None
+        if total:
+            currency = str(total["currency"])
+            total_dec = parse_model_amount_value(total.get("amount"), currency=currency)
+            amount = float(total_dec) if total_dec is not None else float(total["amount"])
+            amount_decimal = (
+                format_canonical_decimal(total_dec, currency) if total_dec is not None else None
+            )
+        else:
+            amount = None
+            amount_decimal = None
+            currency = None
         amount_excerpt = total.get("excerpt") if total else None
         meta_outcome = verify_grounded_money({"line_items": model.get("line_items")}, evidence)
         line_items = list(meta_outcome.line_items)
@@ -1010,21 +1023,37 @@ def _validated_projection(
     if enrichment.get("attention_state") not in {None, "none"}:
         add_source_evidence("attention", model.get("attention_evidence"))
 
+    derived_merchant_domain: str | None = None
+    if merchant_name and verified_merchant:
+        if registry_merchant or merchant_matches_domain(
+            merchant_name, verified_merchant["merchant_domain"]
+        ):
+            derived_merchant_domain = verified_merchant["merchant_domain"]
+
+    gmail_thread_id = _text(message.get("threadId"), 200) or None
+    resolvable_signals = compute_resolvable_signals(
+        amount=amount,
+        attention_state=enrichment.get("attention_state"),
+        attention_reason=enrichment.get("attention_reason"),
+        gmail_thread_id=gmail_thread_id,
+        has_resolvable_attachment=bool(evidence.get("resolvable_attachments")),
+        category=category,
+        merchant_name=merchant_name,
+        sender_domain_role=evidence.get("sender_domain_role"),
+    )
+
     return {
         "id": compatibility_id,
         "source_id": source_id,
         "receipt_key": source_id,
         "source_kind": "gmail_live",
         "category": category,
+        "icon_hint": icon_hint,
         "category_confidence": category_confidence,
         "gmail_message_id": message_id,
-        "gmail_thread_id": _text(message.get("threadId"), 200) or None,
+        "gmail_thread_id": gmail_thread_id,
         "merchant_name": merchant_name,
-        "merchant_domain": (
-            verified_merchant["merchant_domain"]
-            if merchant_name and verified_merchant and merchant_name == verified_merchant["name"]
-            else None
-        ),
+        "merchant_domain": derived_merchant_domain,
         "sender_domain": evidence["sender_domain"],
         "from_name": evidence["from_name"],
         "from_email": evidence["from_email"],
@@ -1035,6 +1064,7 @@ def _validated_projection(
         "line_items": line_items,
         "extraction_tier": extraction_tier,
         "amount_provenance": amount_provenance,
+        "resolvable_signals": resolvable_signals,
         "receipt_date": _iso_date(message, headers),
         "gmail_internal_date": _iso_date(message, headers),
         "subject": evidence["subject"] or None,
@@ -1173,6 +1203,7 @@ class GmailLiveReceiptsService:
         source_secret: bytes | None = None,
         extractor: Extractor | None = None,
         batch_extractor: BatchExtractor | None = None,
+        reconciler: BatchReconciler | None = None,
         model: Any | None = None,
     ) -> None:
         self._gmail = gmail or get_gmail_receipts_service()
@@ -1180,6 +1211,7 @@ class GmailLiveReceiptsService:
         self._source_secret = source_secret
         self._extractor = extractor or self._run_extractor
         self._batch_extractor = batch_extractor
+        self._reconciler = reconciler
         self._model = model
         self._active_scans: dict[str, _ScanLease] = {}
         self._active_owners_guard = asyncio.Lock()
@@ -1679,6 +1711,35 @@ class GmailLiveReceiptsService:
                 authority=authority, require_access=authority.require_access
             )
 
+    @staticmethod
+    async def _is_transient_403(response: httpx.Response) -> bool:
+        buf = bytearray()
+        try:
+            if response.is_stream_consumed:
+                buf.extend(response.content[:_MAX_ERROR_BODY_BYTES])
+            else:
+                async for chunk in response.aiter_raw():
+                    buf.extend(chunk[: _MAX_ERROR_BODY_BYTES - len(buf)])
+                    if len(buf) >= _MAX_ERROR_BODY_BYTES:
+                        break
+        except Exception:  # noqa: BLE001
+            return False
+        try:
+            payload = json.loads(buf)
+        except (ValueError, UnicodeError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        err = payload.get("error")
+        if not isinstance(err, dict):
+            return False
+        errors = err.get("errors")
+        if isinstance(errors, list):
+            for entry in errors:
+                if isinstance(entry, dict) and entry.get("reason") in _GMAIL_403_TRANSIENT_REASONS:
+                    return True
+        return err.get("reason") in _GMAIL_403_TRANSIENT_REASONS
+
     async def _get_once(
         self,
         *,
@@ -1718,6 +1779,13 @@ class GmailLiveReceiptsService:
                         code="GMAIL_REAUTH_REQUIRED",
                     )
                 if response.status_code == 403:
+                    if await self._is_transient_403(response):
+                        raise GmailApiError(
+                            "Gmail is temporarily unavailable.",
+                            status_code=503,
+                            code="GMAIL_PROVIDER_UNAVAILABLE",
+                            provider_status_code=403,
+                        )
                     raise GmailApiError(
                         "Reconnect Gmail to continue scanning receipts.",
                         status_code=401,
@@ -1962,6 +2030,7 @@ class GmailLiveReceiptsService:
                 "name": evidence["from_name"],
                 "email": evidence["from_email"],
                 "domain": evidence["sender_domain"],
+                "role": evidence.get("sender_domain_role", "invalid"),
             },
             "snippet": evidence["snippet"],
             "body_excerpt": evidence["body"],
@@ -2061,12 +2130,59 @@ class GmailLiveReceiptsService:
                     await asyncio.sleep(_EXTRACTOR_RETRY_DELAY_SECONDS)
         return item, evidence, None if item else "extractor_not_receipt"
 
+    async def _reconcile_projected_items(
+        self,
+        *,
+        finalized: list[tuple[dict[str, Any] | None, dict[str, Any], str | None]],
+        authority: _ReadAuthority,
+        consent_token: str,
+        owner_category_vocabulary: Sequence[str],
+        owner_merchant_overrides: Sequence[dict[str, str]],
+    ) -> None:
+        use_reconciler = self._reconciler is not None or (
+            reconciler_enabled()
+            and self._extractor == self._run_extractor
+            and run_email_gene is _DEFAULT_RUN_EMAIL_GENE
+        )
+        if not use_reconciler:
+            return
+        accepted = [item for item, _evidence, _reason in finalized if item is not None]
+        if not accepted:
+            return
+        for idx, item in enumerate(accepted):
+            item["_reconcile_ref"] = f"r{idx}"
+        try:
+            if self._reconciler is not None:
+                await self._reconciler(
+                    accepted,
+                    owner_category_vocabulary,
+                    owner_merchant_overrides,
+                    authority.user_id,
+                    consent_token,
+                )
+            else:
+                await reconcile_receipt_batch(
+                    accepted,
+                    user_id=authority.user_id,
+                    consent_token=consent_token,
+                    gene_loader=partial(load_email_gene, "agent_email_receipt_reconciler"),
+                    output_schema=EMAIL_RECEIPT_BATCH_RECONCILER_SCHEMA,
+                    owner_category_vocabulary=owner_category_vocabulary,
+                    owner_merchant_overrides=owner_merchant_overrides,
+                    model=self._model,
+                )
+        finally:
+            for item in accepted:
+                item.pop("_reconcile_ref", None)
+
     async def _project_messages(
         self,
         *,
         messages: list[dict[str, Any]],
         authority: _ReadAuthority,
         consent_token: str,
+        owner_category_vocabulary: Sequence[str] = (),
+        owner_merchant_overrides: Sequence[dict[str, str]] = (),
     ) -> list[tuple[dict[str, Any] | None, dict[str, Any], str | None]]:
         results: list[tuple[dict[str, Any] | None, dict[str, Any], str | None] | None] = [
             None
@@ -2113,6 +2229,13 @@ class GmailLiveReceiptsService:
                 results[orig_idx] = outcome
 
         finalized = [entry for entry in results if entry is not None]
+        await self._reconcile_projected_items(
+            finalized=finalized,
+            authority=authority,
+            consent_token=consent_token,
+            owner_category_vocabulary=owner_category_vocabulary,
+            owner_merchant_overrides=owner_merchant_overrides,
+        )
         unreadable = sum(reason == _UNREADABLE for _item, _evidence, reason in finalized)
         if not unreadable:
             return finalized
@@ -2150,10 +2273,18 @@ class GmailLiveReceiptsService:
         if not quarantine_refs:
             return
         deduped_refs = list(dict.fromkeys(quarantine_refs))
-        bounded_refs = deduped_refs[:_QUARANTINE_MAX_PER_PAGE]
-        for ref in deduped_refs[_QUARANTINE_MAX_PER_PAGE:]:
-            orig_idx, _msg, evidence, _mi = by_ref[ref]
-            results[orig_idx] = (None, evidence, _UNREADABLE)
+        if len(deduped_refs) > _QUARANTINE_MAX_PER_PAGE:
+            _logger.warning(
+                "live_receipt_batch_quarantine_overflow refs=%d cap=%d",
+                len(deduped_refs),
+                _QUARANTINE_MAX_PER_PAGE,
+            )
+            raise GmailApiError(
+                "Receipt extraction is temporarily unavailable.",
+                status_code=503,
+                code="GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE",
+            )
+        bounded_refs = deduped_refs
         quarantine_sem = asyncio.Semaphore(_QUARANTINE_CONCURRENCY)
         tasks = [
             asyncio.create_task(
@@ -2278,6 +2409,8 @@ class GmailLiveReceiptsService:
         incremental: bool = False,
         expected_account: str | None = None,
         account_id: str = "default",
+        owner_category_vocabulary: Sequence[str] = (),
+        owner_merchant_overrides: Sequence[dict[str, str]] = (),
     ) -> dict[str, Any]:
         # A process-local lease cannot fence another Cloud Run instance. A
         # nonblocking session lock shares the owner lane across instances;
@@ -2305,6 +2438,8 @@ class GmailLiveReceiptsService:
                         incremental=incremental,
                         expected_account=expected_account,
                         account_id=account_id,
+                        owner_category_vocabulary=owner_category_vocabulary,
+                        owner_merchant_overrides=owner_merchant_overrides,
                     )
         except DedicatedConnectionCapacityError:
             raise GmailApiError(
@@ -2334,9 +2469,13 @@ class GmailLiveReceiptsService:
         incremental: bool = False,
         expected_account: str | None = None,
         account_id: str = "default",
+        owner_category_vocabulary: Sequence[str] = (),
+        owner_merchant_overrides: Sequence[dict[str, str]] = (),
     ) -> dict[str, Any]:
         page = max(1, min(_MAX_PAGE, int(page)))
         per_page = max(1, min(_MAX_PER_PAGE, int(per_page)))
+        clean_vocab = validate_owner_category_vocabulary(list(owner_category_vocabulary))
+        clean_overrides = validate_owner_merchant_overrides(list(owner_merchant_overrides))
         try:
             async with asyncio.timeout(_DEADLINE_SECONDS):
                 authority = await self._authority(
@@ -2357,6 +2496,8 @@ class GmailLiveReceiptsService:
                         cursor=cursor,
                         page=page,
                         per_page=per_page,
+                        owner_category_vocabulary=clean_vocab,
+                        owner_merchant_overrides=clean_overrides,
                     )
                 continuation = (
                     self._read_scan_cursor(authority, cursor, page, per_page) if cursor else None
@@ -2471,6 +2612,8 @@ class GmailLiveReceiptsService:
                         messages=messages,
                         authority=authority,
                         consent_token=consent_token,
+                        owner_category_vocabulary=clean_vocab,
+                        owner_merchant_overrides=clean_overrides,
                     )
                 await self._require_current(authority=authority, require_access=require_access)
                 items = []
@@ -2598,13 +2741,19 @@ class GmailLiveReceiptsService:
         cursor: str | None,
         page: int,
         per_page: int,
+        owner_category_vocabulary: Sequence[str] = (),
+        owner_merchant_overrides: Sequence[dict[str, str]] = (),
     ) -> dict[str, Any]:
         return await scan_history_page(
             ports=HistoryPorts(
                 get=partial(self._get, authority=authority),
                 fetch_messages=partial(self._fetch_messages, authority=authority),
                 project_messages=partial(
-                    self._project_messages, authority=authority, consent_token=consent_token
+                    self._project_messages,
+                    authority=authority,
+                    consent_token=consent_token,
+                    owner_category_vocabulary=owner_category_vocabulary,
+                    owner_merchant_overrides=owner_merchant_overrides,
                 ),
                 require_current=partial(
                     self._require_current, authority=authority, require_access=require_access
@@ -2745,6 +2894,32 @@ class GmailLiveReceiptsService:
                 status_code=502,
                 code="GMAIL_PROVIDER_UNAVAILABLE",
             ) from None
+
+    async def resolve(
+        self,
+        *,
+        user_id: str,
+        source_id: str,
+        consent_token: str,
+        require_access: RequireAccess,
+        account_id: str = "default",
+        expected_account: str | None = None,
+        owner_category_vocabulary: Sequence[str] = (),
+        owner_merchant_overrides: Sequence[dict[str, str]] = (),
+    ) -> dict[str, Any]:
+        from hushh_mcp.services.gmail_receipt_resolver_service import resolve_live_receipt
+
+        return await resolve_live_receipt(
+            self,
+            user_id=user_id,
+            source_id=source_id,
+            consent_token=consent_token,
+            require_access=require_access,
+            account_id=account_id,
+            expected_account=expected_account,
+            owner_category_vocabulary=owner_category_vocabulary,
+            owner_merchant_overrides=owner_merchant_overrides,
+        )
 
 
 _live_receipts_service: GmailLiveReceiptsService | None = None

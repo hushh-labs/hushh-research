@@ -3,14 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { MailOverviewError, type OpenedOverviewMessage } from "@/lib/mail/mail-overview-client";
-import type { CompletedItem, MailBrief, MailCompleted } from "@/lib/mail/mail-brief-client";
-import { privateCompletedItems } from "@/lib/mail/private-mail-completed";
+import type { MailBrief } from "@/lib/mail/mail-brief-client";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
-import { areScheduledTasksAvailable, PodScheduledTasksClient, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
-import type { TodoListState } from "@/lib/services/todo-list-pkm-service";
 import type { DraftRequest } from "./mail-brief";
 import { MailBriefPanel } from "./mail-brief-panel";
 import { MailWhySheet, type WhyTarget } from "./mail-brief-why";
@@ -53,46 +50,6 @@ function briefPart(session: NonNullable<ReturnType<typeof usePrivateMailSession>
     refreshing: Boolean(data && session.briefUpdating),
     fetchedAt: data ? Date.parse(data.generatedAt) || 0 : 0,
   };
-}
-
-/** What One settled for this mailbox: its Tasks and the follow-ups it sent on a schedule. */
-function useCompleted(
-  mailbox: Mailbox,
-  userId: string | undefined,
-  savedTasks: Promise<TodoListState> | undefined,
-  revision: number,
-): BriefPart<MailCompleted> {
-  const [part, setPart] = useState<BriefPart<MailCompleted>>({ status: "loading", data: null, error: null, refreshing: false, fetchedAt: 0 });
-  const { account, connection } = mailbox;
-  useEffect(() => {
-    if (!savedTasks) {
-      setPart((old) => ({ ...old, status: old.data ? "ready" : "loading" }));
-      return;
-    }
-    const controller = new AbortController();
-    setPart((old) => ({ ...old, status: old.data ? "ready" : "loading", refreshing: Boolean(old.data), error: null }));
-    void (async () => {
-      const saved = await savedTasks;
-      let schedules: ScheduledTask[] | undefined;
-      if (userId && areScheduledTasksAvailable() && saved.tasks.some((task) => task.mailFollowup?.scheduleId)) {
-        // A scheduler that cannot answer only means no sent follow-up is listed; settled Tasks still are.
-        schedules = (await new PodScheduledTasksClient(userId).status(controller.signal).catch(() => undefined))?.tasks;
-      }
-      if (controller.signal.aborted) return;
-      setPart({
-        status: "ready",
-        data: { account, items: privateCompletedItems(saved.tasks, { account, connection }, schedules) },
-        error: null,
-        refreshing: false,
-        fetchedAt: Date.now(),
-      });
-    })().catch(() => {
-      if (!controller.signal.aborted)
-        setPart((old) => ({ ...old, status: "error", error: new MailOverviewError("retryable"), refreshing: false }));
-    });
-    return () => controller.abort();
-  }, [account, connection, userId, savedTasks, revision]);
-  return part;
 }
 
 /**
@@ -233,8 +190,6 @@ function PrivateRecentMail({ mailbox, onOpen }: { mailbox: Mailbox; onOpen: (row
  */
 export function PrivateMailOverview({
   mailbox,
-  userId,
-  savedTasks,
   onDraft,
   onOpenFollowups,
   onOpenReceipt,
@@ -242,8 +197,6 @@ export function PrivateMailOverview({
   onUnlock,
 }: {
   mailbox: PrivateMailAccount;
-  userId?: string;
-  savedTasks?: Promise<TodoListState>;
   onDraft: (request: PrivateDraftRequest) => void;
   onOpenFollowups: () => void;
   onOpenReceipt: (findingId: string) => void;
@@ -255,9 +208,7 @@ export function PrivateMailOverview({
     () => ({ account: mailbox.accountId, connection: mailbox.credentialId, address: mailbox.email ?? "" }),
     [mailbox.accountId, mailbox.credentialId, mailbox.email],
   );
-  const [revision, setRevision] = useState(0);
   const [why, setWhy] = useState<WhyTarget | null>(null);
-  const completed = useCompleted(box, userId, savedTasks, revision);
   const brief = useMemo(() => (session ? briefPart(session) : null), [session]);
   const retry = session?.retryBrief;
 
@@ -315,7 +266,6 @@ export function PrivateMailOverview({
       <MailBriefPanel
         inlineSuggestions
         brief={brief}
-        completed={completed}
         ownerInitial={ownerInitial}
         draftBusy={null}
         draftFailure={null}
@@ -325,17 +275,9 @@ export function PrivateMailOverview({
           onDraft({ sourceId: request.sourceId, title: info?.title ?? "Follow up", expectation: info?.expectation ?? "Reply to this message." });
         }}
         onOpenReceipt={onOpenReceipt}
-        onViewSent={(item: CompletedItem) =>
-          setWhy({
-            title: item.title,
-            evidence: [{ sourceId: item.sourceId, from: item.viewLabel ? (item.to ?? "Them") : "You", on: noDate, direction: item.viewLabel ? "received" : "sent", quote: "" }],
-            openFirst: true,
-          })
-        }
         onOpenFollowups={onOpenFollowups}
         onRetry={() => {
           retry?.();
-          setRevision((value) => value + 1);
         }}
         onReconnect={onReconnect}
         onUnlock={onUnlock}

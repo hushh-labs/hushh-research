@@ -242,8 +242,14 @@ describe("plaid-chat-client-tools", () => {
 
   it("negotiates Plaid and client Wiki tools cleanly across legacy vs upgraded pods", () => {
     expect(plaidConnectorToolVersion({ plaidConnectorToolVersion: 1 })).toBe(1);
+    expect(plaidConnectorToolVersion({ plaidConnectorToolVersion: 4 })).toBe(1);
+    expect(plaidConnectorToolVersion({ toolProtocols: { plaid: 4 } })).toBe(1);
+    expect(plaidConnectorToolVersion({ toolProtocols: { plaid: "bad" } })).toBe(0);
     expect(plaidConnectorToolVersion({})).toBe(0);
     expect(clientWikiRecallVersion({ clientWikiRecallVersion: 1 })).toBe(1);
+    expect(clientWikiRecallVersion({ clientWikiRecallVersion: 3 })).toBe(1);
+    expect(clientWikiRecallVersion({ toolProtocols: { wiki: 3 } })).toBe(1);
+    expect(clientWikiRecallVersion({ toolProtocols: { wiki: "bad" } })).toBe(0);
     expect(clientWikiRecallVersion({})).toBe(0);
 
     const rawInit: RequestInit = {

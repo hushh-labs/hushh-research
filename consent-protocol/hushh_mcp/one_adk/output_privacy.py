@@ -103,6 +103,7 @@ _PRIVATE_STATE_KEYS = frozenset(
         "temp:hussh:turn_started_at",
         "hussh:calendar_events_page",
         "hussh:calendar_event_attendees",
+        "temp:hussh:calendar_meeting_evidence",
     }
 )
 

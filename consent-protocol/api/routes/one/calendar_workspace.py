@@ -19,6 +19,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarAttendanceReview,
     CalendarAvailabilityWindow,
     CalendarBoardDay,
+    CalendarBoardRange,
     CalendarConflictConfirmRequest,
     CalendarConflictReviewRequest,
     CalendarDay,
@@ -32,6 +33,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarMeetingRequiredSelection,
     CalendarMeetingSelection,
     CalendarMeetingStatusBatch,
+    CalendarMeetingWorkspace,
     CalendarPublicOptions,
     CalendarRsvpConfirm,
     CalendarRsvpReview,
@@ -51,6 +53,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarOpeningWindow as CalendarOpeningWindow,
 )
 from hushh_mcp.services.calendar_directory_portraits import invitation_response_with_portraits
+from hushh_mcp.services.calendar_schedule_brief import BriefFacts
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.owner_placement_guard import (
     admit_hub_content,
@@ -90,6 +93,23 @@ async def calendar_board_day(
 
         response.headers["Cache-Control"] = "private, no-store"
         return await CalendarAccountBoardService().day(user_id=firebase_uid, **payload.model_dump())
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/board/range")
+async def calendar_board_range(
+    payload: CalendarBoardRange,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    try:
+        from hushh_mcp.services.calendar_account_board_service import CalendarAccountBoardService
+
+        response.headers["Cache-Control"] = "private, no-store"
+        return await CalendarAccountBoardService().events_between(
+            user_id=firebase_uid, **payload.model_dump()
+        )
     except Exception as exc:
         raise _http(exc) from exc
 
@@ -433,6 +453,99 @@ async def meeting_detail(
     return result
 
 
+@router.post("/meetings/workspace")
+async def meeting_workspace(
+    payload: CalendarMeetingWorkspace,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    """Notes, original text and verified findings for one exact occurrence of a meeting."""
+    from hushh_mcp.services.calendar_meeting_workspace import Target, build_workspace
+
+    response.headers["Cache-Control"] = "private, no-store"
+
+    def target(item) -> Target:
+        return Target(
+            item.calendar_id,
+            item.event_id,
+            item.date,
+            item.time_zone,
+            item.occurrence_id,
+            item.expected_grant,
+        )
+
+    try:
+        async with asyncio.timeout(40):
+            result = await build_workspace(
+                artifacts=_artifacts(payload.account_id),
+                owner_id=firebase_uid,
+                account_id=payload.account_id,
+                current=target(payload),
+                earlier=[
+                    target(item)
+                    for item in payload.earlier
+                    if item.account_id == payload.account_id
+                ],
+                known=[item.model_dump() for item in payload.known],
+                operation_id=payload.occurrence_id[:24],
+                include_text=False,
+            )
+        await admit_hub_content(firebase_uid, "one_calendar_meeting_workspace")
+        return result
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail={"message": "Meeting notes took too long to read. Try again."}
+        ) from exc
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/schedule/brief")
+async def schedule_brief(
+    payload: BriefFacts,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    """One's verified suggestions for a day. The model's wording, code's checks."""
+    from hushh_mcp.services.calendar_meeting_workspace import Target, prep_notes
+    from hushh_mcp.services.calendar_schedule_brief import BriefUnavailable, compose_brief
+
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        prep = []
+        for request in payload.prep_sources:
+            if not (request.account_id and request.calendar_id and request.event_id):
+                continue
+            notes = await prep_notes(
+                _artifacts(request.account_id),
+                owner_id=firebase_uid,
+                account_id=request.account_id,
+                meeting_ref=request.meeting_ref,
+                source_date=request.source_date,
+                target=Target(
+                    request.calendar_id,
+                    request.event_id,
+                    request.source_date,
+                    payload.time_zone,
+                    request.occurrence_id,
+                    request.expected_grant,
+                ),
+            )
+            if notes is not None:
+                prep.append(notes)
+        result = await compose_brief(
+            payload, prep, owner_id=firebase_uid, operation_id=f"{firebase_uid[:8]}:{payload.date}"
+        )
+        await admit_hub_content(firebase_uid, "one_calendar_schedule_brief")
+        return result
+    except BriefUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail={"message": "One's suggestions are unavailable right now."}
+        ) from exc
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
 @router.post("/meetings/requests", status_code=202)
 async def request_meeting_files(
     payload: CalendarMeetingFileRequest,
@@ -631,7 +744,7 @@ async def calendar_holds(
 ):
     """The owner's open holds, brought up to date first: expired holds are removed and an
     organizer's accepted invitation for exactly the held time clears its hold."""
-    from hushh_mcp.services.calendar_holds import hold_hours
+    from hushh_mcp.services.calendar_holds import hold_hours, holds_enabled
 
     try:
         response.headers["Cache-Control"] = "private, no-store"
@@ -642,6 +755,7 @@ async def calendar_holds(
         return {
             "holds": await holds.reconcile(user_id=firebase_uid, binding=binding),
             "hold_hours": hold_hours(),
+            "enabled": holds_enabled(),
         }
     except Exception as exc:
         raise _http(exc) from exc

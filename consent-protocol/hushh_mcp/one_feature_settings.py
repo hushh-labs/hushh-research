@@ -20,3 +20,15 @@ def one_todo_suggestions_enabled() -> bool:
     from hushh_mcp.runtime_settings import _clean_env
 
     return _clean_env("ONE_TODO_SUGGESTIONS_ENABLED").lower() == "true"
+
+
+def one_private_meeting_files_enabled() -> bool:
+    """Explicit rollout for a private agent reading its owner's meeting files and notes.
+
+    Off unless set, because it lets a private agent send meeting file states, links and (for the
+    original notes) note text to the owner's own signed-in session. See the Calendar private
+    meeting-file security review before turning it on.
+    """
+    from hushh_mcp.runtime_settings import _clean_env
+
+    return _clean_env("ONE_PRIVATE_MEETING_FILES_ENABLED").lower() == "true"

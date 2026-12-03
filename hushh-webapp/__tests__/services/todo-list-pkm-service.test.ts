@@ -711,3 +711,45 @@ describe("personal Task reminders", () => {
     expect(await TodoListPkmService.claimReminder(persistence, scheduled, at(0), () => false)).toBe(false);
   });
 });
+
+describe("Schedule's durable task links", () => {
+  const block = { eventRef: "ref-1", account: "work", start: "2026-12-03T09:00:00.000Z", end: "2026-12-03T09:30:00.000Z", status: "confirmed" as const, bookedAt: "2026-12-03T08:00:00.000Z" };
+  const followup = { series: "series", occurrenceRef: "occ", artifactRef: "art", revision: "7:2026", passageId: "art.2", start: 10, end: 60, date: "2026-12-02", quote: "Owner will send invites.", ownerQuote: "Owner", dueWording: "by Friday" };
+  const run = async (action: () => Promise<unknown>, tasks: unknown[]) => {
+    const save = mockSuccessfulWrite();
+    save.mockClear();
+    await action();
+    return save.mock.calls[0]![0].build({ ...coordinatorContext, currentDomainData: { _private: { tasks } } });
+  };
+  const saved = (plan: { domainData: Record<string, unknown> }) => (plan.domainData._private as { tasks: Record<string, unknown>[] }).tasks;
+
+  it("keeps a Focus block and a follow-up's evidence on their task through a read and a write, and drops a malformed one", () => {
+    const state = readTodoListState({ _private: { tasks: [{ ...task, focusBlock: block }, { ...task, id: "bad", focusBlock: { ...block, end: block.start } },
+      { ...task, id: "ok", meetingFollowup: followup }, { ...task, id: "nameless", meetingFollowup: { ...followup, ownerQuote: "" } }] } });
+    expect(state.tasks.find(item => item.id === task.id)?.focusBlock).toEqual(block);
+    expect(state.tasks.find(item => item.id === "bad")?.focusBlock).toBeUndefined();
+    expect(state.tasks.find(item => item.id === "ok")?.meetingFollowup).toEqual(followup);
+    expect(state.tasks.find(item => item.id === "nameless")?.meetingFollowup).toBeUndefined();
+  });
+
+  it("links a pending task to its booked block once, and never touches a finished or removed task", async () => {
+    const plan = await run(() => TodoListPkmService.recordFocusBlock(persistence, task.id, block), [task, { ...task, id: "done", status: "done" }]);
+    expect(saved(plan).find(item => item.id === task.id)).toMatchObject({ focusBlock: block });
+    expect(saved(plan).find(item => item.id === "done")).not.toHaveProperty("focusBlock");
+    const again = await run(() => TodoListPkmService.recordFocusBlock(persistence, task.id, block), [{ ...task, focusBlock: block }]);
+    expect(again).toMatchObject({ unchanged: true });
+    const finished = await run(() => TodoListPkmService.recordFocusBlock(persistence, "done", block), [{ ...task, id: "done", status: "done" }]);
+    expect(finished).toMatchObject({ unchanged: true });
+    expect(() => TodoListPkmService.recordFocusBlock(persistence, task.id, { ...block, end: block.start })).toThrow("Focus block is invalid.");
+  });
+
+  it("keeps a meeting follow-up as one task whose identity is the obligation's own, and never reopens or recreates a finished one", async () => {
+    const input = { id: "calendar_followup_abc", title: "Send customer invites by Friday", followup };
+    const created = await run(() => TodoListPkmService.trackMeetingFollowup(persistence, input), [task]);
+    expect(saved(created)[0]).toMatchObject({ id: input.id, status: "pending", sourceAgent: "calendar", type: "automatic", meetingFollowup: followup });
+    const finished = { ...task, id: input.id, status: "done" as const, completedAt: "2026-12-03T08:00:00.000Z" };
+    const repeated = await run(() => TodoListPkmService.trackMeetingFollowup(persistence, input), [finished]);
+    expect(repeated).toMatchObject({ unchanged: true });
+    expect(() => TodoListPkmService.trackMeetingFollowup(persistence, { ...input, followup: { ...followup, quote: "" } })).toThrow("Follow-up evidence is invalid.");
+  });
+});

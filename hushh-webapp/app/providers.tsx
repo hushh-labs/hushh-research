@@ -36,6 +36,7 @@ import { InitialContactsBridge } from "@/components/onboarding/initial-contacts-
 import { ReceiptDeviceSyncBridge } from "@/lib/mail/receipt-device-sync-bridge";
 import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
 import { VaultProvider, useVault } from "@/lib/vault/vault-context";
+import { PrivateMailSessionProvider } from "@/lib/mail/private-mail-session";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import {
@@ -191,6 +192,10 @@ const AppDomainProviders = memo(function AppDomainProviders({
       <PersonaProvider>
         <RiaSurfaceScopeSync />
         <VaultProvider>
+          {/* Mail's mailbox check lives above every route, as it did before the tab deck:
+              the Mail screens, the receipt sync and the header all read it. Without it
+              every owner is shown the shared layout. */}
+          <PrivateMailSessionProvider>
           <OneLocationInteractionSurfaceProvider>
             <AgentRuntimeStateProvider>
               <OneVoiceReadinessProvider>
@@ -248,6 +253,7 @@ const AppDomainProviders = memo(function AppDomainProviders({
               <LiveActivityBridge />
             </AgentRuntimeStateProvider>
           </OneLocationInteractionSurfaceProvider>
+          </PrivateMailSessionProvider>
         </VaultProvider>
       </PersonaProvider>
     </CacheProvider>

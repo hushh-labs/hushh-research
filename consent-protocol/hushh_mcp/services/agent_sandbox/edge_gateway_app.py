@@ -39,6 +39,9 @@ from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
 
 logger = logging.getLogger(__name__)
 
+# Pod routes that read a private agent's Meet and Drive files (see ONE_PRIVATE_MEETING_FILES_ENABLED).
+_PRIVATE_MEETING_FILE_DOORS = "api/one/pod/calendar/meetings/"
+
 SANDBOX_INTERNAL_PATH_FORBIDDEN = "SANDBOX_INTERNAL_PATH_FORBIDDEN"
 SANDBOX_OWNER_ID_INVALID = "SANDBOX_OWNER_ID_INVALID"
 SANDBOX_WAKING_CODE = "SANDBOX_WAKING"
@@ -223,6 +226,7 @@ class SandboxEdgeGatewayManager:
         consent_ed25519_public_keys: str | None = None,
         owner_feed_ed25519_public_keys: str | None = None,
         ios_connector_client_id: str | None = None,
+        private_meeting_files_enabled: bool = False,
         allowed_app_origins: Sequence[str] | str | None = None,
         sentinel_model_gateway_url: str | None = None,
         sentinel_vertex_project: str | None = None,
@@ -251,6 +255,9 @@ class SandboxEdgeGatewayManager:
         self.consent_ed25519_public_keys = (consent_ed25519_public_keys or "").strip()
         self.owner_feed_ed25519_public_keys = (owner_feed_ed25519_public_keys or "").strip()
         self.ios_connector_client_id = (ios_connector_client_id or "").strip()
+        # Default off. Only the hub-side deploy configuration can turn this on, after the Calendar
+        # private meeting-file security review is recorded (api-connectors-and-external.md).
+        self.private_meeting_files_enabled = bool(private_meeting_files_enabled)
         self.allowed_app_origins = _parse_allowed_origins(allowed_app_origins)
         self.sentinel_model_gateway_url = (sentinel_model_gateway_url or "").strip().rstrip("/")
         self.sentinel_vertex_project = (sentinel_vertex_project or "").strip()
@@ -412,6 +419,8 @@ class SandboxEdgeGatewayManager:
             payload["consent_ed25519_public_keys"] = self.consent_ed25519_public_keys
         if self.ios_connector_client_id:
             payload["ios_connector_client_id"] = self.ios_connector_client_id
+        if self.private_meeting_files_enabled:
+            payload["private_meeting_files_enabled"] = "true"
         if self.owner_feed_ed25519_public_keys:
             payload["owner_feed_ed25519_public_keys"] = self.owner_feed_ed25519_public_keys
         if self.allowed_app_origins:
@@ -1136,6 +1145,24 @@ def create_sandbox_edge_gateway_app(
             except SchedulerIdentityError:
                 raise HTTPException(403, detail={"code": "SCHEDULE_WORKER_REFUSED"}) from None
 
+        # The private meeting-file doors answer only while this gateway has them switched on. Checked per
+        # request, before a pod is leased, so turning the flag off here withdraws access for pods that are
+        # already active as well as new ones, and an off feature never wakes a pod.
+        if (
+            clean_sub.startswith(_PRIVATE_MEETING_FILE_DOORS)
+            and not manager.private_meeting_files_enabled
+        ):
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "detail": {
+                        "code": "CALENDAR_MEETING_FILES_NOT_ENABLED",
+                        "reason_code": "calendar_meeting_files_not_enabled",
+                    }
+                },
+                headers={**_cors_headers(request), "Cache-Control": "private, no-store"},
+            )
+
         body = await request.body()
         req_headers = _filter_headers(request.headers)
         req_headers["X-Forwarded-Prefix"] = f"/u/{hushh_id}"
@@ -1322,6 +1349,9 @@ def create_edge_gateway_from_env() -> FastAPI:
         deploy_env=os.environ.get("HUSHH_DEPLOY_ENV"),
         consent_ed25519_public_keys=os.environ.get("CONSENT_ED25519_PUBLIC_KEYS"),
         ios_connector_client_id=os.environ.get("GOOGLE_IOS_CONNECTOR_CLIENT_ID"),
+        private_meeting_files_enabled=(
+            (os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED") or "").strip().lower() == "true"
+        ),
         owner_feed_ed25519_public_keys=os.environ.get("OWNER_FEED_ED25519_PUBLIC_KEYS"),
         allowed_app_origins=(
             os.environ.get("CORS_ALLOWED_ORIGINS") or os.environ.get("POD_ALLOWED_APP_ORIGINS")

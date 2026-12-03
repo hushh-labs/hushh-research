@@ -3,7 +3,7 @@
 Status: current source for Overview and Follow-ups in a private agent. Receipts and Recurring keep their
 own contracts. Calendar follow-ups keep [their hub contract](calendar-email-followups.md).
 
-The private agent reads the owner's whole mailbox once, then only what changed. It never scans the
+The private agent reads the last 21 days of a newly connected mailbox once, then only what changed. It never scans the
 mailbox again to find out what is new, and it asks the model only about a conversation that is new or
 whose messages changed.
 
@@ -28,12 +28,14 @@ erasure closes its slot like the other projections. A disconnect removes only th
 ## How a run goes
 
 1. **Saved picture first.** If anything was saved, the first frame is that picture. Gmail has not been asked.
-2. **First scan.** Gmail pages (100 messages, newest first, Spam, Trash, drafts and the promotions, social
-   and forums categories left out) are read in order. Each conversation's exact messages come from one
-   `threads.get` in `minimal` format, so no body is fetched for a conversation that is already known.
-   The checkpoint (page token, the date reached, the `historyId` read just before the listing began) moves
-   forward only in the same write that saves the page's findings, so a crash can repeat a page and can
-   never skip one.
+2. **First scan.** Gmail pages (100 messages, newest first, only mail from the last 21 days, Spam,
+   Trash, drafts and the promotions, social and forums categories left out) are read in order. Each
+   conversation's exact messages come from one `threads.get` in `minimal` format, so no body is fetched
+   for a conversation that is already known. The checkpoint (page token, the date reached, the
+   `historyId` read just before the listing began) moves forward only in the same write that saves the
+   page's findings, so a crash can repeat a page and can never skip one. Mail older than 21 days is
+   not read when the mailbox is connected. A later reply in an older conversation is a change, so it is
+   read with its thread.
 3. **Bounded requests.** One request works for about 35 seconds, saves, and says `scan.paused`. The app
    asks again at once. Any replica of the pod resumes from the saved place. A page token Gmail stops
    honouring is replaced by a date bound from the oldest message reached.
@@ -56,9 +58,10 @@ erasure closes its slot like the other projections. A disconnect removes only th
 
 When the assessment version, the Overview output schema or the owner's model (provider, model and
 transport, which survive a restart; the pod's in-process selection counter does not) changes, nothing
-the owner can see is dropped. Every saved finding stays on screen while the mailbox is read again under
-the new rules, each conversation replacing its finding as it is assessed, and what the new read does not
-meet again is forgotten at the end. A different Google account under the same grant starts empty. A
+the owner can see is dropped. Every saved finding stays on screen while the last 21 days are read again under
+the new rules, each conversation replacing its finding as it is assessed. What the owner can see that those
+days do not reach is looked at too, so an old open action is assessed again and never dropped; what is
+left is forgotten at the end. A different Google account under the same grant starts empty. A
 selection that changes during a run saves nothing from that run.
 
 The object is bounded at 24 MiB. Quiet conversations are forgotten oldest first to make it fit. An open
@@ -87,8 +90,9 @@ obligation key and the source stay bound to the mailbox, so another mailbox cann
 - **Context caching and pooled runners.** Every Email gene call builds its own session and runner. A shared
   pool and a prompt cache belong to the ADK runtime that Receipts also uses, so they are not changed here.
   The ledger removes the repeated calls instead.
-- **Shared hosting.** No Shared Hub content route exists or is added for these. A shared owner is pointed
-  to Hosting settings, which is where the owner moves to a private agent.
+- **Shared hosting.** No Shared Hub content route exists or is added for these, so a shared owner's
+  Overview still comes from the hub's short window and tracked follow-ups still need a private agent.
+  Their screens use the same header placement and sections, with nothing added.
 
 Code: `consent-protocol/hushh_mcp/services/private_mail_brief_batches.py` (the run),
 `pod_mail_sync_state.py` (the sealed state), `mail_overview.py` (`scan_page`, `thread_states`,

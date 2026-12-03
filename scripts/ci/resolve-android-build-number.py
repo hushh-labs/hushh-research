@@ -75,8 +75,10 @@ def read_gradle_values(gradle_path: str) -> tuple[int, str | None]:
     return gradle_code, version_name
 
 
-def update_gradle_version_code(gradle_path: str, new_code: int) -> None:
-    """Update versionCode in build.gradle in-place."""
+def update_gradle_version_code(
+    gradle_path: str, new_code: int, version_name: str | None = None
+) -> None:
+    """Update versionCode (and optionally versionName) in build.gradle in-place."""
     try:
         with open(gradle_path, "r", encoding="utf-8") as handle:
             text = handle.read()
@@ -87,10 +89,20 @@ def update_gradle_version_code(gradle_path: str, new_code: int) -> None:
     if count == 0:
         die(f"could not find 'versionCode <num>' in {gradle_path}")
 
+    if version_name:
+        updated, name_count = re.subn(
+            r'(versionName\s+")[^"]+(")', f"\\g<1>{version_name}\\g<2>", updated
+        )
+        if name_count == 0:
+            die(f"could not find 'versionName \"...\"' in {gradle_path}")
+
     with open(gradle_path, "w", encoding="utf-8") as handle:
         handle.write(updated)
 
-    log(f"Updated {gradle_path} versionCode to {new_code}")
+    if version_name:
+        log(f"Updated {gradle_path} versionCode to {new_code} and versionName to {version_name}")
+    else:
+        log(f"Updated {gradle_path} versionCode to {new_code}")
 
 
 def mint_play_access_token(service_account_json_path: str) -> str:
@@ -230,13 +242,56 @@ def highest_play_version_code(token: str, package_name: str) -> int:
     return highest
 
 
-def resolve_next_version_code(gradle_code: int, play_latest: int) -> int:
-    """Return the next versionCode above both authoritative floors."""
+def resolve_next_version_code(
+    gradle_code: int,
+    play_latest: int,
+    *,
+    canonical_version: str | None = None,
+) -> int:
+    """Return the next versionCode above authoritative Play and canonical YY.M.N floors.
+
+    When canonical_version (YY.M.N) is supplied, computes YYMMNNNNR (R = 0..9)
+    via scripts/ci/release_version_control.py, picking the lowest slot R whose
+    code is strictly greater than play_latest and >= gradle_code (or strictly >
+    gradle_code when play_latest == 0 and gradle_code is already inside the same
+    YY.M.N slot range and local fallback is used). Fails closed if all 10 Store
+    resubmit slots (R = 0..9) for that YY.M.N train are exhausted.
+    """
     if gradle_code < 1:
         raise ValueError("Gradle versionCode must be positive")
     if play_latest < 0:
         raise ValueError("Google Play versionCode floor cannot be negative")
-    return max(play_latest, gradle_code) + 1
+    if not canonical_version:
+        return max(play_latest, gradle_code) + 1
+
+    import pathlib
+
+    ci_dir = str(pathlib.Path(__file__).resolve().parent)
+    if ci_dir not in sys.path:
+        sys.path.insert(0, ci_dir)
+    import release_version_control as rvc  # noqa: E402
+
+    for slot in range(10):
+        candidate = rvc.compute_android_version_code(canonical_version, resubmit_slot=slot)
+        if candidate > play_latest and candidate >= gradle_code:
+            return candidate
+    raise ValueError(
+        f"All 10 Android resubmit slots (R=0..9) for canonical version {canonical_version} "
+        f"are exhausted (play_latest={play_latest}, gradle_code={gradle_code}). "
+        f"Bump config/release-version.json via './bin/hushh release bump --next'."
+    )
+
+
+def read_canonical_release_version(release_version_file: str) -> str:
+    try:
+        with open(release_version_file, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        die(f"cannot read canonical release version file {release_version_file}: {exc}")
+    version = str(payload.get("version") or "").strip()
+    if not version:
+        die(f"canonical release version file {release_version_file} is missing 'version'")
+    return version
 
 
 def main() -> None:
@@ -254,32 +309,50 @@ def main() -> None:
         help=f"Path to app/build.gradle (default: {DEFAULT_GRADLE_PATH})",
     )
     parser.add_argument(
+        "--release-version-file",
+        help="Optional path to canonical config/release-version.json for YY.M.N + YYMMNNNNR stamping",
+    )
+    parser.add_argument(
         "--service-account-json",
         help="Path to Google Play Developer API Service Account JSON file",
     )
     parser.add_argument(
         "--update-gradle",
         action="store_true",
-        help="Update build.gradle in-place with the new versionCode",
+        help="Update build.gradle in-place with the resolved versionCode (and versionName if canonical)",
     )
     args = parser.parse_args()
 
     gradle_code, version_name = read_gradle_values(args.gradle_path)
     log(f"Local build.gradle versionCode: {gradle_code} (versionName: {version_name})")
 
+    canonical_version: str | None = None
+    if args.release_version_file and os.path.isfile(args.release_version_file):
+        canonical_version = read_canonical_release_version(args.release_version_file)
+        log(f"Canonical release version: {canonical_version}")
+
     play_latest = 0
     if args.service_account_json:
         token = mint_play_access_token(args.service_account_json)
         play_latest = highest_play_version_code(token, args.package_name)
 
-    next_version_code = resolve_next_version_code(gradle_code, play_latest)
+    try:
+        next_version_code = resolve_next_version_code(
+            gradle_code, play_latest, canonical_version=canonical_version
+        )
+    except ValueError as exc:
+        die(str(exc))
+
     log(
         f"gradle_current = {gradle_code}; play_latest = {play_latest}; "
+        f"canonical_version = {canonical_version or 'legacy'}; "
         f"next versionCode = {next_version_code}"
     )
 
     if args.update_gradle:
-        update_gradle_version_code(args.gradle_path, next_version_code)
+        update_gradle_version_code(
+            args.gradle_path, next_version_code, version_name=canonical_version
+        )
 
     print(next_version_code)
 

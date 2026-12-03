@@ -15,8 +15,9 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "@/components/icons";
+import { Capacitor } from "@capacitor/core";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
-import { ownerPodTurnRecoveryPanel } from "@/lib/agent/owner-pod-turn-errors";
+import { ownerPodTurnRecoveryAction } from "@/lib/agent/owner-pod-turn-errors";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 import { isAndroid } from "@/lib/capacitor/platform";
@@ -269,6 +270,7 @@ type AgentBubbleProps = {
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
   onMailQuickAction?: (prompt: string) => void;
+  onRefreshClient?: () => void;
 };
 
 function areSlotNodesEqual(prevNode: ReactNode, nextNode: ReactNode): boolean {
@@ -342,7 +344,8 @@ export function areAgentBubblePropsEqual(
     Boolean(prev.onRetryMemorySave) === Boolean(next.onRetryMemorySave) &&
     Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
     Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
-    Boolean(prev.onMailQuickAction) === Boolean(next.onMailQuickAction)
+    Boolean(prev.onMailQuickAction) === Boolean(next.onMailQuickAction) &&
+    Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient)
   );
 }
 
@@ -388,6 +391,7 @@ export const AgentBubble = memo(function AgentBubble({
   allowFinancePreviewStart = false,
   onConfirmFinanceAnalysis,
   onMailQuickAction,
+  onRefreshClient,
 }: AgentBubbleProps) {
   const backgroundCard = ephemeralCard ?? businessProfileCard;
   const [copied, setCopied] = useState(false);
@@ -888,8 +892,41 @@ export const AgentBubble = memo(function AgentBubble({
             </p>
           ) : null}
           {!isUser && isError ? (() => {
-            const recoveryPanel = ownerPodTurnRecoveryPanel(assistantText || message.errorNotice);
-            if (!recoveryPanel) return null;
+            const recoveryAction = ownerPodTurnRecoveryAction(
+              assistantText || message.errorNotice,
+              { isNative: Capacitor.isNativePlatform() },
+            );
+            if (!recoveryAction) return null;
+            if (recoveryAction === "update-app") {
+              return (
+                <p
+                  data-testid="agent-message-client-update-hint"
+                  className="mt-2 text-xs text-muted-foreground"
+                >
+                  Update One from the App Store or TestFlight to continue.
+                </p>
+              );
+            }
+            if (recoveryAction === "refresh") {
+              return (
+                <div className="mt-2.5">
+                  <button
+                    type="button"
+                    data-testid="agent-message-client-refresh-action"
+                    onClick={() => {
+                      if (onRefreshClient) {
+                        onRefreshClient();
+                      } else if (typeof window !== "undefined") {
+                        window.location.reload();
+                      }
+                    }}
+                    className="inline-flex h-8 touch-manipulation items-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-xs font-semibold text-foreground transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                  >
+                    Refresh One
+                  </button>
+                </div>
+              );
+            }
             return (
               <div className="mt-2.5">
                 <button
@@ -900,13 +937,13 @@ export const AgentBubble = memo(function AgentBubble({
                     openProfilePane(
                       window.location.pathname,
                       window.location.search,
-                      { panel: recoveryPanel, detail: null },
+                      { panel: recoveryAction, detail: null },
                       { returnsToOrigin: true },
                     );
                   }}
                   className="inline-flex h-8 touch-manipulation items-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-xs font-semibold text-foreground transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
                 >
-                  {recoveryPanel === "software-updates" ? "Open Agent updates" : "Open Hosting"}
+                  {recoveryAction === "software-updates" ? "Open Agent updates" : "Open Hosting"}
                 </button>
               </div>
             );

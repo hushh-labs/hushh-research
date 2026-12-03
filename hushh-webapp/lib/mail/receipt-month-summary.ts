@@ -1,5 +1,5 @@
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
-import { toMinor } from "./receipt-money";
+import { toMinorPreferDecimal } from "./receipt-money";
 
 /**
  * What a saved receipt means for money, decided from its confirmed lifecycle only. A receipt whose
@@ -46,7 +46,7 @@ export function summarizeMonth(rows: readonly RecentReceiptRow[]): MonthSummary 
     if (kind !== "payment" && kind !== "refund") continue;
     if (kind === "payment") paymentCount += 1;
     else refundCount += 1;
-    const minor = toMinor(row.amount, row.currency);
+    const minor = toMinorPreferDecimal(row.amount, row.amountDecimal, row.currency);
     if (minor === null || !row.currency) {
       unknownAmountCount += 1;
       continue;

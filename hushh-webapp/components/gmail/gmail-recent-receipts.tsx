@@ -19,32 +19,51 @@ import { ReceiptCollectionOverview, receiptCollectionOverview } from "./receipt-
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { MailActionButton as Button } from "./mail-action-button";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import {
-  Receipt,
-  ShoppingBag,
-  ForkKnife,
-  AirplaneTilt,
-  Car,
-  CreditCard,
-  FileText,
-  Cloud,
-} from "@/components/icons";
+import { ChevronRight, Loader2, ScanSearch } from "@/components/icons";
 import { SectionHeader } from "@/components/app-ui/page-sections";
 import { surfaceDataTableShellClassName } from "@/lib/morphy-ux/surfaces";
 import {
-  DEFAULT_FILTERS, TYPE_FILTERS, filterReceiptRows, loadFilterSelection, saveFilterSelection, type ReceiptFilterSelection,
+  DEFAULT_FILTERS,
+  TYPE_FILTERS,
+  buildDynamicCategoryOptions,
+  filterReceiptRows,
+  loadFilterSelection,
+  saveFilterSelection,
+  type ReceiptFilterSelection,
 } from "@/lib/mail/receipt-filters";
+import {
+  getReceiptCategoryVisual,
+  merchantMonogram,
+  resolveReceiptIconHint,
+  type ReceiptIconHint,
+} from "@/lib/mail/receipt-icon-system";
+import {
+  applyReceiptPreferencesToRows,
+  loadReceiptPreferencesWithRevision,
+  readCachedReceiptPreferences,
+  saveReceiptPreferencesWithRevision,
+  upsertReceiptCategoryOverride,
+  type ReceiptPreferencesV1,
+  type ReceiptPrefsSession,
+} from "@/lib/mail/receipt-preferences";
+import { ReceiptCategoryPicker, type CategoryPickerOption } from "./receipts/receipt-category-picker";
 import type { ReceiptInsight } from "@/lib/mail/receipt-insights";
 import { summarizeMonth } from "@/lib/mail/receipt-month-summary";
 import { calendarDatePattern, parseReceiptDate } from "@/lib/mail/receipt-date";
 import { InsightCard, InsightReviewSheet, InsightsSheet, useCancellationConfirmation, useNoticeInsights } from "./receipts/receipt-insights-ui";
 import { MonthHeader, ReceiptControls, ReceiptRowButton } from "./receipts/receipt-list-ui";
+import {
+  useReceiptAutoEnrich,
+  type ReceiptResolveOutcome,
+  type ResolveReceiptHandler,
+} from "./receipts/use-receipt-auto-enrich";
 import { useReceiptTracking } from "./receipts/receipt-tracking-context";
 import { pendingCancellations } from "@/lib/mail/receipt-tracking";
 import {
   buildReceiptLogoUrl,
   buildRecentReceiptRows,
   formatReceiptAmount,
+  receiptAmountProvenanceLabel,
   receiptSelectionKey,
   receiptStatusLabel,
   receiptAttentionLabel,
@@ -66,31 +85,27 @@ import { getVerifiedReceiptMerchant, resolveVerifiedReceiptMerchantBrand } from 
 
 const RECEIPT_LOGO_TIMEOUT_MS = 5000;
 
-const CATEGORY_ICONS = {
-  Shopping: ShoppingBag,
-  Food: ForkKnife,
-  Travel: AirplaneTilt,
-  Transport: Car,
-  "Software & Subscriptions": CreditCard,
-  "Cloud & Infra": Cloud,
-  Subscription: CreditCard,
-  Bills: FileText,
-  Uncategorized: Receipt,
-  Other: Receipt,
-};
-
-const CATEGORY_COLORS = {
-  Shopping: "text-blue-500",
-  Food: "text-emerald-500",
-  Travel: "text-indigo-500",
-  Transport: "text-cyan-600",
-  "Software & Subscriptions": "text-violet-500",
-  "Cloud & Infra": "text-sky-600",
-  Subscription: "text-violet-500",
-  Bills: "text-amber-600",
-  Uncategorized: "text-slate-500",
-  Other: "text-slate-500",
-};
+function resolveFailureCopy(error: unknown): string {
+  const code = typeof (error as { code?: unknown })?.code === "string"
+    ? (error as { code: string }).code
+    : null;
+  const status = typeof (error as { status?: unknown })?.status === "number"
+    ? (error as { status: number }).status
+    : null;
+  if (code === "GMAIL_RECEIPT_RESOLVE_BUSY" || status === 503) {
+    return "Deep receipt resolution is busy. Please try again shortly.";
+  }
+  if (
+    (error instanceof DOMException && error.name === "TimeoutError") ||
+    (error instanceof Error && error.name === "TimeoutError") ||
+    code === "GMAIL_RECEIPT_EXTRACTION_TIMEOUT" ||
+    code === "GMAIL_RECEIPT_SCAN_TIMEOUT" ||
+    status === 504
+  ) {
+    return "Checking receipt details took too long. Please try again.";
+  }
+  return "Couldn’t check receipt details right now.";
+}
 
 function subscribeToConnectivity(onChange: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
@@ -111,11 +126,15 @@ export function ReceiptMerchantLogo({
   logoDomain,
   providerUrlTemplate,
   category = null,
+  iconHint = null,
+  displayKind = "merchant",
 }: {
   merchantName: string;
   logoDomain: string | null;
   providerUrlTemplate?: string | null;
   category?: ReceiptCategory | null;
+  iconHint?: ReceiptIconHint | null;
+  displayKind?: "merchant" | "category" | "generic";
 }) {
   const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
   const [loadedLogoUrl, setLoadedLogoUrl] = useState<string | null>(null);
@@ -128,13 +147,36 @@ export function ReceiptMerchantLogo({
     providerUrlTemplate === undefined
       ? process.env.NEXT_PUBLIC_RECEIPT_LOGO_URL_TEMPLATE
       : providerUrlTemplate;
+  // Privacy gate: buildReceiptLogoUrl allows ONLY reviewed domains in VERIFIED_LOGO_DOMAINS.
   const logoUrl = buildReceiptLogoUrl(configuredTemplate, logoDomain);
   const requestLogo = online && Boolean(logoUrl) && failedLogoUrl !== logoUrl;
   const showFallback = !requestLogo || loadedLogoUrl !== logoUrl;
   // A reviewed brand fallback affects the icon only, never receipt grouping or labels.
-  const fallbackCategory = category && category !== "Other" && category !== "Uncategorized"
-    ? category : (logoDomain ? resolveVerifiedReceiptMerchantBrand({ merchantName, merchantDomain: logoDomain })?.categoryFallback : null) ?? category;
-  const FallbackIcon = fallbackCategory ? CATEGORY_ICONS[fallbackCategory] : Receipt;
+  const hasSpecificCategory = Boolean(
+    category && category !== "Other" && category !== "Uncategorized",
+  );
+  const fallbackCategory = hasSpecificCategory
+    ? category
+    : (logoDomain
+        ? resolveVerifiedReceiptMerchantBrand({ merchantName, merchantDomain: logoDomain })?.categoryFallback
+        : null) ?? category;
+  const hasSpecificVisualCategory = Boolean(
+    fallbackCategory && fallbackCategory !== "Other" && fallbackCategory !== "Uncategorized",
+  );
+  const effectiveHint =
+    iconHint && iconHint !== "general"
+      ? iconHint
+      : resolveReceiptIconHint(null, fallbackCategory);
+  const visual = getReceiptCategoryVisual(effectiveHint, fallbackCategory);
+  const FallbackIcon = visual.icon;
+  const monogramText =
+    showFallback &&
+    !logoDomain &&
+    displayKind === "merchant" &&
+    !hasSpecificVisualCategory &&
+    effectiveHint === "general"
+      ? merchantMonogram(merchantName)
+      : null;
 
   useEffect(() => {
     if (!requestLogo || loadedLogoUrl === logoUrl) return;
@@ -142,26 +184,37 @@ export function ReceiptMerchantLogo({
     return () => window.clearTimeout(timeout);
   }, [requestLogo, loadedLogoUrl, logoUrl]);
 
+  const logoKind = !showFallback
+    ? "brand"
+    : monogramText
+      ? "monogram"
+      : hasSpecificVisualCategory || effectiveHint !== "general"
+        ? "category"
+        : "fallback";
+
   return (
     <span
       aria-hidden="true"
-      className="relative inline-flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] text-muted-foreground shadow-[var(--shadow-xs)]"
-      data-logo-kind={
-        showFallback
-          ? fallbackCategory && fallbackCategory !== "Other" && fallbackCategory !== "Uncategorized"
-            ? "category"
-            : "fallback"
-          : "brand"
-      }
+      className={cn(
+        "relative inline-flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-[color:var(--app-card-border-standard)] shadow-[var(--shadow-xs)]",
+        monogramText
+          ? visual.monogramBgClass
+          : "bg-[color:var(--app-card-surface-compact)] text-muted-foreground",
+      )}
+      data-logo-kind={logoKind}
       data-receipt-category={category || undefined}
       data-slot="receipt-merchant-logo"
       title={showFallback ? undefined : merchantName}
     >
       {showFallback ? (
-        <FallbackIcon
-          className={`size-[18px] ${CATEGORY_COLORS[fallbackCategory || "Other"]}`}
-          weight="regular"
-        />
+        monogramText ? (
+          <span className="text-[12px] font-semibold tracking-tight">{monogramText}</span>
+        ) : (
+          <FallbackIcon
+            className={`size-[18px] ${visual.toneClass}`}
+            weight="regular"
+          />
+        )
       ) : null}
       {requestLogo ? (
         // A repeated merchant uses an identical domain-only URL so the
@@ -180,6 +233,69 @@ export function ReceiptMerchantLogo({
         />
       ) : null}
     </span>
+  );
+}
+
+function ReceiptResolveAction({
+  online,
+  resolving,
+  error,
+  note,
+  onResolve,
+}: {
+  online: boolean;
+  resolving: boolean;
+  error: string | null;
+  note: string | null;
+  onResolve: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        "space-y-2",
+        error &&
+          "rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4 py-3 text-sm",
+      )}
+      data-testid="receipt-resolve-section"
+    >
+      {error ? (
+        <p className="text-muted-foreground" role="status">
+          {error}
+        </p>
+      ) : null}
+      <Button
+        className={`${mailStyles.wideAction} min-h-11 w-full`}
+        data-testid="receipt-resolve-button"
+        aria-busy={resolving}
+        disabled={!online || resolving}
+        type="button"
+        variant="outline"
+        onClick={onResolve}
+      >
+        {resolving ? (
+          <>
+            <Loader2 aria-hidden="true" className="mr-2 size-4 animate-spin" />
+            Checking details…
+          </>
+        ) : error ? (
+          "Try again"
+        ) : (
+          <>
+            <ScanSearch aria-hidden="true" className="mr-2 size-4" />
+            Resolve details
+          </>
+        )}
+      </Button>
+      {!online ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          Connect to the internet to check attachments or thread details.
+        </p>
+      ) : !error && note ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          {note}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -288,6 +404,12 @@ export function GmailRecentReceipts({
   openRequest = null,
   reviewRequest = null,
   showInsights = true,
+  prefsSession = null,
+  onSaveCategoryOverride,
+  resolvingKeys,
+  onResolveReceipt,
+  isScanning = false,
+  autoEnrichActive = true,
 }: {
   accountKey: string | null | undefined;
   /** Renders a section heading; the current receipts view shows its own header instead. */
@@ -301,6 +423,22 @@ export function GmailRecentReceipts({
   reviewRequest?: { id: string; nonce: number } | null;
   /** Earlier saved history belongs to another Mail account, so it never raises current insights. */
   showInsights?: boolean;
+  prefsSession?: ReceiptPrefsSession | null;
+  onSaveCategoryOverride?: (choice: {
+    category: string;
+    iconHint: ReceiptIconHint;
+    scope: "merchant" | "receipt";
+    merchantName: string | null;
+    receiptKey: string;
+  }) => Promise<void> | void;
+  /** Source keys currently undergoing on-demand deep resolution. */
+  resolvingKeys?: ReadonlySet<string> | readonly string[];
+  /** On-demand deep resolver for receipts with resolvable signals. */
+  onResolveReceipt?: ResolveReceiptHandler;
+  /** Pauses frugal background auto-enrich while a live scan is running. */
+  isScanning?: boolean;
+  /** Gates frugal background auto-enrich to when Receipts is active. */
+  autoEnrichActive?: boolean;
   receipts: readonly ReceiptListItem[];
   savedRows?: readonly RecentReceiptRow[];
   sourceKeyAliases?: Readonly<Record<string, string>>;
@@ -341,21 +479,206 @@ export function GmailRecentReceipts({
   const [detailError, setDetailError] = useState<string | null>(null);
   const [liveUnavailable, setLiveUnavailable] = useState<string | null>(null);
   const [detailAttempt, setDetailAttempt] = useState(0);
+  const online = useSyncExternalStore(
+    subscribeToConnectivity,
+    getConnectivitySnapshot,
+    () => true,
+  );
+  const [localResolvingKeys, setLocalResolvingKeys] = useState<readonly string[]>([]);
+  const [localResolvedEnrichment, setLocalResolvedEnrichment] = useState<
+    Readonly<Record<string, "resolved" | "unavailable">>
+  >({});
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [resolveNote, setResolveNote] = useState<string | null>(null);
+  const activeDetailKeyRef = useRef<string | null>(null);
+  activeDetailKeyRef.current = selectedReceiptKey;
+  const manualResolveAbortRef = useRef<{ controller: AbortController; key: string } | null>(null);
+  const setLocalResolving = useCallback((key: string, active: boolean) => {
+    setLocalResolvingKeys((prev) => {
+      const has = prev.includes(key);
+      if (active === has) return prev;
+      return active ? [...prev, key] : prev.filter((item) => item !== key);
+    });
+  }, []);
+  const abortManualResolve = useCallback(() => {
+    const activeResolve = manualResolveAbortRef.current;
+    if (!activeResolve) return;
+    manualResolveAbortRef.current = null;
+    activeResolve.controller.abort();
+    setLocalResolving(activeResolve.key, false);
+  }, [setLocalResolving]);
+  const resolvingSet = useMemo(() => {
+    const set = new Set<string>(localResolvingKeys);
+    if (resolvingKeys) {
+      for (const key of resolvingKeys) set.add(key);
+    }
+    return set;
+  }, [localResolvingKeys, resolvingKeys]);
+  const isRowResolving = useCallback(
+    (row: RecentReceiptRow) =>
+      resolvingSet.has(row.primaryReceiptKey) ||
+      row.sourceReceiptKeys.some((key) => resolvingSet.has(key)),
+    [resolvingSet],
+  );
   const tracking = useReceiptTracking();
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<ReceiptFilterSelection>(DEFAULT_FILTERS);
-  useEffect(() => setSelection(loadFilterSelection()), []);
+  const [preferences, setPreferences] = useState<ReceiptPreferencesV1 | null>(null);
+  const prefsRevisionRef = useRef(0);
+  const prefsMutationEpochRef = useRef(0);
+  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
+  const prefsUserId = prefsSession?.userId ?? null;
+  const prefsVaultKey = prefsSession?.vaultKey ?? null;
+  const prefsOwnerToken = prefsSession?.vaultOwnerToken ?? null;
+  const prefsMailbox = prefsSession?.privateMailbox;
+  const prefsMailboxKey = prefsMailbox ? `${prefsMailbox.accountId}:${prefsMailbox.credentialId}` : "";
+  const prefsSessionRef = useRef(prefsSession);
+  prefsSessionRef.current = prefsSession;
+  const filterScope =
+    prefsUserId || accountKey ? `${prefsUserId ?? ""}\u0000${accountKey ?? ""}` : null;
+  useEffect(() => {
+    setSelection(loadFilterSelection(filterScope));
+  }, [filterScope]);
+  const previousAccountKeyRef = useRef(accountKey);
+  useEffect(() => {
+    setLocalResolvedEnrichment({});
+    if (previousAccountKeyRef.current === accountKey) return;
+    previousAccountKeyRef.current = accountKey;
+    abortManualResolve();
+    setLocalResolvingKeys([]);
+    setSelectedRowId(null);
+    setSelectedReceiptKey(null);
+    setCategoryPickerOpen(false);
+    setResolveError(null);
+    setResolveNote(null);
+    setReceiptDetail(null);
+    setEmailExcerpt(null);
+    setSourceEvidence([]);
+    setDetailError(null);
+    setLiveUnavailable(null);
+  }, [accountKey, abortManualResolve]);
+  useEffect(() => {
+    let active = true;
+    const loadEpoch = ++prefsMutationEpochRef.current;
+    if (!prefsUserId || !prefsVaultKey || !prefsOwnerToken || !accountKey) {
+      setPreferences(null);
+      prefsRevisionRef.current = 0;
+      return () => { active = false; };
+    }
+    const session: ReceiptPrefsSession = {
+      userId: prefsUserId,
+      vaultKey: prefsVaultKey,
+      vaultOwnerToken: prefsOwnerToken,
+      privateMailbox: prefsMailbox,
+      isCurrent: () => active && (prefsSessionRef.current?.isCurrent?.() ?? true),
+    };
+    void readCachedReceiptPreferences(session, accountKey).then((cached) => {
+      if (active && prefsMutationEpochRef.current === loadEpoch && cached?.prefs) {
+        setPreferences(cached.prefs);
+        prefsRevisionRef.current = cached.revision;
+      }
+    });
+    void loadReceiptPreferencesWithRevision(session, accountKey).then((loaded) => {
+      if (active && prefsMutationEpochRef.current === loadEpoch) {
+        setPreferences(loaded.prefs);
+        prefsRevisionRef.current = loaded.revision;
+      }
+    });
+    return () => { active = false; };
+  }, [prefsUserId, prefsVaultKey, prefsOwnerToken, prefsMailboxKey, prefsMailbox, accountKey]);
   const [pageNavigation, setPageNavigation] = useState({ page: 1, revision: 0 });
   const displayPage = pageNavigation.page;
   const setDisplayPage = (page: number) => setPageNavigation(previous => ({ page, revision: previous.revision + 1 }));
-  const mailRows = useMemo(
+  const rawMailRows = useMemo(
     () => savedRows ?? buildRecentReceiptRows(receipts, accountKey),
     [accountKey, receipts, savedRows],
   );
+  const mailRows = useMemo(
+    () => applyReceiptPreferencesToRows(rawMailRows, preferences),
+    [rawMailRows, preferences],
+  );
   const rows = mailRows;
+  const categoryOptions = useMemo(() => buildDynamicCategoryOptions(rows), [rows]);
+  useEffect(() => {
+    const selectedCategory = selection.category ?? "all";
+    if (
+      selectedCategory !== "all" &&
+      rows.length > 0 &&
+      !categoryOptions.some((opt) => opt.value.toLowerCase() === selectedCategory.toLowerCase())
+    ) {
+      const healed = { ...selection, category: "all" };
+      setSelection(healed);
+      saveFilterSelection(healed, filterScope);
+    }
+  }, [categoryOptions, filterScope, rows.length, selection]);
+  const pickerOptions = useMemo<CategoryPickerOption[]>(() => {
+    const byKey = new Map<string, CategoryPickerOption>();
+    for (const opt of categoryOptions) {
+      byKey.set(opt.value.toLowerCase(), {
+        label: opt.label,
+        count: opt.count,
+        iconHint: opt.iconHint,
+      });
+    }
+    for (const custom of preferences?.custom_categories ?? []) {
+      const key = custom.label.toLowerCase();
+      if (!byKey.has(key)) {
+        byKey.set(key, { label: custom.label, count: 0, iconHint: custom.icon_hint });
+      }
+    }
+    return [...byKey.values()].sort(
+      (a, b) => b.count - a.count || a.label.localeCompare(b.label),
+    );
+  }, [categoryOptions, preferences]);
   const selectedRow = useMemo(
     () => rows.find((row) => row.id === selectedRowId || Boolean(selectedReceiptKey && row.sourceReceiptKeys.includes(sourceKeyAliases?.[selectedReceiptKey] ?? selectedReceiptKey))) || null,
     [rows, selectedRowId, selectedReceiptKey, sourceKeyAliases],
+  );
+  const canEditCategory = Boolean(prefsSession || onSaveCategoryOverride);
+  const selectedMerchantCount = useMemo(() => {
+    if (!selectedRow || selectedRow.displayKind !== "merchant") return 0;
+    const key = selectedRow.merchantName.trim().toLowerCase();
+    return rows.filter(
+      (row) => row.displayKind === "merchant" && row.merchantName.trim().toLowerCase() === key,
+    ).length;
+  }, [rows, selectedRow]);
+  const handleSaveCategoryChoice = useCallback(
+    async (choice: { category: string; iconHint: ReceiptIconHint; scope: "merchant" | "receipt" }) => {
+      if (!selectedRow) return;
+      const merchantName = selectedRow.displayKind === "merchant" ? selectedRow.merchantName : null;
+      const previousPrefs = preferences;
+      const nextPrefs = upsertReceiptCategoryOverride(previousPrefs, {
+        scope: choice.scope,
+        merchantName,
+        receiptKey: selectedRow.primaryReceiptKey,
+        category: choice.category,
+        iconHint: choice.iconHint,
+      });
+      const mutationEpoch = ++prefsMutationEpochRef.current;
+      if (prefsSession && accountKey) {
+        const saved = await saveReceiptPreferencesWithRevision(prefsSession, accountKey, nextPrefs, {
+          expectedRevision: prefsRevisionRef.current,
+          previous: previousPrefs,
+        });
+        if (prefsMutationEpochRef.current === mutationEpoch) {
+          prefsRevisionRef.current = saved.revision;
+          setPreferences(saved.prefs);
+        }
+      } else if (prefsMutationEpochRef.current === mutationEpoch) {
+        setPreferences(nextPrefs);
+      }
+      setReceiptDetail((prev) =>
+        prev ? { ...prev, category: choice.category, icon_hint: choice.iconHint } : prev,
+      );
+      if (onSaveCategoryOverride) {
+        await onSaveCategoryOverride({
+          ...choice,
+          merchantName,
+          receiptKey: selectedRow.primaryReceiptKey,
+        });
+      }
+    },
+    [accountKey, onSaveCategoryOverride, preferences, prefsSession, selectedRow],
   );
   const filteredRows = useMemo(
     () => filterReceiptRows(rows, selection, search).sort((left, right) => receiptTimestamp(right) - receiptTimestamp(left)),
@@ -363,7 +686,7 @@ export function GmailRecentReceipts({
   );
   const changeSelection = (next: ReceiptFilterSelection) => {
     setSelection(next);
-    saveFilterSelection(next);
+    saveFilterSelection(next, filterScope);
     setDisplayPage(1);
   };
   const { insights, caption: insightCaption, canRetry: insightCanRetry, retry: retryInsights } = useNoticeInsights(mailRows);
@@ -396,7 +719,7 @@ export function GmailRecentReceipts({
   }, [reviewRequest, insights]);
   const pageCount = Math.max(1, Math.ceil(filteredRows.length / 10));
   const requestedPage = Math.min(displayPage, pageCount);
-  const scope = `${search}\u0000${selection.date}:${selection.type}\u0000${requestedPage}\u0000${pageNavigation.revision}`;
+  const scope = `${search}\u0000${selection.date}:${selection.type}:${selection.category ?? "all"}\u0000${requestedPage}\u0000${pageNavigation.revision}`;
   const [windowState, setWindowState] = useState({ rows: filteredRows, scope, first: filteredRows[0]?.id, start: 0 });
   let start = windowState.start;
   if (windowState.rows !== filteredRows || windowState.scope !== scope) {
@@ -412,6 +735,28 @@ export function GmailRecentReceipts({
     () => groupReceiptRowsByMonth(visibleRows),
     [visibleRows],
   );
+  const handleAutoResolvedItem = useCallback(
+    (key: string, result: ReceiptResolveOutcome) => {
+      if (result.status === "resolved" && result.item) {
+        setLocalResolvedEnrichment((prev) => ({ ...prev, [key]: "resolved" }));
+        if (activeDetailKeyRef.current === key) {
+          setReceiptDetail(result.item);
+          onReceiptDetailLoaded?.(result.item);
+        }
+      } else {
+        setLocalResolvedEnrichment((prev) => ({ ...prev, [key]: "unavailable" }));
+      }
+    },
+    [onReceiptDetailLoaded],
+  );
+  useReceiptAutoEnrich({
+    enabled: Boolean(autoEnrichActive && online && !isScanning && onResolveReceipt),
+    visibleRows,
+    accountKey,
+    onResolveReceipt,
+    onResolvingChange: setLocalResolving,
+    onResolvedItem: handleAutoResolvedItem,
+  });
   const selectedListReceipt = useMemo(
     () =>
       receipts.find(
@@ -492,16 +837,64 @@ export function GmailRecentReceipts({
   ]);
 
   const closeDetail = useCallback(() => {
+    abortManualResolve();
+    setCategoryPickerOpen(false);
     setSelectedRowId(null);
     setSelectedReceiptKey(null);
     setReceiptDetail(null);
     setEmailExcerpt(null);
     setSourceEvidence([]);
     setDetailError(null);
+    setResolveError(null);
+    setResolveNote(null);
     window.requestAnimationFrame(() => {
       selectedRowTriggerRef.current?.focus({ preventScroll: true });
     });
-  }, []);
+  }, [abortManualResolve]);
+
+  useEffect(() => {
+    abortManualResolve();
+    setResolveError(null);
+    setResolveNote(null);
+  }, [selectedReceiptKey, abortManualResolve]);
+
+  useEffect(
+    () => () => {
+      abortManualResolve();
+    },
+    [abortManualResolve],
+  );
+
+  const handleManualResolve = useCallback(async () => {
+    if (!selectedReceiptKey || !onResolveReceipt || !online) return;
+    if (manualResolveAbortRef.current) return;
+    const targetKey = selectedReceiptKey;
+    const controller = new AbortController();
+    manualResolveAbortRef.current = { controller, key: targetKey };
+    setResolveError(null);
+    setResolveNote(null);
+    setLocalResolving(targetKey, true);
+    try {
+      const result = await onResolveReceipt(targetKey, { signal: controller.signal });
+      if (controller.signal.aborted || activeDetailKeyRef.current !== targetKey) return;
+      if (result.status === "resolved" && result.item) {
+        setReceiptDetail(result.item);
+        onReceiptDetailLoaded?.(result.item);
+        setLocalResolvedEnrichment((prev) => ({ ...prev, [targetKey]: "resolved" }));
+      } else {
+        setLocalResolvedEnrichment((prev) => ({ ...prev, [targetKey]: "unavailable" }));
+        setResolveNote("No additional details were found in attachments or thread.");
+      }
+    } catch (error) {
+      if (controller.signal.aborted || activeDetailKeyRef.current !== targetKey) return;
+      setResolveError(resolveFailureCopy(error));
+    } finally {
+      if (manualResolveAbortRef.current?.controller === controller) {
+        manualResolveAbortRef.current = null;
+        setLocalResolving(targetKey, false);
+      }
+    }
+  }, [onReceiptDetailLoaded, onResolveReceipt, online, selectedReceiptKey, setLocalResolving]);
 
   const receiptDate = receiptDetail
     ? formatReceiptDate(
@@ -527,17 +920,25 @@ export function GmailRecentReceipts({
   const detailLineItems = receiptDetail?.line_items?.length
     ? receiptDetail.line_items
     : selectedRow?.lineItems ?? [];
-  const detailSourceLabel = (() => {
-    const tier = receiptDetail?.extraction_tier ?? selectedRow?.extractionTier ?? null;
-    const provenance = receiptDetail?.amount_provenance ?? selectedRow?.amountProvenance ?? null;
-    if (tier === "tier0_structured" || provenance === "structured_jsonld") {
-      return "Structured receipt";
-    }
-    if (provenance === "pdf_attachment") {
-      return "Attached PDF";
-    }
-    return null;
-  })();
+  const detailSourceLabel = receiptAmountProvenanceLabel(
+    receiptDetail?.amount_provenance ?? selectedRow?.amountProvenance ?? null,
+    receiptDetail?.extraction_tier ?? selectedRow?.extractionTier ?? null,
+  );
+  const selectedEnrichment =
+    (selectedReceiptKey ? localResolvedEnrichment[selectedReceiptKey] : undefined) ??
+    (selectedRow?.enrichmentState === "resolved" || receiptDetail?.enrichment_state === "resolved"
+      ? "resolved"
+      : selectedRow?.enrichmentState ?? receiptDetail?.enrichment_state ?? "none");
+  const selectedSignals = selectedRow?.resolvableSignals?.length
+    ? selectedRow.resolvableSignals
+    : (receiptDetail?.resolvable_signals ?? []);
+  const showResolveAction = Boolean(
+    onResolveReceipt && selectedSignals.length > 0 && selectedEnrichment !== "resolved",
+  );
+  const isSelectedResolving = Boolean(
+    selectedReceiptKey &&
+      (resolvingSet.has(selectedReceiptKey) || (selectedRow && isRowResolving(selectedRow))),
+  );
 
   const fallback = (
     <ReceiptScrollContinuity scope={scope}>
@@ -557,7 +958,13 @@ export function GmailRecentReceipts({
           } : null}
         />
       ) : null}
-      <ReceiptControls search={search} onSearch={(value) => { setSearch(value); setDisplayPage(1); }} selection={selection} onSelection={changeSelection} />
+      <ReceiptControls
+        search={search}
+        onSearch={(value) => { setSearch(value); setDisplayPage(1); }}
+        selection={selection}
+        onSelection={changeSelection}
+        categoryOptions={categoryOptions}
+      />
       <div
         aria-label={`${TYPE_FILTERS.find((option) => option.value === selection.type)?.label || "All types"} receipts`}
         className="space-y-4"
@@ -580,6 +987,7 @@ export function GmailRecentReceipts({
                   {group.rows.map((row) => (
                     <ReceiptRowButton
                       key={row.id}
+                      resolving={isRowResolving(row)}
                       onSelect={(selected, trigger) => {
                         selectedRowTriggerRef.current = trigger;
                         setSelectedRowId(selected.id);
@@ -640,7 +1048,9 @@ export function GmailRecentReceipts({
             <ReceiptMerchantLogo
               merchantName={detailIdentity?.displayName || selectedRow.merchantName}
               logoDomain={detailIdentity ? detailBrand?.logoDomain ?? null : selectedRow.logoDomain}
-              category={detailIdentity?.category || selectedRow.category}
+              category={selectedRow.category || detailIdentity?.category}
+              iconHint={selectedRow.iconHint}
+              displayKind={selectedRow.displayKind}
             />
           ) : null
         }
@@ -700,14 +1110,35 @@ export function GmailRecentReceipts({
                   selectedRow?.attentionIsPrediction || receiptDetail.attention_is_prediction,
                 )}
               />
-              <ReceiptDetailRow
-                label="Category"
-                value={
-                  receiptDetail.category === "Other"
-                    ? "Uncategorized"
-                    : receiptDetail.category
-                }
-              />
+              {canEditCategory ? (
+                <div className="grid grid-cols-[minmax(0,0.36fr)_minmax(0,0.64fr)] items-center gap-3 py-2">
+                  <dt className={`${mailStyles.support} text-muted-foreground`}>Category</dt>
+                  <dd className="min-w-0 text-right">
+                    <button
+                      type="button"
+                      data-testid="receipt-category-edit-trigger"
+                      onClick={() => setCategoryPickerOpen(true)}
+                      className={`${mailStyles.rowName} inline-flex min-h-9 min-w-0 max-w-full items-center justify-end gap-1 rounded-full px-2 py-1 text-right text-foreground transition-colors hover:bg-foreground/[0.06]`}
+                    >
+                      <span className="min-w-0 truncate [unicode-bidi:isolate]">
+                        {selectedRow?.category === "Other"
+                          ? "Uncategorized"
+                          : selectedRow?.category || (receiptDetail.category === "Other" ? "Uncategorized" : receiptDetail.category) || "Uncategorized"}
+                      </span>
+                      <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                    </button>
+                  </dd>
+                </div>
+              ) : (
+                <ReceiptDetailRow
+                  label="Category"
+                  value={
+                    selectedRow?.category === "Other"
+                      ? "Uncategorized"
+                      : selectedRow?.category || (receiptDetail.category === "Other" ? "Uncategorized" : receiptDetail.category)
+                  }
+                />
+              )}
               <ReceiptDetailRow
                 label="Document"
                 value={receiptDocumentLabel(selectedRow?.documentKind || receiptDetail.document_kind)}
@@ -758,7 +1189,7 @@ export function GmailRecentReceipts({
                       className="flex items-baseline justify-between gap-3 py-2 text-sm first:pt-0 last:pb-0"
                       key={`${lineItem.description}:${index}`}
                     >
-                      <span className="min-w-0 break-words text-foreground">
+                      <span className="min-w-0 break-words text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]">
                         {formatReceiptPassage(lineItem.description)}
                         {lineItem.quantity && lineItem.quantity !== 1 ? (
                           <span className="ml-1.5 text-xs text-muted-foreground">
@@ -818,7 +1249,7 @@ export function GmailRecentReceipts({
                 <p className={`${mailStyles.sourceGroup} text-muted-foreground`}>
                   {emailExcerpt.label}
                 </p>
-                <p className="whitespace-pre-wrap break-words text-sm leading-6 text-foreground">
+                <p className="whitespace-pre-wrap break-words text-sm leading-6 text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]">
                   {formatReceiptPassage(emailExcerpt.text)}
                 </p>
               </div>
@@ -832,7 +1263,7 @@ export function GmailRecentReceipts({
                 <ul className="space-y-2">
                   {sourceEvidence.map((evidence, index) => (
                     <li
-                      className="text-sm leading-5 text-foreground"
+                      className="break-words text-sm leading-5 text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]"
                       key={`${evidence.kind}:${index}`}
                     >
                       <span className="font-normal capitalize">
@@ -845,12 +1276,31 @@ export function GmailRecentReceipts({
                 </ul>
               </div>
             ) : null}
+            {showResolveAction ? (
+              <ReceiptResolveAction
+                online={online}
+                resolving={isSelectedResolving}
+                error={resolveError}
+                note={resolveNote}
+                onResolve={() => void handleManualResolve()}
+              />
+            ) : null}
             {detailBrand?.homepageUrl ? (
               <ReceiptMerchantVisit key={detailBrand.homepageUrl} homepageUrl={detailBrand.homepageUrl} />
             ) : null}
           </div>
         ) : null}
       </AdaptiveDetailSurface>
+      <ReceiptCategoryPicker
+        open={categoryPickerOpen && Boolean(selectedRow)}
+        onOpenChange={setCategoryPickerOpen}
+        currentCategory={selectedRow?.category ?? receiptDetail?.category ?? null}
+        currentIconHint={selectedRow?.iconHint ?? receiptDetail?.icon_hint ?? null}
+        merchantName={selectedRow?.displayKind === "merchant" ? selectedRow.merchantName : null}
+        merchantReceiptCount={selectedMerchantCount}
+        options={pickerOptions}
+        onSave={handleSaveCategoryChoice}
+      />
       <InsightsSheet
         open={insightsOpen}
         onOpenChange={setInsightsOpen}
@@ -884,7 +1334,7 @@ export function GmailRecentReceipts({
     })) },
     ...visibleGroups.map(group => ({ key: "month:" + group.key, title: group.label, rows: group.rows.map(row => ({
       key: "receipt:" + row.id, label: row.merchantName,
-      detail: [formatReceiptAmount(row.currency, row.amount), row.archived ? "Previously saved · reconciliation needed" : row.sourceUnavailable ? "Source unavailable · " + receiptSecondaryLabel(row) : receiptSecondaryLabel(row)].filter(Boolean).join(" · "),
+      detail: [formatReceiptAmount(row.currency, row.amount, row.amountDecimal), row.archived ? "Previously saved · reconciliation needed" : row.sourceUnavailable ? "Source unavailable · " + receiptSecondaryLabel(row) : receiptSecondaryLabel(row)].filter(Boolean).join(" · "),
       web: true, run: () => { selectedRowTriggerRef.current = null; setSelectedRowId(row.id); setSelectedReceiptKey(row.primaryReceiptKey); },
     })) })),
     ...(!visibleGroups.length ? [{ key: "receipt-empty", rows: [{ key: "empty", label: rows.length ? "No receipts match this view." : "No saved receipts yet. New receipts will appear after the next update." }] }] : []),
@@ -913,7 +1363,7 @@ function ReceiptDetailRow({
   return (
     <div className="grid grid-cols-[minmax(0,0.36fr)_minmax(0,0.64fr)] gap-3 py-3">
       <dt className={`${mailStyles.support} text-muted-foreground`}>{label}</dt>
-      <dd className={`${mailStyles.rowName} break-words text-right text-foreground`}>
+      <dd className={`${mailStyles.rowName} min-w-0 break-words text-right text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]`}>
         {normalizedValue}
       </dd>
     </div>

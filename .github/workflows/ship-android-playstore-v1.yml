@@ -430,11 +430,18 @@ jobs:
             echo "Google Play service account is required to resolve versionCode." >&2
             exit 1
           fi
+          RELEASE_ARGS=()
+          if [ -f "config/release-version.json" ]; then
+            RELEASE_ARGS+=(--release-version-file config/release-version.json)
+          fi
           NEXT_CODE="$("${RUNNER_TEMP}/play-venv/bin/python" scripts/ci/resolve-android-build-number.py \
             --service-account-json "$PLAY_SERVICE_ACCOUNT_PATH" \
+            "${RELEASE_ARGS[@]}" \
             --update-gradle)"
+          VERSION_NAME="$(sed -nE 's/.*versionName[[:space:]]+"([^"]+)".*/\1/p' hushh-webapp/android/app/build.gradle | head -n 1)"
           echo "next_version_code=${NEXT_CODE}" >> "$GITHUB_OUTPUT"
-          echo "Resolved next Android versionCode: ${NEXT_CODE}"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Android release: versionName=${VERSION_NAME} versionCode=${NEXT_CODE} (clock: UTC)"
 
       - name: Install web dependencies
         shell: bash
@@ -593,6 +600,7 @@ jobs:
         shell: bash
         env:
           DRY_RUN: ${{ inputs.dry_run }}
+          VERSION_NAME: ${{ steps.versioning.outputs.version_name }}
           VERSION_CODE: ${{ steps.versioning.outputs.next_version_code }}
           RELEASE_SHA: ${{ steps.resolve.outputs.sha }}
           PRIVATE_ARTIFACT_OUTCOME: ${{ steps.private_artifact.outcome }}
@@ -601,6 +609,7 @@ jobs:
           {
             printf '## Hushh One Android Play Store Ship\n\n'
             printf -- '- **Target Track**: `%s`\n' "$TARGET_TRACK"
+            printf -- '- **Version Name**: `%s` (Release Clock: `UTC`)\n' "${VERSION_NAME:-unknown}"
             printf -- '- **Version Code**: `%s`\n' "$VERSION_CODE"
             printf -- '- **Package Name**: `%s`\n' "$ANDROID_PACKAGE_NAME"
             printf -- '- **Source SHA**: `%s`\n' "$RELEASE_SHA"

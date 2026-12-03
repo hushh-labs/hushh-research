@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from email.utils import getaddresses
 from typing import Any
 
+from hushh_mcp.operons.mail.merchant_domain import registrable_domain as _registrable_domain
 from hushh_mcp.services.gmail_receipt_amounts import NUMBER, receipt_currency
 
 MAX_PROVIDERS = 6
@@ -128,10 +129,7 @@ def norm(text: str) -> str:
 
 
 def registrable_domain(domain: str) -> str:
-    labels = domain.lower().strip(".").split(".")
-    if len(labels) <= 2:
-        return ".".join(labels)
-    return ".".join(labels[-3:] if ".".join(labels[-2:]) in _TWO_LEVEL else labels[-2:])
+    return _registrable_domain(domain)
 
 
 @dataclass(frozen=True)
