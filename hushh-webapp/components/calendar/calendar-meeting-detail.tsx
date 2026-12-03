@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
+import { bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { readPrivateEventDetail, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
 import { seriesKey, shiftDate, dayBounds, occurrenceKey } from "@/lib/calendar/calendar-schedule-model";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -16,19 +17,31 @@ export type MeetingExtras = {
   privateOwner: boolean;
 };
 
+/** One calendar month before a civil date, with the day held to that month's length (31 Mar gives 28 Feb). */
+export function monthBefore(date: string): string {
+  const [year, month, day] = date.split("-").map(Number) as [number, number, number];
+  const first = new Date(Date.UTC(year, month - 2, 1));
+  const length = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, "0")}-${String(Math.min(day, length)).padStart(2, "0")}`;
+}
+/** How far ahead to look for the next occurrence of a series. */
+const AHEAD_DAYS = 28;
+
 /**
  * What the meeting detail needs beyond the day read.
  *
  * A shared owner's day read already carries guests and notes. A private owner's day read is
  * deliberately lean, so the one opened meeting's detail is read from their own agent by its
- * keyed identifier. Earlier and later occurrences of a recurring meeting come from one bounded
- * range read around the opened date; each keeps its own event id, so files are never matched by title.
+ * keyed identifier. The occurrences of a recurring meeting come from two bounded range reads: the
+ * preceding calendar month up to yesterday, and the next few weeks. Each keeps its own event id, so
+ * files are never matched by title.
  */
 export function useMeetingExtras({ userId, event, date, zone, accountEmail, getIdToken }: {
   userId: string; event: CalendarEventSummary | null; date: string; zone: string; accountEmail: string | null; getIdToken: () => Promise<string>;
 }): MeetingExtras | null {
   const privateOwner = knownConnectorCustody(userId) === true;
-  const key = event ? `${occurrenceKey(event)}:${date}:${zone}` : "";
+  const today = bookingLocalFields(new Date().toISOString(), zone).date;
+  const key = event ? `${occurrenceKey(event)}:${date}:${zone}:${today}` : "";
   const [state, setState] = useState<{ key: string; detail: Partial<CalendarEventSummary> | null; occurrences: CalendarEventSummary[] }>({ key: "", detail: null, occurrences: [] });
   const token = useRef(getIdToken);
   useEffect(() => { token.current = getIdToken; });
@@ -49,8 +62,11 @@ export function useMeetingExtras({ userId, event, date, zone, accountEmail, getI
           organizer: value.detail.organizer ? { email: value.detail.organizer.email, displayName: value.detail.organizer.display_name } : event.organizer,
           attendees: value.detail.attendees.map(person => ({ email: person.email, display_name: person.display_name ?? null, response_status: person.response_status ?? null, self: person.self === true })),
         } as Partial<CalendarEventSummary>)).catch(() => null) : Promise.resolve(null),
-        series ? readScheduleRange({ ...auth, startDate: shiftDate(date, -27), endDate: shiftDate(date, 13), timeZone: zone, accountId: event.account_id, accountEmail })
-          .then(value => value.accounts.flatMap(account => account.events).filter(item => seriesKey(item) === series)).catch(() => []) : Promise.resolve([] as CalendarEventSummary[]),
+        series ? Promise.all([
+          readScheduleRange({ ...auth, startDate: monthBefore(today), endDate: shiftDate(today, -1), timeZone: zone, accountId: event.account_id, accountEmail }),
+          readScheduleRange({ ...auth, startDate: today, endDate: shiftDate(today, AHEAD_DAYS), timeZone: zone, accountId: event.account_id, accountEmail }),
+        ].map(read => read.then(value => value.accounts.flatMap(account => account.events).filter(item => seriesKey(item) === series)).catch(() => [] as CalendarEventSummary[])))
+          .then(parts => parts.flat()) : Promise.resolve([] as CalendarEventSummary[]),
       ]);
       if (isCurrent()) setState({ key, detail, occurrences: range });
     })();
