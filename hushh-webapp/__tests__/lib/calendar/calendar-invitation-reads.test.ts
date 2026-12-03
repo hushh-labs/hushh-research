@@ -68,9 +68,11 @@ describe("Invitations reads for either hosting", () => {
     await expect(readInvitationCheck({ ...auth, ...window, event: { id: digest, calendar_id: "" } as CalendarInvitation, timeZone: "UTC", custody: "private" })).rejects.toBeInstanceOf(GoogleCalendarError);
   });
 
-  it("finds an offer's hold by the invitation it was made for, and never asks a private agent for holds", async () => {
+  it("finds an offer's hold by the invitation it was made for: a private agent asks itself, a shared owner the hub", async () => {
     mocks.custody.mockResolvedValue(true);
+    mocks.pod.mockResolvedValue(Response.json({ holds: [], hold_hours: 24, enabled: false }));
     expect(await readInvitationHolds(auth)).toMatchObject({ offersEnabled: false });
+    expect(mocks.pod.mock.calls[0]![0]).toBe("actions/calendar/holds");
     expect(mocks.holds).not.toHaveBeenCalled();
     mocks.custody.mockResolvedValue(false);
     const hold = { hold_id: "h", state: "active", reason: null, calendar_id: "primary", start_at: "2030-10-15T10:00:00Z", end_at: "2030-10-15T10:30:00Z", expires_at: "2030-10-15T09:00:00Z", invitation: { calendar_id: "work", event_id: "evt" } };

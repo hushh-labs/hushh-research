@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
   readInvitations: vi.fn(), readInvitationCheck: vi.fn(), readInvitationHolds: vi.fn(),
   answerPrivately: vi.fn(), withdrawOffer: vi.fn(), declineWithoutEmail: vi.fn(), draftEmail: vi.fn(), sendEmailReply: vi.fn(),
+  readEmailMeetings: vi.fn(), dismissEmailMeeting: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/lib/calendar/calendar-invitation-reads", async original => ({
@@ -14,6 +15,10 @@ vi.mock("@/lib/calendar/calendar-invitation-replies", async original => ({
   ...(await original<typeof import("@/lib/calendar/calendar-invitation-replies")>()),
   answerPrivately: mock.answerPrivately, withdrawOffer: mock.withdrawOffer, declineWithoutEmail: mock.declineWithoutEmail,
   draftEmail: mock.draftEmail, sendEmailReply: mock.sendEmailReply,
+}));
+vi.mock("@/lib/calendar/calendar-invitation-email", async original => ({
+  ...(await original<typeof import("@/lib/calendar/calendar-invitation-email")>()),
+  readEmailMeetings: mock.readEmailMeetings, dismissEmailMeeting: mock.dismissEmailMeeting,
 }));
 vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: mock.toast }));
 import { CalendarInvitationsBoard } from "@/components/calendar/calendar-invitations-board";
@@ -43,14 +48,16 @@ function load(custody: "private" | "shared", events: CalendarInvitation[], check
   if (check === "fail") mock.readInvitationCheck.mockRejectedValue(new Error("down")); else mock.readInvitationCheck.mockResolvedValue(check);
   mock.readInvitationHolds.mockResolvedValue({ open: holds, offersEnabled });
 }
-function board() {
-  return render(<CalendarInvitationsBoard userId="owner" accountId="default" accountEmail="me@example.test" zone="UTC" now={NOW} getIdToken={async () => "token"} onConnect={vi.fn()} onSchedule={onSchedule} />);
+const onReview = vi.fn();
+function board(withEmail = false) {
+  return render(<CalendarInvitationsBoard userId="owner" accountId="default" accountEmail="me@example.test" zone="UTC" now={NOW} getIdToken={async () => "token"} onConnect={vi.fn()} onSchedule={onSchedule} {...(withEmail ? { onReviewFollowupMeeting: onReview } : {})} />);
 }
 
 beforeEach(() => {
   vi.spyOn(Date, "now").mockReturnValue(NOW);
   CacheService.getInstance().clear(); vi.clearAllMocks();
   mock.answerPrivately.mockResolvedValue({ calendar: "accepted", email: "not_sent", calendar_error: null, email_error: null });
+  mock.readEmailMeetings.mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -303,6 +310,93 @@ describe("Email, offered times and holds, for either hosting", () => {
     load("shared", [invite({ calendar_id: "primary", id: "evt" }), invite({ calendar_id: "primary", id: "two", response_status: "accepted" })], busy, new Map(), true);
     board();
     await screen.findByRole("button", { name: "Offer 11:00 am" });
+    noConsentAsk();
+    expect(screen.queryByRole("button", { name: /connect|allow|grant|enable|reconnect/i })).not.toBeInTheDocument();
+  });
+});
+
+const suggested = (over: object = {}) => ({
+  key: "k1", subject: "Design sync", sender: "Maya Desai <maya@example.test>", startAt: at("16:00", "16"), timeZone: "UTC", durationMinutes: 30,
+  request: { id: "00000000-0000-4000-8000-000000000001", revision: 3, title: "Design sync", source_excerpt: "Could we meet Wednesday at 4pm?" }, ...over,
+});
+
+describe("Found in email", () => {
+  it("shows a meeting an email suggested in its own row, apart from the invitations, with the original words", async () => {
+    mock.readEmailMeetings.mockResolvedValue([suggested()]);
+    load("shared", [invite({ calendar_id: "primary", id: "evt" })], free, new Map(), true);
+    board(true);
+    const row = await screen.findByRole("region", { name: "Found in email" });
+    expect(within(row).getByText("Design sync")).toBeInTheDocument();
+    expect(within(row).getByText("From Maya Desai")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Needs your reply" })).not.toContainElement(row);
+    fireEvent.click(within(row).getByRole("button", { name: /Design sync/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Meeting from email" });
+    expect(within(sheet).getByText("Original email")).toBeInTheDocument();
+    expect(within(sheet).getByText("Could we meet Wednesday at 4pm?")).toBeInTheDocument();
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
+  it("adds nothing itself: Add to Schedule opens the reviewed booking for exactly that time and length", async () => {
+    mock.readEmailMeetings.mockResolvedValue([suggested()]);
+    load("shared", [], free, new Map(), true);
+    board(true);
+    fireEvent.click(await screen.findByRole("button", { name: /Design sync/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Meeting from email" });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Add to Schedule" }));
+    await waitFor(() => expect(onReview).toHaveBeenCalledTimes(1));
+    const [request, startAt, endAt, zone] = onReview.mock.calls[0]!;
+    expect(request.id).toBe("00000000-0000-4000-8000-000000000001");
+    expect([startAt, endAt, zone]).toEqual(["2030-10-16T16:00:00.000Z", "2030-10-16T16:30:00.000Z", "UTC"]);
+    expect(mock.dismissEmailMeeting).not.toHaveBeenCalled();
+  });
+
+  it("asks for the length when the email did not say, and does not guess it", async () => {
+    mock.readEmailMeetings.mockResolvedValue([suggested({ durationMinutes: null })]);
+    load("shared", [], free, new Map(), true);
+    board(true);
+    fireEvent.click(await screen.findByRole("button", { name: /Design sync/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Meeting from email" });
+    expect(within(sheet).getByRole("button", { name: "Add to Schedule" })).toBeDisabled();
+    fireEvent.change(within(sheet).getByLabelText("Length"), { target: { value: "45" } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Add to Schedule" }));
+    await waitFor(() => expect(onReview).toHaveBeenCalledTimes(1));
+    expect(onReview.mock.calls[0]![2]).toBe("2030-10-16T16:45:00.000Z");
+  });
+
+  it("dismisses a suggestion for good and takes it off the page", async () => {
+    mock.readEmailMeetings.mockResolvedValue([suggested()]);
+    mock.dismissEmailMeeting.mockResolvedValue(undefined);
+    load("shared", [], free, new Map(), true);
+    board(true);
+    fireEvent.click(await screen.findByRole("button", { name: /Design sync/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Meeting from email" })).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(mock.dismissEmailMeeting).toHaveBeenCalledTimes(1));
+    expect(mock.dismissEmailMeeting.mock.calls[0]![0].meeting.key).toBe("k1");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Found in email" })).not.toBeInTheDocument());
+    expect(mock.toast.success).toHaveBeenCalledWith("Dismissed. It won’t come back.", expect.anything());
+  });
+
+  it("is absent for a private agent and wherever the booking review is not available", async () => {
+    mock.readEmailMeetings.mockResolvedValue([suggested()]);
+    load("private", [invite()], free, new Map(), true);
+    const first = board(true);
+    await screen.findByRole("heading", { name: "Needs your reply" });
+    expect(mock.readEmailMeetings).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region", { name: "Found in email" })).not.toBeInTheDocument();
+    first.unmount();
+    CacheService.getInstance().clear();
+    load("shared", [invite({ calendar_id: "primary", id: "evt" })], free, new Map(), true);
+    board(false);
+    await screen.findByRole("heading", { name: "Needs your reply" });
+    expect(mock.readEmailMeetings).not.toHaveBeenCalled();
+  });
+
+  it("says plainly when email could not be checked, instead of showing no meetings, and asks for nothing", async () => {
+    mock.readEmailMeetings.mockRejectedValue(new Error("down"));
+    load("shared", [invite({ calendar_id: "primary", id: "evt" })], free, new Map(), true);
+    board(true);
+    expect(await screen.findByText("Meetings suggested by email couldn’t be checked right now.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Found in email" })).not.toBeInTheDocument();
     noConsentAsk();
     expect(screen.queryByRole("button", { name: /connect|allow|grant|enable|reconnect/i })).not.toBeInTheDocument();
   });

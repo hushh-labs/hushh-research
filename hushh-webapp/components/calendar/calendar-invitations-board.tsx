@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarLoading } from "./calendar-loading";
-import { InvitationCard } from "./calendar-invitation-card";
-import { AcceptSheet, DeclineReasonSheet, DraftReplySheet, OriginalSheet, OverlapSheet, SuggestSheet, WithdrawSheet } from "./calendar-invitation-sheets";
+import { EmailMeetingRow, InvitationCard } from "./calendar-invitation-card";
+import { AcceptSheet, DeclineReasonSheet, DraftReplySheet, EmailMeetingSheet, OriginalSheet, OverlapSheet, SuggestSheet, WithdrawSheet } from "./calendar-invitation-sheets";
 import { invitationDateParts } from "./calendar-invitation-detail";
 import { NativeCalendarLayer, useNativeCalendarEnabled, type CalendarNativeRow, type CalendarNativeSection } from "./native-calendar-workspace";
 import presentationStyles from "./calendar-presentation.module.css";
@@ -14,6 +14,8 @@ import { CacheService } from "@/lib/services/cache-service";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { invitationResourceKey } from "@/lib/calendar/calendar-invitations-resource";
+import { bookingWindow, dismissEmailMeeting, readEmailMeetings, senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
+import type { FollowupRequest } from "@/lib/services/calendar-followups-service";
 import {
   GoogleCalendarError, type CalendarAttendanceResult, type CalendarAttendanceReview, type CalendarInvitation, type CalendarInvitationsResponse,
 } from "@/lib/services/google-calendar-service";
@@ -36,6 +38,8 @@ type Props = {
   onConnect: (access: "read" | "manage", includeCalendarList?: boolean) => void;
   /** Open the Schedule on a day. */
   onSchedule: (date: string) => void; onBusyChange?: (busy: boolean) => void;
+  /** Open the reviewed booking for a meeting an email suggested. Without it, suggestions are not shown. */
+  onReviewFollowupMeeting?: (request: FollowupRequest, startAt: string, endAt: string, timeZone: string) => void;
 };
 
 type Loaded = CalendarInvitationsResponse & { custody: "private" | "shared"; window: InvitationWindow };
@@ -43,10 +47,11 @@ type Sheet =
   | { kind: "original" | "overlaps" | "suggest" | "withdraw"; event: CalendarInvitation }
   | { kind: "accept"; event: CalendarInvitation; clashes: InvitationClash[]; unchecked: boolean; review?: CalendarAttendanceReview }
   | { kind: "decline"; event: CalendarInvitation; reason: string }
-  | { kind: "draft"; event: CalendarInvitation; plan: EmailPlan };
+  | { kind: "draft"; event: CalendarInvitation; plan: EmailPlan }
+  | { kind: "email"; meeting: EmailMeeting };
 
 type Offers = { open: Map<string, InvitationHold>; offersEnabled: boolean };
-type Snapshot = { data: Loaded; offers: Offers; checks: Record<string, InvitationCheck | "failed"> };
+type Snapshot = { data: Loaded; offers: Offers; checks: Record<string, InvitationCheck | "failed">; email: EmailMeeting[] };
 const SNAPSHOT_TTL = 60_000;
 const WINDOW_DAYS = 60;
 const CHECKS_AT_ONCE = 3;
@@ -54,7 +59,7 @@ const RESPONDED_PAGE = 10;
 const FINAL = ["accepted", "declined", "tentative"];
 
 export function CalendarInvitationsBoard(props: Props) {
-  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, onConnect, onSchedule, onBusyChange } = props;
+  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, onConnect, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
   const nativeEnabled = useNativeCalendarEnabled();
   const today = todayIn(now, zone);
   // A short-lived, memory-only snapshot: coming back to the tab shows what was read a moment ago
@@ -64,6 +69,8 @@ export function CalendarInvitationsBoard(props: Props) {
   const [data, setData] = useState<Loaded | null>(seed?.data ?? null);
   const [offers, setOffers] = useState<Offers>(seed?.offers ?? { open: new Map(), offersEnabled: false });
   const [checks, setChecks] = useState<Record<string, InvitationCheck | "failed">>(seed?.checks ?? {});
+  const [email, setEmail] = useState<EmailMeeting[]>(seed?.email ?? []);
+  const [emailFailed, setEmailFailed] = useState(false);
   const [checkRun, setCheckRun] = useState(0);
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(!seed);
@@ -88,7 +95,7 @@ export function CalendarInvitationsBoard(props: Props) {
     const current = () => !abort.signal.aborted && number === request.current && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
     setError(null);
     const cached = CacheService.getInstance().peek<Snapshot>(resourceKey);
-    if (!force && cached?.isFresh) { setData(cached.data.data); setOffers(cached.data.offers); setChecks(cached.data.checks); setLoading(false); return; }
+    if (!force && cached?.isFresh) { setData(cached.data.data); setOffers(cached.data.offers); setChecks(cached.data.checks); setEmail(cached.data.email); setLoading(false); return; }
     setLoading(true);
     try {
       const firebaseIdToken = await tokenGetter.current();
@@ -101,14 +108,21 @@ export function CalendarInvitationsBoard(props: Props) {
       ]);
       if (!current()) return;
       setData({ ...list, window: window_ }); setOffers(holds); setChecks({});
+      // Meetings an email suggested are a separate, supplementary read: a failure says so, never "none".
+      if (!onReviewFollowupMeeting || list.custody === "private") { setEmail([]); setEmailFailed(false); }
+      else {
+        readEmailMeetings({ userId, accountId, idToken: firebaseIdToken, zone, now: nowRef.current, signal: abort.signal })
+          .then(found => { if (current()) { setEmail(found); setEmailFailed(false); } })
+          .catch(() => { if (current()) { setEmail([]); setEmailFailed(true); } });
+      }
     } catch (failure) {
       if (current()) { setData(null); setError(failure instanceof Error ? failure : new Error("Invitations could not be loaded.")); }
     } finally { if (current()) setLoading(false); }
-  }, [window_, zone, accountId, accountEmail, resourceKey]);
+  }, [window_, zone, accountId, accountEmail, resourceKey, userId, onReviewFollowupMeeting]);
 
   useEffect(() => { void load(); return () => { controller.current?.abort(); }; }, [load]);
   useEffect(() => CacheService.getInstance().subscribe(event => { if (event.type === "set" && event.key === calendarRefreshKey(userId)) void load(true); }), [userId, load]);
-  useEffect(() => { if (data) CacheService.getInstance().set<Snapshot>(resourceKey, { data, offers, checks }, SNAPSHOT_TTL); }, [resourceKey, data, offers, checks]);
+  useEffect(() => { if (data) CacheService.getInstance().set<Snapshot>(resourceKey, { data, offers, checks, email }, SNAPSHOT_TTL); }, [resourceKey, data, offers, checks, email]);
 
   const emailOf = data?.account_email || accountEmail;
   // Check every invitation that still needs a reply, a few at a time, against every connected calendar.
@@ -214,6 +228,20 @@ export function CalendarInvitationsBoard(props: Props) {
     setSheet(null); notifyCalendarChanged(userId);
   });
 
+  /** Adding opens the existing reviewed booking, which checks every connected calendar before anything is booked. */
+  const addEmailMeeting = (meeting: EmailMeeting, minutes: number) => {
+    if (!onReviewFollowupMeeting) return;
+    const window = bookingWindow(meeting, minutes);
+    setSheet(null);
+    onReviewFollowupMeeting(meeting.request, window.startAt, window.endAt, window.timeZone);
+  };
+  const dismissEmail = (meeting: EmailMeeting) => run(async () => {
+    await dismissEmailMeeting({ userId, accountId, idToken: await tokenGetter.current(), meeting });
+    setEmail(previous => previous.filter(item => item.key !== meeting.key));
+    setSheet(null);
+    morphyToast.success("Dismissed. It won’t come back.", { className: presentationStyles.toast });
+  });
+
   const retryCheck = (key: string) => { setChecks(previous => { const next = { ...previous }; delete next[key]; return next; }); setCheckRun(value => value + 1); };
   const canOffer = Boolean(data) && offers.offersEnabled;
   const recover = () => onConnect("manage", error instanceof GoogleCalendarError && error.reasonCode === "calendar_list_permission_required");
@@ -223,8 +251,10 @@ export function CalendarInvitationsBoard(props: Props) {
     onOffer={() => setSheet({ kind: "suggest", event: row.event })} onDecline={() => setSheet({ kind: "decline", event: row.event, reason: "" })} onAccept={() => void accept(row.event)} onWithdraw={() => setSheet({ kind: "withdraw", event: row.event })} /></li>;
   const group = (title: string, items: typeof rows, extra?: React.ReactNode) => items.length ? <section className={styles.group} aria-label={title}><h2 className={styles.groupTitle}>{title}</h2><ul className={styles.list}>{items.map(card)}</ul>{extra}</section> : null;
 
-  const active = sheet?.event ? rows.find(row => row.event === sheet.event) ?? rows.find(row => invitationKey(row.event.calendar_id, row.event.id!) === invitationKey(sheet.event.calendar_id, sheet.event.id!)) : undefined;
-  const sheetView = !sheet ? null : (() => {
+  const sheetEvent = sheet && "event" in sheet ? sheet.event : null;
+  const active = sheetEvent ? rows.find(row => row.event === sheetEvent) ?? rows.find(row => invitationKey(row.event.calendar_id, row.event.id!) === invitationKey(sheetEvent.calendar_id, sheetEvent.id!)) : undefined;
+  const sheetView = !sheet ? null : sheet.kind === "email" ? <EmailMeetingSheet meeting={sheet.meeting} zone={zone} busy={working} notice={null}
+    onAdd={minutes => addEmailMeeting(sheet.meeting, minutes)} onDismiss={() => void dismissEmail(sheet.meeting)} onClose={() => { if (!working) setSheet(null); }} /> : (() => {
     const event = sheet.event, first = organizerFirstName(event.organizer), name = organizerName(event.organizer), span = intervalOf(event.start, event.end);
     const when = span ? `${dayLabel(span.start, zone)} · ${compactRange(span, zone)}` : "";
     const close = () => { if (!working) setSheet(null); };
@@ -249,10 +279,13 @@ export function CalendarInvitationsBoard(props: Props) {
     <h1 className="sr-only">Invitations</h1>
     {failure ?? (!data ? <CalendarLoading label="Invitations loading" /> : <>
       {data.unreadable_calendars.length ? <p className={styles.notice}>Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked.</p> : null}
-      {!rows.length ? <p className={styles.empty}>No invitations in the next {WINDOW_DAYS} days.</p> : null}
+      {!rows.length && !email.length ? <p className={styles.empty}>No invitations in the next {WINDOW_DAYS} days.</p> : null}
       {group("Needs your reply", needs)}
       {group(waitingTitle, waiting)}
       {group("Responded", responded.slice(0, shown), responded.length > shown ? <button type="button" className={styles.more} onClick={() => setShown(value => value + RESPONDED_PAGE)}>Show more</button> : null)}
+      {email.length ? <section className={styles.group} aria-label="Found in email"><h2 className={`${styles.groupTitle} ${styles.mailTitle}`}>Found in email</h2>
+        <ul className={styles.list}>{email.map(meeting => <li key={meeting.key}><EmailMeetingRow meeting={meeting} onOpen={() => setSheet({ kind: "email", meeting })} /></li>)}</ul></section> : null}
+      {emailFailed ? <p className={styles.notice} role="status">Meetings suggested by email couldn’t be checked right now.</p> : null}
     </>)}
     {sheetView}
   </section>;
@@ -271,7 +304,10 @@ export function CalendarInvitationsBoard(props: Props) {
     if (data.unreadable_calendars.length) sections.push({ key: "invitation-coverage", rows: [{ key: "coverage", label: "Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked." }] });
     const add = (key: string, title: string, items: typeof rows) => { if (items.length) sections.push({ key, title, layout: "cards", rows: nativeRows(items) }); };
     add("invitation-needs", "Needs your reply", needs); add("invitation-waiting", waitingTitle, waiting); add("invitation-responded", "Responded", responded.slice(0, shown));
-    if (!rows.length) sections.push({ key: "invitation-empty", rows: [{ key: "empty", label: `No invitations in the next ${WINDOW_DAYS} days.` }] });
+    if (email.length) sections.push({ key: "invitation-email", title: "Found in email", layout: "cards", rows: email.map(meeting => ({
+      key: `email:${meeting.key}`, label: meeting.request.title || meeting.subject, detail: [`${dayLabel(Date.parse(meeting.startAt), meeting.timeZone)}`, `From ${senderName(meeting.sender)}`].join("\n"),
+      trailing: "Review", enabled: !working, web: true, run: () => setSheet({ kind: "email", meeting }) })) });
+    if (!rows.length && !email.length) sections.push({ key: "invitation-empty", rows: [{ key: "empty", label: `No invitations in the next ${WINDOW_DAYS} days.` }] });
   }
   return <NativeCalendarLayer active title="Invitations" sections={sections} webChild={Boolean(sheet)} fallback={content} />;
 }
