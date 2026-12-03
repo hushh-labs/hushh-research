@@ -6,16 +6,24 @@
 
 ## Visual Map
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/confidential-sandbox-architecture-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../../assets/brand/confidential-sandbox-architecture-light.png" />
+    <img alt="hussh Confidential Sandbox lifecycle: Wake (~3s), Work (Isolated), Sleep ($0 Idle)" src="../../assets/brand/confidential-sandbox-architecture-light.png" width="100%" />
+  </picture>
+</p>
+
 ```mermaid
 flowchart TB
   client["Clients<br/>Web · iOS · Android · Puppy"]
   hub["Stateless Control Plane & Edge Gateway"]
-  byoc["Owner Cloud (BYOC) or Local Puppy"]
+  byoc["Your Own Cloud (BYOC) or Computer (Puppy)"]
   pool["Pre-Warmed Single-Use Sandbox Pool<br/>2 vCPU / 4 GiB · gVisor / microVM"]
   scratch["Ephemeral In-Memory Encrypted Scratch"]
   obj["Per-User 4 MiB Encrypted Object Store"]
   proxy["Stateless HA Sentinel Egress + HMAC Audit"]
-  ext["Opted-In Destinations & Models"]
+  ext["Only Approved Destinations & Models"]
 
   client -->|"Auth & Consent"| hub
   hub -->|"BYOC / Local"| byoc
