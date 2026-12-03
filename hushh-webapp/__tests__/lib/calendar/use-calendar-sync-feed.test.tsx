@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const routing = vi.hoisted(() => ({ value: false as boolean | undefined }));
 const sync = vi.hoisted(() => vi.fn());
 const notify = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/services/calendar-private-custody", () => ({ knownCalendarRouting: () => routing.value }));
+vi.mock("@/lib/one/connector-custody", () => ({ knownConnectorCustody: () => routing.value }));
 vi.mock("@/lib/calendar/calendar-refresh", () => ({ notifyCalendarChanged: notify }));
 vi.mock("@/lib/auth/session-owner", () => ({
   getAuthSessionGeneration: () => 1,

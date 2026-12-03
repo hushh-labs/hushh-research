@@ -516,7 +516,7 @@ export class GoogleCalendarService {
   /** Bring one account's change feed up to date and name what changed after `sinceSeq`. `run: false` only reads. */
   static async sync(params: { firebaseIdToken: string; accountId?: string; sinceSeq: number; run?: boolean; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarSyncResult> {
     // A private agent keeps one Google login and its own feed; the hub holds neither.
-    const result = await sessionCalendarIsPrivate()
+    const result = await sessionUsesPrivateConnectorCustody()
       ? await privateScheduleRead<CalendarSyncResult>("calendar/sync", { since_seq: params.sinceSeq, run: params.run !== false }, params)
       : await scheduleRequest<CalendarSyncResult>("sync", null, { since_seq: params.sinceSeq, run: params.run !== false, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
     const valid = result && Number.isSafeInteger(result.change_seq) && result.change_seq >= 0 && Array.isArray(result.changes) && typeof result.complete === "boolean"
