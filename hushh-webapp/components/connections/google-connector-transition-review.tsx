@@ -44,7 +44,7 @@ export function useGoogleConnectorTransitionReview(ownerId: string | undefined, 
   }, [ownerId, vaultEpoch]);
   const cancelReview = () => settle(false, terms?.request ?? null);
   const approveTransition = () => settle(true, terms?.request ?? null);
-  const transitionDialog = <Dialog open={terms !== null} onOpenChange={(open) => { if (!open) cancelReview(); }}>
+  const transitionDialog = <Dialog modal open={terms !== null} onOpenChange={(open) => { if (!open) cancelReview(); }}>
     <DialogContent className={terms?.presentation === 'calendar' ? calendarPresentation.portal : undefined} data-connect-type-scale={terms?.presentation === 'calendar' ? "page" : undefined}>
       <DialogHeader className="pr-8 text-left">
         <DialogTitle>Replace Google access?</DialogTitle>

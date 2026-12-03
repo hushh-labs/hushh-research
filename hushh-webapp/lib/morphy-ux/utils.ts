@@ -60,12 +60,12 @@ export const getVariantStyles = (
     case "blue":
     case "blue-gradient":
       if (effect === "fill") {
-        return "bg-[var(--app-accent)] text-[var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-[var(--app-accent-hover)] transition-colors duration-100";
+        return "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-accent-hover)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[color:var(--app-accent-fg)] transition-colors duration-[120ms]";
       } else if (effect === "fade") {
         // Quiet tinted accent pill — crisp contrast in both light and dark modes.
-        return "bg-[var(--app-accent-tint)] border border-[var(--app-accent-border)] text-[var(--app-accent-deep)] dark:text-[var(--app-accent-bright)] hover:bg-[var(--app-accent-surface)] transition-colors duration-100";
+        return "bg-[color:var(--app-accent-tint)] border border-[color:var(--app-accent-border)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-accent-surface-strong)] transition-colors duration-[120ms]";
       } else {
-        return "bg-white/50 dark:bg-black/50 shadow-sm border border-white/20 dark:border-white/10 backdrop-blur-md hover:bg-white/60 dark:hover:bg-black/60 transition-[background-color,border-color,color,box-shadow,opacity,transform] duration-100";
+        return "bg-white/50 dark:bg-black/50 shadow-sm border border-white/20 dark:border-white/10 backdrop-blur-md [@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/60 dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/60 transition-[background-color,border-color,color,box-shadow,opacity,transform] duration-[120ms]";
       }
 
     case "yellow":
@@ -197,32 +197,32 @@ export const getVariantStyles = (
 
     case "destructive":
       if (effect === "fill") {
-        return "bg-destructive text-white hover:bg-destructive/90 shadow-md transition-[background-color,border-color,color,box-shadow,opacity,transform] duration-100 border border-transparent";
+        return "bg-[color:var(--app-destructive)] text-white [@media(hover:hover)_and_(pointer:fine)]:hover:[background-color:color-mix(in_srgb,var(--app-destructive)_88%,black_12%)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-white shadow-sm transition-[background-color,border-color,color,box-shadow,opacity] duration-[120ms] border border-transparent";
       } else if (effect === "fade") {
-        return "bg-destructive/10 text-destructive border border-destructive/30 hover:bg-destructive/15 transition-[background-color,border-color,color,box-shadow,opacity,transform] duration-100";
+        return "bg-destructive/10 text-destructive border border-destructive/30 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-destructive/15 transition-[background-color,border-color,color,box-shadow,opacity] duration-[120ms]";
       } else {
         // glass
-        return "bg-transparent text-red-600 border border-red-300/80 shadow-sm backdrop-blur-md hover:bg-red-50 dark:bg-transparent dark:text-red-600 dark:border-red-300/80 dark:hover:bg-red-50 transition-[background-color,border-color,color,box-shadow,opacity,transform] duration-100";
+        return "bg-transparent text-red-600 border border-red-300/80 shadow-sm backdrop-blur-md [@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-50 dark:bg-transparent dark:text-red-500 dark:border-red-500/40 dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-red-500/10 transition-[background-color,border-color,color,box-shadow,opacity] duration-[120ms]";
       }
 
     case "muted":
       if (effect === "fill") {
-        return "bg-black/[0.05] dark:bg-white/[0.08] text-foreground border border-[color:var(--profile-pane-hair,var(--app-border))] hover:bg-black/[0.09] dark:hover:bg-white/[0.13] hover:text-foreground shadow-none transition-colors duration-100";
+        return "bg-black/[0.05] dark:bg-white/[0.08] text-foreground border border-[color:var(--profile-pane-hair,var(--app-border))] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.09] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.13] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground shadow-none transition-colors duration-[120ms]";
       } else if (effect === "fade") {
-        return "bg-black/[0.03] dark:bg-white/[0.05] text-foreground border border-transparent hover:bg-black/[0.07] dark:hover:bg-white/[0.10] hover:text-foreground shadow-none transition-colors duration-100";
+        return "bg-black/[0.03] dark:bg-white/[0.05] text-foreground border border-transparent [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.07] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.10] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground shadow-none transition-colors duration-[120ms]";
       } else {
-        return "bg-white/45 dark:bg-white/[0.06] text-foreground hover:text-foreground border border-[color:var(--profile-pane-hair,var(--app-border))] shadow-none backdrop-blur-md hover:bg-white/60 dark:hover:bg-white/[0.10] transition-[background-color,border-color,color,opacity,transform] duration-100";
+        return "bg-white/45 dark:bg-white/[0.06] text-foreground hover:text-foreground border border-[color:var(--profile-pane-hair,var(--app-border))] shadow-none backdrop-blur-md [@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/60 dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.10] transition-[background-color,border-color,color,opacity] duration-[120ms]";
       }
 
     case "none":
     default:
       if (effect === "fill") {
-        return "bg-[color:var(--app-neutral-fill)] text-foreground border border-[color:var(--app-card-border-strong)] hover:bg-[color:var(--app-neutral-fill-strong)] hover:text-foreground shadow-none transition-colors duration-100";
+        return "bg-[color:var(--app-neutral-fill)] text-foreground border border-[color:var(--app-card-border-strong)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-neutral-fill-strong)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground shadow-none transition-colors duration-[120ms]";
       }
       if (effect === "fade") {
-        return "bg-[color:var(--app-neutral-fill)] text-foreground border border-transparent shadow-none backdrop-blur-none hover:bg-[color:var(--app-neutral-fill-strong)] hover:text-foreground transition-colors duration-100";
+        return "bg-[color:var(--app-neutral-fill)] text-foreground border border-transparent shadow-none backdrop-blur-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-neutral-fill-strong)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground transition-colors duration-[120ms]";
       }
-      return "bg-white/40 dark:bg-black/40 text-foreground hover:text-foreground border border-white/20 dark:border-white/10 shadow-sm backdrop-blur-md hover:bg-white/50 dark:hover:bg-black/50 transition-[background-color,border-color,color,box-shadow,opacity,transform] duration-100";
+      return "bg-white/40 dark:bg-black/40 text-foreground hover:text-foreground border border-white/20 dark:border-white/10 shadow-sm backdrop-blur-md [@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/50 dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/50 transition-[background-color,border-color,color,box-shadow,opacity] duration-[120ms]";
   }
 };
 

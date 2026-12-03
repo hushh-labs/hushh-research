@@ -3496,7 +3496,7 @@ describe("Connect — Circles", () => {
     mocks.searchParams = new URLSearchParams("tab=circles");
     render(<ConnectPageClient />);
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Connections" }));
+    fireEvent.click(await screen.findByRole("tab", { name: /My connections/ }));
 
     await waitFor(() => expect(mocks.routerPush).toHaveBeenCalled());
     expect(String(mocks.routerPush.mock.calls[0][0])).toContain("tab=all");
@@ -3523,7 +3523,7 @@ describe("Connect — Circles", () => {
 
     const reads = mocks.searchDirectory.mock.calls.length;
     await act(async () => {
-      fireEvent.click(screen.getByRole("tab", { name: "Connections", exact: true }));
+      fireEvent.click(screen.getByRole("tab", { name: "Find people", exact: true }));
       mocks.searchParams = new URL(
         String(mocks.routerPush.mock.calls.at(-1)![0]),
         "http://localhost",
@@ -3583,7 +3583,7 @@ describe("Connect — Circles", () => {
     render(<ConnectPageClient />);
     await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("tab", { name: "Circles" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Connections", exact: true }));
+    fireEvent.click(screen.getByRole("tab", { name: /My connections/ }));
     expect(mocks.routerPush.mock.calls.map(call => String(call[0]))).toEqual([
       expect.stringContaining("tab=circles"), expect.stringContaining("tab=all"),
     ]);

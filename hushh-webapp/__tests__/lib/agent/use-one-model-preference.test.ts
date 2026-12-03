@@ -7,12 +7,16 @@ vi.mock("@/lib/services/model-preference-service", () => ({ ModelPreferenceServi
 vi.mock("@/lib/connections/gemini-runtime-configuration", () => ({
   onGeminiRuntimeConfigurationChanged: (callback: () => void) => { mocks.changed = callback; return () => { mocks.changed = null; }; },
 }));
-import { useOneModelPreference } from "@/lib/agent/use-one-model-preference";
+import {
+  resetOneModelPreferenceCacheForTests,
+  useOneModelPreference,
+} from "@/lib/agent/use-one-model-preference";
 
 const user = { uid: "owner-a", getIdToken: async () => "id-token" };
 const preference = { user_id: "owner-a", effective_model: "old", choices: [{ model_id: "old" }, { model_id: "new" }] };
 beforeEach(() => {
   vi.clearAllMocks();
+  resetOneModelPreferenceCacheForTests();
   publishValidatedAuthSessionOwner(null);
   publishValidatedAuthSessionPrincipal({ firebaseUid: user.uid, ownerId: user.uid, accountGeneration: 0 });
   mocks.get.mockResolvedValue(preference);
@@ -69,5 +73,26 @@ it("defers connection refresh until a pending model change settles without repla
   await waitFor(() => expect(result.current.modelPreference).toEqual(committed));
   expect(mocks.get).toHaveBeenCalledTimes(2);
   expect(mocks.set).toHaveBeenCalledOnce();
+  unmount();
+});
+
+it("keeps the verified badge painted without flashing null across same-owner route switches", async () => {
+  const { result, rerender, unmount } = renderHook(
+    ({ active }) => useOneModelPreference(user, active),
+    { initialProps: { active: true } },
+  );
+  await waitFor(() => expect(result.current.modelPreference).toEqual(preference));
+  rerender({ active: false });
+  expect(result.current.modelPreference).toBeNull();
+  let finishRevalidate!: (value: unknown) => void;
+  mocks.get.mockImplementationOnce(() => new Promise((resolve) => { finishRevalidate = resolve; }));
+  rerender({ active: true });
+  // Immediately retains the verified model on Frame 0 while revalidating in the background.
+  expect(result.current.modelPreference).toEqual(preference);
+  await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+  await act(async () => finishRevalidate({ ...preference, effective_model: "gemini-4-hydrogen" }));
+  await waitFor(() =>
+    expect(result.current.modelPreference?.effective_model).toBe("gemini-4-hydrogen"),
+  );
   unmount();
 });

@@ -28,6 +28,13 @@ export type ClaimedBrowserLogin = Readonly<{
   password: string;
 }>;
 
+export type BrowserTabInfo = Readonly<{
+  tabId: string;
+  url: string;
+  title: string;
+  active: boolean;
+}>;
+
 export type ComputerUseSnapshot = Readonly<{
   binding: ComputerUseBinding;
   phase: ComputerUsePhase;
@@ -52,6 +59,7 @@ export type ComputerUseSnapshot = Readonly<{
   rememberedSessionsAvailable?: boolean;
   publicResearchOnly?: boolean;
   viewport?: Readonly<{ width: number; height: number }>;
+  tabs?: readonly BrowserTabInfo[];
   downloads?: readonly Readonly<{ id: string; name: string; size: number; sha256: string }>[];
 }>;
 
@@ -77,6 +85,11 @@ export type ComputerUseFrame = Readonly<{
 
 export type ManualBrowserInput =
   | { operation: "navigate"; url: string }
+  | { operation: "back" }
+  | { operation: "forward" }
+  | { operation: "new_tab"; url?: string }
+  | { operation: "switch_tab"; tab_id: string }
+  | { operation: "close_tab"; tab_id: string }
   | { operation: "resize"; width: number; height: number }
   | { operation: "click"; x: number; y: number }
   | { operation: "drag"; x: number; y: number; destination_x: number; destination_y: number }

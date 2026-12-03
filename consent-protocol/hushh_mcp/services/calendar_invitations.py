@@ -143,7 +143,9 @@ async def invitation_snapshot(
             raise ValueError()
     except (ValueError, KeyError) as exc:
         raise GoogleConnectionError(
-            "Choose an invitation window of up to 93 days and a valid time zone.", status_code=422
+            "Choose an invitation window of up to 93 days and a valid time zone.",
+            status_code=422,
+            reason_code="calendar_window_too_large",
         ) from exc
     binding = binding or await schedule._read_binding(user_id)
     status = await schedule.calendar.connections.status(user_id=user_id, service="calendar")

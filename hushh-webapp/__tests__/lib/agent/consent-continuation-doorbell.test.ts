@@ -599,6 +599,41 @@ describe("continuation answers and access ended", () => {
     expect(mergeServerRedactionFlags(live, [{ id: "srv-10" }])).toBe(live);
   });
 
+  it("never overwrites restored history or server-confirmed unrelated persistent-chat turns when an old bundle ends", () => {
+    const messages = [
+      cardMessage(BUNDLE_A),
+      { id: "chip", role: "user" as const, kind: "selection" as const, text: "Consent approved", consentBundleId: BUNDLE_A, restoredFromHistory: true },
+      { id: "answer", role: "assistant" as const, text: "Portfolio share", consentBundleId: BUNDLE_A, restoredFromHistory: true },
+      { id: "later-history", role: "assistant" as const, text: "Your name is KT.", restoredFromHistory: true },
+      { id: "ephemeral-card", role: "assistant" as const, text: "Opened Browser workspace.", ephemeral: true },
+      { id: "live-unrelated", serverMessageId: "srv-live-1", role: "assistant" as const, text: "Core Capabilities in One" },
+      { id: "live-derived", serverMessageId: "srv-live-2", role: "assistant" as const, text: "Follow-up from Portfolio" },
+    ];
+    const continued = { [BUNDLE_A]: "granted" };
+    const tagsBefore = tagConsentContinuationMessages({ messages, cards: collectOutgoingRequestCards(messages), continued });
+
+    // 1. Optimistic pass skips already-restored untagged history and ephemeral UI messages.
+    const tagged = tagAnswersFromLiveAccess({ messages, bundleId: BUNDLE_A, tags: tagsBefore });
+    expect(tagged.find((m) => m.id === "later-history")?.consentBundleId).toBeUndefined();
+    expect(tagged.find((m) => m.id === "ephemeral-card")?.consentBundleId).toBeUndefined();
+    expect(tagged.find((m) => m.id === "live-unrelated")?.optimisticConsentBundleId).toBe(BUNDLE_A);
+    expect(tagged.find((m) => m.id === "live-derived")?.optimisticConsentBundleId).toBe(BUNDLE_A);
+
+    // 2. Authoritative server history keeps truly derived follow-up hidden and restores unrelated live turn.
+    const reconciled = mergeServerRedactionFlags(tagged, [
+      { id: "answer", consentBundleId: BUNDLE_A, consentAccessEnded: true },
+      { id: "later-history" },
+      { id: "srv-live-1" },
+      { id: "srv-live-2", consentBundleId: BUNDLE_A, consentAccessEnded: true },
+    ]);
+    expect(reconciled.find((m) => m.id === "live-unrelated")?.consentBundleId).toBeUndefined();
+    expect(reconciled.find((m) => m.id === "live-unrelated")?.optimisticConsentBundleId).toBeUndefined();
+    expect(reconciled.find((m) => m.id === "live-derived")).toMatchObject({
+      consentBundleId: BUNDLE_A,
+      consentAccessEnded: true,
+    });
+  });
+
   it("reads the server's consentAccess names and labels, with the response map as the reason", () => {
     const access = parseConsentAccess(
       { bundleId: BUNDLE_A, state: "ended", outcome: null, personName: "Kushal Trivedi", labels: ["Food preferences", 7] },

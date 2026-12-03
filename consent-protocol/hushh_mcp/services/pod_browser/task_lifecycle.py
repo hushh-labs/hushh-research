@@ -80,6 +80,7 @@ class BrowserTaskLifecycle:
             if initial_launch and task.request.start_paused:
                 from .contracts import BrowserAction
 
+                task.interactive_session = True
                 seed_url = task.request.allowed_origins[0] if task.request.allowed_origins else None
                 seed_action = BrowserAction(
                     operation="navigate" if seed_url else "observe",
@@ -89,9 +90,15 @@ class BrowserTaskLifecycle:
                 )
                 await task.control.execute(seed_action, actor="agent")
                 await task.control.take_control()
+                if not seed_url:
+                    task.model_completed = True
                 task.phase, task.code = "needs_owner", "BROWSER_AGENT_HALTED"
                 await self._checkpoint(task)
                 return
+            if task.resume_on_run:
+                task.resume_on_run = False
+                if task.control.control_owner == "owner":
+                    await task.control.resume_agent()
             await task.control.require_model_observation()
             task.phase, task.code = "running", None
             task.notify_observers()
@@ -110,12 +117,17 @@ class BrowserTaskLifecycle:
             ):
                 task.model_completed = True
                 task.phase, task.code = "needs_owner", "BROWSER_DOWNLOAD_READY"
+            elif task.phase == "completed" and task.interactive_session:
+                await task.control.take_control()
+                task.model_completed = True
+                task.phase, task.code = "needs_owner", "BROWSER_AGENT_HALTED"
             # A completed task is terminal in the owner interface. Release its
             # browser now, rather than retaining invisible compute until idle.
             close = task.phase in {"completed", "unavailable", "outcome_uncertain", "cancelled"}
             if not close:
                 await self._checkpoint(task)
         except asyncio.CancelledError:
+            task.resume_on_run = False
             # Takeover fences the epoch before cancelling the provider task.
             # A dispatch cancelled in-flight is fenced uncertain by BrowserControl.
             if task.control and task.control.outcome_uncertain:
@@ -123,6 +135,7 @@ class BrowserTaskLifecycle:
                 await self._checkpoint(task)
             raise
         except Exception as exc:
+            task.resume_on_run = False
             if task.closing is not None:
                 return
             from hushh_mcp.runtime_providers.dependency_health import is_resource_exhausted

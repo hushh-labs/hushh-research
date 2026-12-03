@@ -143,7 +143,7 @@ it("halts in-place on Stop while running and renders a compact receipt on Close"
   expect(await screen.findByTestId("browser-compact-receipt")).toHaveTextContent("Browser task closed.");
   view.unmount();
 });
-it("keeps running Browser work inline and auto-opens split-pane when needs_owner requires action", async () => {
+it("keeps running and needs_owner Browser work in background mode until explicitly expanded", async () => {
   const api = transport();
   const review = { id: "model-review", purpose: "model_process" as const, model: "Synthetic model", origins: [] };
   const discloseReview = { id: "disclose-review", purpose: "disclose" as const, origins: ["https://example.com"], details: [] };
@@ -168,14 +168,22 @@ it("keeps running Browser work inline and auto-opens split-pane when needs_owner
   expect(api.watchFrames).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Allow for this task" }));
   await waitFor(() => expect(api.review).toHaveBeenCalledOnce());
-  // Running work stays calm inline in Chat until clicked or needs_owner requires action.
+  // Running work stays calm in background mode until explicitly expanded.
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
   expect(await screen.findByTestId("browser-inline-thumbnail")).toBeVisible();
 
+  // Even needs_owner review stays in background mode without forcibly hijacking the viewport.
   vi.mocked(api.read).mockResolvedValue(snapshot({
     phase: "needs_owner", revision: 4, review: discloseReview,
   }));
   fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(3));
+  expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
+  expect(screen.getByTestId("browser-background-chip")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Review request" })).toBeVisible();
+
+  // Explicit click on Open browser expands cleanly into Split Pane; closing returns to background mode.
+  fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
   expect(await screen.findByTestId("workspace-split-pane-dock")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Close browser preview" }));
   expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
@@ -940,14 +948,25 @@ it("docks WorkspaceSplitPane and switches across Browser, Activity, and Terminal
     </WorkspaceSplitPaneProvider>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
-  expect(await screen.findByTestId("workspace-split-pane-dock")).toBeVisible();
+  const dock = await screen.findByTestId("workspace-split-pane-dock");
+  expect(dock).toBeVisible();
+  expect(within(dock).getByTestId("browser-tab-active")).toBeVisible();
+  expect(within(dock).getByTestId("browser-nav-back")).toBeInTheDocument();
+  expect(within(dock).getByTestId("browser-nav-forward")).toBeInTheDocument();
+  expect(within(dock).getByTestId("browser-nav-reload")).toBeInTheDocument();
+  expect(within(dock).getByTestId("browser-control-ownership-badge")).toBeVisible();
   expect(api.ownerPodRequest).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+  // Activity (Session details) and Terminal stay tucked cleanly in the Browser overflow menu.
+  fireEvent.keyDown(within(dock).getByTestId("browser-overflow-trigger"), { key: "Enter" });
+  fireEvent.click(await screen.findByTestId("browser-menu-activity"));
   expect(screen.getByTestId("workspace-activity-panel")).toBeVisible();
+  expect(screen.queryByText(/Turn epoch/i)).toBeNull();
   expect(api.ownerPodRequest).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.queryByTestId("browser-menu-activity")).toBeNull());
 
-  fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
+  fireEvent.keyDown(within(dock).getByTestId("browser-overflow-trigger"), { key: "Enter" });
+  fireEvent.click(await screen.findByTestId("browser-menu-terminal"));
   expect(await screen.findByTestId("workspace-terminal-panel")).toBeVisible();
   await waitFor(() =>
     expect(api.ownerPodRequest).toHaveBeenCalledWith(
@@ -1294,6 +1313,7 @@ it("keeps Take control enabled and Review request visible on Browser tab during 
     </WorkspaceSplitPaneProvider>,
   );
 
+  fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
   const dock = await screen.findByTestId("workspace-split-pane-dock");
   const takeControl = within(dock).getByRole("button", { name: "Take control" });
   expect(takeControl).toBeEnabled();
@@ -1432,4 +1452,219 @@ it("keeps unanchored outcome_uncertain and prior-incarnation tasks out of Browse
     tasksSpy.mockRestore();
     transportSpy.mockRestore();
   }
+});
+
+it("keeps chat-started browser tasks in background mode until expanded, maps BROWSER_TASK_ACTIVE honestly, and supports Fullscreen", async () => {
+  const { browserTaskProgress } = await import("@/lib/computer-use/chat-progress");
+  const blocked = browserTaskProgress(
+    JSON.stringify({ status: "blocked", code: "BROWSER_TASK_ACTIVE" }),
+    "owner",
+  );
+  expect(blocked.accepted).toBe(false);
+  expect(blocked.event.message).toBe("A browser session is already active.");
+
+  const liveBinding = { ...binding, taskId: "browser_" + "9".repeat(32) };
+  const tasksSpy = vi
+    .spyOn(ComputerUseClient.prototype, "tasks")
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ binding: liveBinding, phase: "needs_owner", current: true }]);
+  const direct = transport();
+  vi.mocked(direct.read).mockResolvedValue(
+    snapshot({
+      binding: liveBinding,
+      phase: "needs_owner",
+      controlOwner: "owner",
+      code: "BROWSER_AGENT_HALTED",
+      goalCompleted: true,
+      summary: "Opened google.com.",
+      approvedOrigins: ["https://www.google.com"],
+    }),
+  );
+  const transportSpy = vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+
+  try {
+    const view = render(
+      <WorkspaceSplitPaneProvider>
+        <ComputerUseActiveTasks ownerId="owner" refreshKey={1} route="/" />
+        <WorkspaceSplitPaneDock />
+      </WorkspaceSplitPaneProvider>,
+    );
+    await waitFor(() => expect(tasksSpy).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
+
+    // Chat starts/continues a live browser task -> stays cleanly in background mode until user clicks Open browser.
+    view.rerender(
+      <WorkspaceSplitPaneProvider>
+        <ComputerUseActiveTasks ownerId="owner" refreshKey={2} route="/" />
+        <WorkspaceSplitPaneDock />
+      </WorkspaceSplitPaneProvider>,
+    );
+    expect(await screen.findByTestId("browser-background-chip")).toBeVisible();
+    expect(screen.queryByTestId("workspace-split-pane-dock")).toBeNull();
+
+    // Explicit click on Open browser expands into Split Pane.
+    fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+    const dock = await screen.findByTestId("workspace-split-pane-dock");
+    expect(dock).toBeVisible();
+    // Single unified top bar: no Fit this screen button, no broken Resume agent, no duplicate Close pill next to X.
+    expect(within(dock).queryByRole("button", { name: "Fit this screen" })).toBeNull();
+    expect(within(dock).queryByRole("button", { name: "Resume agent" })).toBeNull();
+    expect(within(dock).queryByRole("button", { name: "Close" })).toBeNull();
+    expect(within(dock).getByTestId("browser-overflow-trigger")).toBeEnabled();
+    expect(within(dock).getByTestId("browser-fullscreen-toggle")).toBeEnabled();
+    // Inline Chat card collapses cleanly to a single-line live chip while Split Pane is open.
+    expect(screen.getByTestId("browser-inline-active-chip")).toBeVisible();
+
+    // True Fullscreen toggle expands edge-to-edge and Esc returns cleanly to Split Pane.
+    fireEvent.click(within(dock).getByTestId("browser-fullscreen-toggle"));
+    expect(await screen.findByTestId("workspace-fullscreen-overlay")).toBeVisible();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("workspace-fullscreen-overlay")).toBeNull());
+    expect(screen.getByTestId("workspace-split-pane-dock")).toBeVisible();
+    view.unmount();
+  } finally {
+    tasksSpy.mockRestore();
+    transportSpy.mockRestore();
+  }
+});
+
+it("shows honest session-ended copy when capability is ready and phase is unavailable", async () => {
+  const wire = transport();
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "unavailable",
+      capability: "ready",
+      controlOwner: "stopped",
+      code: "BROWSER_TASK_UNAVAILABLE",
+    }),
+  );
+  const view = render(
+    <ComputerUseTaskCard binding={binding} transport={wire} onLaunchBrowser={vi.fn()} />,
+  );
+  expect(
+    await screen.findByText("This browser session stopped unexpectedly. Launch browser to start a fresh one."),
+  ).toBeVisible();
+  expect(screen.queryByText("Browser unavailable on Agent One.")).toBeNull();
+  view.unmount();
+});
+
+it("resolves Close cleanly when SSE confirms cancelled and unmounts the controller before the HTTP reply", async () => {
+  const wire = transport();
+  const controller = new ComputerUseTaskController(binding, wire);
+  vi.mocked(wire.read).mockResolvedValueOnce(
+    snapshot({ phase: "needs_owner", controlOwner: "owner", controlEpoch: 2, revision: 2 }),
+  );
+  await controller.refresh();
+
+  vi.mocked(wire.control).mockImplementationOnce(
+    (_binding, _op, _epoch, signal) =>
+      new Promise<ComputerUseSnapshot>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+          once: true,
+        });
+      }),
+  );
+
+  const closing = controller.control("cancel");
+  controller.applyEvent(
+    snapshot({ phase: "cancelled", controlOwner: "stopped", controlEpoch: 3, revision: 3 }),
+  );
+  controller.dispose();
+  await expect(closing).resolves.toBeUndefined();
+});
+
+it("renders multi-tab browser strip and dispatches new_tab, switch_tab, and close_tab inputs", async () => {
+  const wire = transport();
+  const multiTabSnapshot = snapshot({
+    phase: "needs_owner",
+    controlOwner: "owner",
+    controlEpoch: 2,
+    revision: 2,
+    tabs: [
+      { tabId: "tab_1", url: "https://example.com", title: "Example", active: true },
+      { tabId: "tab_2", url: "https://news.ycombinator.com", title: "Hacker News", active: false },
+    ],
+  });
+  vi.mocked(wire.read).mockResolvedValue(multiTabSnapshot);
+  vi.mocked(wire.input).mockResolvedValue(multiTabSnapshot);
+  const view = render(
+    <WorkspaceSplitPaneProvider>
+      <ComputerUseTaskCard binding={binding} transport={wire} />
+      <WorkspaceSplitPaneDock />
+    </WorkspaceSplitPaneProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+  const dock = await screen.findByTestId("workspace-split-pane-dock");
+
+  expect(within(dock).getByTestId("browser-tab-active")).toHaveTextContent("Example");
+  expect(within(dock).getByTestId("browser-tab-tab_2")).toHaveTextContent("Hacker News");
+  expect(within(dock).getByTestId("browser-address-input")).toHaveAttribute(
+    "placeholder",
+    "https://example.com",
+  );
+
+  fireEvent.click(within(dock).getByTestId("browser-new-tab-button"));
+  await waitFor(() =>
+    expect(wire.input).toHaveBeenCalledWith(
+      binding,
+      expect.objectContaining({ operation: "new_tab", control_epoch: 2 }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  fireEvent.click(within(dock).getByTestId("browser-tab-tab_2"));
+  await waitFor(() =>
+    expect(wire.input).toHaveBeenCalledWith(
+      binding,
+      expect.objectContaining({ operation: "switch_tab", tab_id: "tab_2", control_epoch: 2 }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  fireEvent.click(within(dock).getByTestId("browser-tab-close-tab_2"));
+  await waitFor(() =>
+    expect(wire.input).toHaveBeenCalledWith(
+      binding,
+      expect.objectContaining({ operation: "close_tab", tab_id: "tab_2", control_epoch: 2 }),
+      expect.any(AbortSignal),
+    ),
+  );
+  view.unmount();
+});
+
+it("hands control directly to the owner when clicking the live canvas while One is browsing", async () => {
+  const wire = transport();
+  const runningSnap = snapshot({
+    phase: "running",
+    controlOwner: "agent",
+    controlEpoch: 1,
+    revision: 1,
+  });
+  const ownerSnap = snapshot({
+    phase: "needs_owner",
+    controlOwner: "owner",
+    controlEpoch: 2,
+    revision: 2,
+  });
+  vi.mocked(wire.read).mockResolvedValue(runningSnap);
+  vi.mocked(wire.control).mockResolvedValue(ownerSnap);
+  const view = render(
+    <WorkspaceSplitPaneProvider>
+      <ComputerUseTaskCard binding={binding} transport={wire} />
+      <WorkspaceSplitPaneDock />
+    </WorkspaceSplitPaneProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+  const dock = await screen.findByTestId("workspace-split-pane-dock");
+  const canvas = await within(dock).findByLabelText("Browser screen. Take control to interact.");
+  fireEvent.pointerDown(canvas, { button: 0, clientX: 40, clientY: 40 });
+  await waitFor(() =>
+    expect(wire.control).toHaveBeenCalledWith(
+      binding,
+      "takeover",
+      1,
+      expect.any(AbortSignal),
+    ),
+  );
+  view.unmount();
 });

@@ -357,4 +357,22 @@ describe("OneAppNotificationBanner", () => {
     rerender(<OneAppNotificationBanner enabled={false} pathname="/one/feed" />);
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
   });
+
+  it("keeps the compact banner mounted in place during retries so layout never bounces", async () => {
+    setPermission("granted");
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one/files" />);
+    expect(await screen.findByTestId("one-app-notification-banner")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+
+    state.isRetryingPushRegistration = true;
+    rerender(<OneAppNotificationBanner pathname="/one/files" />);
+    expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
+    expect(screen.getByText("Reconnecting notifications…")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+
+    state.isRetryingPushRegistration = false;
+    rerender(<OneAppNotificationBanner pathname="/one/files" />);
+    expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
 });

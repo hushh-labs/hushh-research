@@ -69,6 +69,7 @@ and [table row links](https://github.com/toss/frontend-fundamentals/blob/161d3d6
    - **Earn every paragraph** — supporting copy that does not change a decision
      (a footer `supportingText` restating a disabled reason, a rationale for a
      pre-filled value) is cut.
+   - **Flow-state pixel justification ("why is this pixel here?")** - before shipping any screen, tab, or drawer update, verify every layer against four questions: (1) does every wrapper border or outer card earn real semantic separation instead of nesting card-inside-card chrome or wasting gutter width, (2) does every icon, label, and header slot directly help the person decide or act, (3) do sibling tabs share the exact same canonical `Connect` segmented strip and rail coordinates with zero per-tab layout mutation, and (4) are bottom chrome, tab bars, and drawers measured live with `getBoundingClientRect()` across mobile and desktop viewports (`0px` height/rail drift, `Light | System | Dark` with `System` centered)?
 5. Rebalance tablet and desktop layouts; wide screens should be recomposed, not
    merely stretched.
 6. Detail surfaces should be narrower and more focused than the page shell

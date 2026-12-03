@@ -94,8 +94,8 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
       style={embedded && nativeOwned ? { ...props.style, visibility: "hidden", height: native?.height } : props.style}
       className={cn(
         !embedded && !nativeOwned && "bottom-chrome-surface",
-        "pointer-events-auto relative flex min-h-11 items-center overflow-hidden rounded-full",
-        dock && "min-h-[var(--agent-dock-resting-height)] rounded-[1.625rem]",
+        "pointer-events-auto relative flex min-h-12 items-center overflow-hidden rounded-full transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
+        dock && "min-h-[var(--agent-dock-resting-height)] rounded-[1.875rem]",
         BOTTOM_CHROME_COLUMN_CLASSNAME,
         className,
         suppressed && "hidden",
@@ -103,9 +103,25 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
       )}
     >
       {dock ? <>
-        <div data-agent-dock-voice hidden={composerVisible || nativeOwned} inert={composerVisible || nativeOwned} className="flex w-full min-w-0 items-center">{children}</div>
+        <div
+          data-agent-dock-voice
+          hidden={composerVisible || nativeOwned}
+          inert={composerVisible || nativeOwned}
+          className={cn(
+            "flex w-full min-w-0 items-center",
+            (composerVisible || nativeOwned) && "hidden",
+          )}
+        >
+          {children}
+        </div>
         {nativeOwned && !composerVisible ? <div aria-hidden style={{ height: native?.height }} className="w-full" /> : null}
-        <div ref={attachHost} data-agent-dock-composer hidden={!composerVisible} inert={!composerVisible} className="w-full min-w-0" />
+        <div
+          ref={attachHost}
+          data-agent-dock-composer
+          hidden={!composerVisible}
+          inert={!composerVisible}
+          className={cn("w-full min-w-0", !composerVisible && "hidden")}
+        />
       </> : children}
     </div>
   );

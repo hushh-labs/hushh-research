@@ -1806,3 +1806,7 @@ tests/test_mail_overview_routes.py
 tests/services/test_mail_overview_brief.py
 tests/test_mail_overview_brief_routes.py
 tests/test_gmail_private_custody_routes.py
+
+# #10386 Phase 1: Native ADK Live voice operons, capability gating, and Floci authority-bound pod resumption.
+tests/test_one_live_operons_phase1.py
+tests/test_pod_live_resumption_floci.py

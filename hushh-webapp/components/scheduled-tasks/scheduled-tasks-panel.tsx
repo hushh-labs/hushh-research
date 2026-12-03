@@ -412,7 +412,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
     );
   }
   return (
-    <Dialog open={open} onOpenChange={changeOpen}>
+    <Dialog modal open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
         <ShellActionSurface
           variant="pill"

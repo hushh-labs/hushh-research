@@ -36,6 +36,7 @@ import base64
 import contextlib
 import fcntl
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -901,6 +902,9 @@ class PodCommitLog:
             raise ValueError("the log key must be exactly 32 bytes")
         self._store = store
         self._aead = AESGCM(seal_key)
+        self._live_resumption_subkey = hmac.new(
+            seal_key, b"hussh-pod-commit-log-live-resumption-v1", hashlib.sha256
+        ).digest()
         self._max_retries = max_retries
         self._owner_id = owner_id
         remote = _is_remote_object_store(store)
@@ -915,6 +919,16 @@ class PodCommitLog:
         self._open_verified_at: Optional[float] = None
         self._blob_cache: OrderedDict[str, bytes] = OrderedDict()
         self._blob_cache_bytes = 0
+
+    @property
+    def object_store(self) -> ObjectStore:
+        """Encrypted object store backing this commit log."""
+        return self._store
+
+    @property
+    def live_resumption_subkey(self) -> bytes:
+        """Domain-separated 32-byte subkey for authority-bound Live session resumption."""
+        return self._live_resumption_subkey
 
     def _invalidate_read_caches(self) -> None:
         self._open_verified_at = None

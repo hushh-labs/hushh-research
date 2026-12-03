@@ -14,6 +14,7 @@ from .contracts import (
     BrowserBinding,
     BrowserExecutionPort,
     BrowserReadiness,
+    BrowserTabInfo,
     BrowserViewport,
     StrictContract,
 )
@@ -81,6 +82,7 @@ class BrowserTaskSnapshot(StrictContract):
     review: BrowserReviewOffer | None = Field(default=None, repr=False)
     approved_origins: tuple[str, ...] = Field(default=(), max_length=20, repr=False)
     viewport: BrowserViewport | None = None
+    tabs: tuple[BrowserTabInfo, ...] = Field(default=(), max_length=6, repr=False)
     input_pending: bool = False
     downloads: tuple[BrowserDownloadOffer, ...] = Field(default=(), max_length=1, repr=False)
     goal_completed: bool = False

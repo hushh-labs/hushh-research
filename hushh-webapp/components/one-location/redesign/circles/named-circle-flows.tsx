@@ -2700,9 +2700,9 @@ export function CircleDetailFlow({
           </div>
 
           {hasChat ? <>
-            <TabsList variant="line" aria-label="Circle views" className="min-h-11 w-fit justify-start border-b border-border/70">
-              <TabsTrigger value="chat" disabled={memberSetup && needsFirstMember && !entryChatIntentRef.current} className="min-h-11 min-w-24 flex-none after:!bottom-0 data-[state=active]:!text-[color:var(--app-accent)] after:bg-[color:var(--app-accent)]">Chat</TabsTrigger>
-              <TabsTrigger value="members" className="min-h-11 min-w-24 flex-none after:!bottom-0 data-[state=active]:!text-[color:var(--app-accent)] after:bg-[color:var(--app-accent)]">Members</TabsTrigger>
+            <TabsList aria-label="Circle views" className="grid w-full grid-cols-2">
+              <TabsTrigger value="chat" disabled={memberSetup && needsFirstMember && !entryChatIntentRef.current}>Chat</TabsTrigger>
+              <TabsTrigger value="members">Members</TabsTrigger>
             </TabsList>
             <TabsContent value="chat" forceMount hidden={detailView !== "chat"} className="space-y-2">
               {renderChat?.(circle, { active: detailView === "chat", readingBlocked: photoSheetOpen || renameSheetOpen || inviteCodeSheetOpen || peopleSheetOpen || replaceCodeConfirmOpen })}

@@ -19,7 +19,9 @@ import {
   type DiscoveredBrowserTask,
 } from "@/lib/services/computer-use-client";
 import { ComputerUseTaskCard } from "./computer-use-task-card";
+import { extractVerifiedDomain } from "./workspace-split-pane";
 import { sameComputerUseBinding, type ComputerUseSnapshot } from "@/lib/computer-use/contracts";
+import { recordAgentActionRun, type AgentActionSubstepInput } from "@/lib/agent/agent-action-log-store";
 
 /** Rediscover existing tasks on reconnect; supports owner-initiated interactive launch. */
 type ActiveTasksProps = {
@@ -47,6 +49,10 @@ type BrowserTimelineSlotsValue = Readonly<{
 
 const BrowserTimelineSlotsContext = createContext<BrowserTimelineSlotsValue | null>(null);
 const EMPTY_ANCHOR_MAP: Readonly<Record<string, string>> = {};
+// Module-scoped cache of interactive manual browser tasks launched by the user
+// so tab switches / remounts keep "Browser · Ready" instead of falling back to
+// "Browser · Paused" with a bogus "Resume agent" button.
+const PERSISTED_INTERACTIVE_TASK_IDS = new Set<string>();
 
 export function BrowserTasksTimelineProvider(
   props: Omit<ActiveTasksProps, "timeline" | "children"> & {
@@ -137,7 +143,9 @@ function OwnerBrowserTasks({
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [launching, setLaunching] = useState(false);
-  const [autoOpenTaskId, setAutoOpenTaskId] = useState<string | null>(null);
+  const [autoOpenState, setAutoOpenState] = useState<{ taskId: string; nonce: number } | null>(null);
+  const discoveryInitializedRef = useRef(false);
+  const seenTaskPhasesRef = useRef<Map<string, string>>(new Map());
   const lastLaunchSignalRef = useRef(launchSignal);
   const [dismissedInterruptedIds, setDismissedInterruptedIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -145,6 +153,13 @@ function OwnerBrowserTasks({
   const [dismissedTerminalIds, setDismissedTerminalIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [ownerInteractiveIds, setOwnerInteractiveIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [launchedInteractiveIds, setLaunchedInteractiveIds] = useState<ReadonlySet<string>>(
+    () => new Set(PERSISTED_INTERACTIVE_TASK_IDS),
+  );
+  const browserLogHistoryRef = useRef<Map<string, AgentActionSubstepInput[]>>(new Map());
   const onUiTaskStartedRef = useRef(timeline?.onUiTaskStarted);
   useLayoutEffect(() => {
     onUiTaskStartedRef.current = timeline?.onUiTaskStarted;
@@ -164,7 +179,10 @@ function OwnerBrowserTasks({
       (task) => task.current && ["running", "needs_owner"].includes(task.phase),
     );
     if (existingActive) {
-      setAutoOpenTaskId(existingActive.binding.taskId);
+      setAutoOpenState((prev) => ({
+        taskId: existingActive.binding.taskId,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
       return;
     }
     setLaunching(true);
@@ -184,7 +202,13 @@ function OwnerBrowserTasks({
       );
       if (!isValidatedAuthSessionOwnerCurrent(currentOwner)) return created;
       onUiTaskStartedRef.current?.(created.binding.taskId);
-      setAutoOpenTaskId(created.binding.taskId);
+      seenTaskPhasesRef.current.set(created.binding.taskId, created.phase);
+      PERSISTED_INTERACTIVE_TASK_IDS.add(created.binding.taskId);
+      setLaunchedInteractiveIds((prev) => new Set([...prev, created.binding.taskId]));
+      setAutoOpenState((prev) => ({
+        taskId: created.binding.taskId,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
       setTasks((prev) => ({
         owner: ownerId,
         rows: [
@@ -196,12 +220,9 @@ function OwnerBrowserTasks({
     })().finally(() => {
       setLaunching(false);
     });
-    morphyToast.promise(operation, {
-      loading: "Launching browser workspace…",
-      success: "Browser workspace ready.",
-      error: "Couldn't launch Browser right now. Try again in a moment.",
+    void operation.catch(() => {
+      morphyToast.error("Couldn't launch Browser right now. Try again in a moment.");
     });
-    void operation.catch(() => undefined);
   }, [client, launching, ownerId]);
 
   useEffect(() => {
@@ -213,6 +234,95 @@ function OwnerBrowserTasks({
   }, [launchBrowser, launchSignal]);
   const updateTaskSnapshot = useCallback((snapshot: ComputerUseSnapshot) => {
     if (owner?.userId !== ownerId || !isValidatedAuthSessionOwnerCurrent(owner)) return;
+    seenTaskPhasesRef.current.set(snapshot.binding.taskId, snapshot.phase);
+    const domain = extractVerifiedDomain(snapshot);
+    const taskId = snapshot.binding.taskId;
+    const status =
+      snapshot.phase === "running"
+        ? "running"
+        : snapshot.phase === "needs_owner"
+          ? "waiting"
+          : snapshot.phase === "unavailable" || snapshot.phase === "outcome_uncertain"
+            ? "blocked"
+            : "done";
+    const stepSummary =
+      snapshot.phase === "cancelled"
+        ? "Browser session closed"
+        : snapshot.phase === "completed"
+          ? domain
+            ? `Finished on ${domain}`
+            : "Browser session completed"
+          : snapshot.phase === "unavailable"
+            ? "Browser session stopped"
+            : snapshot.review
+              ? domain
+                ? `Review requested on ${domain}`
+                : "Review requested"
+              : snapshot.controlOwner === "owner"
+                ? domain
+                  ? `Browsing ${domain}`
+                  : "Owner in control"
+                : domain
+                  ? `One browsing ${domain}`
+                  : "Browser session active";
+    const nowMs = Date.now();
+    const stepKey = `${snapshot.phase}:${snapshot.controlOwner}:${domain ?? ""}:${snapshot.review?.id ?? ""}`;
+    const existingSteps = browserLogHistoryRef.current.get(taskId) ?? [];
+    const lastStep = existingSteps.at(-1);
+    const settledPrior =
+      lastStep?.id === stepKey
+        ? existingSteps
+        : existingSteps.slice(-15).map((step) =>
+            step.status === "running" || step.status === "waiting"
+              ? {
+                  ...step,
+                  status: "done" as const,
+                  durationMs:
+                    step.durationMs ??
+                    (typeof step.atMs === "number" && nowMs >= step.atMs ? nowMs - step.atMs : undefined),
+                }
+              : step,
+          );
+    const nextSteps =
+      lastStep?.id === stepKey
+        ? existingSteps
+        : [
+            ...settledPrior,
+            {
+              id: stepKey,
+              label: domain ?? "Browser",
+              summary: stepSummary,
+              toolBadge: "start_browser_task",
+              icon: "web" as const,
+              status: status as "running" | "waiting" | "done" | "blocked" | "error",
+              atMs: nowMs,
+            },
+          ];
+    browserLogHistoryRef.current.set(taskId, nextSteps);
+    recordAgentActionRun({
+      id: `browser:${taskId}`,
+      category: "browser",
+      title: domain ? `Browser · ${domain}` : "Private browser session",
+      subtitle: stepSummary,
+      icon: "web",
+      status,
+      substeps: nextSteps,
+    });
+    const isInteractiveOwnerOnly =
+      snapshot.phase === "needs_owner" &&
+      snapshot.controlOwner === "owner" &&
+      snapshot.code === "BROWSER_AGENT_HALTED" &&
+      !snapshot.review &&
+      !snapshot.credentialRequest &&
+      !snapshot.downloads?.length;
+    setOwnerInteractiveIds((prev) => {
+      const has = prev.has(snapshot.binding.taskId);
+      if (isInteractiveOwnerOnly === has) return prev;
+      const next = new Set(prev);
+      if (isInteractiveOwnerOnly) next.add(snapshot.binding.taskId);
+      else next.delete(snapshot.binding.taskId);
+      return next;
+    });
     if (snapshot.activityReceipt && tasksRef.current.rows.some(task => task.current && sameComputerUseBinding(task.binding, snapshot.binding))) onActivityReceipt?.(snapshot);
     setTasks(current => {
       if (!isValidatedAuthSessionOwnerCurrent(owner) || current.owner !== ownerId) return current;
@@ -230,7 +340,14 @@ function OwnerBrowserTasks({
     void client
       .tasks(request.signal)
       .then((rows) => {
-        if (current()) setTasks({ owner: ownerId, rows });
+        if (!current()) return;
+        // Background-first by default: chat-initiated browser tasks run quietly behind
+        // an inline status chip until the owner explicitly clicks Open browser or Launch browser.
+        discoveryInitializedRef.current = true;
+        seenTaskPhasesRef.current = new Map(
+          rows.map((row) => [row.binding.taskId, row.phase]),
+        );
+        setTasks({ owner: ownerId, rows });
       })
       .catch(() => {
         if (current()) setFailed(true);
@@ -284,10 +401,15 @@ function OwnerBrowserTasks({
     });
   }, [currentLatchedMap, dismissedTerminalIds, ownerMatches, tasks.rows, timeline]);
   const reviewCount = timeline
-    ? timelineLiveTasks.filter((task) => task.phase === "needs_owner").length
+    ? timelineLiveTasks.filter(
+        (task) => task.phase === "needs_owner" && !ownerInteractiveIds.has(task.binding.taskId),
+      ).length
       + timelineAnchoredTerminals.filter((task) => task.phase === "outcome_uncertain").length
     : active.filter(
-        (task) => task.phase === "needs_owner" || task.phase === "outcome_uncertain" || !task.current,
+        (task) =>
+          (task.phase === "needs_owner" && !ownerInteractiveIds.has(task.binding.taskId)) ||
+          task.phase === "outcome_uncertain" ||
+          !task.current,
       ).length;
   useEffect(() => {
     onReviewCountChange?.(reviewCount);
@@ -304,7 +426,11 @@ function OwnerBrowserTasks({
           binding={task.binding}
           transport={transport}
           route={route}
-          autoOpen={task.binding.taskId === autoOpenTaskId}
+          interactiveSession={launchedInteractiveIds.has(task.binding.taskId)}
+          autoOpen={task.binding.taskId === autoOpenState?.taskId}
+          autoOpenSignal={
+            task.binding.taskId === autoOpenState?.taskId ? autoOpenState.nonce : 0
+          }
           openReviewSignal={isPrimaryReviewTarget ? openReviewSignal : 0}
           onSnapshotChange={updateTaskSnapshot}
           onLaunchBrowser={launchBrowser}
@@ -315,12 +441,12 @@ function OwnerBrowserTasks({
       ) : (
         <section
           key={task.binding.taskId}
-          className="flex flex-wrap items-start justify-between gap-3 p-4"
+          className="flex flex-wrap items-start justify-between gap-2.5 rounded-xl border border-[color:var(--app-separator)]/80 bg-foreground/[0.018] px-3 py-2.5"
           aria-label="Interrupted browser task"
         >
-          <div className="space-y-1">
-            <h3 className="text-sm font-semibold">Browser needs review</h3>
-            <p className="text-sm text-muted-foreground">
+          <div className="space-y-0.5">
+            <p className="text-[13px] font-semibold leading-[1.35] text-foreground">Browser needs review</p>
+            <p className="text-xs leading-snug text-muted-foreground">
               Agent One restarted. Check the website before starting
               again; the last action won’t be repeated.
             </p>
@@ -336,7 +462,15 @@ function OwnerBrowserTasks({
           </Button>
         </section>
       ),
-    [autoOpenTaskId, launchBrowser, openReviewSignal, route, transport, updateTaskSnapshot],
+    [
+      autoOpenState,
+      launchBrowser,
+      launchedInteractiveIds,
+      openReviewSignal,
+      route,
+      transport,
+      updateTaskSnapshot,
+    ],
   );
 
   useEffect(() => {

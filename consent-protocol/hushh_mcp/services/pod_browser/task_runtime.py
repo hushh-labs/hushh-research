@@ -292,6 +292,7 @@ class BrowserTaskRuntime:
             if task.processing_approved and task.request is not None
             else (),
             viewport=control.viewport if control else None,
+            tabs=control.tabs if control else (),
             input_pending=not task.closed
             and any(
                 worker is not None and not worker.done()
@@ -378,6 +379,78 @@ class BrowserTaskRuntime:
         await self._reviews.check_binding(task.binding)
         return task
 
+    @staticmethod
+    def _can_continue_in_place(task: _Task) -> bool:
+        control = task.control
+        if (
+            task.closed
+            or task.closing is not None
+            or task.access is None
+            or task.consent is None
+            or control is None
+            or control.control_owner != "owner"
+            or control._secret_entry
+            or task.review is not None
+            or task.review_waiting is not None
+        ):
+            return False
+        for worker in (task.worker, task.input_worker, task.credential_worker, task.save_worker):
+            if worker is not None and not worker.done():
+                return False
+        return True
+
+    async def _continue_paused_task(
+        self, task: _Task, access: BrowserOwnerAccess, request: BrowserTaskRequest
+    ) -> BrowserTaskSnapshot:
+        """Seamlessly steer an open owner-paused browser session with a new chat goal."""
+        from .information import BrowserInformation, BrowserModelProcessing
+
+        async with task.operation:
+            if not self._can_continue_in_place(task):
+                raise BrowserRefused("BROWSER_TASK_ACTIVE")
+            await access.check()
+            if task.access is None or task.consent is None or task.control is None:
+                raise BrowserRefused("BROWSER_TASK_ACTIVE")
+            await task.access.check()
+            await self._reviews.check_binding(task.binding)
+            await self._check_private_context_current(task)
+            task.access = access
+            task.interactive_session = True
+            commitment = private_commitment(self._request_key, request.model_dump(mode="json"))
+            self._requests[request.request_id] = task.binding.task_id
+            task.request_id = request.request_id
+            task.request_commitment = commitment
+            if request.start_paused:
+                task.revision += 1
+                await self._checkpoint(task)
+                return self._owner_snapshot(task)
+            prior_origins = task.request.allowed_origins if task.request is not None else ()
+            merged_origins = tuple(dict.fromkeys((*prior_origins, *request.allowed_origins)))[:20]
+            next_request = request.model_copy(
+                update={"allowed_origins": merged_origins, "start_paused": False}
+            )
+            task.request = next_request
+            task.processing = BrowserModelProcessing(
+                information=BrowserInformation(self._source, task.consent),
+                binding=task.binding,
+                fields=next_request.fields,
+                model_name=self._model.model_name,
+                transport=self._model.transport,
+                allowed_origins=next_request.allowed_origins,
+                task_goal=next_request.goal,
+                open_public_web=self._open_public_web,
+            )
+            task.model_completed = False
+            task.summary = None
+            task.review = None
+            task.resume_on_run = True
+            await self._harvest_owner_login(task, promote_pending=True)
+            task.phase, task.code = "running", None
+            task.revision += 1
+            task.worker = asyncio.create_task(self._lifecycle.run(task), name="owner-browser-task")
+            await self._checkpoint(task)
+            return self._owner_snapshot(task)
+
     async def start(
         self, access: BrowserOwnerAccess, request: BrowserTaskRequest
     ) -> BrowserTaskSnapshot:
@@ -387,6 +460,7 @@ class BrowserTaskRuntime:
             raise BrowserRefused(capability.code)
         if not self._open_public_web and not request.allowed_origins:
             raise BrowserRefused("BROWSER_DESTINATION_REFUSED")
+        continue_target: _Task | None = None
         async with self._lock:
             await self._hydrate()
             if self._draining:
@@ -404,39 +478,46 @@ class BrowserTaskRuntime:
             else:
                 if len(self._tasks) >= 128 or len(self._requests) >= 10000:
                     raise BrowserRefused("BROWSER_TASK_LIMIT")
-                if any(not task.closed for task in self._tasks.values()):
-                    raise BrowserRefused("BROWSER_TASK_ACTIVE")
-                binding = BrowserBinding(
-                    owner_id=self._owner,
-                    pod_id=self._pod,
-                    incarnation=self._incarnation,
-                    task_id="browser_" + uuid4().hex,
-                    environment=self._environment,
-                    expires_at=min(access.expires_at, int(self._clock()) + 900),
-                )
-                try:
-                    permit = await self._admission.acquire_turn(incarnation=self._incarnation)
-                except PodUpgradeAdmissionRefused:
-                    raise BrowserRefused("BROWSER_DRAINING") from None
-                task = _Task(
-                    binding=binding,
-                    request=request,
-                    access=access,
-                    permit=permit,
-                    request_id=request.request_id,
-                    request_commitment=private_commitment(
-                        self._request_key, request.model_dump(mode="json")
-                    ),
-                    delivery_id=uuid4().hex if self._delivery is not None else None,
-                )
-                await self._prepare_task(task, access, request)
-                self._tasks[binding.task_id], self._requests[request.request_id] = (
-                    task,
-                    binding.task_id,
-                )
-                task.starting = asyncio.create_task(
-                    self._start_delivered(task), name="owner-browser-delivery"
-                )
+                existing = next((item for item in self._tasks.values() if not item.closed), None)
+                if existing is not None:
+                    if self._can_continue_in_place(existing):
+                        continue_target = existing
+                    else:
+                        raise BrowserRefused("BROWSER_TASK_ACTIVE")
+                if continue_target is None:
+                    binding = BrowserBinding(
+                        owner_id=self._owner,
+                        pod_id=self._pod,
+                        incarnation=self._incarnation,
+                        task_id="browser_" + uuid4().hex,
+                        environment=self._environment,
+                        expires_at=min(access.expires_at, int(self._clock()) + 900),
+                    )
+                    try:
+                        permit = await self._admission.acquire_turn(incarnation=self._incarnation)
+                    except PodUpgradeAdmissionRefused:
+                        raise BrowserRefused("BROWSER_DRAINING") from None
+                    task = _Task(
+                        binding=binding,
+                        request=request,
+                        access=access,
+                        permit=permit,
+                        request_id=request.request_id,
+                        request_commitment=private_commitment(
+                            self._request_key, request.model_dump(mode="json")
+                        ),
+                        delivery_id=uuid4().hex if self._delivery is not None else None,
+                    )
+                    await self._prepare_task(task, access, request)
+                    self._tasks[binding.task_id], self._requests[request.request_id] = (
+                        task,
+                        binding.task_id,
+                    )
+                    task.starting = asyncio.create_task(
+                        self._start_delivered(task), name="owner-browser-delivery"
+                    )
+        if continue_target is not None:
+            return await self._continue_paused_task(continue_target, access, request)
         # Delivery attaches without this lock. Repeated Start joins the same
         # publication/attachment rather than submitting another goal.
         starting = task.starting
@@ -679,6 +760,9 @@ class BrowserTaskRuntime:
             else None,
             snapshot.login_capture.model_dump() if snapshot.login_capture else None,
             snapshot.activity_receipt,
+            snapshot.goal_completed,
+            snapshot.summary,
+            snapshot.tabs,
         )
 
     async def control(
@@ -749,7 +833,9 @@ class BrowserTaskRuntime:
                     task.phase, task.code = "needs_owner", None
             elif operation == "resume":
                 if task.model_completed:
-                    raise BrowserRefused("BROWSER_DOWNLOAD_PENDING")
+                    if control.downloads and control.downloads.offers:
+                        raise BrowserRefused("BROWSER_DOWNLOAD_PENDING")
+                    raise BrowserRefused("BROWSER_GOAL_COMPLETED")
                 if task.processing is None:
                     raise BrowserRefused("BROWSER_TASK_COMPOSITION_UNAVAILABLE")
                 await task.processing.require()

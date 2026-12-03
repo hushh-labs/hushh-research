@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2 } from "@/components/icons";
+import { Loader2, Minimize2, X } from "@/components/icons";
 
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
@@ -43,6 +43,12 @@ import { VoiceTranscript } from "./voice-transcript";
 export type OneVoicePanelProps = {
   state: VoiceSessionState;
   controller: VoiceSessionController;
+  /** Optimistic user text shown immediately while a typed turn connects. */
+  pendingUserText?: string | null;
+  /** Collapses the conversation sheet without ending the session. */
+  onCollapse?: () => void;
+  /** Closes the conversation sheet and stops the active session cleanly. */
+  onClose?: () => void;
   /** Native only: opens the OS microphone settings. */
   onOpenSettings?: () => void;
   onDismissError?: () => void;
@@ -52,10 +58,12 @@ export type OneVoicePanelProps = {
 const MAX_LOOSE_ENTITIES = 3;
 // A 44px-tall text control, matching the dock's touch-target floor.
 const CLEAR_ACTION_BUTTON =
-  "flex h-11 min-w-11 shrink-0 touch-manipulation items-center justify-center rounded-full px-3 text-[13px] font-medium leading-[18px] text-[color:var(--app-secondary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
+  "flex h-11 min-w-11 shrink-0 touch-manipulation items-center justify-center rounded-full px-3 text-[12.5px] font-medium leading-[18px] text-[color:var(--app-secondary-label)] transition-colors duration-150 hover:text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
+const PANEL_HEADER_ICON_BUTTON =
+  "group flex h-9 w-9 shrink-0 touch-manipulation items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-[background-color,color] duration-150 hover:bg-foreground/[0.06] hover:text-[color:var(--app-label)] dark:hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
 const PANEL_HEADER =
-  "sticky top-0 z-10 flex min-h-12 items-center justify-between gap-2 bg-[color:var(--app-card-surface-default-solid)] px-4 sm:px-5";
-const PANEL_CONTENT = "flex flex-col gap-3 px-4 pb-5 pt-2 sm:px-5";
+  "sticky top-0 z-10 flex min-h-11 items-center justify-between gap-2 border-b border-[color:var(--app-separator)]/70 bg-[color:var(--app-card-surface-default-solid)]/88 px-4 backdrop-blur-md sm:px-5";
+const PANEL_CONTENT = "flex flex-col gap-3 px-4 pb-4 pt-3 sm:px-5";
 const HANDOFF_STATUSES = new Set<string>([
   "confirmation_required",
   "tap_required",
@@ -191,6 +199,9 @@ export function panelHasContent(state: VoiceSessionState): boolean {
 export function OneVoicePanel({
   state,
   controller,
+  pendingUserText,
+  onCollapse,
+  onClose,
   onOpenSettings,
   onDismissError,
   className,
@@ -294,30 +305,65 @@ export function OneVoicePanel({
       )}
     >
       <div data-testid="one-voice-panel-header" className={PANEL_HEADER}>
-        <h2
-          ref={conversationHeadingRef}
-          data-testid="one-voice-panel-title"
-          tabIndex={-1}
-          className="rounded-md text-sm font-semibold leading-5 text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
-        >
-          Conversation
-        </h2>
-        {!askingClear && canClearHistory ? (
-          <button
-            type="button"
-            data-testid="one-voice-clear-history"
-            aria-label="Clear chat view"
-            title="Clear chat view"
-            ref={clearButtonRef}
-            onClick={() => {
-              setAskingClear(true);
-              setFocusTarget("confirm");
-            }}
-            className={CLEAR_ACTION_BUTTON}
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)]"
+          />
+          <h2
+            ref={conversationHeadingRef}
+            data-testid="one-voice-panel-title"
+            tabIndex={-1}
+            className="rounded-md text-[13.5px] font-semibold leading-5 tracking-[-0.01em] text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
           >
-            Clear view
-          </button>
-        ) : null}
+            Conversation
+          </h2>
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {!askingClear && canClearHistory ? (
+            <button
+              type="button"
+              data-testid="one-voice-clear-history"
+              aria-label="Clear chat view"
+              title="Clear chat view"
+              ref={clearButtonRef}
+              onClick={() => {
+                setAskingClear(true);
+                setFocusTarget("confirm");
+              }}
+              className={CLEAR_ACTION_BUTTON}
+            >
+              Clear view
+            </button>
+          ) : null}
+          {onCollapse ? (
+            <button
+              type="button"
+              data-testid="one-voice-panel-minimize"
+              aria-label="Minimize conversation"
+              title="Minimize conversation"
+              onClick={onCollapse}
+              className={PANEL_HEADER_ICON_BUTTON}
+            >
+              <Minimize2 className="size-3.5" aria-hidden />
+            </button>
+          ) : null}
+          {onClose ? (
+            <button
+              type="button"
+              data-testid="one-voice-panel-close"
+              aria-label="Close conversation"
+              title="Close conversation"
+              onClick={onClose}
+              className={cn(
+                PANEL_HEADER_ICON_BUTTON,
+                "bg-foreground/[0.045] hover:bg-foreground/[0.09] dark:bg-white/[0.07] dark:hover:bg-white/[0.13]",
+              )}
+            >
+              <X className="size-4" aria-hidden />
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div data-testid="one-voice-panel-content" className={PANEL_CONTENT}>
@@ -367,7 +413,14 @@ export function OneVoicePanel({
           <>
             <VoiceTranscript
               items={state.transcript}
-              showEmptyState={!hasRenderedLiveContent}
+              pendingUserText={pendingUserText}
+              thinking={
+                Boolean(pendingUserText) ||
+                state.phase === "connecting" ||
+                state.phase === "understanding" ||
+                state.phase === "executing"
+              }
+              showEmptyState={!hasRenderedLiveContent && !pendingUserText}
             />
 
             {looseEntities.length > 0 ? (

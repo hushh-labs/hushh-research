@@ -51,7 +51,7 @@ export function TodoTaskSources({ open: controlledOpen, persistence, selected, c
   </>;
   return <>
     <Button variant="none" effect="fade" size="compact" disabled={disabled} onClick={() => setVisible(true)}>Task sources</Button>
-    <Sheet open={open} onOpenChange={setVisible}>
+    <Sheet modal open={open} onOpenChange={setVisible}>
       <SheetContent side="bottom" className="mx-auto max-h-[85dvh] sm:max-w-lg overflow-y-auto rounded-t-3xl">
         <SheetHeader><SheetTitle>Task sources</SheetTitle><SheetDescription>Choose what contributes to your tasks.</SheetDescription></SheetHeader>
         <div className="divide-y px-4 pb-4">

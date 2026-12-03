@@ -4652,6 +4652,7 @@
       },
       "capabilities": {
         "heads": {
+          "live": "gemini-3.8-live",
           "specialist_text": "gemini-default",
           "text": "gemini-default"
         },
@@ -5321,7 +5322,7 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "52dd306eb98169eb9fd7466570d7447ac7ff32fe559daa33d2159a468c5ac04f",
+      "system_instruction_sha256": "e2c3b0e2eb311556b8d2028850242383a347efa6e3e600201b47692bd6bca41b",
       "telemetry_namespace": "agent.one",
       "tools": [
         {

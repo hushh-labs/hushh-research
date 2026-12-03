@@ -7,19 +7,36 @@ import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { isComputerUseActivelyStreaming, manualBrowserInputAllowed, type ManualBrowserInput } from "@/lib/computer-use/contracts";
 import { computerUsePoint, createComputerUseCanvas } from "@/lib/computer-use/preview-canvas";
 import type { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
-import { ComputerUseViewport } from "./computer-use-viewport";
+import {
+  useAutoFitBrowserViewport,
+  type BrowserDevicePreset,
+} from "./computer-use-viewport";
 
 /** Frames and credential entry stay in this component's canvas/DOM memory. */
-export function ComputerUsePreview({ controller }: { controller: ComputerUseTaskController }) {
+export function ComputerUsePreview({
+  controller,
+  devicePreset = "auto",
+  onTakeControl,
+  takeControlDisabled = false,
+}: {
+  controller: ComputerUseTaskController;
+  devicePreset?: BrowserDevicePreset;
+  onTakeControl?: () => void;
+  takeControlDisabled?: boolean;
+}) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const canvas = useRef<HTMLCanvasElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const keyboard = useRef<HTMLTextAreaElement>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const focusPoint = useRef<{ x: number; y: number } | null>(null);
+  const autoReconciledEpochRef = useRef<number>(-1);
   const [unavailable, setUnavailable] = useState(false);
+  const [reconnectNonce, setReconnectNonce] = useState(0);
   const [visible, setVisible] = useState(true);
   const [painted, setPainted] = useState<{ epoch: number; width: number; height: number } | null>(null);
+  const [hasPaintedOnce, setHasPaintedOnce] = useState(false);
+  const [clickPulse, setClickPulse] = useState<{ id: number; x: number; y: number } | null>(null);
   const displayed = useRef<typeof painted>(null);
   const owner = state.verified && !state.controlling && manualBrowserInputAllowed(state.snapshot);
   const viewport = state.snapshot?.viewport;
@@ -31,6 +48,28 @@ export function ComputerUsePreview({ controller }: { controller: ComputerUseTask
   const controlEpoch = state.snapshot?.controlEpoch;
   const activeStreaming = isComputerUseActivelyStreaming(state.snapshot);
   const publicOnly = state.snapshot?.publicResearchOnly === true;
+  const agentDriving = state.verified && state.snapshot?.phase === "running" && state.snapshot?.controlOwner === "agent";
+
+  useAutoFitBrowserViewport({
+    controller,
+    surface,
+    enabled: owner && !state.snapshot?.review,
+    mode: devicePreset,
+  });
+
+  // Never leave the canvas frozen in `verified: false` after a transient input error:
+  // perform one bounded silent status refresh so clicks recover automatically.
+  useEffect(() => {
+    if (verified) {
+      autoReconciledEpochRef.current = -1;
+      return;
+    }
+    const snap = state.snapshot;
+    if (!snap || state.pending || state.controlling || !visible) return;
+    if (autoReconciledEpochRef.current === snap.revision) return;
+    autoReconciledEpochRef.current = snap.revision;
+    void controller.refresh().catch(() => undefined);
+  }, [controller, state.controlling, state.pending, state.snapshot, verified, visible]);
 
   useEffect(() => {
     const visibility = () => setVisible(!document.hidden);
@@ -38,6 +77,16 @@ export function ComputerUsePreview({ controller }: { controller: ComputerUseTask
     document.addEventListener("visibilitychange", visibility);
     return () => document.removeEventListener("visibilitychange", visibility);
   }, []);
+
+  useEffect(() => {
+    setHasPaintedOnce(false);
+  }, [controller]);
+
+  useEffect(() => {
+    if (!clickPulse) return;
+    const timer = window.setTimeout(() => setClickPulse(null), 180);
+    return () => window.clearTimeout(timer);
+  }, [clickPulse]);
 
   useEffect(() => {
     const surface = canvas.current;
@@ -50,6 +99,7 @@ export function ComputerUsePreview({ controller }: { controller: ComputerUseTask
       if (previous?.epoch === frame.controlEpoch && previous.width === frame.width && previous.height === frame.height) return;
       const ready = { epoch: frame.controlEpoch, width: frame.width, height: frame.height };
       displayed.current = ready;
+      setHasPaintedOnce(true);
       setPainted(ready); // Readiness transition only, never one React update per frame.
     });
     const session = new AbortController();
@@ -81,7 +131,7 @@ export function ComputerUsePreview({ controller }: { controller: ComputerUseTask
       focusPoint.current = null;
       if (entry) entry.value = "";
     };
-  }, [controller, visible, verified, controlEpoch, capability, phase, activeStreaming, state.controlling]);
+  }, [controller, visible, verified, controlEpoch, capability, phase, activeStreaming, state.controlling, reconnectNonce]);
 
   useEffect(() => {
     const surface = canvas.current;
@@ -95,7 +145,9 @@ export function ComputerUsePreview({ controller }: { controller: ComputerUseTask
       const delta = vertical ? event.deltaY : event.deltaX;
       void controller.input({ operation: "scroll", direction: vertical ? (delta > 0 ? "down" : "up") : (delta > 0 ? "right" : "left"),
         magnitude: Math.max(1, Math.min(2000, Math.round(Math.abs(delta)))) }).catch(() => {
-        morphyToast.error("Browser control paused. Check the connection before continuing.");
+        void controller.refresh().catch(() => {
+          morphyToast.error("Browser connection interrupted. Reconnect before continuing.");
+        });
       });
     };
     // The cancellation applies only to the remote canvas, never the app scroll root.
@@ -107,27 +159,52 @@ export function ComputerUsePreview({ controller }: { controller: ComputerUseTask
     if (!manual || displayed.current !== painted) return;
     if (publicOnly && (action.operation === "type" || action.operation === "keys")) return;
     void controller.input(action).catch(() => {
-      morphyToast.error("Browser control paused. Check the connection before continuing.");
+      void controller.refresh().catch(() => {
+        morphyToast.error("Browser connection interrupted. Reconnect before continuing.");
+      });
     });
   }
 
   return (
-    <div className="flex min-h-0 flex-col gap-3" data-computer-use-preview>
-      {publicOnly ? <p className="text-sm text-muted-foreground">Public browsing only. Sign-in isn’t enabled yet.</p> : null}
-      {state.snapshot?.controlOwner === "owner" && viewport ? (
-        <ComputerUseViewport controller={controller} surface={surface}
-          disabled={!owner || state.pending || Boolean(state.snapshot.review)} />
+    <div className="flex min-h-0 flex-1 flex-col" data-computer-use-preview>
+      {publicOnly ? (
+        <p className="border-b border-[color:var(--app-separator)] px-3 py-1.5 text-xs text-muted-foreground">
+          Public browsing only. Sign-in isn’t enabled yet.
+        </p>
       ) : null}
-      <div ref={surface} className="relative flex min-w-0 justify-center overflow-hidden rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-muted">
+      <div
+        ref={surface}
+        className={`relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 ${
+          agentDriving ? "ring-2 ring-inset ring-[color:var(--app-accent)]/60" : ""
+        }`}
+      >
         <canvas
           ref={canvas} width={viewport?.width ?? 1280} height={viewport?.height ?? 720}
-          className="block h-auto max-h-[65dvh] w-auto max-w-full touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className={`block max-h-full max-w-full h-auto w-auto touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+            agentDriving ? "cursor-pointer" : manual ? "cursor-default" : "cursor-wait"
+          }`}
           tabIndex={manual ? 0 : -1}
           aria-label={manual ? "Browser screen. Click or touch to control." : "Browser screen. Take control to interact."}
           onPointerDown={(event) => {
-            if (!manual || displayed.current !== painted || event.button !== 0) return;
-            pointer.current = computerUsePoint(event.currentTarget, event.clientX, event.clientY);
+            if (typeof event.button === "number" && event.button !== 0) return;
+            // Antigravity ergonomics: clicking directly on the live page while One is driving hands control over cleanly.
+            if (agentDriving && onTakeControl && !takeControlDisabled) {
+              onTakeControl();
+              return;
+            }
+            if (!manual || displayed.current !== painted) return;
+            event.currentTarget.focus({ preventScroll: true });
+            const pt = computerUsePoint(event.currentTarget, event.clientX, event.clientY);
+            pointer.current = pt;
             event.currentTarget.setPointerCapture?.(event.pointerId);
+            const surfaceBounds = surface.current?.getBoundingClientRect();
+            if (surfaceBounds) {
+              setClickPulse({
+                id: Date.now(),
+                x: event.clientX - surfaceBounds.left,
+                y: event.clientY - surfaceBounds.top,
+              });
+            }
           }}
           onPointerUp={(event) => {
             if (!manual || displayed.current !== painted) { pointer.current = null; return; }
@@ -155,30 +232,93 @@ export function ComputerUsePreview({ controller }: { controller: ComputerUseTask
               event.preventDefault();
               const modifiers = [event.ctrlKey && "Control", event.metaKey && "Meta", event.altKey && "Alt", event.shiftKey && "Shift"].filter(Boolean) as string[];
               if (modifiers.length < 4) send({ operation: "keys", keys: [...modifiers, event.key] });
-            } else if (focusPoint.current) {
+            } else {
               event.preventDefault();
-              send({ operation: "type", ...focusPoint.current, text: event.key, clear_before_typing: false, focus_existing: true });
+              const point = focusPoint.current ?? { x: 0, y: 0 };
+              send({ operation: "type", ...point, text: event.key, clear_before_typing: false, focus_existing: true });
             }
           }}
         />
+        {clickPulse ? (
+          <span
+            key={clickPulse.id}
+            aria-hidden="true"
+            style={{ transform: `translate3d(${clickPulse.x - 10}px, ${clickPulse.y - 10}px, 0)` }}
+            className="pointer-events-none absolute top-0 left-0 size-5 rounded-full border-2 border-[color:var(--app-accent)] bg-[color:var(--app-accent)]/20 animate-ping"
+          />
+        ) : null}
+        {!hasPaintedOnce && !painted && !unavailable && activeStreaming ? (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-muted/90 px-4 text-center text-xs text-muted-foreground" role="status">
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-foreground/20 border-t-foreground/70" aria-hidden />
+            <span>Starting private browser…</span>
+          </div>
+        ) : !hasPaintedOnce && !painted && !unavailable ? (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-muted/50 px-6 text-center" role="status">
+            <p className="text-[13px] font-medium text-foreground">Browser ready</p>
+            <p className="max-w-xs text-xs text-muted-foreground">
+              Enter a website address above or tell One what to open in chat.
+            </p>
+          </div>
+        ) : null}
+        {agentDriving && onTakeControl ? (
+          <div
+            data-testid="browser-agent-driving-bar"
+            className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[color:var(--app-separator)] bg-background/92 px-3 py-1.5 text-xs shadow-md backdrop-blur-md"
+          >
+            <span className="size-2 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse" aria-hidden />
+            <span className="font-medium text-foreground">One is browsing · Click anywhere to take over</span>
+            <button
+              type="button"
+              data-testid="browser-canvas-take-over"
+              disabled={takeControlDisabled}
+              onClick={onTakeControl}
+              className="rounded-full bg-foreground px-2.5 py-0.5 text-[11px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              Take over
+            </button>
+          </div>
+        ) : null}
+        {!verified && !state.pending && !unavailable && state.snapshot ? (
+          <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[color:var(--app-separator)] bg-background/95 px-3 py-1.5 text-xs shadow-md backdrop-blur-md" role="status">
+            <span className="text-muted-foreground">Connection paused</span>
+            <button
+              type="button"
+              onClick={() => void controller.refresh().catch(() => undefined)}
+              className="rounded-full bg-foreground px-2.5 py-0.5 text-[11px] font-medium text-background transition-opacity hover:opacity-90"
+            >
+              Reconnect
+            </button>
+          </div>
+        ) : null}
         {unavailable ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-background px-4 text-center text-sm text-muted-foreground" role="status">
-            Preview disconnected. Close and reopen it to reconnect.
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background px-4 text-center text-sm text-muted-foreground" role="status">
+            <p>Preview disconnected. Reconnect to resume live view.</p>
+            <ShellActionSurface
+              variant="pill"
+              className="min-h-9"
+              onClick={() => {
+                setUnavailable(false);
+                setReconnectNonce((n) => n + 1);
+                void controller.refresh().catch(() => undefined);
+              }}
+            >
+              Reconnect
+            </ShellActionSurface>
           </div>
         ) : null}
       </div>
       {state.snapshot?.controlOwner === "owner" && !publicOnly ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <ShellActionSurface variant="pill" className="min-h-11" disabled={!manual}
+        <div className="hidden flex-wrap items-center justify-end gap-2 border-t border-[color:var(--app-separator)] px-2.5 py-1.5 [@media(pointer:coarse)]:flex">
+          <ShellActionSurface variant="pill" className="min-h-9 text-xs" disabled={!manual}
             onClick={() => send({ operation: "keys", keys: ["Tab"] })}>
             Next field
           </ShellActionSurface>
-          <ShellActionSurface variant="pill" className="min-h-11" disabled={!manual}
+          <ShellActionSurface variant="pill" className="min-h-9 text-xs" disabled={!manual}
             onClick={() => {
               if (focusPoint.current) keyboard.current?.focus();
               else morphyToast.info("Select a field in the browser first.");
             }} aria-label="Open browser keyboard">
-            <Keyboard className="size-4" aria-hidden />Keyboard
+            <Keyboard className="size-3.5" aria-hidden />Keyboard
           </ShellActionSurface>
           <textarea ref={keyboard} aria-label="Type in browser" autoComplete="off" autoCorrect="off"
             autoCapitalize="none" spellCheck={false} disabled={!manual}
@@ -187,15 +327,17 @@ export function ComputerUsePreview({ controller }: { controller: ComputerUseTask
               if ((event.nativeEvent as InputEvent).isComposing) return;
               const text = event.currentTarget.value;
               event.currentTarget.value = "";
-              if (focusPoint.current && text && text.length <= 4096) {
-                send({ operation: "type", ...focusPoint.current, text, clear_before_typing: false, focus_existing: true });
+              if (text && text.length <= 4096) {
+                const point = focusPoint.current ?? { x: 0, y: 0 };
+                send({ operation: "type", ...point, text, clear_before_typing: false, focus_existing: true });
               }
             }}
             onCompositionEnd={(event) => {
               const text = event.currentTarget.value;
               event.currentTarget.value = "";
-              if (focusPoint.current && text && text.length <= 4096) {
-                send({ operation: "type", ...focusPoint.current, text, clear_before_typing: false, focus_existing: true });
+              if (text && text.length <= 4096) {
+                const point = focusPoint.current ?? { x: 0, y: 0 };
+                send({ operation: "type", ...point, text, clear_before_typing: false, focus_existing: true });
               }
             }}
             onKeyDown={(event) => {

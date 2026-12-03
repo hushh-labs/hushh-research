@@ -59,7 +59,7 @@ export function SpecialistDirectiveCard({
 }: SpecialistCardProps) {
   return (
     <div
-      className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} rounded-2xl border border-primary/20 bg-primary/5 p-3`}
+      className={`${brand === "calendar" ? calendarPresentation.calendarDirective : ""} rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]`}
       data-testid="specialist-directive-card"
       data-review-pulse={reviewPulse ? "true" : undefined}
       data-connect-type-scale={brand === "calendar" ? "page" : undefined}
@@ -168,7 +168,7 @@ export function SpecialistFreeTextPromptCard({
   return (
     <div
       data-testid="specialist-free-text-prompt-card"
-      className="rounded-2xl border border-primary/20 bg-primary/5 p-4"
+      className="rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
     >
       <p className="text-sm font-medium">{question}</p>
       <textarea

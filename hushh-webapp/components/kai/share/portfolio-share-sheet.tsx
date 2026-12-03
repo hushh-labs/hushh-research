@@ -121,7 +121,7 @@ export function PortfolioShareSheet({ open, onOpenChange, payload }: PortfolioSh
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet modal open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="bottom"
         className="rounded-t-3xl border-border/70 bg-background/95 p-0 sm:mx-auto sm:max-w-md"

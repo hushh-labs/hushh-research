@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 const MIN_SCROLL_Y_FOR_SHOW = 10;
-const JITTER_DELTA_PX = 1.5;
+const JITTER_DELTA_PX = 0.2;
 // Cumulative displacement (px) the gesture must travel in a single direction
 // before the bottom chrome starts hiding/revealing. Per-frame deltas above the
 // jitter floor but below this threshold (slow "micro-scroll" gestures on iOS)
@@ -9,7 +9,7 @@ const JITTER_DELTA_PX = 1.5;
 // prematurely while barely scrolling. We accumulate directional distance and only
 // begin moving once it clears this commit threshold; direction reversals reset it.
 const MIN_SCROLL_THRESHOLD_PX = 15;
-const PROGRESS_EPSILON = 0.001;
+const PROGRESS_EPSILON = 0.0005;
 const SCROLL_TRAVEL_PX = 84;
 
 const APP_SCROLL_ROOT_SELECTOR = '[data-app-scroll-root="true"]';
@@ -190,11 +190,12 @@ export function onScroll(y: number): void {
   }
 
   const delta = nextY - state.lastY;
-  state.lastY = nextY;
 
+  // Preserve sub-pixel 120Hz deltas instead of discarding them by advancing lastY early.
   if (Math.abs(delta) < JITTER_DELTA_PX) {
     return;
   }
+  state.lastY = nextY;
 
   if (nextY <= MIN_SCROLL_Y_FOR_SHOW) {
     state.direction = -1;
@@ -490,13 +491,13 @@ export function useKaiBottomChromeProgressCssVar(enabled: boolean): void {
     };
     const writeVar = () => {
       const next = String(getSnapshot());
-      if (next === lastWritten) return;
-      lastWritten = next;
-      if (
+      const consumersStale =
         consumers.length === 0 ||
         consumers.some((element) => !element.isConnected) ||
-        composerJoined()
-      ) {
+        composerJoined();
+      if (next === lastWritten && !consumersStale) return;
+      lastWritten = next;
+      if (consumersStale) {
         collectConsumers();
       }
       for (const element of consumers) {

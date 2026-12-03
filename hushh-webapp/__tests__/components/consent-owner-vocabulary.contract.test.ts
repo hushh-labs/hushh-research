@@ -103,7 +103,7 @@ const SURFACES: Surface[] = [
       {
         label: "confirmation card render",
         from: '{pendingReview === "app" && pendingAppAction ? (',
-        to: '{pendingReview === "specialist" && pendingSpecialistDirective && !calendarConnectDirective ? (',
+        to: '{(pendingReview === "specialist" ||',
       },
     ],
   },

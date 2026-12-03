@@ -3,7 +3,7 @@
 import { chatStructuredExperienceItems, latestMailQuickActionId, onePerPersonSharedCard } from "@/lib/agent/structured-experience-order";
 export { onePerPersonSharedCard } from "@/lib/agent/structured-experience-order";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
   A2uiSurfaceView,
@@ -101,6 +101,7 @@ const TOOL_ACTIVITY_ICONS: Readonly<Record<string, AgentActivityIcon>> = {
   list_pending_connection_requests: "profile",
   search_my_contacts: "profile",
   google_search: "web",
+  start_browser_task: "web",
 };
 
 export function agentActivityIconForTool(toolName: unknown): AgentActivityIcon {
@@ -177,6 +178,8 @@ const GMAIL_TOOLS: ReadonlySet<string> = new Set([
 ]);
 const DRIVE_TOOLS: ReadonlySet<string> = new Set([
   "ask_documents_agent",
+  "read_google_drive",
+  "discover_google_drive_tools",
   "inspect_selected_drive_files",
   "read_selected_drive_search_result",
   "propose_drive_share",
@@ -229,7 +232,10 @@ export function canonicalAdkToolBadge(toolName: unknown): string | undefined {
     toolName === "propose_style_settings" ||
     toolName === "list_available_models" ||
     toolName === "set_preferred_model" ||
-    toolName === "start_browser_task"
+    toolName === "start_browser_task" ||
+    toolName === "list_skills" ||
+    toolName === "load_skill" ||
+    toolName === "load_skill_resource"
   ) {
     return toolName;
   }
@@ -243,6 +249,7 @@ export const PRIVATE_MEMORY_PREPARATION_EVENT_ID = "private-memory-preparation";
  * checked." on every answer tells the person nothing, so these tools are routine.
  */
 const ROUTINE_READINESS_TOOLS: ReadonlySet<string> = new Set([
+  "activate_capability_pack",
   "discover_workspace_tools",
   "get_current_time",
   "report_no_app_action",
@@ -387,11 +394,13 @@ export function agentToolEventToVisibleStreamEvent(
   const status: AgentVisibleStreamStatus =
     toolEvent.execution === "blocked" || toolEvent.status === "blocked"
       ? "blocked"
-      : toolEvent.status === "waiting"
-        ? "waiting"
-        : phase === "result"
-          ? "done"
-          : "running";
+      : toolEvent.status === "error"
+        ? "error"
+        : toolEvent.status === "waiting"
+          ? "waiting"
+          : phase === "result"
+            ? "done"
+            : "running";
   const fallback =
     phase === "start"
       ? "Preparing the next step."
@@ -476,6 +485,26 @@ export const CONSENT_ASK_EXPERIENCE_TYPES: ReadonlySet<string> = new Set([
   "one.shared_with_me_card.v1",
 ]);
 
+/** Isolated 1Hz elapsed-work timer leaf so root Markdown and A2UI trees never re-render on timer ticks. */
+const StreamingElapsedLabel = memo(function StreamingElapsedLabel({
+  startedAtMs,
+}: {
+  startedAtMs: number;
+}) {
+  const [seconds, setSeconds] = useState(() =>
+    Math.floor(Math.max(0, performance.now() - startedAtMs) / 1000),
+  );
+  useEffect(() => {
+    const sync = () => {
+      setSeconds(Math.floor(Math.max(0, performance.now() - startedAtMs) / 1000));
+    };
+    sync();
+    const timer = window.setInterval(sync, 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAtMs]);
+  return <>Working for {seconds}s</>;
+});
+
 export function AgentTurnStreamPanel({
   allowFinancePreviewStart,
   conversationId,
@@ -507,29 +536,38 @@ export function AgentTurnStreamPanel({
   driveCompilation,
   onMailQuickAction,
 }: AgentTurnStreamPanelProps) {
-  const turnStartedAt = useRef<number | null>(null);
-  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
-  const [timingPhase, setTimingPhase] = useState<"idle" | "running" | "done">("idle");
-  // Wall clock for routine steps: one that is still running shows once it is slow.
-  const [clockMs, setClockMs] = useState(() => Date.now());
+  const [streamStartedAtMs, setStreamStartedAtMs] = useState<number | null>(() =>
+    isStreaming ? performance.now() : null,
+  );
   useEffect(() => {
-    if (isStreaming && timingPhase !== "running") {
-      turnStartedAt.current = performance.now();
-      setElapsedMs(0);
-      setTimingPhase("running");
-    } else if (!isStreaming && timingPhase === "running") {
-      if (turnStartedAt.current !== null)
-        setElapsedMs(Math.max(0, performance.now() - turnStartedAt.current));
-      setTimingPhase("done");
+    setStreamStartedAtMs((current) => {
+      if (isStreaming) return current ?? performance.now();
+      return null;
+    });
+  }, [isStreaming]);
+  // Only tick a wall-clock check when a routine readiness step is actively
+  // running and has not yet crossed ROUTINE_STEP_SLOW_MS — never re-render the
+  // full streaming Markdown/A2UI tree once per second otherwise.
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  const pendingRoutineDeadlineMs = useMemo(() => {
+    if (!isStreaming) return null;
+    let earliest: number | null = null;
+    for (const event of streamEvents) {
+      const routine = event.routine === true || event.id === PRIVATE_MEMORY_PREPARATION_EVENT_ID;
+      if (!routine || event.status !== "running") continue;
+      const deadline = event.createdAtMs + ROUTINE_STEP_SLOW_MS;
+      if (deadline > clockMs && (earliest === null || deadline < earliest)) {
+        earliest = deadline;
+      }
     }
-    if (!isStreaming) return;
-    const timer = window.setInterval(() => {
-      setClockMs(Date.now());
-      if (turnStartedAt.current !== null)
-        setElapsedMs(Math.max(0, performance.now() - turnStartedAt.current));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [isStreaming, timingPhase]);
+    return earliest;
+  }, [isStreaming, streamEvents, clockMs]);
+  useEffect(() => {
+    if (pendingRoutineDeadlineMs === null) return;
+    const delay = Math.max(50, pendingRoutineDeadlineMs - Date.now());
+    const timer = window.setTimeout(() => setClockMs(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [pendingRoutineDeadlineMs]);
   const visibleEvents = useMemo(
     () => streamEvents.filter((event) => isInformativeActivityEvent(event, clockMs)),
     [streamEvents, clockMs],
@@ -541,6 +579,7 @@ export function AgentTurnStreamPanel({
         label: event.label,
         message: event.message,
         status: event.status,
+        ...(event.batchProgress && event.status === "blocked" ? { attentionOnDone: true } : {}),
         tag: event.tag,
         toolBadge: event.toolBadge,
         mark: <AgentActivityMark brand={event.brand} icon={event.icon ?? (event.id === PRIVATE_MEMORY_PREPARATION_EVENT_ID ? "memory" : "action")} />,
@@ -551,6 +590,10 @@ export function AgentTurnStreamPanel({
   const specialistItems = useMemo(
     () => normalizeSpecialistSources(sources),
     [sources],
+  );
+  const combinedProgressItems = useMemo<AppStreamProgressItem[]>(
+    () => (specialistItems.length === 0 ? progressItems : [...progressItems, ...specialistItems]),
+    [progressItems, specialistItems],
   );
   const checkingMail = isStreaming && streamEvents.some((event) =>
     event.brand === "gmail" && event.status === "running");
@@ -579,11 +622,16 @@ export function AgentTurnStreamPanel({
   const leadsIntoConsentCard = experienceItems.some(({ experience }) =>
     CONSENT_ASK_EXPERIENCE_TYPES.has(experience.type));
 
+  const showElapsedLabel =
+    isStreaming &&
+    combinedProgressItems.length === 0 &&
+    responseText.trim().length > 0;
+
   return (
     <AppStreamPanel
       title="One activity"
       structuredContentPlacement={leadsIntoConsentCard ? "after" : "before"}
-      progressItems={[...progressItems, ...specialistItems]}
+      progressItems={combinedProgressItems}
       progressValue={batchIsStreaming && currentBatchProgress
         ? driveBatchProgressPercent(currentBatchProgress)
         : null}
@@ -594,13 +642,13 @@ export function AgentTurnStreamPanel({
           currentBatchProgress.phase === "summarizing" ||
           currentBatchProgress.phase === "finalizing"),
       )}
-      // A running turn shows its elapsed time. A finished turn shows none:
-      // its timing is never stored, so a reopened chat could not repeat it,
-      // and a completed answer must look the same live and restored.
+      // A running turn shows its elapsed time in an isolated leaf only while
+      // prose streams without an active tool trace. A finished turn shows none
+      // so live and restored answers match identically.
       statusMessage={checkingMail
         ? "Checking your email…"
-        : isStreaming && timingPhase === "running" && elapsedMs !== null && (progressItems.length > 0 || specialistItems.length > 0 || responseText.trim().length > 0)
-          ? `Working for ${Math.floor(elapsedMs / 1000)}s`
+        : showElapsedLabel && streamStartedAtMs !== null
+          ? <StreamingElapsedLabel startedAtMs={streamStartedAtMs} />
         : undefined}
       responseText={responseText}
       response={response}

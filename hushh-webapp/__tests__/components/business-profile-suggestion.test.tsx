@@ -597,7 +597,7 @@ describe("post-onboarding business suggestion", () => {
     const region = screen.getByRole("region", {
       name: "Is this your business?",
     });
-    const assistantBubble = region.closest('[class*="--one-chat-bubble"]');
+    const assistantBubble = region.closest('[data-one-chat-bubble="assistant"]');
     expect(assistantBubble?.textContent).toContain("Is this your business?");
     expect(region.closest('[data-message-role="assistant"]')).toBeTruthy();
     await waitFor(() => expect(onVisibleChange).toHaveBeenLastCalledWith(true));

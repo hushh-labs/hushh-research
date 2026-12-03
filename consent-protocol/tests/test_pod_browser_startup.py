@@ -1,6 +1,7 @@
 """Regressions from taking control before Chromium startup or resize settles."""
 
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -505,5 +506,246 @@ async def test_playwright_hardening_and_sentinel_connect_open_public_web(monkeyp
         assert paused_snap.code == "BROWSER_AGENT_HALTED"
         assert paused_snap.control_owner == "owner"
         assert paused_snap.next_sequence == 2
+        assert paused_snap.goal_completed is True
+
+        # 5. Follow-up start_browser_task seamlessly continues the open interactive browser in-place
+        # without BROWSER_TASK_ACTIVE and keeps it alive under owner control after finishing.
+        seen_goals: list[str] = []
+
+        async def model_continue(*, control, processing, goal):
+            await processing.require()
+            seen_goals.append(goal)
+            return {"outcome": "completed", "summary": "Opened google.com."}
+
+        paused_fixture.model.run = model_continue
+        with browser_task_invocation(paused_fixture.runtime, paused_fixture.owner):
+            relaunch = await start_browser_task(
+                request_id="req_open_web_relaunch_same",
+                goal="Launch browser",
+                start_paused=True,
+            )
+            assert relaunch["status"] == "accepted"
+            assert relaunch["binding"]["task_id"] == paused_started.binding.task_id
+
+            continued = await start_browser_task(
+                request_id="req_open_web_continue_google",
+                goal="Go to https://www.google.com",
+            )
+        assert continued["status"] == "accepted"
+        assert continued["binding"]["task_id"] == paused_started.binding.task_id
+        assert paused_task.worker is not None
+        await paused_task.worker
+        after_step = await paused_fixture.runtime.read(
+            paused_fixture.owner, paused_started.binding.task_id
+        )
+        assert seen_goals == ["Go to https://www.google.com"]
+        assert after_step.phase == "needs_owner"
+        assert after_step.control_owner == "owner"
+        assert after_step.code == "BROWSER_AGENT_HALTED"
+        assert after_step.goal_completed is True
+        assert after_step.summary == "Opened google.com."
+        assert not paused_task.closed
+
+        # 6. Recoverable owner browsing hiccups (e.g. blocked URL or failed nav) must NOT kill Chromium.
+        from hushh_mcp.services.pod_browser.contracts import BrowserAction
+        from hushh_mcp.services.pod_browser.task_input import submit_owner_input
+
+        bad_nav = BrowserAction(
+            operation="navigate",
+            url="http://127.0.0.1/",
+            sequence=after_step.next_sequence,
+            control_epoch=after_step.control_epoch,
+        )
+        await submit_owner_input(
+            paused_fixture.runtime, paused_fixture.owner, paused_started.binding.task_id, bad_nav
+        )
+        if paused_task.input_worker is not None:
+            await paused_task.input_worker
+        survived = await paused_fixture.runtime.read(
+            paused_fixture.owner, paused_started.binding.task_id
+        )
+        assert not paused_task.closed
+        assert survived.phase == "needs_owner"
+        assert survived.control_owner == "owner"
     finally:
         await paused_fixture.runtime.drain()
+
+
+async def test_playwright_executor_multitab_cdp_isolation_and_owner_popups(monkeypatch):
+    """Real multi-tab browsing attaches CDP interception to every tab and respects the 6-tab cap."""
+    import sys
+    from types import ModuleType
+
+    from hushh_mcp.services.pod_browser.contracts import (
+        BrowserAction,
+        BrowserExecutionScope,
+        BrowserResponse,
+    )
+    from hushh_mcp.services.pod_browser.playwright_executor import PlaywrightExecutor
+
+    class FakeCDP:
+        def __init__(self, frame_id: str) -> None:
+            self.frame_id = frame_id
+            self.sent: list[tuple[str, dict | None]] = []
+            self.handlers: dict[str, list] = {}
+
+        async def send(self, method: str, params: dict | None = None):
+            self.sent.append((method, params))
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": {"id": self.frame_id}}}
+            return {}
+
+        def on(self, event: str, handler):
+            self.handlers.setdefault(event, []).append(handler)
+
+    class FakePage:
+        def __init__(self, idx: int, url: str = "about:blank", title: str = "") -> None:
+            self.idx = idx
+            self.url = url
+            self._title = title
+            self.closed = False
+            self.viewport_size = {"width": 1280, "height": 720}
+            self.handlers: dict[str, list] = {}
+            self.brought = 0
+
+        def set_default_timeout(self, _ms: int) -> None:
+            pass
+
+        def set_default_navigation_timeout(self, _ms: int) -> None:
+            pass
+
+        async def set_viewport_size(self, vp: dict) -> None:
+            self.viewport_size = dict(vp)
+
+        def is_closed(self) -> bool:
+            return self.closed
+
+        async def title(self) -> str:
+            return self._title
+
+        async def bring_to_front(self) -> None:
+            self.brought += 1
+
+        async def goto(self, url: str, **_kw) -> None:
+            self.url = url
+            self._title = f"Title for {url}"
+
+        async def screenshot(self, **_kw) -> bytes:
+            return b"\x89PNG\r\n\x1a\n" + f"page-{self.idx}".encode()
+
+        async def close(self) -> None:
+            self.closed = True
+            for cb in list(self.handlers.get("close", ())):
+                cb()
+
+        def on(self, event: str, handler) -> None:
+            self.handlers.setdefault(event, []).append(handler)
+
+    created_pages: list[FakePage] = []
+    created_cdps: list[FakeCDP] = []
+    context_handlers: dict[str, list] = {}
+
+    class FakeContext:
+        async def add_init_script(self, _s: str) -> None:
+            pass
+
+        async def route_web_socket(self, _p: str, _h) -> None:
+            pass
+
+        async def new_page(self) -> FakePage:
+            p = FakePage(len(created_pages) + 1)
+            created_pages.append(p)
+            return p
+
+        async def new_cdp_session(self, page: FakePage) -> FakeCDP:
+            c = FakeCDP(f"frame_{page.idx}")
+            created_cdps.append(c)
+            return c
+
+        def on(self, event: str, handler) -> None:
+            context_handlers.setdefault(event, []).append(handler)
+
+    class FakeBrowser:
+        async def new_context(self, **_kw) -> FakeContext:
+            return FakeContext()
+
+        async def close(self) -> None:
+            pass
+
+    class FakePlaywright:
+        def __init__(self) -> None:
+            self.chromium = SimpleNamespace(launch=AsyncMock(return_value=FakeBrowser()))
+
+        async def stop(self) -> None:
+            pass
+
+    fake_mod = ModuleType("playwright.async_api")
+    fake_mod.async_playwright = lambda: SimpleNamespace(
+        start=AsyncMock(return_value=FakePlaywright())
+    )
+    monkeypatch.setitem(sys.modules, "playwright", ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.async_api", fake_mod)
+
+    network = SimpleNamespace(
+        fetch=AsyncMock(return_value=BrowserResponse(status=200, headers=(), body=b"ok"))
+    )
+    executor = PlaywrightExecutor(network=network, chromium_sandbox=False, outer_isolated=True)
+    await executor.initialize()
+    try:
+        assert len(executor.list_tabs()) == 1
+        assert executor.list_tabs()[0].tab_id == "tab_1"
+        assert executor.list_tabs()[0].active is True
+
+        scope = BrowserExecutionScope(
+            sequence=1, control_epoch=1, actor="owner", deadline_at=time.time() + 60
+        )
+        await executor.execute(
+            BrowserAction(
+                operation="new_tab",
+                url="https://example.com",
+                sequence=1,
+                control_epoch=1,
+            ),
+            scope=scope,
+        )
+        tabs = executor.list_tabs()
+        assert len(tabs) == 2
+        assert tabs[1].tab_id == "tab_2"
+        assert tabs[1].active is True
+        assert tabs[1].url == "https://example.com/"
+        assert len(created_cdps) == 2
+        assert any(m == "Fetch.enable" for m, _ in created_cdps[1].sent)
+
+        # Switch back to tab_1
+        await executor.execute(
+            BrowserAction(operation="switch_tab", tab_id="tab_1", sequence=2, control_epoch=1),
+            scope=scope.model_copy(update={"sequence": 2}),
+        )
+        assert [t.active for t in executor.list_tabs()] == [True, False]
+
+        # Owner-triggered popup (target="_blank") is adopted with CDP Fetch interception
+        popup = FakePage(99, url="https://news.ycombinator.com/", title="Hacker News")
+        executor._scope = scope
+        for handler in context_handlers.get("page", ()):
+            handler(popup)
+        await asyncio.gather(*tuple(executor._popup_tasks))
+        assert not popup.closed
+        assert len(executor.list_tabs()) == 3
+        assert executor.list_tabs()[-1].url == "https://news.ycombinator.com/"
+
+        # Agent-mode unrequested popup is still closed immediately
+        agent_popup = FakePage(100, url="https://evil.example/")
+        executor._scope = scope.model_copy(update={"actor": "agent"})
+        for handler in context_handlers.get("page", ()):
+            handler(agent_popup)
+        await asyncio.gather(*tuple(executor._popup_tasks))
+        assert agent_popup.closed
+
+        # Closing a tab keeps remaining tabs alive
+        await executor.execute(
+            BrowserAction(operation="close_tab", tab_id="tab_2", sequence=3, control_epoch=1),
+            scope=scope.model_copy(update={"sequence": 3}),
+        )
+        assert [t.tab_id for t in executor.list_tabs()] == ["tab_1", "tab_3"]
+    finally:
+        await executor.close()

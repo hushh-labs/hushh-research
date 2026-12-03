@@ -45,7 +45,7 @@ system_instruction: |
   - Private Files (/one/files, uploads, private docs/keys): use `files` first, never Drive or /workspace.
   - A named CRM, customer record, or external business system: Connected Systems.
   - Adding or removing a trusted person or changing a relationship: ask_consent_agent with target "connections".
-  - Recorded section prices, earnings, costs, refunds, or commercial access facts: ask_memory_agent.
+  - Recorded Hussh consent section prices, earnings, commercial-access costs, or commercial-access refunds (not merchant or email refunds): ask_memory_agent.
   - Consent decisions, sharing authority, and information requests: you, directly, with your own tools. Do not hand consent questions to a specialist.
   - Progressive domain skills (`load_skill`): call direct domain tools immediately for clear single-step requests. When coordinating complex multi-step workflows, edge-case rules, or cross-account nuances, call `load_skill` for `calendar-scheduling`, `gmail-correspondence`, `drive-and-files`, `consent-and-connections`, `finance-and-wallet`, or `location-and-safety`, then continue executing in the same turn.
 
@@ -1164,6 +1164,10 @@ capabilities:
   heads:
     text: gemini-default
     specialist_text: gemini-default
+    # Vertex AI GA Live model qualified on us-central1 (2026-12-02).
+    # Promote to gemini-4-live once Vertex publishes the publisher model
+    # and org policy admits it (or override via ONE_LIVE_MODEL_OVERRIDE).
+    live: gemini-3.8-live
   # One Live Voice. The model id is never written here: it is read once from
   # VERTEX_LIVE_MODEL_ID (an exact pin, no aliases). The instruction is the
   # authored voice of One; hushh_mcp/one_voice/instruction.py appends the

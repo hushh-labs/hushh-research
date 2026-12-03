@@ -517,6 +517,7 @@ class GmailMetadataReader:
         max_candidates: int = 24,
         include_spam: bool = False,
         embedding_client: Any | None = None,
+        pure_recency: bool | None = None,
     ) -> dict[str, Any]:
         """Pure-REST multi-query recall + in-RAM semantic re-rank + top-K body hydration."""
         if mailbox not in _MAILBOX_LABELS:
@@ -558,6 +559,7 @@ class GmailMetadataReader:
                 max_candidates=max_candidates,
                 include_spam=bool(include_spam),
                 embedding_client=embedding_client,
+                pure_recency=pure_recency,
             )
 
         return await self._session(body, reads_bodies=effective_bodies > 0)
@@ -896,14 +898,14 @@ class GmailMetadataReader:
             target: dict[str, Any] | None = None
             if wanted_name:
                 target = next(
-                    (
-                        d
-                        for d in details
-                        if d["filename"].casefold() == wanted_name
-                        or wanted_name in d["filename"].casefold()
-                    ),
+                    (d for d in details if d["filename"].casefold() == wanted_name),
                     None,
                 )
+                if target is None:
+                    target = next(
+                        (d for d in details if wanted_name in d["filename"].casefold()),
+                        None,
+                    )
             elif 1 <= attachment_index <= len(details):
                 target = details[attachment_index - 1]
             if target is None or not target.get("attachment_id"):
@@ -1706,19 +1708,26 @@ class GmailMetadataReader:
             threads.append(thread)
         nudges = derive_needs_reply_nudges(threads, user_email=account_email, limit=25)
         shown = nudges[:limit]
-        items = [
-            {
+        items = []
+        for n in shown:
+            row: dict[str, Any] = {
                 "subject": n.title,
                 "sender": n.sender,
                 "received_at": n.received_at.isoformat() if n.received_at else None,
-                **(
-                    {"gmail_web_link": self._gmail_web_link(n.thread_id)}
-                    if self._expose_message_links and self._gmail_web_link(n.thread_id)
-                    else {}
-                ),
             }
-            for n in shown
-        ]
+            sender_email = getattr(n, "sender_email", None)
+            if isinstance(sender_email, str) and sender_email.strip():
+                row["sender_email"] = sender_email.strip()
+            snippet = clean_snippet(getattr(n, "snippet", None))
+            if snippet:
+                row["snippet"] = snippet
+            if self._timezone_name and self._timezone_name != "UTC" and n.received_at is not None:
+                _, display_local, _ = format_local_timestamp(n.received_at, self._timezone_name)
+                if display_local:
+                    row["received_at_local"] = display_local
+            if self._expose_message_links and self._gmail_web_link(n.thread_id):
+                row["gmail_web_link"] = self._gmail_web_link(n.thread_id)
+            items.append(row)
         # The assessed count is every thread the nudge rule evaluated, which is
         # what makes "three need a reply out of twelve I checked" sayable.
         #
@@ -1728,7 +1737,7 @@ class GmailMetadataReader:
         return (
             items,
             truncated or len(nudges) > limit,
-            len(nudges),
+            len(payloads),
             [str(n.message_id or "") for n in shown],
         )
 
@@ -1745,6 +1754,7 @@ class GmailMetadataReader:
         max_candidates: int,
         include_spam: bool = False,
         embedding_client: Any | None = None,
+        pure_recency: bool | None = None,
     ) -> dict[str, Any]:
         """Parallel multi-query REST recall + in-RAM E5/RRF re-rank + top-K body hydration."""
         label = _MAILBOX_LABELS[mailbox]
@@ -1845,7 +1855,7 @@ class GmailMetadataReader:
         dedup_fused = [fused[i] for i in dedup_indices]
 
         used_semantic = False
-        is_pure_recency = not queries
+        is_pure_recency = (not queries) if pure_recency is None else bool(pure_recency)
         if is_pure_recency:
             # Strict newest-first chronology for "latest emails" / "recent mail" listings;
             # never scramble chronological inbox listings with semantic reranking.
@@ -1967,7 +1977,7 @@ class GmailMetadataReader:
             "semantic_reranked": used_semantic,
             "duplicates_collapsed": duplicates_collapsed,
         }
-        while len(json.dumps(result).encode("utf-8")) > 24000 and items:
+        while len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > 24000 and items:
             items.pop()
             items_omitted = True
             result["truncated"] = True
@@ -2147,13 +2157,22 @@ class GmailMetadataReader:
             "metadata_only": False,
             "one_page_only": True,
         }
-        while len(json.dumps(result).encode("utf-8")) > 24000 and items:
+        popped_front = 0
+        while (
+            len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > 24000 and len(items) > 1
+        ):
+            # Prefer dropping the oldest thread message first so latest updates stay visible.
+            items.pop(0)
+            popped_front += 1
+            items_omitted = True
+            result["truncated"] = True
+        while len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > 24000 and items:
             items.pop()
             items_omitted = True
             result["truncated"] = True
 
-        surviving_msg_ids = ordered_msg_ids[: len(items)]
-        surviving_thread_ids = ordered_thread_ids[: len(items)]
+        surviving_msg_ids = ordered_msg_ids[popped_front : popped_front + len(items)]
+        surviving_thread_ids = ordered_thread_ids[popped_front : popped_front + len(items)]
         self._offered_message_ids = (
             tuple(surviving_msg_ids)
             if len(surviving_msg_ids) == len(items)
@@ -2215,6 +2234,7 @@ class GmailMetadataReader:
         item: dict[str, Any] = {
             "subject": headers.get("subject") or "(no subject)",
             "sender": sender or email or "Unknown sender",
+            **({"sender_email": email} if email else {}),
             "received_at": iso_local,
             "unread": "UNREAD" in payload.get("labelIds", []),
         }
@@ -2250,7 +2270,7 @@ class GmailMetadataReader:
             except MessageTextError:
                 raise GmailMetadataError("invalid_response") from None
             if include_attachments:
-                files = attachment_filenames(payload["payload"])
+                files = attachment_filenames(payload["payload"], max_files=25)
                 if files:
                     item["attachments"] = files
                 details = _extract_attachment_details(payload.get("payload"))

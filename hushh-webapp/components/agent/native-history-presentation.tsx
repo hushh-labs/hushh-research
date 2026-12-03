@@ -7,7 +7,7 @@ import type { NativeDrawerActions } from "@/lib/capacitor/native-drawer-presenta
 import type { NativeDrawerSection } from "@/lib/capacitor/native-drawers";
 import { useNativeDrawerPresentation } from "@/lib/capacitor/use-native-drawer-presentation";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
-import { conversationGroupKey, conversationTimestamp, displayConversationLabel, formatRelativeTime, GROUP_LABELS, GROUP_ORDER, focusedHistory, historyCategories, normalizeCategoryLabel, normalizeTitle, resolveConversationCategory, STANDARD_CHAT_CATEGORIES } from "./agent-history-sidebar";
+import { conversationGroupKey, conversationTimestamp, displayConversationLabel, formatRelativeTime, GROUP_LABELS, GROUP_ORDER, focusedHistory, normalizeTitle } from "./agent-history-sidebar";
 
 export type HistoryPort = {
   owner: string | null;
@@ -42,7 +42,6 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
   const now = Date.now();
   const pinned = port.surface === "one" ? port.pinnedOne : undefined;
   const focused = focusedHistory(port.conversations, pinned?.id ?? null, Boolean(pinned));
-  const categories = [...STANDARD_CHAT_CATEGORIES, ...historyCategories(focused).customNames];
   for (const conversation of [...focused].sort((a, b) => conversationTimestamp(b) - conversationTimestamp(a))) {
     const group = conversationGroupKey(conversationTimestamp(conversation), now);
     rows.set(group, [...rows.get(group) ?? [], conversation]);
@@ -101,18 +100,8 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
         return port.rename(conversation.id, title);
       });
       callbacks.set(deleteActionId, () => port.remove(conversation.id));
-      const categoryActionId = port.surface === "one" && port.categorize ? `${id}-category` : undefined;
-      if (categoryActionId) {
-        callbacks.set(categoryActionId, choice => {
-          if (choice.text === undefined && conversation.category_source === "custom") return port.categorize?.(conversation.id, null);
-          if (!choice.text || choice.text.length > 32) return;
-          const label = normalizeCategoryLabel(choice.text);
-          if (label) return port.categorize?.(conversation.id, label);
-        });
-      }
-      const historyTopic = { label: resolveConversationCategory(conversation), custom: conversation.category_source === "custom", actionId: categoryActionId };
       const detail = formatRelativeTime(conversationTimestamp(conversation));
-      return { id, label: displayConversationLabel(conversation), ...(detail ? { detail } : {}), renameActionId, deleteActionId, historyTopic,
+      return { id, label: displayConversationLabel(conversation), ...(detail ? { detail } : {}), renameActionId, deleteActionId,
         enabled, selected: conversation.id === port.selected, pending: conversation.id === port.pending };
     }) });
   }
@@ -129,7 +118,7 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
   if (port.search) callbacks.set("history-query", choice => port.search?.setQuery(choice.text ?? ""));
   return { sections, historySearch: port.search ? { id: "history-query", query: port.search.query,
     pending: port.search.pending } : undefined,
-    historyCategories: categories, actions: { ...actions, rows: callbacks } };
+    actions: { ...actions, rows: callbacks } };
 }
 
 export function useNativeHistoryPresentation(port: HistoryPort): "web" | "preparing" | "native" | "blocked" {

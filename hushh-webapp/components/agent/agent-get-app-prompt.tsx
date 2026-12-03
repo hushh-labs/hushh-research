@@ -147,7 +147,7 @@ export function AgentGetAppPrompt({
 
   if (presentation === "sheet") {
     return (
-      <Sheet open={open} onOpenChange={onOpenChange}>
+      <Sheet modal open={open} onOpenChange={onOpenChange}>
         <SheetContent
           side="bottom"
           data-one-chat-surface

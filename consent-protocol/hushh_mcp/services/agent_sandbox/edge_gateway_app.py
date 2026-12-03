@@ -930,7 +930,10 @@ def create_sandbox_edge_gateway_app(
             return
         lease = await manager.ensure_owner_lease(hushh_id)
         lease.active_ws_count += 1
-        upstream_url = f"ws://{lease.pod_ip}:{lease.port}{upstream_path}"
+        query_string = str(websocket.url.query or "").strip()
+        upstream_url = f"ws://{lease.pod_ip}:{lease.port}{upstream_path}" + (
+            f"?{query_string}" if query_string else ""
+        )
         forward_headers: dict[str, str] = {}
         auth_header = str(websocket.headers.get("authorization") or "").strip()
         if auth_header:
@@ -1026,6 +1029,12 @@ def create_sandbox_edge_gateway_app(
     async def pod_live_voice_bridge(websocket: WebSocket, hushh_id: str) -> None:
         await _bridge_pod_websocket(
             websocket, hushh_id, upstream_path="/api/one/pod/live", include_voice_headers=True
+        )
+
+    @gateway.websocket("/u/{hushh_id}/api/one/pod/live/ws")
+    async def pod_live_direct_voice_bridge(websocket: WebSocket, hushh_id: str) -> None:
+        await _bridge_pod_websocket(
+            websocket, hushh_id, upstream_path="/api/one/pod/live/ws", include_voice_headers=False
         )
 
     def _cors_headers(request: Request) -> dict[str, str]:

@@ -20,6 +20,7 @@ import {
   Fragment,
   memo,
   ReactNode,
+  startTransition,
   Suspense,
   useCallback,
   useEffect,
@@ -399,7 +400,21 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     () => resolveProfilePaneUrlState(searchParams),
     [searchParams],
   );
-  const profilePaneOpen = profilePaneEnabled && profilePaneUrlState.open;
+  // Frame-1 synchronous open/close override so tapping Profile starts the slide
+  // immediately instead of waiting on Next.js's concurrent useSearchParams update.
+  const [profilePaneOptimisticOpen, setProfilePaneOptimisticOpen] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (profilePaneOptimisticOpen !== null && profilePaneOptimisticOpen === profilePaneUrlState.open) {
+      setProfilePaneOptimisticOpen(null);
+    }
+  }, [profilePaneOptimisticOpen, profilePaneUrlState.open]);
+  useEffect(() => {
+    const onPopState = () => setProfilePaneOptimisticOpen(null);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+  const profilePaneOpen =
+    profilePaneEnabled && (profilePaneOptimisticOpen ?? profilePaneUrlState.open);
   const profilePaneResumeLocation = profilePaneResume.ownerId === userId
     ? profilePaneResume.location : PROFILE_PANE_ROOT_LOCATION;
   const isFullscreenTopFlow = routeLayoutMode === "flow";
@@ -715,14 +730,28 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       }
       const target = (event as CustomEvent<ProfilePaneOpenDetail>).detail?.returnFocus;
       profileReturnFocus.current = target?.isConnected ? { owner: userId, target } : null;
-      openProfilePane(
-        window.location.pathname || pathname || ROUTES.ONE_HOME,
-        entrySearch,
-        detail?.destination?.location ?? profilePaneResumeLocation,
-        { returnsToOrigin: detail?.destination?.returnsToOrigin },
-      );
-      if (detail?.source === "tap") appHaptic("light");
-      else if (detail?.source === "native_swipe") appHaptic("selection");
+      setProfilePaneOptimisticOpen(true);
+      const nextPathname = window.location.pathname || pathname || ROUTES.ONE_HOME;
+      const nextLocation = detail?.destination?.location ?? profilePaneResumeLocation;
+      const nextReturnsToOrigin = detail?.destination?.returnsToOrigin;
+      // Defer URL history + root searchParams cascade one frame behind the
+      // optimistic GPU transform flip so the slide never stalls mid-flight.
+      const syncUrl = () => {
+        startTransition(() => {
+          openProfilePane(
+            nextPathname,
+            entrySearch,
+            nextLocation,
+            { returnsToOrigin: nextReturnsToOrigin },
+          );
+        });
+      };
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(syncUrl);
+      } else {
+        syncUrl();
+      }
+      if (detail?.source === "native_swipe") appHaptic("selection");
       report?.("opening");
     };
     window.addEventListener(PROFILE_PANE_OPEN_EVENT, handleProfilePaneOpen);
@@ -744,6 +773,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       const entryPathname = window.location.pathname || pathname || ROUTES.ONE_HOME;
       const entrySearch = new URLSearchParams(window.location.search);
       if (nextOpen) {
+        setProfilePaneOptimisticOpen(true);
         if (!resolveProfilePaneUrlState(entrySearch).open) {
           openProfilePane(
             entryPathname,
@@ -753,7 +783,10 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
         }
         return;
       }
-      closeProfilePane(entryPathname, entrySearch);
+      setProfilePaneOptimisticOpen(false);
+      startTransition(() => {
+        closeProfilePane(entryPathname, entrySearch);
+      });
     },
     [pathname, profilePaneResumeLocation],
   );
@@ -918,12 +951,14 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       <AppProfileEdgeGesture enabled={profilePaneEnabled} />
       <Fragment key={interfaceRevision}>
         <AppBottomShell model={bottomShellModel} />
-        <ProfilePane
-          owner={userId}
-          open={profilePaneOpen}
-          onOpenChange={handleProfilePaneOpenChange}
-          returnFocusRef={profileReturnFocus}
-        />
+        {profilePaneEnabled ? (
+          <ProfilePane
+            owner={userId}
+            open={profilePaneOpen}
+            onOpenChange={handleProfilePaneOpenChange}
+            returnFocusRef={profileReturnFocus}
+          />
+        ) : null}
       </Fragment>
       <WorldModelProvider>
         <ContactInvitationSessionProvider>
@@ -1108,19 +1143,37 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
             </RenderPerfProfiler>
           </Suspense>
         </AuthProvider>
-        <Toaster
-          position="top-center"
-          closeButton
-          offset={{
-            top: "calc(var(--top-inset, 0px) + 12px)",
-          }}
-          mobileOffset={{
-            top: "calc(var(--top-inset, 0px) + 12px)",
-            left: "1rem",
-            right: "1rem",
-          }}
-        />
+        <ResponsiveToaster />
       </StepProgressProvider>
     </>
+  );
+}
+
+function ResponsiveToaster() {
+  const [compactPhone, setCompactPhone] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mql = window.matchMedia("(max-width: 639px)");
+    const update = () => setCompactPhone(mql.matches);
+    update();
+    mql.addEventListener("change", update);
+    return () => mql.removeEventListener("change", update);
+  }, []);
+  return (
+    <Toaster
+      position={compactPhone ? "top-center" : "bottom-right"}
+      visibleToasts={2}
+      closeButton
+      offset={
+        compactPhone
+          ? { top: "calc(var(--top-inset, 0px) + 56px)" }
+          : { bottom: "88px", right: "16px" }
+      }
+      mobileOffset={{
+        top: "calc(var(--top-inset, 0px) + 56px)",
+        left: "1rem",
+        right: "1rem",
+      }}
+    />
   );
 }

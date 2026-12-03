@@ -187,7 +187,7 @@ export function FirstConnectInsightsCard({
   return (
     <section
       aria-label="What One picked up"
-      className="rounded-2xl border border-primary/25 bg-primary/5 p-4"
+      className="rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
       data-testid="first-connect-insights-card"
     >
       <div className="flex items-start gap-3">
