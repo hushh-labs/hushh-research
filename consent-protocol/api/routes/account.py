@@ -391,7 +391,7 @@ async def settle_account_subagent_email(
 @limiter.limit("20/minute", key_func=get_trusted_forwarded_client_ip)
 async def unsubscribe_welcome_email(request: Request, token: str = ""):
     """RFC 8058 & One-domain 1-click opt-out for welcome follow-up preferences."""
-    if not token or len(token) > 220:
+    if not token or len(token) > 256:
         raise HTTPException(
             status_code=400, detail="Invalid unsubscribe link", headers=_WELCOME_NO_STORE_HEADERS
         )

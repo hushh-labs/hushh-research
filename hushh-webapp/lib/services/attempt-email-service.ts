@@ -2,6 +2,7 @@
 
 import { ApiService } from "@/lib/services/api-service";
 import { ApiError } from "@/lib/services/api-client";
+import { invalidateSubagentTouchCacheForOwner } from "@/lib/observability/subagent-email-touch-client";
 import { EmailVerificationRequired } from "./marketing-preference-service";
 
 export interface AttemptEmailPreference {
@@ -32,6 +33,9 @@ async function request(owner: string, current: () => boolean, saved?: AttemptEma
   if (!current() || !body || typeof body.enabled !== "boolean" || !Number.isSafeInteger(body.revision) || body.revision < 0 ||
       body.disclosureVersion !== "one-attempt-email-v1" || body.frequency !== "one_per_attempt" ||
       (!saved && typeof body.available !== "boolean")) throw new Error("Activity email choice was not confirmed");
+  if (saved) {
+    invalidateSubagentTouchCacheForOwner(owner);
+  }
   return { ...body, available: saved?.available ?? body.available };
 }
 
