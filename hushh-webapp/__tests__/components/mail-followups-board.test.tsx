@@ -88,4 +88,18 @@ describe("Follow-ups board", () => {
     const dialog = screen.getByRole("dialog", { name: "Tracked conversations" });
     expect(within(dialog).getAllByRole("listitem")).toHaveLength(3);
   });
+
+  it("puts a file that arrived after the follow-up was sent in To Do, to review", () => {
+    const schedule = `schedule_${"a".repeat(32)}`;
+    const arrived = { source: sid("reply"), filename: "vendor-agreement.pdf" };
+    const sent = task("d", "Get the signed vendor agreement", { scheduleId: schedule, arrived });
+    const sends = new Map([[schedule, { kind: "sent", at: 1_796_294_800 } as const]]);
+    const { onAction } = { onAction: vi.fn() };
+    render(<MailFollowupsBoard tasks={[sent]} mailboxes={[box]} sends={sends} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={onAction} />);
+    const toDo = screen.getByRole("region", { name: "To Do" });
+    expect(within(toDo).getByText("A file arrived. Check it is the right one.")).toBeVisible();
+    fireEvent.click(within(toDo).getByRole("button", { name: "Review document" }));
+    expect(onAction).toHaveBeenCalledWith(sent);
+    expect(within(screen.getByRole("region", { name: "In Progress" })).queryByRole("article")).toBeNull();
+  });
 });

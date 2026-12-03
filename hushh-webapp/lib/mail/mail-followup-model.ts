@@ -125,14 +125,17 @@ export function mailboxTasks(
     )
       return [];
     const send = item.scheduleId ? sends?.get(item.scheduleId) : undefined;
+    // A file that arrived and could not be read needs the owner, whatever became of the send before it.
     const column =
       task.status === "done"
         ? "Done"
-        : send?.kind === "sending" || send?.kind === "sent"
-          ? "In Progress"
-          : item.arrived || item.draft || item.waiting_on === "owner"
-            ? "To Do"
-            : "In Progress";
+        : item.arrived
+          ? "To Do"
+          : send?.kind === "sending" || send?.kind === "sent"
+            ? "In Progress"
+            : item.draft || item.waiting_on === "owner"
+              ? "To Do"
+              : "In Progress";
     return [{ task, item, column, send } as const];
   });
 }
