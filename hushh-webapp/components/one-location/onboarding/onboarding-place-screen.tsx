@@ -12,11 +12,14 @@ import {
 import { cn } from "@/lib/utils";
 
 export const ONBOARDING_PLACE_TITLE = "Save your first place";
+export const ONBOARDING_PLACE_SUBTITLE =
+  "Pin a familiar place for quick check-ins and trusted sharing.";
 
 export function OnboardingPlaceScreen({
   map,
   routeId,
   nativeMapShowing = false,
+  onEditingChange,
   address,
   loadingAddress,
   categoryPicker,
@@ -38,6 +41,7 @@ export function OnboardingPlaceScreen({
   map: ReactNode;
   routeId?: string;
   nativeMapShowing?: boolean;
+  onEditingChange?: (editing: boolean) => void;
   address: string;
   loadingAddress: boolean;
   categoryPicker: ReactNode;
@@ -56,7 +60,11 @@ export function OnboardingPlaceScreen({
   onSave: () => void;
   onLater: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditingState] = useState(false);
+  const setEditing = (next: boolean) => {
+    setEditingState(next);
+    onEditingChange?.(next);
+  };
   const addressSummaryId = useId();
   return (
     <div
@@ -71,15 +79,25 @@ export function OnboardingPlaceScreen({
         <button type="button" aria-label="Go back" onClick={onBack} disabled={busy} className={cn(SHELL_ICON_BUTTON_CLASSNAME, "!h-11 !w-11 shrink-0")}>
           <ArrowLeft className="h-5 w-5" aria-hidden />
         </button>
-        <h1 data-location-type-role="flow-title" className="ui-text-page-title text-[color:var(--app-label)]">{ONBOARDING_PLACE_TITLE}</h1>
+        <h1 data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-[color:var(--app-label)]">{ONBOARDING_PLACE_TITLE}</h1>
       </header>
-      <p data-location-type-role="row-description" className="bg-[color:var(--app-grouped-background)] mb-3 mt-2 shrink-0 text-muted-foreground">Share live · Check in · SMS (Save My Soul)</p>
+      <p data-location-type-role="row-description" className="bg-[color:var(--app-grouped-background)] mb-3 mt-1.5 shrink-0 text-muted-foreground">{ONBOARDING_PLACE_SUBTITLE}</p>
       <div className={cn(
         "grid min-h-0 flex-1 grid-rows-[minmax(136px,1fr)_auto] gap-3 md:grid-rows-1",
         COMPACT_ONBOARDING_COLUMNS_CLASSNAME,
       )}>
         <div inert={busy && !capturing} className="relative min-h-0 overflow-hidden rounded-[20px]" data-testid="onboarding-place-map">
-          {hasPoint && !capturing ? map : (
+          {hasPoint ? (
+            <>
+              {map}
+              {capturing ? (
+                <div role="status" aria-live="polite" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-[20px] bg-[color:var(--app-secondary-surface)]/90 px-5 text-center text-muted-foreground backdrop-blur-[2px]">
+                  <Loader2 className="h-7 w-7 animate-spin" aria-hidden />
+                  <p data-location-type-role="row-description">Finding your location…</p>
+                </div>
+              ) : null}
+            </>
+          ) : (
             <div role="status" aria-live="polite" className="flex h-full min-h-0 flex-col items-center justify-center gap-2 rounded-[20px] bg-[color:var(--app-secondary-surface)] px-5 text-center text-muted-foreground">
               {capturing ? <Loader2 className="h-7 w-7 animate-spin" aria-hidden /> : <MapPin className="h-7 w-7" aria-hidden />}
               <p data-location-type-role="row-description">{capturing ? "Finding your location…" : "Allow location access to find your place."}</p>
@@ -93,12 +111,12 @@ export function OnboardingPlaceScreen({
             aria-describedby={addressSummaryId}
             disabled={busy || saved}
             onClick={() => setEditing(true)}
-            className="flex min-h-16 w-full items-center gap-3 rounded-[16px] border border-border/60 bg-[color:var(--app-primary-surface)] px-3 py-2 text-left disabled:opacity-60"
+            className="flex min-h-[68px] w-full items-center gap-3 rounded-[16px] border border-border/60 bg-[color:var(--app-primary-surface)] px-3 py-2 text-left disabled:opacity-60"
           >
             <MapPin className="h-5 w-5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
             <span className="min-w-0 flex-1">
               <span data-location-type-role="row-description" className="block text-muted-foreground">Your place</span>
-              <span id={addressSummaryId} data-location-type-role="row-title" className="line-clamp-2 block" title={address}>
+              <span id={addressSummaryId} data-location-type-role="row-title" className="line-clamp-2 min-h-[42px]" title={address}>
                 {address || (loadingAddress ? "Finding this address…" : hasPoint ? "Add an address" : "Use your current location")}
               </span>
             </span>
@@ -131,7 +149,17 @@ export function OnboardingPlaceScreen({
       </div>
       <OnboardingOptionSheet routeId={routeId} overPlace open={editing} onClose={() => setEditing(false)} title="Address details" busy={busy}>
         <div className="space-y-4">{details}</div>
-        <Button type="button" size="standard" className="mx-auto mt-5 flex" onClick={() => setEditing(false)}>Done</Button>
+        <footer className="mt-5 shrink-0 pt-1">
+          <Button
+            type="button"
+            size="prominent"
+            data-location-type-role="primary-action"
+            className="mx-auto flex min-h-11 w-full max-w-[244px]"
+            onClick={() => setEditing(false)}
+          >
+            Done
+          </Button>
+        </footer>
       </OnboardingOptionSheet>
     </div>
   );

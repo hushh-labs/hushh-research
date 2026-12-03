@@ -22,7 +22,7 @@ export const CONTACT_SHEET_MAX_HEIGHT_CLASSNAME =
  * `overflow-y-auto` standing and the whole sheet would keep scrolling.
  * `gap-0 p-0` because each row supplies its own inset.
  */
-export const CONTACT_INVITE_SURFACE_CLASSNAME = `mx-auto flex w-full max-w-2xl flex-col gap-0 overflow-y-hidden rounded-t-[24px] p-0 ${CONTACT_SHEET_MAX_HEIGHT_CLASSNAME}`;
+export const CONTACT_INVITE_SURFACE_CLASSNAME = `mx-auto flex w-full sm:max-w-[560px] flex-col gap-0 overflow-y-hidden rounded-t-[24px] sm:bottom-6 sm:rounded-[24px] sm:border p-0 ${CONTACT_SHEET_MAX_HEIGHT_CLASSNAME}`;
 
 /** Title block. Only the title shares a line with the close button. */
 export const CONTACT_INVITE_HEADER_CLASSNAME =
@@ -58,6 +58,6 @@ export const CONTACT_INVITE_FOOTER_CLASSNAME =
  * outlined "Back" parked above a wide primary read as two unrelated controls.
  */
 export const CONTACT_INVITE_PRIMARY_ACTION_CLASSNAME =
-  "h-12 min-h-12 w-full rounded-full text-[17px] font-semibold";
+  "min-h-11 w-full rounded-full sm:mx-auto sm:max-w-[280px]";
 export const CONTACT_INVITE_SECONDARY_ACTION_CLASSNAME =
-  "h-12 min-h-12 w-full rounded-full text-[17px] font-medium text-muted-foreground";
+  "min-h-11 w-full rounded-full text-muted-foreground sm:mx-auto sm:max-w-[280px]";

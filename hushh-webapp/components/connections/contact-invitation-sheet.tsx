@@ -163,6 +163,8 @@ export function ContactInvitationSheet({
       <SheetContent
         side="bottom"
         dragDismiss={false}
+        data-location-type-scale="connect"
+        data-location-type-context="overlay"
         onFocusOutside={(event) => event.preventDefault()}
         onPointerDownOutside={(event) => {
           if (busyRef.current) event.preventDefault();
@@ -180,14 +182,14 @@ export function ContactInvitationSheet({
         )}
       >
         <SheetHeader className={CONTACT_INVITE_HEADER_CLASSNAME}>
-          <SheetTitle className={CONTACT_INVITE_TITLE_CLASSNAME}>
+          <SheetTitle data-location-type-role="overlay-title" className={CONTACT_INVITE_TITLE_CLASSNAME}>
             {step === "select"
               ? "Invite your contacts"
               : step === "review"
                 ? "Review invitations"
                 : "Your invitation"}
           </SheetTitle>
-          <SheetDescription>
+          <SheetDescription data-location-type-role="row-description">
             {emptySelection
               ? emptySelectionDescription
               : step === "select"
@@ -281,16 +283,15 @@ export function ContactInvitationSheet({
                 if (!rows.length) return null;
                 return (
                   <section key={classification} className="mt-2 first:mt-0">
-                    <h3 data-location-type-role="source-heading" className="text-sm font-medium">
-                      {classification === "no_match"
-                        ? "No match found"
-                        : "Not checked—mail only"}
-                    </h3>
                     {classification === "no_match" ? (
-                      <p data-location-type-role="helper" className="text-xs text-muted-foreground">
+                      <p data-location-type-role="helper" className="mb-1 text-[13px] leading-[18px] text-muted-foreground">
                         No match does not necessarily mean they are not on One.
                       </p>
-                    ) : null}
+                    ) : (
+                      <p data-location-type-role="source-heading" className="mb-1 text-[12px] font-semibold leading-[18px] text-muted-foreground">
+                        Not checked—mail only
+                      </p>
+                    )}
                     <ul className="mt-1 divide-y divide-border">
                       {rows.map((candidate) => {
                         const chosen =
@@ -350,8 +351,9 @@ export function ContactInvitationSheet({
                             </label>
                             {candidate.destinations.length > 1 ? (
                               <select
+                                data-location-type-role="input"
                                 aria-label={`Destination for ${candidate.displayName}`}
-                                className="mt-1 min-h-11 w-full rounded-md border border-input bg-background px-2 text-sm"
+                                className="mb-3 min-h-11 w-full rounded-[var(--app-input-radius)] border border-border/70 bg-[color:var(--app-card-surface-default-solid)] px-3.5 text-foreground outline-none transition-colors focus:border-[color:var(--app-accent)]"
                                 value={choices[candidate.id] ?? ""}
                                 onChange={(event) => {
                                   setChoices((previous) => ({
@@ -542,6 +544,8 @@ export function ContactInvitationSheet({
           <div className={CONTACT_INVITE_FOOTER_CLASSNAME}>
             {step === "select" ? (
               <Button
+                size="prominent"
+                data-location-type-role="primary-action"
                 className={CONTACT_INVITE_PRIMARY_ACTION_CLASSNAME}
                 disabled={!queue.length}
                 onClick={() => setStep("review")}
@@ -553,6 +557,8 @@ export function ContactInvitationSheet({
               <>
                 {step === "review" || !handedOff ? (
                   <Button
+                    size="prominent"
+                    data-location-type-role="primary-action"
                     className={CONTACT_INVITE_PRIMARY_ACTION_CLASSNAME}
                     disabled={
                       busy ||
@@ -568,6 +574,8 @@ export function ContactInvitationSheet({
                   </Button>
                 ) : (
                   <Button
+                    size="prominent"
+                    data-location-type-role="primary-action"
                     className={CONTACT_INVITE_PRIMARY_ACTION_CLASSNAME}
                     onClick={finish}
                   >
@@ -576,6 +584,8 @@ export function ContactInvitationSheet({
                 )}
                 <Button
                   variant="ghost"
+                  size="standard"
+                  data-location-type-role="utility-action"
                   className={CONTACT_INVITE_SECONDARY_ACTION_CLASSNAME}
                   disabled={busy}
                   onClick={back}
