@@ -109,7 +109,7 @@ export function ChatFileScheduleCard({ proposal, credentials, onSettled, onEdito
             : "Choose a file and confirm when your private agent should organize it."}
           onReview={() => setChoosing(true)} onDismiss={() => settle({ kind: "files", state: "dismissed" })} />
       ) : null}
-      <Dialog open={choosing} onOpenChange={setChoosing}>
+      <Dialog modal open={choosing} onOpenChange={setChoosing}>
         <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Choose a file to organize</DialogTitle>

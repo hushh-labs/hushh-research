@@ -105,7 +105,7 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
         <ChatPlanningPreview kind="goal" title="Review your goal" description={proposal.title}
           onReview={() => void loadReview()} onDismiss={() => settle("dismissed")} />
       ) : null}
-      <Dialog open={open} onOpenChange={value => { if (!value) close(); }}>
+      <Dialog modal open={open} onOpenChange={value => { if (!value) close(); }}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!saving}>
           <DialogHeader className="px-4 pt-4 sm:px-5 sm:pt-5">
             <DialogTitle>Review goal plan</DialogTitle>

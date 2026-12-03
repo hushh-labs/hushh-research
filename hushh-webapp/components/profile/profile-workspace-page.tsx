@@ -2453,7 +2453,7 @@ function ProfilePageContent({
         label: "Appearance",
         type: "segmented_control",
         purpose:
-          "shows the local Light, Dark, and System appearance selector for this app.",
+          "shows the local Light, System, and Dark appearance selector for this app.",
         role: "control",
         voiceAliases: ["theme", "appearance", "dark mode", "light mode"],
       },
@@ -4860,6 +4860,7 @@ function ProfilePageContent({
 
   const vaultOverlays = <>
       <Dialog
+        modal
         open={passphraseDialogOpen && (!vaultNativeActive || nativeVaultPasswordFallback)}
         onOpenChange={(open) => { if (!open) vaultMethods.closePassword(); }}
       >

@@ -464,7 +464,7 @@ export function VaultLockGuard({ children }: VaultLockGuardProps) {
     if (bootstrapState === "vault_error" || bootstrapState === "auth_error") {
       // Fall through to passphrase-only unlock dialog below.
     } else {
-      return <HushhLoader stage="vault" label="Unlocking vault..." />;
+      return <HushhLoader stage="vault" label="Preparing vault access…" />;
     }
   }
 

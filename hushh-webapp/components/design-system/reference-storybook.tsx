@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { A2uiCatalogMatrixSpecimen } from "./a2ui-catalog-matrix-specimen";
+import { CoreLabSpecimens } from "./core-lab-specimens";
 import { HoldingsSurfaceSpecimen } from "./holdings-surface-specimen";
 import {
   ArrowUpRight,
@@ -103,13 +104,21 @@ function SpecimenSection({
 }
 
 export function ReferenceStorybook() {
+  const [hydrated, setHydrated] = useState(false);
   const [frameWidth, setFrameWidth] = useState<PreviewFrameWidth>("full");
   const [surfaceTheme, setSurfaceTheme] = useState<PreviewSurfaceTheme>("system");
-  const [accentMode, setAccentMode] = useState<PreviewAccentMode>("blue");
+  const [accentMode, setAccentMode] = useState<PreviewAccentMode | null>(null);
   const [autoSave, setAutoSave] = useState(true);
   const [lastAction, setLastAction] = useState<string | null>(null);
 
   useEffect(() => {
+    setHydrated(true);
+    const current = document.documentElement.getAttribute("data-accent") === "gold" ? "gold" : "blue";
+    setAccentMode((prev) => prev ?? current);
+  }, []);
+
+  useEffect(() => {
+    if (!accentMode) return;
     const root = document.documentElement;
     const previous = root.getAttribute("data-accent");
     if (accentMode === "gold") {
@@ -127,7 +136,7 @@ export function ReferenceStorybook() {
     frameWidth === "mobile"
       ? "mx-auto w-full max-w-[360px]"
       : frameWidth === "drawer"
-        ? "mx-auto w-full max-w-[370px]"
+        ? "mx-auto w-full max-w-[430px]"
         : "w-full";
 
   const surfaceThemeClass =
@@ -136,6 +145,24 @@ export function ReferenceStorybook() {
       : surfaceTheme === "light"
         ? "light rounded-2xl border border-black/[0.08] bg-[#f7f7f9] p-4 text-[#111114] sm:p-5"
         : "rounded-2xl border border-black/[0.07] bg-muted/20 p-4 dark:border-white/[0.08] sm:p-5";
+
+  if (!hydrated) {
+    return (
+      <AppPageShell
+        as="main"
+        width="standard"
+        fitContent
+        data-testid="reference-design-storybook-page"
+      >
+        <AppPageHeaderRegion>
+          <PageHeader
+            title="Reference Design System"
+            description="Apple Private Cloud + Linear/Geist craft specimens. Inspect button density, top-bar progressive blur fade, Sandbox telemetry, Chat cards, and financial tables at every breakpoint."
+          />
+        </AppPageHeaderRegion>
+      </AppPageShell>
+    );
+  }
 
   return (
     <AppPageShell
@@ -152,7 +179,11 @@ export function ReferenceStorybook() {
       </AppPageHeaderRegion>
 
       <AppPageContentRegion>
-        <div className="space-y-8 pb-16">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-x-0 top-0 z-[110] h-[calc(var(--top-shell-reserved-height,56px)+14px)] bg-gradient-to-b from-[color:var(--background)] via-[color:color-mix(in_srgb,var(--background)_88%,transparent)] to-transparent"
+        />
+        <div className="space-y-8 pb-20">
           {/* Interactive founder sign-off toolbar */}
           <div
             data-testid="storybook-controls-bar"
@@ -165,7 +196,7 @@ export function ReferenceStorybook() {
               {(
                 [
                   { id: "full", label: "Full width" },
-                  { id: "drawer", label: "370px drawer" },
+                  { id: "drawer", label: "430px pane" },
                   { id: "mobile", label: "360px phone" },
                 ] as const
               ).map((opt) => (
@@ -185,8 +216,8 @@ export function ReferenceStorybook() {
               </span>
               {(
                 [
-                  { id: "system", label: "System" },
                   { id: "light", label: "Light" },
+                  { id: "system", label: "System" },
                   { id: "dark", label: "Dark" },
                 ] as const
               ).map((opt) => (
@@ -507,6 +538,9 @@ export function ReferenceStorybook() {
                 </div>
               </div>
             </SpecimenSection>
+
+            {/* Core Component & Performance Lab Specimens (06 - 11) */}
+            <CoreLabSpecimens onAction={(label) => setLastAction(label)} />
           </div>
         </div>
       </AppPageContentRegion>

@@ -585,7 +585,12 @@ async def _run_calendar_read(
                 "status": "input_required",
                 "reason_code": exc.reason_code,
                 "message": str(exc)
-                if exc.reason_code in {"calendar_account_mismatch", "calendar_account_unavailable"}
+                if exc.reason_code
+                in {
+                    "calendar_account_mismatch",
+                    "calendar_account_unavailable",
+                    "calendar_window_too_large",
+                }
                 else "I need a valid Calendar date, time, or selection to check that.",
             }
         return {"status": "failed", "message": _CALENDAR_UNAVAILABLE_MESSAGE}
@@ -653,6 +658,11 @@ async def calendar_summary(
             user_id=user_id, start_at=start_at, end_at=end_at, max_results=EVENT_PAGE_MAX
         )
         await _check_stable_binding(service, user_id, before)
+        numbered_events = [
+            {**item, "ordinal": index}
+            for index, item in enumerate(result.get("events", []), start=1)
+            if isinstance(item, dict)
+        ]
         _remember_offer(
             tool_context,
             key=STATE_EVENT_OFFER,
@@ -660,9 +670,15 @@ async def calendar_summary(
             user_id=user_id,
             binding=before,
             account_id=account_id,
-            ids=[item.get("id") or "" for item in result.get("events", [])],
+            ids=[item.get("id") or "" for item in numbered_events],
         )
-        return {"status": "ok", "range_start": start_at, "range_end": end_at, **result}
+        return {
+            "status": "ok",
+            "range_start": start_at,
+            "range_end": end_at,
+            **result,
+            "events": numbered_events,
+        }
 
     return await _run_calendar_read(
         tool_context,
@@ -806,6 +822,7 @@ async def calendar_events(
             query=selected_query,
             calendar_id=selected_id,
             page_token=cursor,
+            include_hidden_invitations=True,
         )
         await _check_stable_binding(service, user_id, before)
         if selected_creator is not None:
@@ -855,6 +872,11 @@ async def calendar_events(
         if tool_context.state.get("temp:one_execution_surface") == "typed_chat":
             result.pop("next_page_token", None)
             result["next_page_available"] = tool_context.state.get(STATE_EVENTS_PAGE) is not None
+        numbered_events = [
+            {**item, "ordinal": index}
+            for index, item in enumerate(result.get("events", []), start=1)
+            if isinstance(item, dict)
+        ]
         _remember_offer(
             tool_context,
             key=STATE_EVENT_OFFER,
@@ -862,12 +884,15 @@ async def calendar_events(
             user_id=user_id,
             binding=before,
             account_id=account_id,
-            ids=[item.get("id") or "" for item in result.get("events", [])],
+            ids=[item.get("id") or "" for item in numbered_events],
             calendar_id=selected_id,
         )
         return {
             "status": "ok",
+            "range_start": lower,
+            "range_end": upper,
             **result,
+            "events": numbered_events,
         }
 
     if next_page and account_id is None:
@@ -2419,6 +2444,8 @@ async def calendar_invitations(
             "status": "completed",
             "events": [{**e, "ordinal": i + 1} for i, e in enumerate(offered)],
             "account_email": account,
+            "start_at": result["start_at"],
+            "end_at": result["end_at"],
             "pending_count": result["pending_count"],
             # Each event's conflicts come from this account alone; the opened review
             # checks every connected account before an Accept can be recommended.
@@ -2456,6 +2483,11 @@ async def open_calendar_invitation(
     """
 
     async def call(user_id, service, account_id):
+        if decision not in {"view", "accepted", "declined", "offer_times"}:
+            return {
+                "status": "input_required",
+                "message": "Choose one of view, accepted, declined, or offer_times.",
+            }
         binding = await _read_binding(service, user_id)
         offer = current_calendar_read_offer(
             tool_context.state.get(STATE_INVITATION_OFFER),

@@ -861,7 +861,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
         )}${allPending ? ":todos-all" : ""}`
       : "feed_active_progress_guest",
     refreshKey: `one:consents:active:progress:${consentTick}`,
-    enabled: consentEnabled,
+    enabled: consentEnabled && (consentSummaryResource.data?.counts.active ?? 0) > 0,
     retainOnInvalidate: true,
     load: async (options) => {
       const idToken = await user?.getIdToken();

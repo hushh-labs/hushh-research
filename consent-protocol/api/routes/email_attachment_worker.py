@@ -86,11 +86,29 @@ async def parse_email_attachment(request: Request) -> JSONResponse:
         raise _error(400, "attachment_disconnected") from None
     except DriveReadError:
         raise _error(422, "attachment_unreadable") from None
-    text = "\n\n".join(parsed.pages)
+    bounded_pages: list[str] = []
+    remaining = MAX_ATTACHMENT_TEXT
+    truncated = bool(parsed.truncated)
+    for raw_page in parsed.pages[:100]:
+        page_text = str(raw_page or "")
+        if remaining <= 0:
+            truncated = True
+            break
+        if len(page_text) > remaining:
+            bounded_pages.append(page_text[:remaining])
+            remaining = 0
+            truncated = True
+            break
+        bounded_pages.append(page_text)
+        remaining -= len(page_text)
+    if len(parsed.pages) > 100:
+        truncated = True
+    if not bounded_pages:
+        bounded_pages = [""]
     return JSONResponse(
         {
-            "pages": [text[:MAX_ATTACHMENT_TEXT]],
-            "truncated": parsed.truncated or len(text) > MAX_ATTACHMENT_TEXT,
+            "pages": bounded_pages,
+            "truncated": truncated,
         },
         headers=_NO_STORE,
     )

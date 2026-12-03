@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -111,7 +111,7 @@ describe("AgentHistorySidebar categorization and hussh One lockup", () => {
     expect(resolveConversationCategory({ title: "Weekend hike ideas" })).toBe("Personal");
   });
 
-  it("renders themed hussh One lockup and filters chats by smart & custom categories", () => {
+  it("renders themed hussh One lockup chronologically without smart category pills or double action halos", () => {
     render(
       <AgentHistorySidebar
         conversations={sampleConversations}
@@ -123,7 +123,6 @@ describe("AgentHistorySidebar categorization and hussh One lockup", () => {
         onCreateNew={vi.fn()}
         onSelectConversation={vi.fn()}
         onRenameConversation={vi.fn()}
-        onCategorizeConversation={vi.fn()}
         onDeleteConversation={vi.fn()}
       />,
     );
@@ -132,24 +131,23 @@ describe("AgentHistorySidebar categorization and hussh One lockup", () => {
     expect(pinnedOne.querySelector('[data-testid="hussh-wordmark-svg"]')).not.toBeNull();
     expect(pinnedOne.textContent).toContain("Main chat");
 
-    const financeTab = screen.getByTestId("agent-history-category-finance");
-    const advisoryTab = screen.getByTestId("agent-history-category-advisory");
-    expect(financeTab).toBeTruthy();
-    expect(advisoryTab).toBeTruthy();
-
-    fireEvent.click(financeTab);
+    expect(screen.queryByTestId("agent-history-category-bar")).toBeNull();
+    expect(screen.queryByTestId("agent-history-row-category")).toBeNull();
     expect(
       screen.getByText("Connect Plaid bank accounts for Q4 cashflow"),
     ).toBeTruthy();
     expect(
-      screen.queryByText("What has my connection Kushal shared with me"),
-    ).toBeNull();
-
-    fireEvent.click(advisoryTab);
+      screen.getByText("What has my connection Kushal shared with me"),
+    ).toBeTruthy();
     expect(screen.getByText("2026 Portfolio Strategy")).toBeTruthy();
-    expect(screen.getByTestId("agent-history-row-category").textContent).toBe(
-      "Advisory",
-    );
+
+    const actionTrigger = screen.getByRole("button", {
+      name: "Open actions for Connect Plaid bank accounts for Q4 cashflow",
+    });
+    expect(actionTrigger.className).not.toContain("hover:bg-foreground");
+    expect(
+      actionTrigger.querySelector("[data-agent-history-row-action-pill]"),
+    ).not.toBeNull();
   });
 });
 

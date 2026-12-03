@@ -69,14 +69,14 @@ export function SegmentedTabs({
           ? "relative flex w-full max-w-full items-center gap-2 overflow-x-auto"
           : "relative grid w-full [grid-template-columns:repeat(var(--segmented-mobile-cols),minmax(0,1fr))] sm:[grid-template-columns:repeat(var(--segmented-desktop-cols),minmax(0,1fr))]",
         variant === "agent-top"
-          ? "h-9 min-h-0 rounded-[10px]"
+          ? "h-9 min-h-0 rounded-[10px] p-0.5"
           : isSubordinate
             ? "h-10 min-h-0 rounded-none border-b border-border/50 bg-transparent p-0"
             : isFilter
               ? "min-h-8"
-              : "min-h-11 rounded-[14px] p-0.5 backdrop-blur-xl",
+              : "min-h-9 rounded-[10px] p-0.5",
         !isSubordinate && !isFilter && "border-0",
-        "bg-[color:var(--app-segmented-track-surface)] shadow-none",
+        "bg-[color:var(--app-neutral-fill)] shadow-none",
         isSubordinate && "border-b border-border/50 bg-transparent",
         isFilter && "bg-transparent",
         className,
@@ -136,14 +136,14 @@ export function SegmentedTabs({
                     ? "h-full min-h-0 rounded-none border-x-0 border-t-0 border-b-2 px-3 py-0 text-sm sm:px-4"
                     : isFilter
                       ? "h-8 min-h-8 flex-none rounded-full px-3 py-0 text-xs sm:text-sm"
-                      : "min-h-10 rounded-[12px] px-3 py-2 sm:px-4",
+                      : "min-h-8 rounded-[8px] px-3 py-1.5 text-[13px] sm:px-3.5",
                 isActive
                   ? cn(
                       isSubordinate
                         ? "z-10 border-b-[color:var(--app-accent)] bg-transparent text-[color:var(--app-accent)] font-semibold shadow-none"
                         : isFilter
                           ? "z-10 border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)] font-semibold shadow-none"
-                          : "z-10 border-transparent bg-white dark:bg-zinc-800 text-[color:var(--app-accent)] font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.34),inset_0_0.5px_0_rgba(255,255,255,0.1)]",
+                          : "z-10 border-transparent bg-[color:var(--app-card-surface-default-solid)] dark:bg-white/[0.13] text-[color:var(--app-accent)] font-semibold shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.12)]",
                       variant === "agent-top" && "mx-0.5",
                     )
                   : isSubordinate

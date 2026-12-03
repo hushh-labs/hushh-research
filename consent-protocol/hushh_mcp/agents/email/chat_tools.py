@@ -382,15 +382,15 @@ async def gmail_search_mail(
     read_top_bodies: int = 3,
     include_spam: bool = False,
     sensitive_masking: str = "none",
+    timezone: str = "",
 ) -> dict[str, Any]:
     """Search or list the owner's Gmail directly over REST with hybrid semantic re-ranking.
 
     Use this directly (never call list_app_actions first) for mail lookups:
     recent emails, unread mail, sent mail, searching by sender/topic/concept,
     finding a specific ticket/PNR/OTP/confirmation email, or summarizing what
-    recent emails say. Spending, receipts, invoices, and bills still use One's
-    receipt functions unless the person explicitly asks for emails mentioning a
-    receipt or invoice.
+    recent emails say. Use ``gmail_scan_receipts`` first for receipt, invoice,
+    refund, or spending totals.
 
     Args:
         intent: Natural-language description of what the owner is looking for
@@ -418,22 +418,27 @@ async def gmail_search_mail(
             codes or ``"credentials"`` when checking password/security emails so
             sensitive codes are masked before entering chat history and shown
             via a 1-tap ephemeral reveal card.
+        timezone: Optional IANA timezone override (e.g. ``"Asia/Kolkata"``)
+            for date-window boundaries and local display timestamps.
     """
     owner = await _admitted_owner(tool_context)
     if owner is None:
         return {"status": "unavailable", "message": "Mail chat reads are not available here."}
     user_id, conversation_id = owner
-    tz_name = str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip() or "UTC"
+    tz_name = (
+        str(timezone or "").strip()
+        or str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip()
+        or "UTC"
+    )
     target_mailbox = _normalize_mailbox(mailbox, default="inbox" if not queries else "anywhere")
-    bounded_limit = limit if type(limit) is int and 1 <= limit <= 25 else 12
+    bounded_limit = max(1, min(limit, 25)) if type(limit) is int else 12
     bounded_bodies = (
-        read_top_bodies
-        if type(read_top_bodies) is int and 0 <= read_top_bodies <= MAX_BODY_MESSAGES
-        else 3
+        max(0, min(read_top_bodies, MAX_BODY_MESSAGES)) if type(read_top_bodies) is int else 3
     )
 
     pinned_queries: list[str] = []
     raw_queries = queries if isinstance(queries, list) else []
+    has_user_queries = any(isinstance(q, str) and q.strip() for q in raw_queries)
     try:
         for raw_q in raw_queries[:3]:
             if not isinstance(raw_q, str):
@@ -471,8 +476,10 @@ async def gmail_search_mail(
             mailbox=target_mailbox,
             limit=bounded_limit,
             read_top_bodies=bounded_bodies,
+            max_candidates=max(25, bounded_limit),
             include_spam=bool(include_spam),
             embedding_client=_loaded_embedding_client(),
+            pure_recency=not has_user_queries,
         )
     except GmailMetadataError as exc:
         if not extra_accounts:
@@ -546,7 +553,7 @@ async def gmail_search_mail(
         if primary_error_code and not any_extra_succeeded:
             return _error_payload(primary_error_code, tool_context)
         if len(raw_items) > bounded_limit:
-            raw_items.sort(key=lambda x: int(x.get("internal_date_ms") or 0), reverse=True)
+            raw_items.sort(key=lambda x: str(x.get("received_at") or ""), reverse=True)
             raw_items = raw_items[:bounded_limit]
     if not raw_items:
         return {
@@ -582,9 +589,15 @@ async def gmail_search_mail(
         conversation_id=conversation_id,
         mailbox=target_mailbox,
     )
+    window_meta = {
+        k: v
+        for k, v in (("start_date", after_date.strip()), ("end_date", before_date.strip()))
+        if v
+    }
     response_payload: dict[str, Any] = {
         "status": "ok",
         "mailbox": target_mailbox,
+        **({"window": window_meta} if window_meta else {}),
         "semantic_reranked": bool(result.get("semantic_reranked")),
         "untrusted_external_content": items,
         "coverage": result.get("coverage", {}),
@@ -627,7 +640,7 @@ async def gmail_read_thread(
     user_id, conversation_id = owner
     tz_name = str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip() or "UTC"
     target_mailbox = _normalize_mailbox(mailbox, default="anywhere")
-    bounded_limit = limit if type(limit) is int and 1 <= limit <= MAX_BODY_MESSAGES else 2
+    bounded_limit = max(1, min(limit, MAX_BODY_MESSAGES)) if type(limit) is int else 2
 
     clean_ordinals: list[int] = []
     if isinstance(ordinals, list):
@@ -858,6 +871,7 @@ async def gmail_scan_receipts(
     max_pages: int = 6,
     max_messages: int = 250,
     only_with_attachments: bool = False,
+    timezone: str = "",
 ) -> dict[str, Any]:
     """Auto-paginating multi-page Gmail REST scanner for receipts, invoices & spend.
 
@@ -887,7 +901,11 @@ async def gmail_scan_receipts(
     if owner is None:
         return {"status": "unavailable", "message": "Mail chat reads are not available here."}
     user_id, conversation_id = owner
-    tz_name = str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip() or "UTC"
+    tz_name = (
+        str(timezone or "").strip()
+        or str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip()
+        or "UTC"
+    )
 
     base_parts: list[str] = []
     cleaned_q = str(query or "").strip()
@@ -1013,6 +1031,7 @@ async def gmail_scan_receipts(
     live_cards = _live_source_cards(
         [
             {
+                "source_ref": r.get("source_ref"),
                 "subject": r.get("subject") or "",
                 "sender": r.get("merchant") or r.get("sender") or "",
                 "received_at": r.get("received_at"),
@@ -1026,9 +1045,15 @@ async def gmail_scan_receipts(
         ]
     )
     all_scanned = bool(scanned.get("all_matches_scanned"))
+    window_meta = {
+        k: v
+        for k, v in (("start_date", after_date.strip()), ("end_date", before_date.strip()))
+        if v
+    }
     return {
         "status": "ok" if extracted_records else "no_match",
         "owner_timezone": tz_name,
+        **({"window": window_meta} if window_meta else {}),
         "scan_coverage": {
             "pages_scanned": scanned.get("pages_scanned", 0),
             "messages_scanned": scanned.get("loaded_count", 0),
@@ -1064,6 +1089,7 @@ async def gmail_scan_receipts(
             status="ok",
             items=[
                 {
+                    "source_ref": r.get("source_ref"),
                     "subject": r.get("subject") or "",
                     "sender": r.get("merchant") or r.get("sender") or "",
                     "received_at": r.get("received_at"),
@@ -1081,6 +1107,8 @@ async def gmail_read_attachment(
     tool_context: ToolContext,
     filename: str = "",
     attachment_index: int = 1,
+    start_page: int = 1,
+    end_page: int = 0,
 ) -> dict[str, Any]:
     """Scan and parse a PDF or CSV attachment on an email already shown in this chat.
 
@@ -1172,20 +1200,56 @@ async def gmail_read_attachment(
             "message": "This PDF/CSV could not be parsed cleanly (it may be scanned, encrypted, or malformed).",
         }
 
-    text = "\n\n".join(getattr(parsed, "pages", []) or [])
-    truncated = bool(getattr(parsed, "truncated", False) or len(text) > 16000)
+    raw_pages = [str(page or "").strip() for page in (getattr(parsed, "pages", []) or [])]
+    total_pages = len(raw_pages)
+    first_page = max(1, start_page) if type(start_page) is int else 1
+    last_page = (
+        min(total_pages, end_page)
+        if type(end_page) is int and end_page >= first_page
+        else total_pages
+    )
+    selected_pages = [
+        (page_num, raw_pages[page_num - 1])
+        for page_num in range(first_page, last_page + 1)
+        if 1 <= page_num <= total_pages
+    ]
+    if total_pages > 1:
+        text = "\n\n".join(
+            f"[Page {page_num}]\n{page_text or '[no extractable text]'}"
+            for page_num, page_text in selected_pages
+        )
+    else:
+        text = selected_pages[0][1] if selected_pages else ""
+    truncated = bool(
+        getattr(parsed, "truncated", False)
+        or len(text) > 16000
+        or (total_pages > 0 and (first_page > 1 or last_page < total_pages))
+    )
     return {
         "status": "ok",
         "source_ref": f"mail:{ordinal}",
         "filename": fname,
         "mime_type": mime,
         "size_bytes": downloaded.get("size_bytes"),
+        "page_count": total_pages,
+        **(
+            {"pages_returned": [first_page, last_page]}
+            if total_pages > 1 and selected_pages
+            else {}
+        ),
         "text": text[:16000],
         "truncated": truncated,
         "attachments": downloaded.get("attachments", []),
         "structured": _build_structured(
             status="ok",
-            items=[{"subject": fname, "sender": "Attachment", "received_at": None}],
+            items=[
+                {
+                    "source_ref": f"mail:{ordinal}",
+                    "subject": fname,
+                    "sender": "Attachment",
+                    "received_at": None,
+                }
+            ],
             truncated=truncated,
             metadata_only=False,
         ),
@@ -1222,6 +1286,14 @@ async def gmail_mailbox_insights(
     user_id, conversation_id = owner
     tz_name = str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip() or "UTC"
     cleaned_mode = str(mode or "status").strip().lower()
+    if cleaned_mode not in {"status", "counts", "history", "unreplied_sent", "sender_stats"}:
+        return {
+            "status": "invalid_argument",
+            "message": (
+                "Unsupported mode. Choose one of: status, counts, history, "
+                "unreplied_sent, sender_stats."
+            ),
+        }
     gmail = get_gmail_receipts_service()
 
     if cleaned_mode == "counts":
@@ -1375,28 +1447,71 @@ async def gmail_mailbox_insights(
         except Exception:  # noqa: BLE001
             return _error_payload("retryable", tool_context)
 
-        # Group by thread: a single-message thread in Sent has no reply yet
+        # Check full-thread inbound replies in the same window so replied sent threads
+        # are not falsely reported as unreplied.
+        latest_inbound_by_thread: dict[str, str] = {}
+        try:
+            inbound_scanned = await reader.scan_messages_multipage(
+                query=f"-in:sent -in:drafts -in:trash newer_than:{window}",
+                mailbox="anywhere",
+                max_pages=2,
+                max_messages=150,
+                max_body_hydrations=0,
+            )
+            for in_msg, in_tid in zip(
+                list(inbound_scanned.get("messages") or []),
+                list(inbound_scanned.get("thread_ids") or []),
+                strict=False,
+            ):
+                if not in_tid:
+                    continue
+                in_ts = str(in_msg.get("received_at") or "")
+                prev = latest_inbound_by_thread.get(in_tid)
+                if prev is None or in_ts > prev:
+                    latest_inbound_by_thread[in_tid] = in_ts
+        except Exception:  # noqa: BLE001
+            latest_inbound_by_thread = {}
+
         msgs = list(scanned.get("messages") or [])
         tids = list(scanned.get("thread_ids") or [])
         mids = list(scanned.get("message_ids") or [])
-        thread_counts = Counter(tids)
+        # Keep only the latest sent message per thread, then exclude any thread with
+        # an inbound reply received at or after that sent timestamp.
+        latest_sent_by_thread: dict[str, tuple[dict[str, Any], str, str]] = {}
+        for msg, mid, tid in zip(msgs, mids, tids, strict=False):
+            key = tid or mid
+            sent_ts = str(msg.get("received_at") or "")
+            existing = latest_sent_by_thread.get(key)
+            if existing is None or sent_ts > str(existing[0].get("received_at") or ""):
+                latest_sent_by_thread[key] = (msg, mid, tid)
+
         unreplied: list[dict[str, Any]] = []
         offer_mids: list[str] = []
         offer_tids: list[str] = []
         bounded = max(1, min(int(limit), 20))
-        for msg, mid, tid in zip(msgs, mids, tids, strict=False):
-            if thread_counts[tid] == 1 and len(unreplied) < bounded:
-                offer_mids.append(mid)
-                offer_tids.append(tid)
-                unreplied.append(
-                    {
-                        "source_ref": f"mail:{len(unreplied) + 1}",
-                        "recipient": msg.get("recipient") or "Unknown recipient",
-                        "subject": msg.get("subject"),
-                        "sent_at_local": msg.get("received_at_local") or msg.get("received_at"),
-                        "snippet": msg.get("snippet", ""),
-                    }
-                )
+        ordered_sent = sorted(
+            latest_sent_by_thread.values(),
+            key=lambda entry: str(entry[0].get("received_at") or ""),
+            reverse=True,
+        )
+        for msg, mid, tid in ordered_sent:
+            if len(unreplied) >= bounded:
+                break
+            sent_ts = str(msg.get("received_at") or "")
+            inbound_ts = latest_inbound_by_thread.get(tid) if tid else None
+            if inbound_ts is not None and (not sent_ts or not inbound_ts or inbound_ts >= sent_ts):
+                continue
+            offer_mids.append(mid)
+            offer_tids.append(tid)
+            unreplied.append(
+                {
+                    "source_ref": f"mail:{len(unreplied) + 1}",
+                    "recipient": msg.get("recipient") or "Unknown recipient",
+                    "subject": msg.get("subject"),
+                    "sent_at_local": msg.get("received_at_local") or msg.get("received_at"),
+                    "snippet": msg.get("snippet", ""),
+                }
+            )
         if offer_mids:
             reader._offered_message_ids = tuple(offer_mids)
             reader._offered_thread_ids = tuple(offer_tids)
@@ -1418,6 +1533,7 @@ async def gmail_mailbox_insights(
                 status="ok",
                 items=[
                     {
+                        "source_ref": u["source_ref"],
                         "subject": u["subject"],
                         "sender": u["recipient"],
                         "received_at": u["sent_at_local"],

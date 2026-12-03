@@ -46,6 +46,11 @@ const CONSUMERS: ReadonlyArray<{
     forbidden: [/z-\[71[12]\]/],
   },
   {
+    file: "components/app-ui/retained-side-pane.tsx",
+    tokens: ["z-(--z-sheet-overlay)", "z-(--z-sheet)"],
+    forbidden: [/\bz-50\b/, /z-\[\d+\]/],
+  },
+  {
     file: "components/agent/agent-connections-drawer.tsx",
     tokens: ["z-(--z-sheet-overlay)", "z-(--z-sheet)"],
     forbidden: [/z-\[52[03]\]/],

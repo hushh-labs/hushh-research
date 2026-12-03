@@ -4088,47 +4088,48 @@ export class PersonalKnowledgeModelService {
 
         if (!response.ok) {
           if (response.status === 404) {
-            return null;
+            encryptedBlob = null;
+          } else {
+            throw new Error(`Failed to get domain data: ${response.status}`);
           }
-          throw new Error(`Failed to get domain data: ${response.status}`);
-        }
-
-        const data = await response.json();
-        if (data.encrypted_blob) {
-          const segments =
-            data.encrypted_blob.segments && typeof data.encrypted_blob.segments === "object"
-              ? Object.fromEntries(
-                  Object.entries(data.encrypted_blob.segments as Record<string, unknown>).map(
-                    ([segmentId, segmentBlob]) => [
-                      segmentId,
-                      {
-                        ciphertext: (segmentBlob as Record<string, unknown>).ciphertext as string,
-                        iv: (segmentBlob as Record<string, unknown>).iv as string,
-                        tag: (segmentBlob as Record<string, unknown>).tag as string,
-                        algorithm:
-                          ((segmentBlob as Record<string, unknown>).algorithm as string) ||
-                          "aes-256-gcm",
-                      },
-                    ]
+        } else {
+          const data = await response.json();
+          if (data.encrypted_blob) {
+            const segments =
+              data.encrypted_blob.segments && typeof data.encrypted_blob.segments === "object"
+                ? Object.fromEntries(
+                    Object.entries(data.encrypted_blob.segments as Record<string, unknown>).map(
+                      ([segmentId, segmentBlob]) => [
+                        segmentId,
+                        {
+                          ciphertext: (segmentBlob as Record<string, unknown>).ciphertext as string,
+                          iv: (segmentBlob as Record<string, unknown>).iv as string,
+                          tag: (segmentBlob as Record<string, unknown>).tag as string,
+                          algorithm:
+                            ((segmentBlob as Record<string, unknown>).algorithm as string) ||
+                            "aes-256-gcm",
+                        },
+                      ]
+                    )
                   )
-                )
-              : undefined;
-          encryptedBlob = {
-            ciphertext: data.encrypted_blob.ciphertext,
-            iv: data.encrypted_blob.iv,
-            tag: data.encrypted_blob.tag,
-            algorithm: data.encrypted_blob.algorithm || "aes-256-gcm",
-            segments,
-            storageMode:
-              (data.storage_mode as "domain" | "legacy_full_blob" | undefined) || "domain",
-            dataVersion: typeof data.data_version === "number" ? data.data_version : undefined,
-            updatedAt: typeof data.updated_at === "string" ? data.updated_at : undefined,
-            manifestRevision:
-              typeof data.manifest_revision === "number" ? data.manifest_revision : undefined,
-            segmentIds: Array.isArray(data.segment_ids)
-              ? (data.segment_ids as string[])
-              : undefined,
-          };
+                : undefined;
+            encryptedBlob = {
+              ciphertext: data.encrypted_blob.ciphertext,
+              iv: data.encrypted_blob.iv,
+              tag: data.encrypted_blob.tag,
+              algorithm: data.encrypted_blob.algorithm || "aes-256-gcm",
+              segments,
+              storageMode:
+                (data.storage_mode as "domain" | "legacy_full_blob" | undefined) || "domain",
+              dataVersion: typeof data.data_version === "number" ? data.data_version : undefined,
+              updatedAt: typeof data.updated_at === "string" ? data.updated_at : undefined,
+              manifestRevision:
+                typeof data.manifest_revision === "number" ? data.manifest_revision : undefined,
+              segmentIds: Array.isArray(data.segment_ids)
+                ? (data.segment_ids as string[])
+                : undefined,
+            };
+          }
         }
       }
 
@@ -4137,7 +4138,7 @@ export class PersonalKnowledgeModelService {
       if (encryptedBlob && canPublish) {
         cache.set(cacheKey, encryptedBlob, CACHE_TTL.SESSION);
       } else if (!encryptedBlob && canPublish) {
-        cache.set(cacheKey, null, CACHE_TTL.SHORT);
+        cache.set(cacheKey, null, CACHE_TTL.SESSION);
       }
 
       return encryptedBlob;

@@ -32,7 +32,7 @@ const tabsListVariants = cva(
     variants: {
       variant: {
         default:
-          "rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-1 shadow-[var(--app-card-shadow-standard)] backdrop-blur-xl group-data-[orientation=horizontal]/tabs:min-h-11",
+          "rounded-[10px] border-0 bg-[color:var(--app-neutral-fill)] p-0.5 shadow-none group-data-[orientation=horizontal]/tabs:min-h-9",
         line: "gap-1 rounded-none bg-transparent",
       },
     },
@@ -67,10 +67,10 @@ function TabsTrigger({
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "ui-text-form-label relative isolate inline-flex min-h-9 min-w-0 flex-1 items-center justify-center gap-1.5 overflow-hidden px-4 py-2 whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
-        "rounded-full border border-transparent",
-        "text-muted-foreground hover:text-foreground group-data-[variant=default]/tabs-list:hover:bg-foreground/[0.04]",
-        "data-[state=active]:bg-[color:var(--app-segmented-active-surface)] data-[state=active]:text-[color:var(--app-segmented-active-foreground)] data-[state=active]:font-semibold data-[state=active]:border-[color:var(--app-segmented-active-border)] data-[state=active]:shadow-[0_1px_2.5px_rgba(0,0,0,0.09),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:data-[state=active]:shadow-[0_1px_2.5px_rgba(0,0,0,0.34),inset_0_0.5px_0_rgba(255,255,255,0.1)]",
+        "ui-text-form-label relative isolate inline-flex min-h-8 min-w-0 flex-1 items-center justify-center gap-1.5 overflow-hidden px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-[150ms] ease-[cubic-bezier(0.32,0.72,0,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
+        "rounded-[8px] border border-transparent",
+        "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+        "data-[state=active]:bg-[color:var(--app-card-surface-default-solid)] data-[state=active]:text-[color:var(--app-accent)] data-[state=active]:font-semibold data-[state=active]:border-transparent data-[state=active]:shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:data-[state=active]:bg-white/[0.13] dark:data-[state=active]:shadow-[0_1px_3px_rgba(0,0,0,0.36),inset_0_0.5px_0_rgba(255,255,255,0.12)]",
         "group-data-[variant=line]/tabs-list:rounded-none group-data-[variant=line]/tabs-list:bg-transparent group-data-[variant=line]/tabs-list:data-[state=active]:bg-transparent group-data-[variant=line]/tabs-list:data-[state=active]:border-transparent group-data-[variant=line]/tabs-list:data-[state=active]:shadow-none",
         "after:bg-foreground after:absolute after:opacity-0 after:transition-opacity group-data-[orientation=horizontal]/tabs:after:inset-x-0 group-data-[orientation=horizontal]/tabs:after:bottom-[-5px] group-data-[orientation=horizontal]/tabs:after:h-0.5 group-data-[orientation=vertical]/tabs:after:inset-y-0 group-data-[orientation=vertical]/tabs:after:-right-1 group-data-[orientation=vertical]/tabs:after:w-0.5 group-data-[variant=line]/tabs-list:data-[state=active]:after:opacity-100",
         "group-data-[orientation=vertical]/tabs:w-full group-data-[orientation=vertical]/tabs:justify-start",

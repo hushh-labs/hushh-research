@@ -1,15 +1,22 @@
 "use client";
 
 import {
+  useEffect,
   useId,
   useLayoutEffect,
+  useRef,
+  useState,
   type CSSProperties,
 } from "react";
 
 import {
+  AGENT_WAKE_MESSAGES,
   BOOT_RETRY_LABEL,
   BOOT_STUCK_TEXT,
   BOOT_TITLE,
+  BOOT_WAKE_ROTATE_INTERVAL_MS,
+  BOOT_WAKE_ROTATE_START_MS,
+  createShuffledWakeOrder,
   isBootSurfaceShown,
   type BootPhase,
   type BootStage,
@@ -52,28 +59,103 @@ function reload(): void {
   window.location.reload();
 }
 
+/**
+ * Cycles smoothly through a freshly shuffled deck of witty hussh wake lines
+ * whenever a wake-up lasts longer than a quick warm start. Opens on BOOT_TITLE
+ * for deterministic SSR/hydration, then pulls without replacement and
+ * reshuffles cleanly with zero back-to-back repeats.
+ */
+export function useRotatingWakeMessage(active: boolean): string {
+  const [index, setIndex] = useState(0);
+  const deckRef = useRef<number[]>([]);
+  const cursorRef = useRef(0);
+  const lastShownRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (!active) {
+      setIndex(0);
+      return;
+    }
+    const drawNext = (): number => {
+      if (AGENT_WAKE_MESSAGES.length <= 1) return 0;
+      if (cursorRef.current >= deckRef.current.length) {
+        deckRef.current = createShuffledWakeOrder(
+          AGENT_WAKE_MESSAGES.length,
+          lastShownRef.current,
+        );
+        cursorRef.current = 0;
+      }
+      const next = deckRef.current[cursorRef.current] ?? 0;
+      cursorRef.current += 1;
+      lastShownRef.current = next;
+      return next;
+    };
+
+    // Start each active wake episode with a freshly shuffled deck.
+    deckRef.current = createShuffledWakeOrder(
+      AGENT_WAKE_MESSAGES.length,
+      lastShownRef.current,
+    );
+    cursorRef.current = 0;
+
+    let cancelled = false;
+    let timerId: number | undefined;
+    const scheduleNext = (delayMs: number) => {
+      timerId = window.setTimeout(() => {
+        if (cancelled) return;
+        setIndex(drawNext());
+        scheduleNext(BOOT_WAKE_ROTATE_INTERVAL_MS);
+      }, delayMs);
+    };
+    scheduleNext(BOOT_WAKE_ROTATE_START_MS);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== undefined) window.clearTimeout(timerId);
+    };
+  }, [active]);
+
+  return AGENT_WAKE_MESSAGES[index] ?? BOOT_TITLE;
+}
+
 export type BootSceneProps = {
   stage: BootStage | null;
   stuck?: boolean;
   offline?: boolean;
+  active?: boolean;
   onRetry?: () => void;
   /** Render in flow (inside the session privacy gate) instead of filling the fixed surface. */
   contained?: boolean;
 };
 
 /**
- * The surface's contents: mark, title and, when a stage
- * hangs, the way out. Shared by the persistent surface and the contained
- * presentation used inside the session privacy gate (a top-layer dialog the
- * persistent surface cannot paint above).
+ * The surface's contents: mark, breathing blue/accent waves, unified frosted
+ * status capsule (matching Chat's top-center pill), and recovery when stuck.
  */
 export function BootScene({
   stage,
   stuck = false,
+  active = true,
   onRetry = reload,
   contained = false,
 }: BootSceneProps) {
   const titleId = useId();
+  const wakeMessage = useRotatingWakeMessage(active && !stuck);
+  const [displayMessage, setDisplayMessage] = useState(wakeMessage);
+  const [messageVisible, setMessageVisible] = useState(true);
+
+  useEffect(() => {
+    if (wakeMessage === displayMessage) {
+      setMessageVisible(true);
+      return;
+    }
+    setMessageVisible(false);
+    const timer = window.setTimeout(() => {
+      setDisplayMessage(wakeMessage);
+      setMessageVisible(true);
+    }, 110);
+    return () => window.clearTimeout(timer);
+  }, [wakeMessage, displayMessage]);
 
   return (
     <section
@@ -90,11 +172,21 @@ export function BootScene({
         <HushhMark className="boot-mark-glyph" priority />
       </div>
       <div className="boot-copy" data-boot-copy="">
-        <p id={titleId} className="boot-title" data-boot-title="">
-          {BOOT_TITLE}
-        </p>
+        <div
+          className="boot-status-pill"
+          data-boot-status-pill=""
+        >
+          <span className="boot-status-dot" aria-hidden="true" />
+          <p
+            id={titleId}
+            className={`boot-title transition-opacity duration-150 motion-reduce:transition-none ${messageVisible ? "opacity-100" : "opacity-0"}`}
+            data-boot-title=""
+          >
+            {displayMessage}
+          </p>
+        </div>
         <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {BOOT_TITLE}
+          {wakeMessage}
         </p>
         {stuck ? (
           <div className="boot-stuck" data-boot-stuck-panel="">
@@ -118,6 +210,13 @@ export function BootScene({
  */
 export function BootSurface() {
   const state = useBootSurfaceState();
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const [exitGlide, setExitGlide] = useState<{
+    dx: number;
+    dy: number;
+    scale: number;
+    toChat: boolean;
+  } | null>(null);
 
   useLayoutEffect(() => {
     startBootSurface();
@@ -126,23 +225,61 @@ export function BootSurface() {
   const shown = isBootSurfaceShown(state.phase);
   const phase: BootPhase = state.phase;
 
+  useLayoutEffect(() => {
+    if (phase !== "exiting") {
+      if (phase === "idle") setExitGlide(null);
+      return;
+    }
+    if (typeof window === "undefined") return;
+    const chatTile = document.querySelector<HTMLElement>(
+      '[data-agent-chat-brand-tile]',
+    );
+    if (!chatTile) {
+      setExitGlide({ dx: 0, dy: -16, scale: 1.04, toChat: false });
+      return;
+    }
+    const rect = chatTile.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      setExitGlide({ dx: 0, dy: -16, scale: 1.04, toChat: false });
+      return;
+    }
+    const centerX = window.innerWidth / 2;
+    const centerY = window.innerHeight / 2;
+    const targetCenterX = rect.left + rect.width / 2;
+    const targetCenterY = rect.top + rect.height / 2;
+    const dx = Math.round(targetCenterX - centerX);
+    const dy = Math.round(targetCenterY - centerY);
+    const scale = Math.max(0.42, Math.min(1.12, rect.width / 96));
+    setExitGlide({ dx, dy, scale, toChat: true });
+  }, [phase]);
+
   return (
     <div
+      ref={surfaceRef}
       className="boot-surface z-(--z-boot)"
       data-testid={BOOT_SURFACE_TEST_ID}
       data-boot-surface=""
       data-boot-phase={phase}
       data-boot-origin={state.launch ? "launch" : "app"}
+      data-boot-glide={exitGlide?.toChat ? "chat" : undefined}
       // Present in every route's static HTML; never a search snippet.
       data-nosnippet=""
       aria-hidden={shown ? undefined : true}
       inert={!shown}
-      style={{ "--boot-exit-duration": `${state.exitDuration}ms` } as CSSProperties}
+      style={
+        {
+          "--boot-exit-duration": `${state.exitDuration}ms`,
+          "--boot-exit-dx": `${exitGlide?.dx ?? 0}px`,
+          "--boot-exit-dy": `${exitGlide?.dy ?? -16}px`,
+          "--boot-exit-scale": String(exitGlide?.scale ?? 1.04),
+        } as CSSProperties
+      }
       suppressHydrationWarning
     >
       <BootScene
         stage={state.stage}
         stuck={state.stuck}
+        active={shown}
       />
     </div>
   );

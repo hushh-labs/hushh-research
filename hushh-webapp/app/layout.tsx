@@ -99,10 +99,11 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning className="h-full">
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
+          rel="preload"
+          href="/fonts/GoogleSansFlex/google-sans-flex-latin-variable.woff2"
+          as="font"
+          type="font/woff2"
           crossOrigin="anonymous"
         />
         <JsonLd data={buildOrganizationGraph()} />

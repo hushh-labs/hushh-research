@@ -189,14 +189,14 @@ describe("SettingsRow", () => {
     );
   });
 
-  it("uses Plus Jakarta Sans as the product UI font family", () => {
+  it("uses self-hosted Google Sans Flex (SIL OFL 1.1) as the product UI font family", () => {
     const globalsCss = readFileSync(
       join(process.cwd(), "app/globals.css"),
       "utf8",
     );
 
     expect(globalsCss).toContain(
-      '--font-family-product: "Plus Jakarta Sans", system-ui, sans-serif;',
+      '--font-family-product: "Google Sans Flex", "Google Sans Flex Fallback", system-ui, sans-serif;',
     );
     expect(globalsCss).not.toContain(
       '--font-family-product:\n    -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans"',

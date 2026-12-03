@@ -59,6 +59,8 @@ class BrowserTaskState:
     processing_approved: bool = False
     stop_refusal: str | None = None
     model_completed: bool = False
+    interactive_session: bool = False
+    resume_on_run: bool = False
     # Monotonic for this live context: clearing a login prompt or completing a
     # fill must not turn its authenticated cookies back into public browsing.
     private_context: bool = False

@@ -277,24 +277,14 @@ export function writeStoredConnectSearchQuery(query: string): void {
  * Held by e2e/connect-sticky-header.layout.spec.ts.
  */
 const CONNECT_STICKY_HEADER_CLASSNAME =
-  "sticky top-[var(--top-shell-mask-solid-height,0px)] z-20 mx-[calc(var(--page-inline-gutter-standard)*-1)] space-y-2.5 bg-background px-[var(--page-inline-gutter-standard)] pb-2.5 pt-1.5 sm:space-y-3";
+  "sticky top-[var(--top-shell-mask-solid-height,0px)] z-20 mx-[calc(var(--page-inline-gutter-standard)*-1)] border-b border-black/[0.06] bg-background px-[var(--page-inline-gutter-standard)] pb-2.5 pt-1.5 dark:border-white/[0.08]";
 
 /**
- * The search row pins UNDER the header, not with it.
- *
- * This field searches the directory, and the directory is what sits below it --
- * `My connections` is above. Lifting it into the header would fix a control to
- * the top of a screen where the first thing under it is a list the field does
- * not filter. Pinned in place instead, it arrives exactly when its own results
- * do and stays for as long as they are on screen.
- *
- * The offset is the solid chrome edge plus whatever the header above measured.
- *
- * Opaque for the same reason the header above it is: at 85% the directory rows
- * this field filters read straight through it as they scroll past.
+ * In-flow search bar: stays cleanly with its list instead of stacking a third
+ * and fourth sticky layer on top of scrolled results.
  */
 const CONNECT_STICKY_SEARCH_CLASSNAME =
-  "sticky top-[calc(var(--top-shell-mask-solid-height,0px)+var(--connect-sticky-header-height,0px))] z-10 mx-[calc(var(--page-inline-gutter-standard)*-1)] bg-background px-[var(--page-inline-gutter-standard)] pb-2 pt-0.5";
+  "relative z-10 bg-background pb-2 pt-0.5";
 
 /** Short, unambiguous date in the viewer's local calendar. */
 function formatConnectedDate(date: Date): string {
@@ -703,7 +693,6 @@ export default function ConnectPageClient() {
   const nativeInterface = customNativePresentationEnabled();
   const connectStackRef = useRef<HTMLDivElement | null>(null);
   const [stickyHeader, setStickyHeader] = useState<HTMLDivElement | null>(null);
-  const [viewTabsNode, setViewTabsNode] = useState<HTMLDivElement | null>(null);
   const directoryMenuRef = useRef<HTMLDivElement | null>(null);
   const directoryMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
@@ -850,7 +839,6 @@ export default function ConnectPageClient() {
     const publish = () => {
       const bands = [
         ["--connect-sticky-header-height", header],
-        ["--connect-view-tabs-height", viewTabsNode],
         ["--connect-list-toolbar-height", toolbar],
       ] as const;
       const measurements = bands.map(([name, node]) => [
@@ -863,9 +851,9 @@ export default function ConnectPageClient() {
     };
     publish();
     const observer = new ResizeObserver(publish);
-    for (const node of [header, viewTabsNode, toolbar]) if (node) observer.observe(node);
+    for (const node of [header, toolbar]) if (node) observer.observe(node);
     return () => observer.disconnect();
-  }, [stickyHeader, viewTabsNode, surface, connectionView, tab]);
+  }, [stickyHeader, surface, connectionView, tab]);
 
   useEffect(() => {
     if (useWebDirectoryPopover) return;
@@ -3398,17 +3386,26 @@ export default function ConnectPageClient() {
                     className={CONNECT_STICKY_HEADER_CLASSNAME}
                   >
                     <TopShellTabs
-                      tabSet={{
-                        ...CONNECT_SURFACE_TAB_DEFINITION,
-                        activeValue: surface,
+                      tabSet={connectViewTabs(
+                        surface === "circles" ? "circles" : connectionView,
+                        `${connectionsHeadingLabel}${connectionsLoaded ? ` ${connectionsTotalCount}` : ""}`,
+                      )}
+                      onValueChange={(value) => {
+                        if (value === "circles") {
+                          commitSurface("circles");
+                          return;
+                        }
+                        const nextView = value === "discover" ? "discover" : "connections";
+                        setConnectionView(nextView);
+                        if (surface === "circles") {
+                          commitSurface("all");
+                        }
                       }}
-                      onValueChange={commitSurface}
                     />
                   </div>
 
-                  {/* Both surfaces live in one pager so the tab strip above is
-                      swipeable, the way Finance and Consent are; a swipe commits the
-                      same route the tab pill pushes. */}
+                  {/* Both surfaces live in one pager so the unified switcher
+                      stays synchronized with horizontal swipes and URL params. */}
                   <SwipeViews
                     className={CONNECT_SWIPE_CLIP_GUARD_CLASSNAME}
                     tabSetId={CONNECT_SURFACE_TAB_DEFINITION.id}
@@ -3424,10 +3421,6 @@ export default function ConnectPageClient() {
                       className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
                     >
                       <Tabs value={connectionView} onValueChange={setConnectionView} className={styles.connectionViews}>
-                        <div ref={setViewTabsNode} className={styles.viewTabs}>
-                          <TopShellTabs tabSet={connectViewTabs(connectionView, `${connectionsHeadingLabel}${connectionsLoaded ? ` ${connectionsTotalCount}` : ""}`)}
-                            onValueChange={value => setConnectionView(value as typeof connectionView)} />
-                        </div>
                         <TabsContent forceMount value="discover" hidden={connectionView !== "discover"} id="top-shell-connect-views-panel-discover" aria-labelledby="top-shell-connect-views-tab-discover" aria-label="Find people">
                           {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div>{exploreNetworkAction}<NearbyDirectories getIdToken={getIdToken} /></div> : (
                             <SettingsGroup

@@ -19,16 +19,36 @@ export function EmailIdentityMark({ email, providerId, size = 17 }: {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const apple = providerId === "apple" || providerId === "apple.com";
   const google = providerId === "google" || providerId === "google.com";
-  const showBrand = brand && brand.src !== failedSrc;
-  const label = showBrand ? `${brand.name} email domain`
-    : apple ? "Apple account" : google ? "Google account" : "Signed-in account";
+  const useInlineGoogle =
+    shouldUseGoogleBrandMark(providerId, email) ||
+    brand?.name.toLowerCase() === "gmail" ||
+    brand?.name.toLowerCase() === "google";
+  const showBrand = Boolean(brand && !useInlineGoogle && brand.src !== failedSrc);
+  const label = showBrand
+    ? `${brand!.name} email domain`
+    : useInlineGoogle
+      ? "Google account"
+      : apple
+        ? "Apple account"
+        : google
+          ? "Google account"
+          : "Signed-in account";
 
   return (
     <span role="img" aria-label={label} className="inline-flex shrink-0 items-center justify-center text-foreground">
       {showBrand ? (
-        <Image src={brand.src} alt="" width={size} height={size} unoptimized
-          className="object-contain" onError={() => setFailedSrc(brand.src)} />
-      ) : shouldUseGoogleBrandMark(providerId, email) ? <GoogleIcon size={size} />
+        <Image
+          src={brand!.src}
+          alt=""
+          width={size}
+          height={size}
+          loading="eager"
+          decoding="sync"
+          unoptimized
+          className="object-contain"
+          onError={() => setFailedSrc(brand!.src)}
+        />
+      ) : useInlineGoogle ? <GoogleIcon size={size} />
         : apple ? <AppleIcon size={size} /> : <Icon icon={UserRound} size={size} />}
     </span>
   );

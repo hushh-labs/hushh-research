@@ -90,6 +90,11 @@ class BrowserControl:
         return self._viewport
 
     @property
+    def tabs(self):
+        fn = getattr(self._executor, "list_tabs", None)
+        return tuple(fn()) if callable(fn) else ()
+
+    @property
     def downloads(self) -> BrowserDownloads | None:
         value = getattr(self._executor, "downloads", None)
         return value if isinstance(value, BrowserDownloads) else None
@@ -190,6 +195,8 @@ class BrowserControl:
                 if action.url is None:
                     raise BrowserRefused("BROWSER_ACTION_INVALID")
                 public_origin(action.url)
+            elif action.operation == "new_tab" and action.url is not None:
+                public_origin(action.url)
             self.require_action_budget(actor)
             # Admission and exact approval apply even when the model omits its
             # native safety_decision. Typing may transmit before any submit.
@@ -204,7 +211,7 @@ class BrowserControl:
             await self._check()
             if actor != self._mode or action.control_epoch != self._epoch:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
-            effect = action.operation not in {"observe", "hover", "scroll"}
+            effect = action.operation not in {"observe", "hover", "scroll", "switch_tab"}
             if effect:
                 await self._authority.journal_dispatch(self.binding, action)
                 await self._check()

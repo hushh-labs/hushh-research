@@ -682,3 +682,95 @@ async def test_safe_adk_trace_wire_and_native_stream_parity():
     assert '"phase":"result","callId":"nc-1","tool":"gmail_search_mail"' in joined
     assert '"item_count":2' in joined
     assert encode_native_activity_frames(Event(author="one")) == b""
+
+
+def test_adk_trace_status_counts_and_calendar_artifact_provenance_preserved():
+    from hushh_mcp.services.google_calendar_service import GoogleCalendarService
+
+    assert extract_safe_adk_trace(
+        "gmail_search_mail",
+        {"status": "connect_required", "provider": "gmail"},
+    ) == {"tool": "gmail_search_mail", "provider": "gmail", "status": "blocked"}
+
+    assert extract_safe_adk_trace(
+        "gmail_search_mail",
+        {
+            "status": "ok",
+            "untrusted_external_content": [{"subject": "s1"}, {"subject": "s2"}],
+        },
+    ) == {"tool": "gmail_search_mail", "provider": "gmail", "status": "ok", "item_count": 2}
+
+    assert extract_safe_adk_trace(
+        "calendar_summary",
+        {
+            "status": "ok",
+            "range_start": "2026-10-27T00:00:00+05:30",
+            "range_end": "2026-11-03T23:59:59+05:30",
+            "events": [{"id": "e1"}],
+        },
+    ) == {
+        "tool": "calendar_summary",
+        "provider": "calendar",
+        "status": "ok",
+        "item_count": 1,
+        "window": {"start_date": "2026-10-27", "end_date": "2026-11-03"},
+    }
+
+    assert extract_safe_adk_trace(
+        "open_calendar_invitation",
+        {"status": "confirmation_required"},
+    ) == {"tool": "open_calendar_invitation", "provider": "calendar", "status": "proposal_ready"}
+
+    assert extract_safe_adk_trace(
+        "open_gmail_reply_draft",
+        {"status": "draft_opened"},
+    ) == {"tool": "open_gmail_reply_draft", "provider": "gmail", "status": "proposal_ready"}
+
+    assert extract_safe_adk_trace(
+        "gmail_read_attachment",
+        {"status": "timeout"},
+    ) == {"tool": "gmail_read_attachment", "provider": "gmail", "status": "failed"}
+
+    assert extract_safe_adk_trace(
+        "google_search",
+        {"status": "ok", "results": [{"title": "x"}]},
+    ) == {"tool": "google_search", "provider": "web", "status": "ok", "item_count": 1}
+
+    assert extract_safe_adk_trace(
+        "start_browser_task",
+        {"status": "ok"},
+    ) == {"tool": "start_browser_task", "provider": "browser", "status": "ok"}
+
+    summary = GoogleCalendarService._event_summary(
+        {
+            "id": "evt-1",
+            "summary": "Hushh PDA UI / UX",
+            "eventType": "fromGmail",
+            "created": "2026-02-01T10:00:00Z",
+            "source": {
+                "title": "Booking Confirmation",
+                "url": "https://mail.google.com/mail/#all/abc",
+            },
+            "attachments": [
+                {
+                    "fileId": "drive-notes-1",
+                    "mimeType": "application/vnd.google-apps.document",
+                    "title": "Hushh PDA UI / UX - Notes by Gemini",
+                    "fileUrl": "https://docs.google.com/document/d/drive-notes-1",
+                }
+            ],
+        }
+    )
+    assert summary["created"] == "2026-02-01T10:00:00Z"
+    assert summary["source"] == {
+        "title": "Booking Confirmation",
+        "url": "https://mail.google.com/mail/#all/abc",
+    }
+    assert summary["artifact_refs"] == [
+        {
+            "file_id": "drive-notes-1",
+            "mime_type": "application/vnd.google-apps.document",
+            "title": "Hushh PDA UI / UX - Notes by Gemini",
+            "file_url": "https://docs.google.com/document/d/drive-notes-1",
+        }
+    ]

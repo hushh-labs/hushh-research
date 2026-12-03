@@ -234,7 +234,7 @@ function SheetContent(
         data-stationary-side-frame={stationaryChrome && (side === "left" || side === "right") ? side : undefined}
         className={cn(
           typographyScope,
-          "data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-(--z-sheet) flex flex-col gap-4 border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-feature)] transition-[transform,opacity] data-[state=closed]:duration-100 data-[state=closed]:ease-[cubic-bezier(0.4,0,1,1)] data-[state=open]:duration-140 data-[state=open]:ease-[cubic-bezier(0.16,1,0.3,1)]",
+          "data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-(--z-sheet) flex flex-col gap-4 border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-feature)] outline-none focus:outline-none transition-[transform,opacity] data-[state=closed]:duration-100 data-[state=closed]:ease-[cubic-bezier(0.4,0,1,1)] data-[state=open]:duration-140 data-[state=open]:ease-[cubic-bezier(0.16,1,0.3,1)]",
           // A full-height side sheet reaches the top of the window; on the
           // phone that is under the status bar and the Dynamic Island unless
           // it pads by the safe area (0 on the web, so nothing changes there).
@@ -273,7 +273,7 @@ function SheetContent(
         {shouldShowDragHandle ? (
           <div
             data-slot="sheet-drag-handle"
-            className="sticky top-0 z-[5] flex h-11 shrink-0 touch-none select-none items-center justify-center bg-[color:var(--app-card-surface-default-solid)] sm:hidden"
+            className="sticky top-0 z-[5] flex h-11 shrink-0 touch-none select-none items-center justify-center bg-transparent outline-none focus:outline-none focus-visible:outline-none [&:focus-visible>span]:ring-2 [&:focus-visible>span]:ring-[color:var(--app-focus-ring)] [&:focus-visible>span]:ring-offset-2 sm:hidden"
             role="button"
             tabIndex={0}
             aria-label="Drag down to close"
@@ -290,7 +290,7 @@ function SheetContent(
             }}
           >
             <span
-              className="h-1.5 w-12 rounded-full bg-muted-foreground/35"
+              className="h-1 w-9 rounded-full bg-foreground/20 dark:bg-white/25"
               aria-hidden="true"
             />
           </div>
@@ -317,13 +317,13 @@ function SheetContent(
           <SheetPrimitive.Close
             data-slot="sheet-close"
             className={cn(
-              "ring-offset-background focus-visible:ring-ring absolute right-4 z-10 rounded-full border border-transparent bg-transparent p-2 text-[color:var(--app-secondary-label)] transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:text-[color:var(--app-label)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none",
+              "ring-offset-background focus-visible:ring-ring absolute right-4 z-10 rounded-full border border-transparent bg-foreground/[0.06] p-2 text-[color:var(--app-secondary-label)] transition-[background-color,color,transform] duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:bg-foreground/[0.11] hover:text-[color:var(--app-label)] active:scale-[0.94] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none dark:bg-white/[0.09] dark:hover:bg-white/[0.14]",
               // Absolute against the sheet's box, so the padding above does
               // not move it: a sheet that reaches the top of the window keeps
               // its close control below the status bar (bottom sheets start
               // mid-screen and keep the plain offset).
               side === "bottom"
-                ? "top-4"
+                ? "top-3.5"
                 : "top-[calc(1rem+var(--app-safe-area-top-effective,0px))]"
             )}
           >

@@ -12,6 +12,11 @@ import { subscribeNativeShellInset } from "@/lib/capacitor/native-presentation-r
 import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { AnimatedMenuCrossIcon } from "@/components/agent/animated-menu-cross-icon";
 import { ShellActionSurfaceBase as ShellActionSurface } from "./shell-action-surface-base";
+import {
+  isDuplicateSidePaneClick,
+  isPrimarySidePanePointerDown,
+  nowSidePaneTimestamp,
+} from "./side-pane-surface";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import { NativeChromeLease, chromeControlId, chromeOwnerEpoch, chromeLifecycleEventApplies, chromeInvalidationApplies, currentChromeInstallation, canResumeNativeChrome, suspendOwnedNativeChrome, peekNativeChromeCapabilities, getNativeChromeCapabilities, hasOutstandingNativeChrome, supportsNativeChrome, nativeChrome, retireNativeChrome, retireOwnedNativeChrome, measureNativeChromeGeometry, type ChromeChoice, type ChromeChoiceOutcome, type ChromeControl } from "@/lib/capacitor/native-chrome";
 import { nativeShellOverlayBlocked, useNativeShellOverlayBlocked } from "@/lib/capacitor/native-navigation";
@@ -753,6 +758,7 @@ export function NativeHistoryOpener({ owner, context, eligible, open, pendingAtt
   onActivate: (preferNativeFocus: boolean, trigger?: HTMLButtonElement) => void;
 }) {
   useInterfaceRevision();
+  const lastPointerActivationRef = useRef(0);
   const label = open ? "Close chat history" : "Open chat history";
   const retainedBase = customNativePresentationEnabled() && (peekNativeChromeCapabilities()?.reservedPresentationRegions === true || peekNativeChromeCapabilities()?.coherentPresentation === true);
   return <NativeChatChrome kind="history" owner={owner} pendingAttention={pendingAttention}
@@ -760,9 +766,19 @@ export function NativeHistoryOpener({ owner, context, eligible, open, pendingAtt
     onActivate={() => onActivate(true)} focusRef={focusRef} ref={ref}
     className="agent-chat-history-control relative z-[540] flex h-11 w-11 shrink-0 items-center justify-center">
     <ShellActionSurface variant="icon" id="one-chat-history-trigger" ref={focusRef}
-      // Pointer entry may return to acknowledged native focus. Keyboard and
-      // ambiguous activation retain the DOM focus target until explicit blur.
-      onClick={(event) => { appHaptic("light"); onActivate(event.detail > 0, event.currentTarget); }}
+      // Pointer entry fires immediately on pointerdown (zero tap-release lag);
+      // keyboard and synthetic activation fall through cleanly to onClick.
+      onPointerDown={(event) => {
+        if (!isPrimarySidePanePointerDown(event)) return;
+        lastPointerActivationRef.current = nowSidePaneTimestamp();
+        appHaptic("light");
+        onActivate(true, event.currentTarget);
+      }}
+      onClick={(event) => {
+        if (isDuplicateSidePaneClick(event, lastPointerActivationRef.current)) return;
+        appHaptic("light");
+        onActivate(event.detail > 0, event.currentTarget);
+      }}
       aria-label={`${label}${pendingAttention > 0 && !open
         ? `, ${pendingAttention} Drive ${pendingAttention === 1 ? "review needs" : "reviews need"} you` : ""}`}
       title={label} aria-expanded={open} className="relative z-[540] size-11 text-foreground">
@@ -778,9 +794,20 @@ export function NativeHistoryOpener({ owner, context, eligible, open, pendingAtt
 export function NativeHistoryClose({ onClose }: {
   owner: string | null; context: string; onClose: () => void; stationary?: boolean;
 }) {
+  const lastPointerActivationRef = useRef(0);
   return <span className="relative flex size-11 shrink-0 items-center justify-center">
     <ShellActionSurface variant="icon" aria-label="Close chat history" title="Close chat history"
-      onClick={() => { appHaptic("light"); onClose(); }} className="size-11 text-foreground">
+      onPointerDown={(event) => {
+        if (!isPrimarySidePanePointerDown(event)) return;
+        lastPointerActivationRef.current = nowSidePaneTimestamp();
+        appHaptic("light");
+        onClose();
+      }}
+      onClick={(event) => {
+        if (isDuplicateSidePaneClick(event, lastPointerActivationRef.current)) return;
+        appHaptic("light");
+        onClose();
+      }} className="size-11 text-foreground">
       <AnimatedMenuCrossIcon isOpen />
     </ShellActionSurface>
   </span>;

@@ -4652,6 +4652,7 @@
       },
       "capabilities": {
         "heads": {
+          "live": "gemini-3.8-live",
           "specialist_text": "gemini-default",
           "text": "gemini-default"
         },

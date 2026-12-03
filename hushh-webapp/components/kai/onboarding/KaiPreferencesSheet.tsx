@@ -57,7 +57,7 @@ export function KaiPreferencesSheet(props: {
   }, [props.open, props.userId, props.vaultKey, props.vaultOwnerToken]);
 
   return (
-    <Sheet
+    <Sheet modal
       open={props.open}
       onOpenChange={(next) => {
         if (loading) return;

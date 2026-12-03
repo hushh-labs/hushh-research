@@ -52,8 +52,8 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
     { id: "preferences-appearance", rows: [
       { id: "preferences-theme", label: "Appearance", enabled: activeTheme !== null, artworkId: "appearance", options: [
         { id: "theme-light", label: "Light", symbol: "sun.max", selected: activeTheme === "light" },
-        { id: "theme-dark", label: "Dark", symbol: "moon", selected: activeTheme === "dark" },
         { id: "theme-system", label: "System", symbol: "desktopcomputer", selected: activeTheme === "system" || activeTheme === null },
+        { id: "theme-dark", label: "Dark", symbol: "moon", selected: activeTheme === "dark" },
       ] },
       { id: "preferences-accent", label: "Accent", enabled: !!palette, artworkId: "accent", options: [
         { id: "accent-blue", label: "Blue", ...(palette ? { colorHex: palette.blue } : {}), selected: accent === "blue" },

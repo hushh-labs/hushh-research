@@ -1,6 +1,8 @@
 export interface TopShellTab {
   value: string;
   label: string;
+  /** Optional tighter visual label rendered below `sm` while preserving full accessible label. */
+  compactLabel?: string;
   href: string;
   voiceControlId?: string;
 }
@@ -31,11 +33,19 @@ export interface TopShellTabSet {
   tabs: readonly TopShellTab[];
 }
 
-/** Local Connect views share labels/identity across DOM and native controls. */
+/** Unified top-level Connect switcher: My connections, Find people, and Circles in one bar. */
 export function connectViewTabs(activeValue: string, connectionsLabel = "My connections"): TopShellTabSet {
+  const compactConnectionsLabel = connectionsLabel.replace(/^My connections\b/i, "Connections");
   return { id: "connect-views", label: "Connection views", queryParam: null, activeValue, tabs: [
-    { value: "connections", label: connectionsLabel, href: ROUTES.CONNECT, voiceControlId: "one-connect-connections" },
+    {
+      value: "connections",
+      label: connectionsLabel,
+      compactLabel: compactConnectionsLabel !== connectionsLabel ? compactConnectionsLabel : undefined,
+      href: ROUTES.CONNECT,
+      voiceControlId: "one-connect-connections",
+    },
     { value: "discover", label: "Find people", href: ROUTES.CONNECT, voiceControlId: "one-connect-discovery" },
+    { value: "circles", label: "Circles", href: `${ROUTES.CONNECT}?tab=circles`, voiceControlId: "one-connect-circles" },
   ] };
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Activity,
   Suspense,
   memo,
   useEffect,
@@ -45,8 +46,8 @@ const PREWARM_ORDER: readonly PrimaryRetainedTabSlot[] = [
   "chat",
 ];
 
-const INITIAL_PREWARM_QUIET_MS = 1800;
-const INTER_SLOT_PREWARM_MS = 650;
+const INITIAL_PREWARM_QUIET_MS = 450;
+const INTER_SLOT_PREWARM_MS = 220;
 
 export function resolveRetainedPrimaryTabSlot(
   normalizedShellPathname: string,
@@ -94,7 +95,6 @@ function buildContainedOneSlotStyle(hasTabs: boolean): CSSProperties {
 }
 
 const STANDARD_ONE_SLOT_STYLE = buildContainedOneSlotStyle(false);
-const TABBED_ONE_SLOT_STYLE = buildContainedOneSlotStyle(true);
 const CHAT_SLOT_CONTAIN_STYLE: CSSProperties = {
   contain: "layout style",
   "--app-top-content-offset": "0px",
@@ -181,7 +181,7 @@ function RetainedTabSlotPane({
             data-app-shell-content={active ? "true" : undefined}
             className={contentClassName}
           >
-            {children}
+            <Activity mode={active ? "visible" : "hidden"}>{children}</Activity>
           </div>
         </div>
       </div>
@@ -437,7 +437,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="connect"
           active={activeSlot === "connect"}
-          baseStyle={TABBED_ONE_SLOT_STYLE}
+          baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
           withTopSpacer
@@ -455,7 +455,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="feed"
           active={activeSlot === "feed"}
-          baseStyle={TABBED_ONE_SLOT_STYLE}
+          baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
           withTopSpacer

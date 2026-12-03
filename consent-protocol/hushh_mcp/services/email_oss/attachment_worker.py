@@ -98,9 +98,9 @@ class WorkerAttachmentParser:
             not isinstance(result, dict)
             or set(result) != {"pages", "truncated"}
             or not isinstance(result["pages"], list)
-            or len(result["pages"]) != 1
-            or not isinstance(result["pages"][0], str)
-            or len(result["pages"][0]) > MAX_ATTACHMENT_TEXT
+            or not 1 <= len(result["pages"]) <= 100
+            or not all(isinstance(p, str) for p in result["pages"])
+            or sum(len(p) for p in result["pages"]) > MAX_ATTACHMENT_TEXT
             or type(result["truncated"]) is not bool
         ):
             raise DriveReadError("processor_unavailable")

@@ -759,7 +759,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const fromProfile = originHref === ROUTES.PROFILE;
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "content",
         align: "center",
         items: [
           fromProfile
@@ -778,7 +778,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const fromProfile = originHref === ROUTES.PROFILE;
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "content",
         align: "center",
         items: [
           fromProfile
@@ -882,7 +882,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
 
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "content",
         align: "center",
         items: [{ label: "Location" }],
       };
@@ -912,7 +912,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const fromProfile = originHref === ROUTES.PROFILE;
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "content",
         align: "center",
         items: [
           fromProfile
@@ -938,7 +938,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const fromProfile = originHref === ROUTES.PROFILE;
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "content",
         align: "center",
         items: [
           fromProfile
@@ -956,7 +956,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "content",
         align: "center",
         items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Mail" }],
       };
@@ -969,7 +969,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "content",
         align: "center",
         items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Calendar" }],
       };
@@ -1079,7 +1079,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "content",
         align: "center",
         items: [
           { label: "One", href: ROUTES.ONE_HOME },
@@ -1148,7 +1148,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       if (pathname !== ROUTES.CONNECT) return undefined;
       return {
         backHref: ROUTES.ONE_HOME,
-        width: "profile",
+        width: "content",
         align: "center",
         hideBack: false,
         items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Connect" }],

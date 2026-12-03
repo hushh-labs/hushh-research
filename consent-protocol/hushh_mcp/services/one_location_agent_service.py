@@ -4759,15 +4759,10 @@ class OneLocationAgentService:
         active_ids = self._live_location_account_ids(
             [str(row["user_id"]) for row in candidates if row.get("user_id")]
         )
-        params.update(limit=max(1, min(int(limit), 100)), active_user_ids=sorted(active_ids))
-        rows = self._execute_many(
-            statement.replace(
-                "ORDER BY COALESCE(a.display_name, a.phone_number, a.user_id), a.user_id",
-                "AND a.user_id = ANY(CAST(:active_user_ids AS TEXT[])) "
-                "ORDER BY COALESCE(a.display_name, a.phone_number, a.user_id), a.user_id",
-            ),
-            params,
-        )
+        bounded_limit = max(1, min(int(limit), 100))
+        rows = [row for row in candidates if str(row.get("user_id") or "") in active_ids][
+            :bounded_limit
+        ]
 
         # Relationship-scoped: the statement above admits a person only on an
         # active connection or a shared active Circle, so a name resolved from

@@ -188,7 +188,8 @@ _OWNER_AVAILABILITY_READ_TOOLS = frozenset(
         "search_my_contacts",
     }
 )
-_MAX_CHAINED_OWNER_READS = 6
+_MAX_CHAINED_OWNER_READS = 16
+_MAX_MAIL_DRILLDOWNS = 4
 
 
 def external_read_active(context: Any) -> bool:
@@ -325,6 +326,10 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         from hushh_mcp.one_adk import workspace_mcp_tools
 
         return tool.func is getattr(workspace_mcp_tools, name)
+    if name in {"discover_google_drive_tools", "read_google_drive"}:
+        from hushh_mcp.one_adk import drive_tools
+
+        return tool.func is getattr(drive_tools, name)
     if name == "inspect_selected_drive_files":
         from hushh_mcp.one_adk.selected_drive_status import inspect_selected_drive_files
 
@@ -340,12 +345,24 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
     return False
 
 
+def _mail_drilldown_count(context: Any) -> int:
+    invocation = getattr(context, "invocation_id", None)
+    if not invocation:
+        return _MAX_MAIL_DRILLDOWNS
+    raw = context.state.get(STATE_MAIL_DRILLDOWN_USED)
+    if raw == invocation:
+        return _MAX_MAIL_DRILLDOWNS
+    if isinstance(raw, Mapping) and raw.get("invocation") == invocation:
+        return int(raw.get("count", 0))
+    return 0
+
+
 def _mail_ordinal_drilldown_available(context: Any) -> bool:
-    """True when one strict ordinal-only thread drill-down is still permitted."""
+    """True when bounded strict ordinal-only thread/attachment drill-down is still permitted."""
     invocation = getattr(context, "invocation_id", None)
     if not invocation or context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return False
-    if context.state.get(STATE_MAIL_DRILLDOWN_USED) == invocation:
+    if _mail_drilldown_count(context) >= _MAX_MAIL_DRILLDOWNS:
         return False
     offer = context.state.get("hussh:mail_read_offer")
     return isinstance(offer, dict) and bool(offer.get("message_ids"))
@@ -538,15 +555,15 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             and tool_context.state.get(STATE_EXTERNAL_READ_CONTINUATION)
             == tool_context.invocation_id
         ):
-            tool_context.state[STATE_MAIL_DRILLDOWN_USED] = tool_context.invocation_id
+            tool_context.state[STATE_MAIL_DRILLDOWN_USED] = {
+                "invocation": tool_context.invocation_id,
+                "count": _mail_drilldown_count(tool_context) + 1,
+            }
             tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
             return None
-        if (
-            tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
-            and tool_context.state.get(STATE_EXTERNAL_READ_CONTINUATION)
-            == tool_context.invocation_id
-            and _chainable_owner_read_tool(tool, args, tool_context)
-        ):
+        if tool_context.state.get(
+            STATE_EXECUTION_SURFACE
+        ) == "typed_chat" and _chainable_owner_read_tool(tool, args, tool_context):
             if _missing_required_argument(tool, args):
                 return {
                     "status": "blocked",
@@ -727,6 +744,11 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         if isinstance(previous, Mapping) and previous.get("invocation") == invocation:
             return
         status = tool_response.get("status")
+        if status == "not_accessible":
+            # A per-file 403/404 or unsupported binary (e.g. a video recording attached
+            # to a Calendar meeting) must stay reportable to the model instead of
+            # short-circuiting the whole turn as a broken Drive connection.
+            return
         if name == "read_google_drive":
             if status not in {"ok", "permission_required"}:
                 return
