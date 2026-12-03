@@ -326,19 +326,19 @@ async def test_a_newly_connected_mailbox_reads_only_the_last_21_days_and_then_on
     for n in range(20):
         box.add(f"mid{n}", f"tmid{n}", days=22 + n, text="Synthetic question")
     box.add("ancient", "tAncient", days=400, text="Synthetic question")
-    first = (await sync(box, store))[-1]
+    first = (await sync(box, store, wall=lambda: NOW))[-1]
 
     # Nothing older than 21 days was listed, fetched or asked about.
     assert first["scan"]["complete"] and first["coverage"]["messages"] == 30
     assert model.messages == 30 and box.calls["body_fetch"] == 30
     assert box.queries and all("after:" in query for query in box.queries)
     after = int(box.queries[0].split("after:")[1].split()[0])
-    assert abs(after - (NOW - 21 * DAY)) < 60
+    assert after == int(NOW - 21 * DAY)
 
     # A later reply in a conversation older than the window is a change, so it is read, with its thread.
     box.add("reply", "tmid3", days=0.1, text="Synthetic question")
     box.calls.clear()
-    again = (await sync(box, store))[-1]
+    again = (await sync(box, store, wall=lambda: NOW))[-1]
     assert box.calls["thread_states"] == 1 and box.calls["scan_page"] == 0
     assert len(again["attention"]) == 31
     assert "after:" not in " ".join(box.queries[1:])
