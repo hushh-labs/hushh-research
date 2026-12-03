@@ -63,6 +63,24 @@ consent tokens, device sessions and status-only sessions do not authorize conten
 | `POST /api/one/pod/actions/calendar/holds/release` | One `hold_id`. Removes the hold only when the event carries that hold's own marker; the invitation still needs a reply. Needs the owner's `pod.act` session. |
 | `GET /api/one/pod/gmail/todos` | Up to 25 recent-thread reply tasks using the existing metadata-only reader. Returns opaque owner/account-bound keys, action titles, `complete` and `scope=recent_threads`; no provider IDs, snippets or message bodies. |
 
+### Private Found in email: not enabled, and exactly what approving it needs
+
+A shared owner's Invitations tab shows meetings an email suggested, read by the hub's Calendar follow-ups. A private agent shows none, because nothing on the pod produces them: the pod's Mail follow-ups (`gmail/followups/*`) track the owner's own promises, not proposed meetings, and Calendar never asks for Mail access.
+
+The hub's version reads the complete body of recent mail with the owner's hub Gmail grant, runs the tool-free `agent_email_followup_extraction` gene (`meeting_state=proposed`), verifies every quoted passage verbatim, and runs only for an account whose owner turned follow-up monitoring on. A private variant is possible with existing parts (the pod's Mail reader, the same gene on the pod's model path, the pod's sealed log for dismissals) but it is a new use of the owner's Mail content, so it needs these approvals before any code is enabled:
+
+| # | Approval | Decision needed |
+| --- | --- | --- |
+| 1 | Purpose | The owner's Mail grant, held in their pod for Mail, may also feed Calendar suggestions. Today it does not. |
+| 2 | Consent | An explicit per-account opt-in, off by default, recorded in the owner's pod. Calendar must never request Mail scopes for it; with no Mail grant the row simply does not exist. |
+| 3 | Content | Complete email bodies are processed by the model for a Calendar surface, as the hub does for monitored accounts. |
+| 4 | Door | A new owner-session door (`pkm.read`) returning only title, start, zone, sender name, a verbatim excerpt of at most 500 characters and a keyed digest. No provider ids, no addresses, no full body. |
+| 5 | Budget | A bound on threads per run, model calls per run and age of mail read, so a mailbox cannot turn into unbounded model spend. |
+| 6 | State | Dismissed and added suggestions are kept in the pod's sealed log, never in the hub, and are duplicate-safe. |
+| 7 | Review | Security and consent review of the door and the opt-in by the connector owners (Kushal owns Mail scopes and the pod login). |
+
+Until rows 1 to 7 are recorded here, the pod has no such door and the private Invitations tab shows no Found in email group.
+
 Responses are `private, no-store`. The ports use the owner's existing pod-sealed
 Google grants and do not mutate Calendar/mail or read hub content tables. Only the
 `schedule/brief` and `meetings/workspace` doors invoke a model, and only the
