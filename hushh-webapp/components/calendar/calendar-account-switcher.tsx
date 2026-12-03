@@ -5,7 +5,7 @@ import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessor
 import { CheckCircle2, ChevronDown, Plus } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { calendarMenuAccountLimit } from "@/lib/calendar/calendar-account-status";
+import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import styles from "@/components/gmail/mail-brief.module.css";
 import mailStyles from "@/components/gmail/mail-workspace.module.css";
@@ -28,7 +28,7 @@ type Manage = { onAddAccount: () => void; onRefresh: () => void; onDisconnect: (
  * styled exactly as Mail's mailbox chip. The bar names the screen and owns the avatar and the back
  * control, so Calendar adds none of its own. The menu says what it chooses ("Show schedule for"),
  * lists every account with the chosen one checked, then Add account, only while another account still
- * fits (at most three, and never more than this runtime admits), and Manage calendars, which opens
+ * fits under what this runtime admits (its advertised limit, never above the shared ceiling of five), and Manage calendars, which opens
  * "Your calendars" to disconnect an account. A lapsed account is listed, and choosing it signs it in
  * again. Mail's header is not changed: this reuses its presentation only.
  */
@@ -43,7 +43,7 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   const all = includeAll && usable.length > 1 && value === ALL;
   const chosen = usable.find(account => account.account_id === value) ?? (all ? null : usable[0] ?? null);
   const label = all ? `All ${usable.length} calendars` : chosen?.google_email || (accounts.length ? "Choose an account" : "Calendar");
-  const canAdd = accounts.length < calendarMenuAccountLimit(status);
+  const canAdd = accounts.length < calendarAccountLimit(status);
   const busy = disabled || manage.busy;
   const checked = <CheckCircle2 aria-label="Selected" className="size-5 text-[color:var(--app-accent)]" />;
   const accessory = (children: React.ReactNode) => <TopBarRouteAccessory>
