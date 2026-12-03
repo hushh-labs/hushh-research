@@ -127,7 +127,7 @@ export function observeProductEvent(event: string, action: unknown, result: unkn
   if (!values) return;
   if (values.length && (typeof action !== "string" || !values.includes(action))) return;
   const key = `observation:${event}${values.length ? `:${action}` : ""}`;
-  if (typeof window !== "undefined") touchSubagentFromAction(key, scope?.owner.userId);
+  if (typeof window !== "undefined") touchSubagentFromAction(key, scope?.owner.userId, scope);
   // Generic phases record observations, not paired/verified business outcomes.
   const phase = result === "expected_error" ? "blocked" : result === "error" ? "failed"
     : event.endsWith("_started") ? "started" : "returned";
