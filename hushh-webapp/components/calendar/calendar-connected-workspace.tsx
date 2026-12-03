@@ -11,7 +11,6 @@ import { CalendarInvitationsBoard } from "./calendar-invitations-board";
 import type { CalendarInvitationHandoff, CalendarAttendanceHandoff } from "@/lib/calendar/calendar-invitation-handoff";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { useCalendarHusshPeople } from "@/lib/calendar/use-calendar-hussh-people";
-import type { CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CheckCircle, Lock, MoreHorizontal, Plus } from "@/components/icons";
@@ -114,10 +113,10 @@ export function CalendarConnectedWorkspace(props: Props) {
       onReconnectAccount={props.onReconnectAccount} calendarPeople={calendarPeople} scheduleTasks={scheduleTasks} taskActions={taskActions}
       onDisconnectAccount={props.onDisconnectAccount} token={vaultOwnerToken} />;
   }
-  return <ConnectedSchedule key={props.userId} {...props} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} calendarPeople={calendarPeople} />;
+  return <ConnectedSchedule key={props.userId} {...props} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} />;
 }
 
-function ConnectedSchedule({ userId, status, calendarPeople, busy, onConnect, onAllowMeetingFiles, onChat, onDisconnect, onMailConnect, connectionNotice, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, connectionRevision }: Props & { calendarPeople: CalendarHusshPeople }) {
+function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFiles, onChat, onDisconnect, onMailConnect, connectionNotice, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, connectionRevision }: Props) {
   const getIdTokenRef = useRef(getIdToken);
   getIdTokenRef.current = getIdToken;
   const [tab, setTab] = useState("schedule");
