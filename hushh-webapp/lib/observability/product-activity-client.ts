@@ -85,9 +85,10 @@ async function send(actionId: string, phase: Phase, operationId: string, capture
 
 export function observeProductAction(actionId: string, phase: Phase, operationId?: string): void {
   if (typeof window === "undefined") return;
-  touchSubagentFromAction(actionId);
+  const scope = snapshotProductActivityScope();
+  touchSubagentFromAction(actionId, undefined, scope);
   const id = operationId ?? globalThis.crypto?.randomUUID?.();
-  if (id) enqueue(actionId, phase, id, observation(snapshotProductActivityScope()));
+  if (id) enqueue(actionId, phase, id, observation(scope));
 }
 
 export type ProductAttempt = { started(): void; settled(phase: Exclude<Phase, "started">): void };
@@ -108,13 +109,13 @@ export function captureProductAttempt(actionId: string, ownerId: string, operati
     started() {
       if (started || settled) return;
       started = true;
-      touchSubagentFromAction(actionId, ownerId);
+      touchSubagentFromAction(actionId, ownerId, scope);
       enqueue(actionId, "started", id, captured);
     },
     settled(phase) {
       if (!started || settled) return;
       settled = true;
-      touchSubagentFromAction(actionId, ownerId);
+      touchSubagentFromAction(actionId, ownerId, scope);
       enqueue(actionId, phase, id, captured);
     },
   };

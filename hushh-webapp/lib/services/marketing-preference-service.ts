@@ -2,6 +2,7 @@
 
 import { ApiService } from "@/lib/services/api-service";
 import { ApiError } from "@/lib/services/api-client";
+import { invalidateSubagentTouchCacheForOwner } from "@/lib/observability/subagent-email-touch-client";
 
 export type EmailFrequency = "daily" | "weekly" | "updates";
 export class EmailVerificationRequired extends Error {
@@ -44,6 +45,9 @@ async function request(userId: string, current: () => boolean, input?: {
       !["daily", "weekly", "updates"].includes(body.frequency) ||
       !Number.isSafeInteger(body.revision) || body.revision < 0 ||
       body.disclosureVersion !== "one-email-updates-v1") throw new Error("Email preference could not be confirmed");
+  if (input) {
+    invalidateSubagentTouchCacheForOwner(userId);
+  }
   return body;
 }
 
