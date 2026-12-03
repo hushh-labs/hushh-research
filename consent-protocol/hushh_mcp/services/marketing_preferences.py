@@ -191,9 +191,13 @@ async def choose_preference(
                     user_id,
                     timeout=5,
                 )
-            elif address_hash and await conn.fetchval(
-                "SELECT to_regclass('public.one_product_activity_epochs') IS NOT NULL",
-                timeout=5,
+            elif (
+                renewed
+                and address_hash
+                and await conn.fetchval(
+                    "SELECT to_regclass('public.one_product_activity_epochs') IS NOT NULL",
+                    timeout=5,
+                )
             ):
                 epoch = await conn.fetchval(
                     """INSERT INTO one_product_activity_epochs(user_id)
