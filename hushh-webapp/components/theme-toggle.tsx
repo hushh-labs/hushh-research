@@ -29,8 +29,8 @@ const THEME_OPTIONS: Array<{
   icon: typeof Sun;
 }> = [
   { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
   { value: "system", label: "System", icon: Monitor },
+  { value: "dark", label: "Dark", icon: Moon },
 ];
 
 function readPersistedThemeOption(): ThemeOption | null {
@@ -136,7 +136,7 @@ export function ThemeToggle({ className }: { className?: string }) {
  * instead of hand-coding widths so the control stays visually identical
  * wherever it appears.
  *
- * - `expanded`: full labeled pill (Light / Dark / System) used on the landing
+ * - `expanded`: full labeled pill (Light / System / Dark) used on the landing
  *   page and onboarding so a new user sees one consistent, legible control.
  * - `compact`: icon-only narrow pill for tight in-app top bars sitting next to
  *   other icon actions.
@@ -155,8 +155,8 @@ const THEME_TOGGLE_LEAN_SIZE: Record<
  * Lean segmented theme toggle — icon-forward, mobile-perfect.
  *
  * Used on the landing page, at the top of onboarding, and in Profile ›
- * Preferences. Three equal segments (Light / Dark / System) with icons always
- * visible and labels that appear only when there's room (sm+). The active
+ * Preferences. Three equal segments (Light / System / Dark, with System centered)
+ * with icons always visible and labels that appear only when there's room (sm+). The active
  * segment slides via a single animated thumb rather than per-button borders.
  *
  * Prefer the `size` intent over a custom width so every surface renders the

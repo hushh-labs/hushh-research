@@ -1,56 +1,92 @@
 .root {
   container-type: inline-size;
   width: 100%;
-  color: var(--ios-account-label);
+  color: var(--foreground);
   font-family: var(--font-app-body);
 }
 
 .card {
   overflow: hidden;
-  border: 1px solid var(--profile-pane-card-border, var(--profile-pane-hair, var(--app-separator)));
-  border-radius: 17px;
-  background: var(--profile-pane-card-surface, var(--profile-pane-surface-soft, var(--app-card-surface-default)));
-  box-shadow: inset 0 1px 0 var(--profile-pane-card-highlight), 0 8px 24px rgba(35, 42, 51, 0.05);
+  border: 1px solid color-mix(in srgb, var(--app-separator) 82%, transparent);
+  border-radius: 16px;
+  background: var(--app-card-surface-default-solid);
+}
+
+:global(.dark) .card {
+  border-color: rgba(255, 255, 255, 0.09);
+  background: color-mix(in oklab, var(--background) 92%, white 8%);
 }
 
 .row {
   position: relative;
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 72px;
+  min-height: 56px;
   padding: 12px 14px;
   color: inherit;
   text-align: left;
+  transition: background-color 140ms ease;
 }
 
-.row + .row {
-  border-top: 1px solid var(--profile-pane-hair, var(--app-separator));
+.row + .row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 48px;
+  right: 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--app-separator) 68%, transparent);
+}
+
+/* Full-width balanced theme switcher: zero awkward left dead space, equal
+   thirds for Light | System | Dark with System anchored dead-center. */
+.themeRow {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px 14px 12px;
+}
+
+.themeHeading {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.themeTrailing {
+  display: flex;
+  width: 100%;
+  min-width: 0;
 }
 
 .icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  color: var(--ios-account-label);
+  width: 22px;
+  height: 22px;
+  color: var(--foreground);
+  opacity: 0.86;
 }
 
 .icon svg {
-  width: 24px;
-  height: 24px;
+  width: 19px;
+  height: 19px;
   flex: none;
 }
 
 .accentStroke {
-  stroke: var(--ios-account-accent);
+  stroke: var(--app-accent);
 }
 
 .accentFill {
-  fill: var(--ios-account-accent);
+  fill: var(--app-accent);
   stroke: none;
 }
 
@@ -58,21 +94,22 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .title {
-  color: var(--ios-account-label);
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1.3;
+  color: var(--foreground);
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 19px;
+  letter-spacing: -0.01em;
 }
 
 .description {
-  color: var(--ios-account-secondary-label);
+  color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 400;
-  line-height: 1.35;
+  line-height: 16px;
 }
 
 .trailing {
@@ -90,93 +127,190 @@
 }
 
 .action:hover {
-  background: var(--profile-pane-surface-soft, rgba(0, 0, 0, 0.035));
+  background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+}
+
+.action:active {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 
 .action:focus-visible,
 .select:focus-visible,
 .themeControl button:focus-visible {
-  outline: 2px solid var(--ios-account-accent);
+  outline: 2px solid var(--app-focus-ring);
   outline-offset: -2px;
 }
 
 .chevron {
-  color: var(--ios-account-secondary-label);
+  color: var(--muted-foreground);
   opacity: 0.65;
 }
 
 .chevron svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
-/* The shared control owns its 36px pill and 44px touch targets. Keep the
-   outer measurement slot clear instead of drawing a second frame around it. */
+/* Match the canonical Connect segmented strip inside Appearance & preferences,
+   spanning edge-to-edge on the card's 14px inner rail so its right edge aligns
+   to 0.0px with the Accent selector right edge below it. */
 .themeControl {
-  width: 216px !important;
+  width: 100% !important;
+  min-width: 0 !important;
   max-width: 100%;
+  height: 38px !important;
+}
+
+.themeControl [role="radiogroup"] {
+  height: 38px !important;
+  min-height: 38px !important;
+  border-radius: 10px !important;
+  padding: 2px !important;
+  background: var(--app-neutral-fill) !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+.themeControl [role="radiogroup"] > span[aria-hidden="true"] {
+  border-radius: 8px !important;
+}
+
+.themeControl button {
+  min-height: 34px !important;
+  height: 100% !important;
+  border-radius: 8px !important;
+  gap: 6px !important;
+  font-size: 12.5px !important;
 }
 
 .themeControl button svg {
-  display: none;
+  width: 14px !important;
+  height: 14px !important;
+  display: inline-block;
+  flex: none;
+}
+
+.themeControl button[aria-checked="true"] {
+  color: var(--app-accent-deep, var(--app-accent)) !important;
+  font-weight: 600 !important;
+}
+
+:global(.dark) .themeControl button[aria-checked="true"] {
+  color: var(--app-accent-bright, var(--app-accent)) !important;
+}
+
+/* Lean swatch-backed picker: renders a crisp custom face (swatch dot + single-line
+   label + single Phosphor chevron) underneath a full-coverage native <select>
+   (opacity: 0). Preserves exact select[aria-label="App accent color"] bounds
+   (0.0px right-edge delta with Appearance), keyboard/Playwright/iOS picker wheel
+   semantics, and makes native browser double-arrows or 2-line wrapping impossible. */
+.selectWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  min-width: 112px;
+  height: 36px;
+  padding: 0 10px 0 11px;
+  border: 1px solid color-mix(in srgb, var(--app-separator) 80%, transparent);
+  border-radius: 10px;
+  background-color: var(--app-neutral-fill);
+  color: var(--foreground);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.selectWrap:hover {
+  border-color: color-mix(in srgb, var(--app-accent) 44%, var(--app-separator));
+}
+
+.selectWrap:has(.select:focus-visible) {
+  outline: 2px solid var(--app-focus-ring);
+  outline-offset: -2px;
+}
+
+.accentDot {
+  pointer-events: none;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  background: var(--app-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+
+.selectLabel {
+  pointer-events: none;
+  white-space: nowrap;
+  font: 500 12.5px/1 var(--font-app-body);
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+}
+
+.selectChevron {
+  pointer-events: none;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-left: 2px;
+  color: var(--muted-foreground);
+  opacity: 0.78;
 }
 
 .select {
-  width: 112px;
-  max-width: 100%;
-  height: 34px;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
   appearance: none;
-  border: 1px solid var(--profile-pane-hair, var(--app-separator));
-  border-radius: 11px;
-  background-color: var(--profile-pane-surface-soft, rgba(120, 120, 128, 0.14));
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none' stroke='%23707780' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E");
-  background-position: right 10px center;
-  background-repeat: no-repeat;
-  padding: 0 25px 0 9px;
-  color: var(--ios-account-label);
-  font: 500 12px/1.2 var(--font-app-body);
+  -webkit-appearance: none;
   cursor: pointer;
+  font-size: 16px;
+  color-scheme: light;
 }
 
-/* A label plus three named choices needs more room than an ordinary trailing
-   value. Move the choices below the copy before the description is squeezed. */
-@container (max-width: 440px) {
-  .row:has(.themeControl) {
-    grid-template-columns: 24px minmax(0, 1fr);
-    row-gap: 8px;
-  }
+:global(.dark) .select {
+  color-scheme: dark;
+}
 
-  .row:has(.themeControl) .trailing {
-    grid-column: 2;
-    justify-content: stretch;
+.select option {
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+@container (min-width: 520px) {
+  .themeRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 246px;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 14px;
   }
 
   .themeControl {
-    width: 100% !important;
+    width: 246px !important;
   }
 }
 
-@container (max-width: 335px) {
-  .row:not(.action) {
-    grid-template-columns: 24px minmax(0, 1fr);
+@container (max-width: 320px) {
+  .row:not(.action):not(.themeRow) {
+    grid-template-columns: 22px minmax(0, 1fr);
     row-gap: 8px;
   }
 
-  .row:not(.action) .trailing {
-    grid-column: 2;
+  .row:not(.action):not(.themeRow) .trailing {
+    grid-column: 1 / -1;
     justify-content: stretch;
-    width: 100%;
   }
 
-  .themeControl,
+  .selectWrap,
   .select {
-    width: 100% !important;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .action,
-  .themeControl button {
-    transition: none !important;
+    width: 100%;
   }
 }

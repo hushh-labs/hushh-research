@@ -11,12 +11,6 @@ import { useCopyConfirmation } from "@/components/agent/chat-markdown-link";
 import { useAnimatedStreamText } from "@/components/agent/workspace/use-animated-stream-text";
 import { Brain, Check, Copy } from "@/components/icons";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -28,6 +22,7 @@ import {
   snapshotValidatedAuthSessionOwner,
 } from "@/lib/auth/session-owner";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { registerPeriodicTask } from "@/lib/perf/idle-scheduler";
 import { cn } from "@/lib/utils";
 import {
   isVaultSessionEpochCurrent,
@@ -168,7 +163,8 @@ export function AgentThoughtProcessSheet({
     const owner = snapshotValidatedAuthSessionOwner();
     const vaultEpoch = snapshotVaultSessionEpoch();
     openedSessionRef.current = { owner, vaultEpoch };
-    const timer = window.setInterval(() => {
+
+    const checkSession = () => {
       const snap = openedSessionRef.current;
       if (!snap) return;
       const ownerValid = snap.owner
@@ -177,8 +173,20 @@ export function AgentThoughtProcessSheet({
       if (!ownerValid || !isVaultSessionEpochCurrent(snap.vaultEpoch)) {
         onOpenChange(false);
       }
-    }, 1000);
-    return () => window.clearInterval(timer);
+    };
+
+    const unregister = registerPeriodicTask({
+      id: "agent-thought-process-session-guard",
+      intervalMs: 5_000,
+      run: checkSession,
+    });
+    window.addEventListener("focus", checkSession);
+    document.addEventListener("visibilitychange", checkSession);
+    return () => {
+      unregister();
+      window.removeEventListener("focus", checkSession);
+      document.removeEventListener("visibilitychange", checkSession);
+    };
   }, [onOpenChange, open]);
 
   const subtitle = isStreaming
@@ -194,7 +202,7 @@ export function AgentThoughtProcessSheet({
           showDragHandle
           data-testid="agent-thought-process-sheet"
           data-presentation="sheet"
-          className="flex max-h-[calc(82dvh-var(--app-safe-area-top-effective,0px)-var(--kb-height,0px))] min-h-[16rem] flex-col gap-0 overflow-hidden p-0"
+          className="flex max-h-[calc(86dvh-var(--app-safe-area-top-effective,0px)-var(--kb-height,0px))] min-h-[18rem] flex-col gap-0 overflow-hidden p-0"
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             scrollerRef.current?.focus({ preventScroll: true });
@@ -225,12 +233,13 @@ export function AgentThoughtProcessSheet({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} modal>
-      <DialogContent
+    <Sheet open={open} onOpenChange={onOpenChange} modal>
+      <SheetContent
+        side="right"
+        contentDragDismiss={false}
         data-testid="agent-thought-process-sheet"
-        data-presentation="dialog"
-        srDescription={subtitle}
-        className="flex max-h-[min(78dvh,42rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
+        data-presentation="sheet"
+        className="flex h-dvh w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[540px]"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           scrollerRef.current?.focus({ preventScroll: true });
@@ -245,17 +254,17 @@ export function AgentThoughtProcessSheet({
           isStreaming={isStreaming}
           scrollerRef={scrollerRef}
           titleSlot={
-            <DialogTitle className="truncate text-[15px] font-semibold leading-5 text-foreground">
+            <SheetTitle className="truncate text-[15px] font-semibold leading-5 text-foreground">
               Thought process
-            </DialogTitle>
+            </SheetTitle>
           }
           descriptionSlot={
-            <DialogDescription className="truncate text-xs leading-4 text-muted-foreground">
+            <SheetDescription className="truncate text-xs leading-4 text-muted-foreground">
               {subtitle}
-            </DialogDescription>
+            </SheetDescription>
           }
         />
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   );
 }

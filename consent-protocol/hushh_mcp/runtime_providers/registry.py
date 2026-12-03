@@ -95,11 +95,29 @@ _MODELS: tuple[ModelEntry, ...] = (
         supported_vertex_locations=("global",),
     ),
     # Gemini Live (bidirectional audio) on Vertex. Live models are served from
-    # regional endpoints only, so the entry pins its region and never inherits
-    # the global/us/eu multi-region aliases the text fleet uses. Only entries
-    # with ``supports_native_realtime=True`` may be selected by
+    # regional endpoints only, so each entry pins its measured region and never
+    # inherits the global/us/eu multi-region aliases the text fleet uses. Only
+    # entries with ``supports_native_realtime=True`` may be selected by
     # ``resolve_live_model_entry``; a pass-through id never gains realtime
     # authority by name. ``aliases`` stays empty on purpose (no aliases rule).
+    #
+    # ``gemini-3.8-live`` is GA and live-verified on Vertex AI us-central1.
+    # ``gemini-4-live`` is registered ready for one-switch promotion once
+    # Vertex publishes the publisher model and org policy admits it.
+    # ``gemini-live-2.5-flash-native-audio`` remains the rollback target for
+    # lanes whose org policy has not yet added newer Live models.
+    ModelEntry(
+        provider="gemini",
+        model="gemini-4-live",
+        supports_native_realtime=True,
+        supported_vertex_locations=("us-central1",),
+    ),
+    ModelEntry(
+        provider="gemini",
+        model="gemini-3.8-live",
+        supports_native_realtime=True,
+        supported_vertex_locations=("us-central1",),
+    ),
     ModelEntry(
         provider="gemini",
         model="gemini-live-2.5-flash-native-audio",

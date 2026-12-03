@@ -43,16 +43,22 @@ export function useFilesConnection(
   );
   const [connectionError, setConnectionError] = useState("");
   const boundOwner = useRef<string | null>(null);
+  const boundSessionKey = useRef<string | null>(null);
   const activeRelease = useRef<(() => void) | undefined>(undefined);
 
   useLayoutEffect(() => {
     if (!userId || !vaultKey || !vaultOwnerToken) {
       activeRelease.current?.();
       activeRelease.current = undefined;
+      boundSessionKey.current = null;
       return;
     }
     const warmHosting = peekFilesHostingCache(userId, vaultKey);
     if (!warmHosting) return;
+    const nextSessionKey = `${userId}:${vaultKey}:${vaultOwnerToken}:${warmHosting}`;
+    if (boundSessionKey.current === nextSessionKey && activeRelease.current) {
+      return;
+    }
     const identity = snapshotValidatedAuthSessionOwner();
     const vaultEpoch = snapshotVaultSessionEpoch();
     const check = () => {
@@ -74,9 +80,11 @@ export function useFilesConnection(
       { owner: userId, vaultKey, ownerToken: vaultOwnerToken, check },
       warmHosting === "shared",
     );
+    boundSessionKey.current = nextSessionKey;
     return () => {
       activeRelease.current?.();
       activeRelease.current = undefined;
+      boundSessionKey.current = null;
     };
   }, [userId, vaultKey, vaultOwnerToken]);
 
@@ -124,11 +132,15 @@ export function useFilesConnection(
           if (statusSettled || authoritativeUnplaced || !hydrated.hosting) return;
           check();
           cachedHosting = hydrated.hosting;
-          activeRelease.current?.();
-          activeRelease.current = bindFilesConnection(
-            { owner: userId, vaultKey, ownerToken: vaultOwnerToken, check },
-            hydrated.hosting === "shared",
-          );
+          const hydratedKey = `${userId}:${vaultKey}:${vaultOwnerToken}:${hydrated.hosting}`;
+          if (boundSessionKey.current !== hydratedKey || !activeRelease.current) {
+            activeRelease.current?.();
+            activeRelease.current = bindFilesConnection(
+              { owner: userId, vaultKey, ownerToken: vaultOwnerToken, check },
+              hydrated.hosting === "shared",
+            );
+            boundSessionKey.current = hydratedKey;
+          }
           setHosting(hydrated.hosting);
         })
         .catch(() => undefined)
@@ -170,11 +182,15 @@ export function useFilesConnection(
         const resolvedHosting =
           status.hostingMode === "shared" ? "shared" : "pod";
         cachedHosting = resolvedHosting;
-        activeRelease.current?.();
-        activeRelease.current = bindFilesConnection(
-          { owner: userId, vaultKey, ownerToken: vaultOwnerToken, check },
-          resolvedHosting === "shared",
-        );
+        const resolvedKey = `${userId}:${vaultKey}:${vaultOwnerToken}:${resolvedHosting}`;
+        if (boundSessionKey.current !== resolvedKey || !activeRelease.current) {
+          activeRelease.current?.();
+          activeRelease.current = bindFilesConnection(
+            { owner: userId, vaultKey, ownerToken: vaultOwnerToken, check },
+            resolvedHosting === "shared",
+          );
+          boundSessionKey.current = resolvedKey;
+        }
         setFilesHostingCache(userId, vaultKey, resolvedHosting);
         setHosting(resolvedHosting);
         if (status.hostingMode === "hussh_pods") {
@@ -194,6 +210,7 @@ export function useFilesConnection(
         if (!controller.signal.aborted && (!cachedHosting || authoritativeUnplaced)) {
           activeRelease.current?.();
           activeRelease.current = undefined;
+          boundSessionKey.current = null;
           setHosting(null);
           setConnectionError(
             "Your hosting could not be verified. Try again from Hosting settings.",
@@ -204,6 +221,7 @@ export function useFilesConnection(
       controller.abort();
       activeRelease.current?.();
       activeRelease.current = undefined;
+      boundSessionKey.current = null;
     };
   }, [userId, vaultKey, vaultOwnerToken]);
   return { hosting, connectionError, hydratingCache };

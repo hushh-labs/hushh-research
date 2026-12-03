@@ -106,10 +106,11 @@ export default function RootLayout({
         {webReleaseSha ? (
           <meta name="x-hushh-web-release" content={webReleaseSha} />
         ) : null}
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
+          rel="preload"
+          href="/fonts/GoogleSansFlex/google-sans-flex-latin-variable.woff2"
+          as="font"
+          type="font/woff2"
           crossOrigin="anonymous"
         />
         <JsonLd data={buildOrganizationGraph()} />

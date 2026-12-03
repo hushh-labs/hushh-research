@@ -4,7 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
-import { Bell, BellOff, X } from "@/components/icons";
+import { Bell, BellOff, Loader2, X } from "@/components/icons";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -340,38 +340,45 @@ export function FeedPushPromptView({
   const resolvedVoiceControlId =
     voiceControlId ?? (context === "location" ? "one-location-notification-recovery" : undefined);
 
+  const isBusy = isRetryingPushRegistration || isRequestingPermission;
+
   return (
     <div
       role="status"
       data-testid="feed-push-prompt"
       data-notification-prompt-variant={variant}
+      data-notification-prompt-busy={isBusy ? "true" : undefined}
       className={cn(
-        "relative flex w-full flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-nowrap sm:gap-x-2.5 sm:px-3",
+        "relative flex w-full flex-wrap items-center gap-x-2 gap-y-1.5 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-nowrap sm:gap-x-3 sm:px-3.5",
         variant === "inline" && "mb-2.5",
         className,
       )}
     >
-      <div className="flex min-w-[165px] flex-1 items-center gap-2">
+      <div className="flex min-w-[165px] flex-1 items-center gap-2.5">
         <span
           aria-hidden="true"
           className={cn(
-            "flex size-6 shrink-0 items-center justify-center rounded-full",
+            "flex size-7 shrink-0 items-center justify-center rounded-full",
             muted
               ? "bg-muted text-[color:var(--app-secondary-label)]"
               : "bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]",
           )}
         >
-          <Icon className="size-3.5" />
+          {isBusy ? (
+            <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+          ) : (
+            <Icon className="size-3.5" />
+          )}
         </span>
         <p
           data-profile-role="description"
-          className="min-w-0 flex-1 text-[12px] leading-[16px] text-[color:var(--app-primary-label)] sm:text-[12.5px] sm:leading-[17px]"
+          className="min-w-0 flex-1 text-[13px] font-medium leading-[18px] text-[color:var(--app-primary-label)]"
         >
-          {message}
+          {isBusy ? "Reconnecting notifications…" : message}
         </p>
       </div>
       {canAct || onDismiss ? (
-        <div className="ms-auto flex shrink-0 items-center gap-1">
+        <div className="ms-auto flex shrink-0 items-center gap-1.5">
           {canAct ? (
             <Button
               data-profile-role="action"
@@ -380,11 +387,11 @@ export function FeedPushPromptView({
               variant="none"
               effect="fade"
               size="sm"
-              className="h-7 min-h-7 shrink-0 rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-2.5 py-0 text-[12px] font-medium leading-[16px] text-[color:var(--app-accent)] hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)]"
-              disabled={isRetryingPushRegistration || isRequestingPermission}
+              className="h-7 min-h-7 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3 py-0 text-[12px] font-semibold leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
+              disabled={isBusy}
               onClick={() => void enable()}
             >
-              {actionLabel}
+              {isBusy ? "Retrying…" : actionLabel}
             </Button>
           ) : null}
           {onDismiss ? (
@@ -430,7 +437,7 @@ export function OneAppNotificationBanner({
   enabled = true,
   dialogEnabled = false,
   pathname,
-  maxWidthClassName = "max-w-[720px]",
+  maxWidthClassName = "max-w-[var(--app-shell-reading)]",
   className,
 }: {
   enabled?: boolean;
@@ -541,13 +548,13 @@ function OneAppNotificationBannerContent({
     return null;
   }
 
+  // Keep the banner mounted in place during retries so tapping Retry updates
+  // inline instead of unmounting and bouncing the entire page layout up/down.
   const showCompactBanner =
     bannerAllowed &&
     !dismissed &&
     !dialogOpen &&
-    !shouldOfferPermissionDialog &&
-    !model.isRetryingPushRegistration &&
-    !model.isRequestingPermission;
+    !shouldOfferPermissionDialog;
 
   return (
     <>

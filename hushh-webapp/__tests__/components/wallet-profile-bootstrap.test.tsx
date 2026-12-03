@@ -21,14 +21,31 @@ import {
 } from "@/lib/agent/foreground-chat-priority";
 
 describe("Wallet Profile automatic provisioning", () => {
+  const originalWalletFlag = process.env.NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED;
+
   beforeEach(() => {
+    process.env.NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED = "true";
     resetForegroundChatPriorityForTests();
     mocks.auth.loading = false;
     mocks.auth.user = { uid: "owner-a", displayName: "Ankit Kumar Singh", email: "ankit@example.com", phoneNumber: null, photoURL: null };
     mocks.vault.isVaultUnlocked = true;
     mocks.ensure.mockReset().mockResolvedValue({});
   });
-  afterEach(() => { cleanup(); resetForegroundChatPriorityForTests(); vi.useRealTimers(); delete window.__HUSHH_NATIVE_TEST__; });
+  afterEach(() => {
+    if (originalWalletFlag === undefined) delete process.env.NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED;
+    else process.env.NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED = originalWalletFlag;
+    cleanup();
+    resetForegroundChatPriorityForTests();
+    vi.useRealTimers();
+    delete window.__HUSHH_NATIVE_TEST__;
+  });
+
+  it("skips wallet-card ensure requests when NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED is off", async () => {
+    delete process.env.NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED;
+    render(<WalletProfileBootstrap />);
+    await act(async () => {});
+    expect(mocks.ensure).not.toHaveBeenCalled();
+  });
 
   it("defers optional provisioning until the foreground chat settles", async () => {
     const release = beginForegroundChatPriority();

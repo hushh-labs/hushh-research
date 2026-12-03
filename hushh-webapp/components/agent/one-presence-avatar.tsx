@@ -266,7 +266,11 @@ function OnePresencePlayback({ state, presentation, play, holdFrame, onReady }: 
     const sizeAndPlay = (candidate: PlaybackAttempt) => {
       const { instance } = candidate;
       if (!instance || !candidate.loaded) return;
-      const { width, height } = canvas.getBoundingClientRect();
+      // Measure untransformed layout dimensions so CSS scroll-compaction scale()
+      // never shrinks the Rive backing buffer and blurs the artwork when expanding back up.
+      const rect = canvas.getBoundingClientRect();
+      const width = canvas.offsetWidth || rect.width;
+      const height = canvas.offsetHeight || rect.height;
       const edge = Math.max(width, height);
       if (edge <= 0 || width <= 0 || height <= 0) return;
       // Only Rive resizes the backing buffer. Clearing it directly can consume

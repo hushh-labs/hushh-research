@@ -745,6 +745,7 @@ function ConsentEntryRow({
     <SettingsRow
       data-testid="consent-entry-row"
       onClick={onSelect}
+      leadingInteractive={["person", "investor", "ria"].includes(entry.counterpart_type)}
       leading={<ConsentCounterpartAvatar entry={entry} />}
       title={resolveCounterpartLabel(entry)}
       description={
@@ -818,6 +819,7 @@ function ConsentActiveRequestRow({
   return (
     <div data-testid="consent-active-request-row">
       <SettingsRow
+        leadingInteractive={["person", "investor", "ria"].includes(head.counterpart_type)}
         leading={<ConsentCounterpartAvatar entry={head} />}
         title={resolveCounterpartLabel(head)}
         description={

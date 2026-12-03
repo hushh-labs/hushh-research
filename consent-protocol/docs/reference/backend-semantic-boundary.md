@@ -1516,3 +1516,32 @@ agent is added.
   text; semantically choosing which connector or operation the user asked for
   remains exclusively inside the ADK model layers.
 
+### Declared: One Live Voice (ADK Native Operons and Authority-Bound Resumption)
+
+- Owner: `hushh_mcp.operons.voice` (`live_run_config`, `live_plugins`,
+  `live_resumption`, `live_placement`), `hushh_mcp.one_adk.agent_tree`, and
+  `api.routes.one.adk_live`.
+- Semantic authority stays exclusively inside One's root ADK `LlmAgent` running
+  over `Runner.run_live()` and `LiveRequestQueue`. Deterministic code never
+  classifies user speech, substitutes spoken intents, or alters tool semantics.
+- Deterministic policy enforces only non-semantic operational boundaries:
+  1. Model-declared capability gating in `live_run_config` (avoiding
+     unsupported provider handshake fields on Vertex AI).
+  2. Placement admission in `live_placement` (Vertex AI on Google Cloud BYOC
+     and Confidential Sandbox; explicit `voice_disabled` on Azure and AWS pods).
+  3. Per-tool consent re-verification (`LiveConsentBoundaryPlugin`), per-turn
+     CaMeL untrusted-read provenance blocking (`LiveCaMeLTaintPlugin`, keeping
+     `tools` immutable for Vertex prefix caching), deterministic outcome
+     accounting (`LiveActionSettlementPlugin`), and content-free latency/health
+     telemetry (`LiveTelemetryPlugin`).
+  4. Cryptographic AEAD/CAS session resumption (`PodLiveResumptionStore`) bound
+     to `(user_id, hushh_id, vault_epoch, consent_generation, model_id)` in the
+     pod's encrypted object store, failing closed to a fresh session on any
+     authority mismatch, revocation, expiry, erasure fence, or tamper.
+- Live eval before promotion: live Vertex AI `us-central1` ADK `Runner.run_live`
+  rehearsal passed on `gemini-3.8-live` (2026-12-02) with native tool calls,
+  tuned VAD/barge-in, mid-session injection, and resumable handle emission;
+  `gemini-4-live` remains registered for one-switch promotion once Vertex AI
+  publishes its publisher model and org policy admits it.
+
+

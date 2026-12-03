@@ -284,10 +284,13 @@ export function VaultLockGuard({ children }: VaultLockGuardProps) {
         return;
       }
       const cachedPresence = VaultService.peekVaultPresence(userId);
-      // Positive presence is sufficient to show the unlock challenge. A
-      // negative value must be revalidated before treating the account as a
-      // genuine no-vault onboarding case.
-      if (cachedPresence === true) return;
+      // Positive presence is sufficient to show the unlock challenge. Ensure
+      // local state mirrors the cache if another mount populated it between
+      // renders so the guard never stays stuck on the boot surface.
+      if (cachedPresence === true) {
+        setHasVault(true);
+        return;
+      }
 
       vaultStepDoneRef.current = false;
       setHasVault(null);
@@ -461,7 +464,7 @@ export function VaultLockGuard({ children }: VaultLockGuardProps) {
     if (bootstrapState === "vault_error" || bootstrapState === "auth_error") {
       // Fall through to passphrase-only unlock dialog below.
     } else {
-      return <HushhLoader stage="vault" label="Unlocking vault..." />;
+      return <HushhLoader stage="vault" label="Preparing vault access…" />;
     }
   }
 

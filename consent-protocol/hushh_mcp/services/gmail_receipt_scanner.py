@@ -93,17 +93,19 @@ def collapse_duplicate_deliveries(
     the same sender with the exact same normalized subject within the same
     minute are collapsed to the first (newest/highest-ranked) occurrence.
     """
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str, str, str, str]] = set()
     kept_indices: list[int] = []
     collapsed = 0
     for idx, item in enumerate(items):
-        sender = _norm_key_text(item.get("sender"))
+        sender = _norm_key_text(item.get("sender_email") or item.get("sender"))
         subject = _norm_key_text(item.get("subject"))
+        snippet = _norm_key_text(item.get("snippet"))[:120]
         received = str(item.get("received_at") or "").strip()
-        # Minute-level bucket (YYYY-MM-DDTHH:MM) catches identical mailing-list copies
-        # delivered within seconds of each other while keeping genuinely distinct replies.
+        # Minute-level bucket + normalized snippet catches identical mailing-list copies
+        # delivered within seconds of each other while preserving distinct people sharing a
+        # generic subject (e.g., "I want to connect") and distinct same-minute charges/alerts.
         minute_bucket = received[:16] if len(received) >= 16 else received
-        dedup_key = (sender, subject, minute_bucket)
+        dedup_key = (sender, subject, minute_bucket, snippet)
         if sender and subject and minute_bucket and dedup_key in seen:
             collapsed += 1
             continue
@@ -157,9 +159,18 @@ _AMOUNT_SUFFIX_RE = re.compile(
 
 _TOTAL_LABEL_RE = re.compile(
     r"(?:grand\s+total|total\s+paid|amount\s+paid|total\s+amount|total\s+due|amount\s+due|"
-    r"balance\s+due|net\s+payable|you\s+paid|charged|refund\s+amount|refunded|subtotal|total)"
+    r"balance\s+due|net\s+payable|you\s+paid|charged|amount\s+refunded|refund\s+amount|refunded|subtotal|total)"
     r"[\s:=#-]{0,8}"
     r"(?P<cur>US\$|S\$|C\$|A\$|USD|INR|EUR|GBP|AED|SGD|CAD|AUD|JPY|Rs\.?|\$|₹|€|£|¥)?\s*"
+    r"(?P<num>\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)"
+    r"(?:\s*(?P<cur_after>USD|INR|EUR|GBP|AED|SGD|CAD|AUD|JPY)\b)?",
+    re.IGNORECASE,
+)
+
+_REFUND_AMOUNT_LABEL_RE = re.compile(
+    r"(?:amount\s+refunded|refund\s+amount|total\s+refunded|refunded|refund\s+of|refund)"
+    r"[\s:=#-]{0,8}"
+    r"(?P<cur>US\$|S\$|C\$|A\$|USD|INR|EUR|GBP|AED|SGD|CAD|AUD|JPY|Rs\.?|\$|₹|€|£|¥)\s*"
     r"(?P<num>\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)"
     r"(?:\s*(?P<cur_after>USD|INR|EUR|GBP|AED|SGD|CAD|AUD|JPY)\b)?",
     re.IGNORECASE,
@@ -173,7 +184,7 @@ _TAX_RE = re.compile(
 )
 
 _REF_ID_RE = re.compile(
-    r"\b(?:receipt|invoice|order|transaction|txn|booking|pnr|reference|ref|bill)"
+    r"\b(?:receipt|refund|invoice|order|transaction|txn|booking|pnr|reference|ref|bill)"
     r"(?:\s*(?:id|no|num|number))?"
     r"\s*(?:#|:|no\.?|\s)\s*"
     r"(?P<val>[A-Z0-9][A-Z0-9/_-]{3,32})\b",
@@ -194,6 +205,15 @@ _DUE_DATE_RE = re.compile(
 
 _REFUND_RE = re.compile(
     r"\b(refund(?:ed)?|credit\s+note|cashback\s+credited|reversal|chargeback\s+credit)\b",
+    re.IGNORECASE,
+)
+_REFUND_ACTIVE_RE = re.compile(
+    r"\b(refunded|refund\s+(?:issued|processed|confirmed|confirmation|receipt|from|for|of|amount|completed|sent)|"
+    r"amount\s+refunded|your\s+refund|credit\s+note|cashback\s+credited|chargeback\s+credit)\b",
+    re.IGNORECASE,
+)
+_REFUND_POLICY_BOILERPLATE_RE = re.compile(
+    r"\b(refund\s+policy|non[\s-]*refundable|no\s+refunds?|request\s+a\s+refund|eligible\s+for\s+a\s+refund)\b",
     re.IGNORECASE,
 )
 _INWARD_CREDIT_RE = re.compile(
@@ -461,7 +481,7 @@ def _is_sum_of(target: Decimal, parts: Sequence[Decimal]) -> bool:
     return False
 
 
-def _amount_evidence(text: str) -> dict[str, Any]:
+def _amount_evidence(text: str, *, prefer_refund: bool = False) -> dict[str, Any]:
     """The amount this email states as what was paid or is payable, and how that was established.
 
     Every stated total is a candidate. One distinct amount is taken as stated. When several differ
@@ -471,6 +491,25 @@ def _amount_evidence(text: str) -> dict[str, Any]:
     candidates are returned so they can be shown or asked about. Nothing here names a merchant,
     a language or a particular label.
     """
+    if prefer_refund:
+        refund_labelled: dict[tuple[str, Decimal], str] = {}
+        for match in _REFUND_AMOUNT_LABEL_RE.finditer(text):
+            cur = _normalize_currency(match.group("cur") or match.group("cur_after"))
+            if not cur:
+                continue
+            amt = _parse_decimal(match.group("num"))
+            if amt is not None and amt > Decimal("0"):
+                refund_labelled.setdefault((cur, amt), match.group(0).strip()[:80])
+        if len(refund_labelled) == 1:
+            (cur, amt), quote = next(iter(refund_labelled.items()))
+            return {
+                "amount": amt,
+                "currency": cur,
+                "quote": quote,
+                "basis": "single",
+                "candidates": [{"amount": str(amt), "currency": cur, "quote": quote}],
+            }
+
     labelled: dict[tuple[str, Decimal], str] = {}
     for match in _TOTAL_LABEL_RE.finditer(text):
         cur = _normalize_currency(match.group("cur") or match.group("cur_after"))
@@ -682,18 +721,23 @@ def extract_receipt_record(
         return None
 
     # Classify kind accurately — inward credits & refunds must NEVER inflate spend!
-    is_inward = bool(_INWARD_CREDIT_RE.search(combined))
-    is_refund = bool(_REFUND_RE.search(header_plus_snippet)) or (
-        bool(_REFUND_RE.search(combined)) and not is_inward and "refund" in combined.lower()[:500]
-    )
+    cleaned_for_refund = _REFUND_POLICY_BOILERPLATE_RE.sub("", combined)
+    cleaned_header_for_refund = _REFUND_POLICY_BOILERPLATE_RE.sub("", header_plus_snippet)
     is_paid = bool(_PAID_CONFIRM_RE.search(combined))
+    is_inward = bool(_INWARD_CREDIT_RE.search(combined))
+    has_active_refund = bool(_REFUND_ACTIVE_RE.search(cleaned_header_for_refund)) or (
+        bool(_REFUND_ACTIVE_RE.search(cleaned_for_refund[:600]))
+    )
+    is_refund = has_active_refund or (
+        bool(_REFUND_RE.search(cleaned_header_for_refund)) and not is_paid
+    )
     is_pending = bool(_PENDING_INVOICE_RE.search(combined))
     is_statement = bool(_STATEMENT_RE.search(header_plus_snippet))
 
-    if is_inward:
-        kind = "inward_credit"
-    elif is_refund:
+    if is_refund:
         kind = "refund"
+    elif is_inward:
+        kind = "inward_credit"
     elif is_pending and not is_paid:
         kind = "pending_invoice"
     elif is_statement and not is_paid:
@@ -703,6 +747,16 @@ def extract_receipt_record(
     else:
         # An amount alone is not a payment: without a confirmation the email is an update.
         kind = "order_update"
+
+    if kind == "refund" and (amount is None or amount_evidence["basis"] == "ambiguous"):
+        refund_evidence = _amount_evidence(combined, prefer_refund=True)
+        if refund_evidence["amount"] is not None:
+            amount_evidence = refund_evidence
+            amount, currency, amount_quote = (
+                amount_evidence["amount"],
+                amount_evidence["currency"],
+                amount_evidence["quote"],
+            )
 
     tax_amount: Decimal | None = None
     tax_currency: str | None = None
@@ -726,7 +780,10 @@ def extract_receipt_record(
     )
 
     needs_body_hydration = not body and (
-        amount is None or kind in {"pending_invoice", "order_update"} or (is_pending and is_paid)
+        amount is None
+        or ref_id is None
+        or kind in {"refund", "pending_invoice", "order_update"}
+        or (is_pending and is_paid)
     )
     unresolved_attachment = amount is None and has_pdf_csv
 
@@ -737,6 +794,7 @@ def extract_receipt_record(
         "merchant": merchant,
         "sender": sender,
         "subject": subject,
+        "snippet": snippet[:240] if snippet else None,
         "category": category,
         "received_at": iso_local or item.get("received_at"),
         "received_at_local": display_local or item.get("received_at_local"),
@@ -792,6 +850,9 @@ def aggregate_receipt_scan(
                     "source_ref": item.get("source_ref"),
                     "duplicate_of": dedup_seen[tx_key],
                     "merchant": item.get("merchant"),
+                    "subject": item.get("subject"),
+                    "received_at": item.get("received_at"),
+                    "received_at_local": item.get("received_at_local"),
                     "amount": amt,
                     "currency": cur,
                     "reference_id": item.get("reference_id"),

@@ -153,7 +153,17 @@ Operation = Literal[
     "keys",
     "drag",
     "resize",
+    "new_tab",
+    "switch_tab",
+    "close_tab",
 ]
+
+
+class BrowserTabInfo(StrictContract):
+    tab_id: str = Field(pattern=r"^tab_[0-9]+$", max_length=32)
+    url: str = Field(default="about:blank", max_length=2048)
+    title: str = Field(default="", max_length=160)
+    active: bool = False
 
 
 class BrowserViewport(StrictContract):
@@ -166,6 +176,7 @@ class BrowserAction(StrictContract):
     sequence: int = Field(ge=1)
     control_epoch: int = Field(ge=1)
     url: str | None = Field(default=None, max_length=4096, repr=False)
+    tab_id: str | None = Field(default=None, pattern=r"^tab_[0-9]+$", max_length=32)
     x: int | None = Field(default=None, ge=0, le=1919)
     y: int | None = Field(default=None, ge=0, le=1079)
     destination_x: int | None = Field(default=None, ge=0, le=1919)
@@ -191,10 +202,14 @@ class BrowserAction(StrictContract):
             "keys": {"keys"},
             "drag": {"x", "y", "destination_x", "destination_y"},
             "resize": {"width", "height"},
+            "switch_tab": {"tab_id"},
+            "close_tab": {"tab_id"},
         }.get(self.operation, set())
         optional = (
             {"press_enter", "clear_before_typing", "focus_existing"}
             if self.operation == "type"
+            else {"url"}
+            if self.operation == "new_tab"
             else set()
         )
         if self.operation == "scroll":

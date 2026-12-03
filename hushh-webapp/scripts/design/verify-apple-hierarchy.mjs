@@ -164,8 +164,8 @@ if (!globals.includes(".app-page-shell")) {
 
 expectIncludes(
   "app/globals.css",
-  '--font-family-product: "Plus Jakarta Sans", system-ui, sans-serif;',
-  "product UI must use Plus Jakarta Sans",
+  '--font-family-product: "Google Sans Flex", "Google Sans Flex Fallback", system-ui, sans-serif;',
+  "product UI must use self-hosted Google Sans Flex (SIL OFL 1.1)",
 );
 expectIncludes(
   "app/globals.css",
@@ -177,11 +177,17 @@ expectIncludes(
   'mono: ["var(--font-app-mono)"]',
   "Tailwind monospace must resolve to the product mono token",
 );
+if (!fs.existsSync(path.join(repoRoot, "public/fonts/GoogleSansFlex/google-sans-flex-latin-variable.woff2"))) {
+  failures.push("public/fonts/GoogleSansFlex/google-sans-flex-latin-variable.woff2: shipped Google Sans Flex variable font face is missing");
+}
+if (!fs.existsSync(path.join(repoRoot, "public/fonts/GoogleSansFlex/OFL.txt"))) {
+  failures.push("public/fonts/GoogleSansFlex/OFL.txt: Google Sans Flex SIL OFL 1.1 license notice is missing");
+}
 for (const weight of [400, 600, 700]) {
   for (const style of ["normal", "italic"]) {
     const fontPath = `public/fonts/PlusJakartaSans/plus-jakarta-sans-latin-${weight}-${style}.woff2`;
     if (!fs.existsSync(path.join(repoRoot, fontPath))) {
-      failures.push(`${fontPath}: shipped product font face is missing`);
+      failures.push(`${fontPath}: shipped wordmark font face is missing`);
     }
   }
 }

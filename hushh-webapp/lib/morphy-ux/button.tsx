@@ -43,7 +43,9 @@ export interface ButtonProps
 function mapToStockVariant(variant: ButtonProps["variant"]) {
   if (variant === "link" || variant === "plain") return variant;
   if (variant === "destructive") return "destructive" as const;
-  return "ghost" as const;
+  // Never inherit `ghost` hover:bg-[--app-accent-tint] onto filled Morphy buttons
+  // (blue-gradient, blue, muted, none, etc.); Morphy `getVariantStyles` owns the surface fill and hover.
+  return "bare" as const;
 }
 
 function mapToStockSize(size: MorphyButtonSize | undefined) {

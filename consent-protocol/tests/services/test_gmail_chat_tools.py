@@ -1335,19 +1335,21 @@ async def test_workspace_labels_drafts_settings_confirmation_gates_and_camel_bar
         tainted_ctx,
     )
     assert admitted is None
-    # Positive control: 1 ordinal-only gmail_read_attachment drill-down is admitted; second is blocked!
-    att_ok = before_external_read_tool(
+    # Positive control: bounded ordinal-only gmail_read_attachment drill-downs (up to 4) are
+    # admitted so multi-attachment comparison turns succeed; the 5th is blocked by the CaMeL cap.
+    for _ in range(4):
+        att_ok = before_external_read_tool(
+            FunctionTool(chat_tools.gmail_read_attachment),
+            {"ordinal": 1, "filename": "invoice.pdf"},
+            tainted_ctx,
+        )
+        assert att_ok is None
+    att_fifth = before_external_read_tool(
         FunctionTool(chat_tools.gmail_read_attachment),
         {"ordinal": 1, "filename": "invoice.pdf"},
         tainted_ctx,
     )
-    assert att_ok is None
-    att_second = before_external_read_tool(
-        FunctionTool(chat_tools.gmail_read_attachment),
-        {"ordinal": 1, "filename": "invoice.pdf"},
-        tainted_ctx,
-    )
-    assert att_second is not None and att_second["status"] == "blocked"
+    assert att_fifth is not None and att_fifth["status"] == "blocked"
 
 
 @pytest.mark.asyncio

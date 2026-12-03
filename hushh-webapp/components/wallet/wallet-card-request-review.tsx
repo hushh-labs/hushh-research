@@ -260,7 +260,7 @@ export function WalletCardRequestReview({
   const pendingOwner =
     request?.status === "pending" && request.role === "owner";
   return (
-    <Dialog
+    <Dialog modal
       open
       onOpenChange={(value) => {
         if (!value && !busy) {

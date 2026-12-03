@@ -1,15 +1,14 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { ChatPlanningPreview, ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { localScheduleInput, type FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { FilesService, type FileEntry } from "@/lib/files/service";
 import { withUnlockedFilesConnection } from "@/lib/files/use-files-connection";
 import { ROUTES } from "@/lib/navigation/routes";
-import { FILE_ORGANIZATION_TEMPLATE, PodScheduledTasksClient, scheduledTaskHref, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
+import { FILE_ORGANIZATION_TEMPLATE, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
 import { ScheduleFileDialog } from "./schedule-file-dialog";
 
 type FilesCredentials = Omit<Parameters<typeof withUnlockedFilesConnection>[0], "signal">;
@@ -17,11 +16,10 @@ type Folder = Pick<FileEntry, "id" | "name">;
 type ReviewEntry = Pick<FileEntry, "id" | "name" | "kind" | "revision">;
 
 /** Select exact owner library metadata and keep it in this review, outside the transcript. */
-export function ChatFileScheduleCard({ proposal, credentials, onDismiss, onSettled, onEditorOpenChange, hidden }: {
+export function ChatFileScheduleCard({ proposal, credentials, onSettled, onEditorOpenChange, hidden }: {
   proposal: FileScheduleProposal;
   credentials: FilesCredentials;
-  onDismiss: () => void;
-  onSettled?: () => void;
+  onSettled?: (outcome: ChatPlanningOutcome) => void;
   onEditorOpenChange?: (open: boolean) => void;
   hidden?: boolean;
 }) {
@@ -31,7 +29,7 @@ export function ChatFileScheduleCard({ proposal, credentials, onDismiss, onSettl
   const [cursor, setCursor] = useState("");
   const [page, setPage] = useState<{ entries: ReviewEntry[]; next: string; analysisRevision: number } | null>(null);
   const [selection, setSelection] = useState<(ReviewEntry & { analysisRevision: number }) | null>(null);
-  const [result, setResult] = useState<ScheduledTask | null>(null);
+  const [outcome, setOutcome] = useState<ChatPlanningOutcome | null>(null);
   const [error, setError] = useState("");
   const parent = folderPath.at(-1)?.id ?? "root";
   const editorOpen = choosing || selection !== null;
@@ -98,29 +96,20 @@ export function ChatFileScheduleCard({ proposal, credentials, onDismiss, onSettl
     });
   };
 
+  function settle(next: ChatPlanningOutcome) {
+    setOutcome(next);
+    onSettled?.(next);
+  }
+
   return (
-    <div hidden={hidden && !result}>
-    <SurfaceCard className="my-3 space-y-3 p-4" aria-label="File organization proposal">
-      <h3 className="font-medium">{result?.state === "completed" ? "File run completed" :
-        result?.state === "running" ? "File run in progress" : result ? "File organization scheduled" : "Organize a file later"}</h3>
-      {result ? (
-        <>
-          <p className="text-sm text-muted-foreground">{result.title}{result.state === "scheduled"
-            ? ` · ${new Date(result.next_run_at * 1000).toLocaleString()}` : null}</p>
-          <Button asChild variant="outline"><Link href={scheduledTaskHref(result.id)}>View in Tasks</Link></Button>
-        </>
-      ) : (
-        <>
-          <p className="text-sm text-muted-foreground">{proposal.repeat
+    <div hidden={hidden && !outcome}>
+      {outcome ? <ChatPlanningReceipt outcome={outcome} /> : !hidden ? (
+        <ChatPlanningPreview kind="files" title="Organize a file later" description={proposal.repeat
             ? `Choose a file and review the ${proposal.repeat === "weekdays" ? "weekday" : proposal.repeat} schedule.`
-            : "Choose a file and confirm when your private agent should organize it."}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => setChoosing(true)}>Choose file</Button>
-            <Button variant="ghost" onClick={onDismiss}>Dismiss</Button>
-          </div>
-        </>
-      )}
-      <Dialog open={choosing} onOpenChange={setChoosing}>
+            : "Choose a file and confirm when your private agent should organize it."}
+          onReview={() => setChoosing(true)} onDismiss={() => settle({ kind: "files", state: "dismissed" })} />
+      ) : null}
+      <Dialog modal open={choosing} onOpenChange={setChoosing}>
         <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Choose a file to organize</DialogTitle>
@@ -147,11 +136,11 @@ export function ChatFileScheduleCard({ proposal, credentials, onDismiss, onSettl
       {selection ? <ScheduleFileDialog file={selection} route={ROUTES.HOME} open
         initialTime={localScheduleInput(proposal.runAt)} initialRepeat={proposal.repeat} reviewedClient={client} beforeConfirm={verifySelection}
         onOpenChange={open => { if (!open) setSelection(null); }} onScheduled={task => {
-          setResult(task);
-          onSettled?.();
+          if (task.state === "scheduled" || task.state === "running" || task.state === "completed") {
+            settle({ kind: "files", state: task.state, taskId: task.id });
+          }
         }} /> : null}
 
-    </SurfaceCard>
     </div>
   );
 }

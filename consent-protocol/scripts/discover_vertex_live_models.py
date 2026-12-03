@@ -18,7 +18,7 @@ Usage:
     uv run python scripts/discover_vertex_live_models.py \\
         --project hushh-vertex-personal54 \\
         --locations us-central1,us-east4 \\
-        --candidates gemini-live-2.5-flash-native-audio,gemini-3.1-flash-live-preview
+        --candidates gemini-4-live,gemini-3.8-live,gemini-live-2.5-flash-native-audio
 
 Candidates that are not registered in ``runtime_providers/registry.py`` are
 probed with a temporary in-process registration so a newly released id can be
@@ -163,9 +163,21 @@ async def _audio_probe(client, model: str) -> None:
         tools=[_tool_declaration()],
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
+        realtime_input_config=types.RealtimeInputConfig(
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                disabled=False,
+                start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH,
+                end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,
+                prefix_padding_ms=120,
+                silence_duration_ms=450,
+            ),
+            activity_handling=types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
+            turn_coverage=types.TurnCoverage.TURN_INCLUDES_ONLY_ACTIVITY,
+        ),
         context_window_compression=types.ContextWindowCompressionConfig(
             sliding_window=types.SlidingWindow()
         ),
+        session_resumption=types.SessionResumptionConfig(),
     )
     async with client.aio.live.connect(model=model, config=config) as session:
         await session.send_client_content(

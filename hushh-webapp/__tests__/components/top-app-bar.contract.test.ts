@@ -485,9 +485,8 @@ describe("Top app bar responsive contract", () => {
     // the muted eyebrow tone on the stroke; only the pill variant keeps the
     // translucent track. The blue ripple stays shared across both, glass by
     // default; a solid-fill control (Send) opts into the fill tint.
-    expect(shellActionSurface).toContain(
-      "text-muted-foreground hover:text-foreground",
-    );
+    expect(shellActionSurface).toContain("text-muted-foreground");
+    expect(shellActionSurface).toContain("hover:text-foreground");
     expect(shellActionSurface).toContain("bg-black/[0.05]");
     expect(shellActionSurface).toMatch(
       /<MaterialRipple\s+variant="blue"\s+effect=\{rippleEffect\}/,

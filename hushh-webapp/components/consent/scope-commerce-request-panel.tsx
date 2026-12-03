@@ -9,6 +9,7 @@ import { ProfilePaymentsLink } from "@/components/profile/profile-account-link";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
+import { formatStandardDurationSeconds } from "@/lib/agent/action-directive-summary";
 import { scopeCommerceStatusCopy, formatCommerceMoney as money, commerceReadinessCopy } from "@/lib/services/scope-commerce-service";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { useScopeCommerceRequest } from "@/components/consent/use-scope-commerce-request";
@@ -59,7 +60,7 @@ export function ScopeCommerceRequestPanel({ requestId }: { requestId: string }) 
           <div><dt data-consent-role="fact-label" className="text-muted-foreground">{request.role === "owner" ? "Shared with" : "Shared by"}</dt><dd data-consent-role="fact-value">{request.counterpart_label || "Approved person"}</dd></div>
           {request.recipient_label ? <div><dt data-consent-role="fact-label" className="text-muted-foreground">Receiving app</dt><dd data-consent-role="fact-value">{request.recipient_label}</dd></div> : null}
           <div className="sm:col-span-2"><dt data-consent-role="fact-label" className="text-muted-foreground">Purpose</dt><dd data-consent-role="fact-value">{request.purpose}</dd></div>
-          <div><dt data-consent-role="fact-label" className="text-muted-foreground">Duration</dt><dd data-consent-role="fact-value">{request.duration_seconds / 3600} hours</dd></div>
+          <div><dt data-consent-role="fact-label" className="text-muted-foreground">Duration</dt><dd data-consent-role="fact-value">{formatStandardDurationSeconds(request.duration_seconds)}</dd></div>
           {request.refresh_policy ? <div><dt data-consent-role="fact-label" className="text-muted-foreground">Updates</dt><dd data-consent-role="fact-value">{request.refresh_policy === "snapshot" ? "Not included" : request.refresh_policy === "continuous_until_expiry" ? "Until access ends" : "Not confirmed"}</dd></div> : null}
           {request.role === "payer" && purchase && purchase.status !== "awaiting_payment" ? <div><dt data-consent-role="fact-label" className="text-muted-foreground">Price</dt><dd data-consent-role="fact-value">{money(purchase.amount_cents)}</dd></div> : null}
         </dl>
@@ -68,7 +69,7 @@ export function ScopeCommerceRequestPanel({ requestId }: { requestId: string }) 
         {!ended && request.role === "payer" && activeAccess && request.counterpart_person_ref ? <Button data-consent-role="primary-action" className="w-full sm:w-auto" asChild><Link href={`/people/${request.counterpart_person_ref}`}>Open shared information<ArrowRight aria-hidden="true" className="h-4 w-4" /></Link></Button> : null}
         {(!purchase || purchase.status === "awaiting_owner") && request.role === "owner" ? <Link className="inline-flex min-h-11 items-center text-sm underline" href={`/one/consent?requestId=${encodeURIComponent(requestId)}`}>Review request</Link> : null}
         {!free && !enabled ? <div className="space-y-2 text-sm"><p data-consent-role="body">{commerceReadinessCopy(state.readiness)}</p><ProfilePaymentsLink className="inline-flex min-h-11 items-center underline">Payments and earnings</ProfilePaymentsLink></div> : null}
-        {request.tariff && !purchase ? <p data-consent-role="helper" className="text-xs text-muted-foreground">Rate: {money(request.tariff.price_cents)} per {request.tariff.base_duration_seconds / 3600} hours. Review the total before confirming.</p> : null}
+        {request.tariff && !purchase ? <p data-consent-role="helper" className="text-xs text-muted-foreground">Rate: {money(request.tariff.price_cents)} per {formatStandardDurationSeconds(request.tariff.base_duration_seconds)}. Review the total before confirming.</p> : null}
         {request.role === "owner" && purchase?.expires_at ? <p data-consent-role="helper" className="text-xs text-muted-foreground">{!ended && !accessPeriodEnded && (pending || activeAccess) ? "Earnings are pending until access ends. Bank payout is separate." : "Check payment history for the latest earnings."}</p> : null}
         {request.role === "owner" && !ended ? <ScopeCommerceOwnerReview key={purchase?.id || requestId} request={request} busy={busy} unlocked={Boolean(vaultKey)} prepare={state.prepare} /> : null}
         {!ended && request.role === "payer" && purchase?.status === "awaiting_payment" ? <ScopeCommerceBuyerReview key={`${user.uid}:${requestId}`} requestId={requestId} refreshRequest={state.refresh} quote={quote} balance={state.availableBalance} expired={quoteExpired} busy={busy} enabled={enabled} reviewPrice={state.reviewPrice} purchase={state.purchase} /> : null}

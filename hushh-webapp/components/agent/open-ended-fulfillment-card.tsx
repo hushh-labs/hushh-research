@@ -28,9 +28,10 @@ import {
 import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
 import {
   inspectLocalVaultStatements,
+  isInlinePreviewableVaultBlob,
   loadSavedStatementCandidatePdf,
   normalizeInstitutionLabel,
-  readAndVerifyStatementPdf,
+  readAndVerifyVaultBlob,
   saveStatementToOwnerVault,
   sealVaultBlobForRecipient,
   toVaultBlobRef,
@@ -190,6 +191,73 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
   });
 }
 
+function buildFallbackFulfillmentSurface(
+  request: PendingAnswerRequest,
+): { id: string; surface: A2uiSurface } | null {
+  const requester =
+    typeof request?.requesterDisplayName === "string" &&
+    request.requesterDisplayName.trim()
+      ? request.requesterDisplayName.trim()
+      : "Your connection";
+  const safeRequestId = String(request?.requestId ?? "");
+  return parseA2uiCreateMessage({
+    version: "1.0",
+    createSurface: {
+      surfaceId: `fulfill_fallback_${safeRequestId.slice(0, 16)}`,
+      catalogId: ONE_A2UI_CATALOG,
+      components: [
+        {
+          id: "root",
+          component: "SurfaceCard",
+          title: `Choose how to fulfill for ${requester}`,
+          subtitle:
+            "Select a file from Private Files above, upload any file from this device, or fetch one with Confidential Sandbox Browser.",
+          capabilityAccent: "consent",
+          children: ["details", "actions"],
+        },
+        {
+          id: "details",
+          component: "KeyValueList",
+          rows: [
+            { label: "Asked for", value: request.question },
+            ...(request.offeredAmountCents && request.offeredAmountCents > 0
+              ? [{ label: "Offer", value: `$${(request.offeredAmountCents / 100).toFixed(2)}` }]
+              : []),
+          ],
+        },
+        {
+          id: "actions",
+          component: "ActionRow",
+          align: "end",
+          actions: [
+            {
+              label: "Upload file from device",
+              intent: "open_statement_upload",
+              variant: "primary",
+              semanticRole: "action",
+              density: "default",
+            },
+            {
+              label: "Fetch in Sandbox Browser",
+              intent: "open_confidential_browser_task",
+              variant: "outline",
+              density: "compact",
+            },
+            {
+              label: "Decline",
+              intent: "decline_open_ended_request",
+              variant: "ghost",
+              semanticRole: "danger",
+              density: "compact",
+            },
+          ],
+        },
+      ],
+      dataModel: { requestId: request.requestId },
+    },
+  });
+}
+
 function buildClientReleaseSurface(
   request: PendingAnswerRequest,
   blob: OpenEndedVaultBlobRef,
@@ -212,7 +280,7 @@ function buildClientReleaseSurface(
           component: "SurfaceCard",
           title: `Ready to share with ${requester}`,
           subtitle:
-            "Verified PDF will be saved in your Vault and sealed directly to the requester's device key.",
+            "Verified file will be saved in your Vault and sealed directly to the requester's device key.",
           capabilityAccent: "consent",
           semanticRole: "success",
           children: ["doc_tile", "price_field", "monthly_toggle", "actions"],
@@ -496,7 +564,11 @@ export function OpenEndedOwnerFulfillmentCard({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [stage, setStage] = useState<"arrival" | "fulfillment" | "release" | "done">(
-    request.vaultBlobRef ? "release" : "arrival",
+    request.vaultBlobRef
+      ? "release"
+      : request.status === "awaiting_owner" || request.status === "pending_resolution"
+        ? "fulfillment"
+        : "arrival",
   );
   const [fulfillmentSurfaceMsg, setFulfillmentSurfaceMsg] = useState<unknown>(null);
   const [institution, setInstitution] = useState<string>(() =>
@@ -506,6 +578,7 @@ export function OpenEndedOwnerFulfillmentCard({
     request.recipientKey ?? null,
   );
   const [verifiedPdf, setVerifiedPdf] = useState<VerifiedStatementPdf | null>(null);
+  const selectedOriginRef = useRef<"pkm_vault" | "private_files" | "upload" | null>(null);
   const [stagedBlob, setStagedBlob] = useState<OpenEndedVaultBlobRef | null>(
     request.vaultBlobRef ?? null,
   );
@@ -577,8 +650,10 @@ export function OpenEndedOwnerFulfillmentCard({
     [request],
   );
   const fulfillmentParsed = useMemo(
-    () => parseA2uiCreateMessage(fulfillmentSurfaceMsg),
-    [fulfillmentSurfaceMsg],
+    () =>
+      parseA2uiCreateMessage(fulfillmentSurfaceMsg) ??
+      buildFallbackFulfillmentSurface(request),
+    [fulfillmentSurfaceMsg, request],
   );
   const releaseParsed = useMemo(
     () => (stagedBlob ? buildClientReleaseSurface(request, stagedBlob) : null),
@@ -588,10 +663,16 @@ export function OpenEndedOwnerFulfillmentCard({
   const stageVerifiedPdf = useCallback((pdf: VerifiedStatementPdf) => {
     setVerifiedPdf(pdf);
     setStagedBlob(toVaultBlobRef(pdf));
-    if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    if (
+      isInlinePreviewableVaultBlob(pdf.mimeType, pdf.fileName) &&
+      typeof URL !== "undefined" &&
+      typeof URL.createObjectURL === "function"
+    ) {
       setLocalPreviewUrl(
-        URL.createObjectURL(new Blob([pdf.pdfBytes], { type: "application/pdf" })),
+        URL.createObjectURL(new Blob([pdf.blobBytes], { type: pdf.mimeType })),
       );
+    } else {
+      setLocalPreviewUrl(null);
     }
     setStage("release");
   }, []);
@@ -601,16 +682,18 @@ export function OpenEndedOwnerFulfillmentCard({
       if (!file) return;
       setError(null);
       try {
-        const pdf = await readAndVerifyStatementPdf(file, {
+        const verified = await readAndVerifyVaultBlob(file, {
           fileName: file.name,
+          mimeType: file.type || null,
           institution,
         });
-        stageVerifiedPdf(pdf);
+        selectedOriginRef.current = "upload";
+        stageVerifiedPdf(verified);
       } catch (err) {
         setError(
           err instanceof Error
             ? err.message
-            : "Could not verify PDF on this device. Please retry.",
+            : "Could not verify file on this device. Please retry.",
         );
       }
     },
@@ -624,7 +707,7 @@ export function OpenEndedOwnerFulfillmentCard({
       setError(null);
       onEngaged?.(request.requestId);
       try {
-        if (stage === "arrival") {
+        if (stage === "arrival" && request.status === "awaiting_owner_engagement") {
           const token = await AuthService.getIdToken();
           if (token) {
             const engaged = await AnswerRequestService.engage(token, request.requestId, {
@@ -636,19 +719,35 @@ export function OpenEndedOwnerFulfillmentCard({
             }
           }
         }
-        const pdf = await loadSavedStatementCandidatePdf(candidate);
-        stageVerifiedPdf(pdf);
+        const verified = await loadSavedStatementCandidatePdf(candidate, {
+          userId,
+          vaultKey,
+          vaultOwnerToken,
+        });
+        selectedOriginRef.current = candidate.origin;
+        stageVerifiedPdf(verified);
       } catch (err) {
         setError(
           err instanceof Error
             ? err.message
-            : "Could not load saved PDF from your Vault.",
+            : "Could not load saved file from your Vault.",
         );
       } finally {
         setBusy(false);
       }
     },
-    [busy, onEngaged, request.requestId, request.requesterDisplayName, stage, stageVerifiedPdf],
+    [
+      busy,
+      onEngaged,
+      request.requestId,
+      request.requesterDisplayName,
+      request.status,
+      stage,
+      stageVerifiedPdf,
+      userId,
+      vaultKey,
+      vaultOwnerToken,
+    ],
   );
 
   const handleSurfaceAction = useCallback(
@@ -691,18 +790,20 @@ export function OpenEndedOwnerFulfillmentCard({
         setBusy(true);
         onEngaged?.(request.requestId);
         try {
-          const token = await AuthService.getIdToken();
-          if (!token) throw new Error("Sign in to continue.");
-          const engaged = await AnswerRequestService.engage(token, request.requestId, {
-            requesterName: request.requesterDisplayName,
-          });
-          if (engaged.institutionName) {
-            setInstitution(normalizeInstitutionLabel(engaged.institutionName));
+          if (request.status === "awaiting_owner_engagement") {
+            const token = await AuthService.getIdToken();
+            if (!token) throw new Error("Sign in to continue.");
+            const engaged = await AnswerRequestService.engage(token, request.requestId, {
+              requesterName: request.requesterDisplayName,
+            });
+            if (engaged.institutionName) {
+              setInstitution(normalizeInstitutionLabel(engaged.institutionName));
+            }
+            if (engaged.recipientKey) {
+              setRecipientKey(engaged.recipientKey);
+            }
+            setFulfillmentSurfaceMsg(engaged.fulfillmentSurface ?? null);
           }
-          if (engaged.recipientKey) {
-            setRecipientKey(engaged.recipientKey);
-          }
-          setFulfillmentSurfaceMsg(engaged.fulfillmentSurface ?? null);
           setStage((current) => (current === "arrival" ? "fulfillment" : current));
           void refreshLocalVaultInspection();
         } catch (err) {
@@ -748,16 +849,21 @@ export function OpenEndedOwnerFulfillmentCard({
               (item) => item.sha256 === stagedBlob.sha256,
             ) ?? vaultInspection.candidates[0];
             if (matchingCandidate) {
-              pdfToSeal = await loadSavedStatementCandidatePdf(matchingCandidate);
+              pdfToSeal = await loadSavedStatementCandidatePdf(matchingCandidate, {
+                userId,
+                vaultKey,
+                vaultOwnerToken,
+              });
+              selectedOriginRef.current = matchingCandidate.origin;
             }
           }
           if (!pdfToSeal) {
-            throw new Error("Select or attach the verified PDF statement before releasing.");
+            throw new Error("Select or attach a verified file before releasing.");
           }
 
           if (!recipientKey?.keyId || !recipientKey?.publicKeyJwk) {
             throw new Error(
-              "Waiting for the requester to enable secure receiving on their device before sealing this PDF.",
+              "Waiting for the requester to enable secure receiving on their device before sealing this file.",
             );
           }
 
@@ -775,6 +881,7 @@ export function OpenEndedOwnerFulfillmentCard({
             userId,
             vaultKey,
             vaultOwnerToken,
+            skipPrivateFilesUpload: selectedOriginRef.current === "private_files",
           });
 
           const envelope = await sealVaultBlobForRecipient({
@@ -911,16 +1018,15 @@ export function OpenEndedOwnerFulfillmentCard({
 
   if (!activeSurface) return null;
 
-  const topCandidate = vaultInspection.candidates[0] ?? null;
+  const visibleCandidates = vaultInspection.candidates.slice(0, 6);
 
   return (
     <div className="space-y-2" data-testid={`open-ended-owner-card-${request.requestId}`}>
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/pdf"
         className="sr-only"
-        aria-label="Upload brokerage statement PDF"
+        aria-label="Upload file from device"
         onChange={(event) => {
           const picked = event.target.files?.[0] ?? null;
           event.target.value = "";
@@ -938,19 +1044,24 @@ export function OpenEndedOwnerFulfillmentCard({
             {vaultBadgeLabel}
           </Badge>
           <div className="flex flex-wrap items-center gap-2">
-            {topCandidate ? (
+            {visibleCandidates.map((candidate, index) => (
               <Button
+                key={`${candidate.origin}:${candidate.id}:${candidate.sha256}`}
                 type="button"
                 size="compact"
                 variant="outline"
                 disabled={busy}
-                data-testid="attach-saved-vault-pdf-btn"
-                onClick={() => void handleAttachSavedCandidate(topCandidate)}
+                data-testid={
+                  index === 0
+                    ? "attach-saved-vault-pdf-btn"
+                    : `attach-saved-vault-file-${index}`
+                }
+                onClick={() => void handleAttachSavedCandidate(candidate)}
               >
-                Use saved PDF ({topCandidate.fileName})
+                Use saved file ({candidate.fileName})
               </Button>
-            ) : null}
-            {browserFetchLaunched ? (
+            ))}
+            {browserFetchLaunched || visibleCandidates.length === 0 ? (
               <Button
                 type="button"
                 size="compact"
@@ -958,7 +1069,7 @@ export function OpenEndedOwnerFulfillmentCard({
                 disabled={busy}
                 onClick={() => void refreshLocalVaultInspection()}
               >
-                Check saved PDFs
+                Check Private Files
               </Button>
             ) : null}
           </div>
@@ -980,7 +1091,7 @@ export function OpenEndedOwnerFulfillmentCard({
               window.open(localPreviewUrl, "_blank", "noopener,noreferrer");
             }}
           >
-            Preview local PDF
+            Preview local file
           </Button>
         </div>
       ) : null}
@@ -1022,7 +1133,8 @@ export function OpenEndedArrivalStack({
         const incomingDeferred = items.filter(
           (item) =>
             item.engagementMode === "owner_deferred" &&
-            item.status === "awaiting_owner_engagement",
+            (item.status === "awaiting_owner_engagement" ||
+              item.status === "awaiting_owner"),
         );
         const byId = new Map(incomingDeferred.map((item) => [item.requestId, item]));
         // Keep cards that the owner has already engaged in-session mounted until settled!
@@ -1045,7 +1157,11 @@ export function OpenEndedArrivalStack({
       void loadInbox();
     };
     window.addEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
-    return () => window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
+    window.addEventListener("focus", onChanged);
+    return () => {
+      window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
+      window.removeEventListener("focus", onChanged);
+    };
   }, [enabled, loadInbox]);
 
   const onLaunchBrowserPromptRef = useRef(onLaunchBrowserPrompt);
@@ -1126,9 +1242,9 @@ export function DocumentRequestA2uiBridgeCard({
           {
             id: "root",
             component: "SurfaceCard",
-            title: `Vault & Drive PDF option for ${personName}`,
+            title: `Encrypted Vault file request for ${personName}`,
             subtitle:
-              "Use Request files above for Google Drive, or send directly to their One chat (Vault / Sandbox Browser / Plaid).",
+              "Send directly to their One chat to share any file from Private Files, Sandbox Browser, or Plaid.",
             capabilityAccent: "consent",
             children: ["summary", "bounty_offer", "remind_monthly", "actions"],
           },

@@ -30,6 +30,7 @@ from .contracts import (
     BrowserRefused,
     BrowserRequest,
     BrowserResponse,
+    BrowserTabInfo,
 )
 from .origin import public_origin
 from .playwright_actions import _argument, perform_action
@@ -138,13 +139,151 @@ class PlaywrightExecutor:
         self._last_safe_png: tuple[int, int, bytes] | None = None
         self._pending_owner_login = None
         self._ready_owner_login = None
+        self._pages: dict[str, Page] = {}
+        self._cdp_sessions: dict[str, CDPSession] = {}
+        self._main_frame_ids: dict[str, str] = {}
+        self._tab_order: list[str] = []
+        self._tab_titles: dict[str, str] = {}
+        self._active_tab_id: str | None = None
+        self._next_tab_num: int = 1
+        self._popup_tasks: set[asyncio.Task] = set()
 
-    def _request_paused(self, event: dict) -> None:
+    @staticmethod
+    def _sanitize_tab_url(raw: str | None) -> str:
+        if not raw or raw == "about:blank":
+            return "about:blank"
+        parts = urlsplit(raw)
+        if parts.scheme not in {"http", "https"} or not parts.netloc:
+            return "about:blank"
+        path = parts.path or "/"
+        return f"{parts.scheme}://{parts.netloc}{path}"[:2048]
+
+    def list_tabs(self) -> tuple[BrowserTabInfo, ...]:
+        tabs: list[BrowserTabInfo] = []
+        for tab_id in self._tab_order:
+            page = self._pages.get(tab_id)
+            if page is None:
+                continue
+            is_closed = getattr(page, "is_closed", None)
+            if callable(is_closed) and is_closed():
+                continue
+            raw_url = getattr(page, "url", "about:blank")
+            url_str = self._sanitize_tab_url(raw_url if isinstance(raw_url, str) else "about:blank")
+            title = self._tab_titles.get(tab_id, "")
+            tabs.append(
+                BrowserTabInfo(
+                    tab_id=tab_id,
+                    url=url_str,
+                    title=title[:160],
+                    active=(tab_id == self._active_tab_id),
+                )
+            )
+        return tuple(tabs[:6])
+
+    def _activate_tab(self, tab_id: str) -> Page:
+        page = self._pages.get(tab_id)
+        cdp = self._cdp_sessions.get(tab_id)
+        if page is None or cdp is None:
+            raise BrowserRefused("BROWSER_TAB_NOT_FOUND")
+        self._active_tab_id = tab_id
+        self._page = page
+        self._cdp = cdp
+        self._main_frame_id = self._main_frame_ids.get(tab_id)
+        return page
+
+    def _drop_tab_state(self, tab_id: str) -> None:
+        self._pages.pop(tab_id, None)
+        self._cdp_sessions.pop(tab_id, None)
+        self._main_frame_ids.pop(tab_id, None)
+        self._tab_titles.pop(tab_id, None)
+        if tab_id in self._tab_order:
+            self._tab_order.remove(tab_id)
+        if self._active_tab_id == tab_id:
+            if self._tab_order:
+                self._activate_tab(self._tab_order[-1])
+            else:
+                self._active_tab_id = None
+                self._page = None
+                self._cdp = None
+                self._main_frame_id = None
+
+    async def _attach_page(self, page: Page, *, activate: bool = True) -> str:
+        context = self._context
+        if context is None or self._closed:
+            raise BrowserRefused("BROWSER_STOPPED")
+        tab_id = f"tab_{self._next_tab_num}"
+        self._next_tab_num += 1
+        cdp = await context.new_cdp_session(page)
+        await cdp.send(
+            "Emulation.setUserAgentOverride",
+            {"userAgent": USER_AGENT, "acceptLanguage": CHROMIUM_LANGUAGES},
+        )
+        tree = await cdp.send("Page.getFrameTree")
+        frame_id = tree["frameTree"]["frame"]["id"]
+        cdp.on("Fetch.requestPaused", lambda event, _cdp=cdp: self._request_paused(event, cdp=_cdp))
+        cdp.on("Network.loadingFinished", self._network_finished)
+        cdp.on("Network.loadingFailed", lambda event: self._network_finished(event, failed=True))
+        await cdp.send("Network.enable")
+        await cdp.send(
+            "Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]}
+        )
+        page.set_default_timeout(10000)
+        page.set_default_navigation_timeout(15000)
+        on_fn = getattr(page, "on", None)
+        if callable(on_fn):
+            on_fn("close", lambda *_args, _tid=tab_id: self._drop_tab_state(_tid))
+        self._pages[tab_id] = page
+        self._cdp_sessions[tab_id] = cdp
+        self._main_frame_ids[tab_id] = frame_id
+        self._tab_order.append(tab_id)
+        if activate:
+            self._activate_tab(tab_id)
+        return tab_id
+
+    def _on_context_page(self, page: Page) -> None:
+        if (
+            self._closed
+            or len(self._tab_order) >= 6
+            or not (self._scope is not None and self._scope.actor == "owner")
+        ):
+            close_fn = getattr(page, "close", None)
+            if callable(close_fn):
+                res = close_fn()
+                if asyncio.iscoroutine(res):
+                    task = asyncio.create_task(res)
+                    self._popup_tasks.add(task)
+                    task.add_done_callback(self._popup_tasks.discard)
+            return
+
+        async def _adopt() -> None:
+            try:
+                active_vp = (
+                    getattr(self._page, "viewport_size", None) if self._page is not None else None
+                )
+                if isinstance(active_vp, dict) and "width" in active_vp and "height" in active_vp:
+                    set_vp = getattr(page, "set_viewport_size", None)
+                    if callable(set_vp):
+                        await set_vp(active_vp)
+                await self._attach_page(page, activate=True)
+                bring = getattr(page, "bring_to_front", None)
+                if callable(bring):
+                    await bring()
+            except Exception:
+                try:
+                    await page.close()
+                except Exception:
+                    pass
+
+        task = asyncio.create_task(_adopt())
+        self._popup_tasks.add(task)
+        task.add_done_callback(self._popup_tasks.discard)
+
+    def _request_paused(self, event: dict, *, cdp: CDPSession | None = None) -> None:
         # Capture synchronously at delivery. Never consult a later input's
         # identity after awaiting. Exact request commitments still need review;
         # this is an execution bound, not proof of JavaScript causality.
         scope, successor = self._redirects.capture(event, self._scope)
-        task = asyncio.create_task(self._paused_request(event, scope=scope))
+        task = asyncio.create_task(self._paused_request(event, scope=scope, cdp=cdp))
         self._requests.add(task)
         task.add_done_callback(self._requests.discard)
         if successor is not None and not successor.done():
@@ -157,7 +296,11 @@ class PlaywrightExecutor:
         await self._redirects.settle(self._requests)
 
     async def _paused_request(
-        self, event: dict, *, scope: BrowserExecutionScope | None = None
+        self,
+        event: dict,
+        *,
+        scope: BrowserExecutionScope | None = None,
+        cdp: CDPSession | None = None,
     ) -> None:
         """Chromium Fetch intercepts every redirect hop; Playwright route does not.
 
@@ -166,7 +309,7 @@ class PlaywrightExecutor:
         """
         request_id = event["requestId"]
         request = event["request"]
-        cdp = self._cdp
+        cdp = cdp or self._cdp
         if cdp is None or self._closed:
             return
         try:
@@ -265,9 +408,9 @@ class PlaywrightExecutor:
             self._redirects.discard(request_id)
             if isinstance(exc, BrowserRefused) and exc.code == "BROWSER_OUTCOME_UNCERTAIN":
                 self._uncertain = True
-            if self._cdp is not None:
+            if cdp is not None:
                 try:
-                    await self._cdp.send(
+                    await cdp.send(
                         "Fetch.failRequest",
                         {"requestId": request_id, "errorReason": "BlockedByClient"},
                     )
@@ -318,30 +461,9 @@ class PlaywrightExecutor:
             if callable(add_init_script):
                 await add_init_script(_WEBAUTHN_REJECT_INIT_SCRIPT)
             await self._context.route_web_socket("**/*", lambda ws: ws.close())
-            self._page = await self._context.new_page()
-            self._cdp = await self._context.new_cdp_session(self._page)
-            # Playwright also installs default UA metadata. Replace it before
-            # any page request: public research uses a fixed, non-private
-            # profile, not the host's client hints or locale. Chromium adds the
-            # language weights; sending the weighted wire value doubles them.
-            await self._cdp.send(
-                "Emulation.setUserAgentOverride",
-                {"userAgent": USER_AGENT, "acceptLanguage": CHROMIUM_LANGUAGES},
-            )
-            tree = await self._cdp.send("Page.getFrameTree")
-            self._main_frame_id = tree["frameTree"]["frame"]["id"]
-            self._cdp.on("Fetch.requestPaused", self._request_paused)
-            self._cdp.on("Network.loadingFinished", self._network_finished)
-            self._cdp.on(
-                "Network.loadingFailed", lambda event: self._network_finished(event, failed=True)
-            )
-            await self._cdp.send("Network.enable")
-            await self._cdp.send(
-                "Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]}
-            )
-            self._context.on("page", lambda page: page.close())
-            self._page.set_default_timeout(10000)
-            self._page.set_default_navigation_timeout(15000)
+            first_page = await self._context.new_page()
+            await self._attach_page(first_page, activate=True)
+            self._context.on("page", self._on_context_page)
         except BaseException as exc:
             await self.close()
             if isinstance(exc, asyncio.CancelledError):
@@ -429,7 +551,69 @@ class PlaywrightExecutor:
             owner_scope = scope is not None and scope.actor == "owner"
             if owner_scope and action.operation in {"click", "keys", "navigate"}:
                 await self._inspect_owner_login(page, pre_action=True)
-            await perform_action(page, action, timeout_ms, self._navigate_with_download)
+            if action.operation == "new_tab":
+                if len(self._tab_order) >= 6:
+                    raise BrowserRefused("BROWSER_TAB_LIMIT_REACHED")
+                if self._context is None:
+                    raise BrowserRefused("BROWSER_NOT_INITIALIZED")
+                prev_vp = getattr(page, "viewport_size", None)
+                new_page = await self._context.new_page()
+                if isinstance(prev_vp, dict) and "width" in prev_vp and "height" in prev_vp:
+                    set_vp = getattr(new_page, "set_viewport_size", None)
+                    if callable(set_vp):
+                        await set_vp(prev_vp)
+                await self._attach_page(new_page, activate=True)
+                page = new_page
+                if action.url:
+                    await self._navigate_with_download(page, action, timeout_ms)
+            elif action.operation == "switch_tab":
+                target_id = _argument(action.tab_id)
+                prev_vp = getattr(page, "viewport_size", None)
+                page = self._activate_tab(target_id)
+                bring = getattr(page, "bring_to_front", None)
+                if callable(bring):
+                    await bring()
+                cur_vp = getattr(page, "viewport_size", None)
+                if (
+                    isinstance(prev_vp, dict)
+                    and "width" in prev_vp
+                    and "height" in prev_vp
+                    and cur_vp != prev_vp
+                ):
+                    set_vp = getattr(page, "set_viewport_size", None)
+                    if callable(set_vp):
+                        await set_vp(prev_vp)
+            elif action.operation == "close_tab":
+                target_id = _argument(action.tab_id)
+                target_page = self._pages.get(target_id)
+                if target_page is None:
+                    raise BrowserRefused("BROWSER_TAB_NOT_FOUND")
+                prev_vp = getattr(page, "viewport_size", None)
+                if len(self._tab_order) <= 1:
+                    if self._context is None:
+                        raise BrowserRefused("BROWSER_NOT_INITIALIZED")
+                    replacement = await self._context.new_page()
+                    if isinstance(prev_vp, dict) and "width" in prev_vp and "height" in prev_vp:
+                        set_vp = getattr(replacement, "set_viewport_size", None)
+                        if callable(set_vp):
+                            await set_vp(prev_vp)
+                    await self._attach_page(replacement, activate=True)
+                self._drop_tab_state(target_id)
+                try:
+                    close_fn = getattr(target_page, "close", None)
+                    if callable(close_fn):
+                        await close_fn()
+                except Exception:
+                    pass
+                if self._page is None or self._page.is_closed():
+                    raise BrowserRefused("BROWSER_NOT_INITIALIZED")
+                page = self._page
+            else:
+                await perform_action(page, action, timeout_ms, self._navigate_with_download)
+            if self._popup_tasks:
+                await asyncio.gather(*tuple(self._popup_tasks), return_exceptions=True)
+                if self._page is not None and not self._page.is_closed():
+                    page = self._page
             if (
                 owner_scope
                 and self._pending_owner_login is not None
@@ -441,6 +625,15 @@ class PlaywrightExecutor:
                 page, scope.remaining() * 1000 if scope is not None else timeout_ms
             )
             await self._settle_requests()
+            if self._active_tab_id is not None:
+                title_fn = getattr(page, "title", None)
+                if callable(title_fn):
+                    try:
+                        raw_title = await title_fn()
+                        if isinstance(raw_title, str):
+                            self._tab_titles[self._active_tab_id] = raw_title.strip()[:160]
+                    except Exception:
+                        pass
             password_focused = (
                 await self._inspect_owner_login(page, pre_action=False) if owner_scope else False
             )
@@ -546,12 +739,23 @@ class PlaywrightExecutor:
         if self._ready_owner_login is not None:
             self._ready_owner_login.wipe()
             self._ready_owner_login = None
-        pending = tuple(task for task in self._requests if task is not asyncio.current_task())
+        pending = tuple(
+            task
+            for task in (*self._requests, *self._popup_tasks)
+            if task is not asyncio.current_task()
+        )
         for task in pending:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
         self._requests.clear()
+        self._popup_tasks.clear()
+        self._pages.clear()
+        self._cdp_sessions.clear()
+        self._main_frame_ids.clear()
+        self._tab_order.clear()
+        self._tab_titles.clear()
+        self._active_tab_id = None
         self._redirects.close()
         self._scope = None
         browser, playwright = self._browser, self._playwright

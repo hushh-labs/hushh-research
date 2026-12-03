@@ -218,7 +218,7 @@ export function ProfileAvatarEditor({ openOnMount = false, optionsOnMount = fals
         </DialogContent>
       </Dialog>
 
-      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+      <Sheet open={sheetOpen} onOpenChange={setSheetOpen} modal>
         <SheetContent side="bottom" showCloseButton={false}>
           <SheetHeader>
             <SheetTitle>Profile photo</SheetTitle>

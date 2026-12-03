@@ -367,7 +367,10 @@ it("focuses the Profile heading rather than pinning Close and returns only to th
   await waitFor(() => expect(screen.getByRole("heading", { name: "Profile" })).toHaveFocus());
   act(() => replaceOwner());
   fireEvent.click(screen.getByRole("button", { name: "Close Profile" }));
-  await waitFor(() => expect(screen.queryByTestId("profile-pane")).toBeNull());
+  await waitFor(() =>
+    expect(screen.getByTestId("profile-pane")).toHaveAttribute("data-state", "closed"),
+  );
+  expect(screen.getByTestId("profile-pane")).toHaveAttribute("aria-hidden", "true");
   expect(opener).not.toHaveFocus(); // A stale owner's close cannot steal focus.
 });
 

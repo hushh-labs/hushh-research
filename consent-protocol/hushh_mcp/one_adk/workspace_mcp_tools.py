@@ -591,6 +591,27 @@ async def discover_workspace_tools(
             provider != "drive" and await _grant_binding(owner, provider) != binding
         ):
             return {"status": "blocked", "message": "The session changed. Try again."}
+    except DriveReadError as error:
+        if error.code == "source_unavailable":
+            return {
+                "status": "not_accessible",
+                "reason": "file_not_accessible",
+                "provider": provider,
+                "message": "That file is not accessible from your connected Drive.",
+            }
+        if error.code == "unsupported_format":
+            return {
+                "status": "not_accessible",
+                "reason": "unsupported_format",
+                "provider": provider,
+                "message": "That file format cannot be read as text directly.",
+            }
+        return {
+            "status": "unavailable",
+            "reason": error.code,
+            "provider": provider,
+            "message": "The service could not complete that read.",
+        }
     except (DriveOAuthError, GoogleConnectionError, GmailApiError) as error:
         can_reconnect = provider != "drive" or connector_feature_enabled(
             "google_drive_connection", owner
@@ -729,6 +750,27 @@ async def read_workspace_tool(
             return {"status": "blocked", "message": "The connection changed. Try again."}
         if result.is_error:
             return {"status": "unavailable", "message": "The service could not complete that read."}
+    except DriveReadError as error:
+        if error.code == "source_unavailable":
+            return {
+                "status": "not_accessible",
+                "reason": "file_not_accessible",
+                "provider": provider,
+                "message": "That file is not accessible from your connected Drive.",
+            }
+        if error.code == "unsupported_format":
+            return {
+                "status": "not_accessible",
+                "reason": "unsupported_format",
+                "provider": provider,
+                "message": "That file format cannot be read as text directly.",
+            }
+        return {
+            "status": "unavailable",
+            "reason": error.code,
+            "provider": provider,
+            "message": "The service could not complete that read.",
+        }
     except (DriveOAuthError, GoogleConnectionError, GmailApiError) as error:
         can_reconnect = provider != "drive" or connector_feature_enabled(
             "google_drive_connection", owner

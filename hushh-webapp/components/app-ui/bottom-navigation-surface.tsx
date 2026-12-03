@@ -19,8 +19,7 @@ export function BottomNavigationSurface({ native, value, options, onValueChange 
         "kai-bottom-nav-pill relative z-10 w-full chrome-bottom-foreground",
         "[&_[role=radio]]:min-h-11",
         "[&_[aria-checked=true]]:text-[color:var(--app-accent)] [&_[aria-checked=true]]:font-medium",
-        "[&_[role=radio]>span:last-of-type]:!text-[11px] [&_[role=radio]>span:last-of-type]:!leading-[13px]",
-        "[&_[data-segment-indicator]]:bg-[color:var(--app-accent)]/[0.11] [&_[data-segment-indicator]]:shadow-[inset_0_1px_0_rgba(255,255,255,0.72),0_2px_8px_-2px_rgba(0,0,0,0.08)] dark:[&_[data-segment-indicator]]:bg-white/[0.14] dark:[&_[data-segment-indicator]]:shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_2px_10px_-2px_rgba(0,0,0,0.36)]",
+        "[&_[role=radio]>span:last-of-type]:text-[10.5px] [&_[role=radio]>span:last-of-type]:leading-[12px]",
       )} />
   </div>;
 }

@@ -200,6 +200,30 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
   if (viewport && (integer(viewport.width, 320) > 1920 || integer(viewport.height, 240) > 1080)) {
     throw new Error("BROWSER_RESPONSE_REFUSED");
   }
+  const rawTabs = wire.tabs === undefined ? undefined : wire.tabs;
+  if (rawTabs !== undefined && (!Array.isArray(rawTabs) || rawTabs.length > 6)) {
+    throw new Error("BROWSER_RESPONSE_REFUSED");
+  }
+  const parsedTabs = (rawTabs as unknown[] | undefined)?.map((entry) => {
+    const item = record(entry);
+    if (
+      typeof item.tab_id !== "string" ||
+      !/^tab_[0-9]+$/.test(item.tab_id) ||
+      typeof item.url !== "string" ||
+      item.url.length > 2048 ||
+      typeof item.title !== "string" ||
+      item.title.length > 160 ||
+      typeof item.active !== "boolean"
+    ) {
+      throw new Error("BROWSER_RESPONSE_REFUSED");
+    }
+    return {
+      tabId: item.tab_id,
+      url: item.url,
+      title: item.title,
+      active: item.active,
+    };
+  });
   const downloads = wire.downloads === undefined ? undefined : wire.downloads;
   if (downloads !== undefined && (!Array.isArray(downloads) || downloads.length > 1)) throw new Error("BROWSER_DOWNLOAD_REFUSED");
   const offers = (downloads as unknown[] | undefined)?.map(value => {
@@ -213,6 +237,7 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
   return {
     ...(offers ? { downloads: offers } : {}),
     ...(viewport ? { viewport: { width: viewport.width as number, height: viewport.height as number } } : {}),
+    ...(parsedTabs ? { tabs: parsedTabs } : {}),
     binding, phase: wire.phase as ComputerUsePhase,
     ...(typeof wire.code === "string" ? { code: wire.code } : {}),
     ...(wire.input_pending !== undefined ? { inputPending: wire.input_pending as boolean } : {}),
@@ -231,7 +256,10 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
         expiresAt: loginCapture.expires_at as number,
       },
     } : {}),
-    ...(wire.phase === "completed" && typeof wire.summary === "string" ? { summary: wire.summary } : {}),
+    ...((wire.phase === "completed" || wire.phase === "needs_owner" || wire.phase === "unavailable")
+      && typeof wire.summary === "string"
+      ? { summary: wire.summary }
+      : {}),
     capability: available ? "ready" : "unavailable",
     controlOwner: wire.control_owner as ComputerUseSnapshot["controlOwner"],
     controlEpoch: integer(wire.control_epoch, 1), nextSequence: integer(wire.next_sequence, 1),
@@ -273,14 +301,14 @@ export async function readComputerUseJson(response: Response, allowError = false
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-function delay(signal: AbortSignal): Promise<void> {
+function delay(signal: AbortSignal, ms = 250): Promise<void> {
   return new Promise((resolve) => {
     const finish = () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);
       resolve();
     };
-    const timer = setTimeout(finish, 500);
+    const timer = setTimeout(finish, ms);
     signal.addEventListener("abort", finish, { once: true });
     if (signal.aborted) finish();
   });
@@ -446,19 +474,39 @@ export function createDirectComputerUseTransport(
     },
     watchFrames: async (binding, signal, receive) => {
       let waitingSince: number | undefined;
+      let transientErrors = 0;
+      let lastEpoch = -1;
+      let lastSequence = -1;
+      let unchangedPolls = 0;
       while (!signal.aborted) {
-        const response = await request(`${path(binding)}/frame`, { signal, cache: "no-store",
-          headers: { "X-Browser-Pod-Incarnation": binding.incarnation } });
+        let response: Response;
+        try {
+          response = await request(`${path(binding)}/frame`, { signal, cache: "no-store",
+            headers: { "X-Browser-Pod-Incarnation": binding.incarnation } });
+        } catch (error) {
+          if (signal.aborted) return;
+          transientErrors += 1;
+          if (transientErrors > 5) throw error;
+          await delay(signal);
+          continue;
+        }
         if (signal.aborted || response.status === 410) return;
         if (response.status === 409) {
           const body = record(await readComputerUseJson(response, true));
           if (record(body.detail).code === "BROWSER_FRAME_NOT_READY") {
             waitingSince ??= Date.now();
             if (Date.now() - waitingSince > 120_000) throw new Error("BROWSER_FRAME_UNAVAILABLE");
-            await delay(signal);
+            await delay(signal, 250);
             continue;
           }
         }
+        if (response.status === 502 || response.status === 503 || response.status === 504) {
+          transientErrors += 1;
+          if (transientErrors > 5) throw new Error("BROWSER_FRAME_UNAVAILABLE");
+          await delay(signal, 350);
+          continue;
+        }
+        transientErrors = 0;
         if (response.headers.get("Content-Type")?.split(";")[0] !== "image/png") {
           throw new Error("BROWSER_FRAME_REFUSED");
         }
@@ -480,7 +528,15 @@ export function createDirectComputerUseTransport(
         if (width > 1920 || height > 1080) throw new Error("BROWSER_FRAME_REFUSED");
         if (!signal.aborted) receive({ binding, controlEpoch, sequence, width, height, png });
         waitingSince = undefined;
-        await delay(signal);
+        if (controlEpoch === lastEpoch && sequence === lastSequence) {
+          unchangedPolls = Math.min(unchangedPolls + 1, 10);
+        } else {
+          lastEpoch = controlEpoch;
+          lastSequence = sequence;
+          unchangedPolls = 0;
+        }
+        const nextDelayMs = unchangedPolls >= 3 ? 650 : 220;
+        await delay(signal, nextDelayMs);
       }
     },
   };

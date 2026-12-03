@@ -397,6 +397,10 @@ type TranscriptMessage = {
   kind?: "selection";
   /** Set on the live chip and answer; restored from history metadata when the server tags it. */
   consentBundleId?: string;
+  /** Client-only optimistic tag cleared if authoritative server history confirms no consent linkage. */
+  optimisticConsentBundleId?: string;
+  restoredFromHistory?: boolean;
+  ephemeral?: boolean;
   structuredExperiences?: Array<{ experience: AgentStructuredExperience | { type: string } }>;
 };
 
@@ -585,9 +589,18 @@ export function tagAnswersFromLiveAccess<T extends TranscriptMessage>(input: {
       }
       return message;
     }
-    if (!inside || message.role !== "assistant" || message.consentBundleId || carriesRequestCard(message)) return message;
+    if (
+      !inside ||
+      message.role !== "assistant" ||
+      message.consentBundleId ||
+      message.restoredFromHistory ||
+      message.ephemeral ||
+      carriesRequestCard(message)
+    ) {
+      return message;
+    }
     changed = true;
-    return { ...message, consentBundleId: bundleId };
+    return { ...message, consentBundleId: bundleId, optimisticConsentBundleId: bundleId };
   });
   return changed ? out : input.messages;
 }
@@ -596,6 +609,7 @@ type RedactionFlagged = {
   id: string;
   serverMessageId?: string;
   consentBundleId?: string;
+  optimisticConsentBundleId?: string;
   consentAccessEnded?: boolean;
   consentAccess?: { bundleId: string; state: "live" | "ended" };
 };
@@ -603,29 +617,56 @@ type RedactionFlagged = {
 /**
  * Bring the server's redaction flags onto the live transcript, matched by the
  * server's message id, without replacing any text, card or scroll position.
- * Flags only ever add hiding: a message the server does not mark is left as it
- * is.
+ * Authoritative server flags always add hiding, and if the server confirms a
+ * message carries no consent flags, any temporary client-only optimistic tag
+ * added by `tagAnswersFromLiveAccess` is cleared so unrelated persistent-chat
+ * replies are never falsely replaced with "Access ended".
  */
 export function mergeServerRedactionFlags<T extends RedactionFlagged>(
   messages: T[],
   server: ReadonlyArray<Pick<T, "id" | "consentBundleId" | "consentAccessEnded" | "consentAccess">>,
 ): T[] {
+  const serverIds = new Set(server.map((entry) => entry.id));
   const byId = new Map(server
     .filter((entry) => entry.consentBundleId || entry.consentAccessEnded || entry.consentAccess)
     .map((entry) => [entry.id, entry]));
-  if (!byId.size) return messages;
+  if (!byId.size && !messages.some((message) => Boolean(message.optimisticConsentBundleId))) {
+    return messages;
+  }
   let changed = false;
   const out = messages.map((message) => {
-    const flags = byId.get(message.serverMessageId ?? message.id) ?? byId.get(message.id);
-    if (!flags) return message;
+    const serverKey = message.serverMessageId ?? message.id;
+    const flags = byId.get(serverKey) ?? byId.get(message.id);
+    if (!flags) {
+      const confirmedUnredactedByServer =
+        Boolean(message.optimisticConsentBundleId) &&
+        message.consentBundleId === message.optimisticConsentBundleId &&
+        !message.consentAccessEnded &&
+        (serverIds.has(serverKey) || serverIds.has(message.id));
+      if (!confirmedUnredactedByServer) return message;
+      changed = true;
+      const cleared = { ...message };
+      delete cleared.consentBundleId;
+      delete cleared.optimisticConsentBundleId;
+      return cleared;
+    }
     const next = {
       ...message,
       ...(flags.consentBundleId && !message.consentBundleId ? { consentBundleId: flags.consentBundleId.toLowerCase() } : {}),
       ...(flags.consentAccessEnded ? { consentAccessEnded: true } : {}),
       ...(flags.consentAccess ? { consentAccess: flags.consentAccess } : {}),
     };
-    if (next.consentBundleId === message.consentBundleId && next.consentAccessEnded === message.consentAccessEnded
-      && next.consentAccess === message.consentAccess) return message;
+    if (next.optimisticConsentBundleId) {
+      delete next.optimisticConsentBundleId;
+    }
+    if (
+      next.consentBundleId === message.consentBundleId &&
+      next.consentAccessEnded === message.consentAccessEnded &&
+      next.consentAccess === message.consentAccess &&
+      next.optimisticConsentBundleId === message.optimisticConsentBundleId
+    ) {
+      return message;
+    }
     changed = true;
     return next;
   });

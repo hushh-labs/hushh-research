@@ -1,0 +1,68 @@
+"use client";
+
+import { useId, useMemo } from "react";
+import Link from "next/link";
+import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
+import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import { ROUTES } from "@/lib/navigation/routes";
+import { scheduledTaskHref } from "@/lib/services/pod-scheduled-tasks";
+
+export type ChatPlanningOutcome =
+  | { kind: "goal"; state: "saved" | "dismissed" }
+  | { kind: "files"; state: "dismissed" }
+  | { kind: "files"; state: "scheduled" | "running" | "completed"; taskId: string };
+
+export function ChatPlanningReceipt({ outcome }: { outcome: ChatPlanningOutcome }) {
+  const label = outcome.kind === "goal"
+    ? outcome.state === "saved" ? "Goal saved" : "Goal proposal dismissed"
+    : { dismissed: "File schedule dismissed", scheduled: "File organization scheduled",
+        running: "File run started", completed: "File run completed" }[outcome.state];
+  const href = outcome.kind === "files" && "taskId" in outcome
+    ? scheduledTaskHref(outcome.taskId) : ROUTES.ONE_TASKS;
+
+  return <p className="my-2 flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
+    <span>{label}</span>
+    <Link className="font-medium text-primary hover:underline" href={href}>View in Tasks</Link>
+  </p>;
+}
+
+const reviewActions = {
+  goal: { label: "Review plan", dismiss: "Dismiss goal proposal" },
+  files: { label: "Choose file", dismiss: "Dismiss" },
+} as const;
+
+export function ChatPlanningPreview({ kind, title, description, onReview, onDismiss }: {
+  kind: keyof typeof reviewActions;
+  title: string;
+  description: string;
+  onReview: () => void;
+  onDismiss: () => void;
+}) {
+  const surfaceId = useId();
+  const surface = useMemo(() => {
+    const action = reviewActions[kind];
+    return applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId,
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          { id: "root", component: "SurfaceCard", title, subtitle: description,
+            children: ["actions"] },
+          { id: "actions", component: "ActionRow", actions: [
+            { intent: "review", label: action.label, variant: "primary", requiresConfirmation: true },
+            { intent: "dismiss", label: action.dismiss, variant: "ghost" },
+          ] },
+        ],
+      },
+    }).get(surfaceId);
+  }, [description, kind, surfaceId, title]);
+
+  if (!surface) return null;
+  return <A2uiSurfaceView surfaceId={surfaceId} surface={surface} hostOnly
+    onSurfaceAction={(id, intent) => {
+      if (id !== surfaceId) return;
+      if (intent === "review") onReview();
+      if (intent === "dismiss") onDismiss();
+    }} />;
+}

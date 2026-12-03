@@ -11,6 +11,7 @@ from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.runtime_settings import pod_mode
 from hushh_mcp.services.external_connector_google_oauth import DriveOAuthError
+from hushh_mcp.services.google_drive_adapter import DriveReadError
 from hushh_mcp.services.google_drive_mcp_service import GoogleDriveMcpService
 from hushh_mcp.services.google_drive_rest_transport import REST_TOOLS, GoogleDriveRestTransport
 
@@ -104,6 +105,27 @@ async def read_google_drive(
         result = await _reader_for(user_id).read_tool(
             user_id=user_id, tool_name=tool_name, arguments=arguments
         )
+    except DriveReadError as error:
+        if error.code == "source_unavailable":
+            return {
+                "status": "not_accessible",
+                "reason": "file_not_accessible",
+                "provider": "drive",
+                "message": "That file is not accessible from your connected Drive.",
+            }
+        if error.code == "unsupported_format":
+            return {
+                "status": "not_accessible",
+                "reason": "unsupported_format",
+                "provider": "drive",
+                "message": "That file format cannot be read as text directly.",
+            }
+        return {
+            "status": "unavailable",
+            "reason": error.code,
+            "provider": "drive",
+            "message": "Drive could not complete that read.",
+        }
     except DriveOAuthError as error:
         if error.status_code == 403:
             return {

@@ -14,6 +14,7 @@
 
 import {
   AudioLines,
+  Loader2,
   Maximize2,
   Mic,
   MicOff,
@@ -45,6 +46,8 @@ export type VoiceStatePillProps = {
   onStop: () => void;
   onInterrupt: () => void;
   onResume: () => void;
+  /** Optional trailing utility control rendered immediately before the Stop orb. */
+  beforeStop?: import("react").ReactNode;
 };
 
 const PHASE_LABEL: Record<VoicePhase, string> = {
@@ -135,12 +138,15 @@ function StaticLevelBar({
 }
 
 const ICON_BUTTON =
-  "flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
+  "group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
 
-// The panel toggle is intentionally a labelled control: the neighboring X
-// stops the live session, whereas this only changes the dock presentation.
+const ICON_ORB =
+  "pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,color] duration-150 group-hover:bg-foreground/[0.06] dark:group-hover:bg-white/[0.09]";
+
+// Sleek icon-only toggle on the active strip while keeping full accessible text
+// ("Expand" / "Minimize") for screen readers and keyboard focus.
 const PANEL_TOGGLE_BUTTON =
-  "flex h-11 min-w-11 shrink-0 touch-manipulation items-center justify-center gap-1.5 px-2 text-[11px] font-semibold leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
+  "group flex h-11 min-w-11 shrink-0 touch-manipulation items-center justify-center text-[color:var(--app-secondary-label)] transition-colors duration-150 hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
 
 export function VoiceStatePill({
   phase,
@@ -154,10 +160,13 @@ export function VoiceStatePill({
   onToggleExpanded,
   onMute,
   onStop,
+  beforeStop,
 }: VoiceStatePillProps) {
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const label = voicePhaseLabel(phase, { muted, speaking, halfDuplex });
   const status = waveformStatusForPhase(phase, { speaking, muted });
+  const isMutedOrPaused = muted || phase === "paused";
+  const isError = phase === "error";
 
   return (
     <>
@@ -174,40 +183,60 @@ export function VoiceStatePill({
         onClick={(event) => {
           if (event.detail === 0) onStop();
         }}
-        className="relative flex h-11 min-w-0 flex-1 touch-manipulation select-none items-center gap-2 rounded-l-full px-3 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
+        className="relative flex h-11 min-w-0 flex-1 touch-manipulation select-none items-center gap-2.5 rounded-l-full pl-0 pr-2 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
       >
-        {phase === "connecting" ? (
-          <AudioLines
-            className="h-5 w-5 shrink-0 text-[color:var(--app-secondary-label)]"
-            aria-hidden
-          />
-        ) : reducedMotion ? (
-          <StaticLevelBar level={level} status={status} />
-        ) : (
-          <AgentVoiceWaveform
-            level={level}
-            status={status}
-            muted={muted}
-            barCount={22}
-            className="h-6 min-w-6 flex-1"
-          />
-        )}
-        <span className="flex min-w-0 flex-col leading-tight">
+        <span
+          aria-hidden="true"
+          className="flex h-11 w-11 shrink-0 items-center justify-center"
+        >
+          <span
+            className={cn(
+              "flex size-[42px] items-center justify-center rounded-full border transition-colors duration-150",
+              isError
+                ? "border-[color:var(--app-destructive)]/25 bg-[color:var(--app-destructive)]/12 text-[color:var(--app-destructive)]"
+                : isMutedOrPaused
+                  ? "border-foreground/[0.08] bg-foreground/[0.055] text-[color:var(--app-secondary-label)] dark:border-white/[0.1] dark:bg-white/[0.08]"
+                  : "border-transparent bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]",
+            )}
+          >
+            {phase === "connecting" ? (
+              <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
+            ) : (
+              <AudioLines className="size-4 shrink-0" aria-hidden />
+            )}
+          </span>
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col leading-tight">
           <span
             data-testid="one-voice-state-label"
-            className="truncate text-[13px] font-medium"
+            className="truncate text-[14px] font-medium tracking-[-0.01em] text-[color:var(--app-label)]"
           >
             {label}
           </span>
           {statusLine ? (
             <span
               data-testid="one-voice-status-line"
-              className="max-w-[40vw] truncate text-[11px] text-[color:var(--app-secondary-label)]"
+              className="truncate text-[11.5px] leading-[15px] text-[color:var(--app-secondary-label)]"
             >
               {statusLine}
             </span>
           ) : null}
         </span>
+        {phase !== "connecting" ? (
+          <span className="flex w-11 shrink-0 items-center justify-end sm:w-20">
+            {reducedMotion ? (
+              <StaticLevelBar level={level} status={status} />
+            ) : (
+              <AgentVoiceWaveform
+                level={level}
+                status={status}
+                muted={muted}
+                barCount={16}
+                className="h-5 w-full"
+              />
+            )}
+          </span>
+        ) : null}
         {degraded ? (
           <span
             className="inline-flex shrink-0 items-center text-[color:var(--app-warning-deep)] dark:text-[color:var(--app-warning-bright)]"
@@ -218,51 +247,73 @@ export function VoiceStatePill({
           </span>
         ) : null}
       </button>
-      <button
-        type="button"
-        data-testid="one-voice-mute"
-        aria-label={muted ? "Unmute microphone" : "Mute microphone"}
-        aria-pressed={muted}
-        onClick={() => onMute(!muted)}
-        className={cn(
-          ICON_BUTTON,
-          muted &&
-            "text-[color:var(--app-warning-deep)] dark:text-[color:var(--app-warning-bright)]",
-        )}
-      >
-        {muted ? (
-          <MicOff className="h-4 w-4" aria-hidden />
-        ) : (
-          <Mic className="h-4 w-4" aria-hidden />
-        )}
-      </button>
-      {onToggleExpanded ? (
+      <div className="flex shrink-0 items-center">
         <button
           type="button"
-          data-testid="one-voice-toggle-panel"
-          aria-label={expanded ? "Minimize voice panel" : "Expand voice panel"}
-          aria-expanded={Boolean(expanded)}
-          onClick={onToggleExpanded}
-          className={PANEL_TOGGLE_BUTTON}
-        >
-          {expanded ? (
-            <Minimize2 className="h-4 w-4 shrink-0" aria-hidden />
-          ) : (
-            <Maximize2 className="h-4 w-4 shrink-0" aria-hidden />
+          data-testid="one-voice-mute"
+          aria-label={muted ? "Unmute microphone" : "Mute microphone"}
+          aria-pressed={muted}
+          onClick={() => onMute(!muted)}
+          className={cn(
+            ICON_BUTTON,
+            muted
+              ? "text-[color:var(--app-warning-deep)] dark:text-[color:var(--app-warning-bright)]"
+              : "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
           )}
-          <span>{expanded ? "Minimize" : "Expand"}</span>
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              ICON_ORB,
+              muted && "bg-[color:var(--app-warning-deep)]/10 dark:bg-[color:var(--app-warning-bright)]/15",
+            )}
+          >
+            {muted ? (
+              <MicOff className="h-4 w-4" aria-hidden />
+            ) : (
+              <Mic className="h-4 w-4" aria-hidden />
+            )}
+          </span>
         </button>
-      ) : null}
-      <button
-        type="button"
-        data-testid="one-voice-stop"
-        data-native-voice-control-id="one_voice_agent_bar_stop"
-        aria-label="Stop"
-        onClick={onStop}
-        className={cn(ICON_BUTTON, "rounded-r-full")}
-      >
-        <X className="h-4 w-4" aria-hidden />
-      </button>
+        {onToggleExpanded ? (
+          <button
+            type="button"
+            data-testid="one-voice-toggle-panel"
+            aria-label={expanded ? "Minimize voice panel" : "Expand voice panel"}
+            aria-expanded={Boolean(expanded)}
+            onClick={onToggleExpanded}
+            className={PANEL_TOGGLE_BUTTON}
+          >
+            <span aria-hidden="true" className={ICON_ORB}>
+              {expanded ? (
+                <Minimize2 className="h-4 w-4 shrink-0" aria-hidden />
+              ) : (
+                <Maximize2 className="h-4 w-4 shrink-0" aria-hidden />
+              )}
+            </span>
+            <span className="sr-only">{expanded ? "Minimize" : "Expand"}</span>
+          </button>
+        ) : null}
+        {beforeStop}
+        <button
+          type="button"
+          data-testid="one-voice-stop"
+          data-native-voice-control-id="one_voice_agent_bar_stop"
+          aria-label="Stop"
+          onClick={onStop}
+          className={cn(
+            ICON_BUTTON,
+            "rounded-r-full text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] duration-150 group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </span>
+        </button>
+      </div>
     </>
   );
 }

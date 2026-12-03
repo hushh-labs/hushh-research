@@ -128,17 +128,14 @@ const read = (page: Page, selector: string, index = 0) =>
 
 async function assertRosterControls(page: Page) {
   const section = page.getByTestId("one-agents-section");
-  const scheduled = section.getByRole("button", { name: "Scheduled tasks" });
+  await expect(section.getByRole("button", { name: "Scheduled tasks" })).toHaveCount(0);
   const view = section.getByRole("group", { name: "Agent roster view" });
-  const [button, toggle, title, grid] = await Promise.all([
-    scheduled.boundingBox(), view.boundingBox(),
+  const [toggle, title, grid] = await Promise.all([
+    view.boundingBox(),
     section.getByRole("heading").boundingBox(), page.getByTestId("one-agents-grid").boundingBox(),
   ]);
-  expect(button!.width).toBeGreaterThanOrEqual(44);
-  expect(button!.height).toBeGreaterThanOrEqual(44);
-  expect(button!.x + button!.width).toBeLessThanOrEqual(toggle!.x);
-  expect(title!.x + title!.width).toBeLessThanOrEqual(button!.x);
-  expect(Math.abs(button!.y + button!.height / 2 - toggle!.y - toggle!.height / 2)).toBeLessThanOrEqual(1);
+  expect(title!.x + title!.width).toBeLessThanOrEqual(toggle!.x);
+  expect(Math.abs(title!.y + title!.height / 2 - toggle!.y - toggle!.height / 2)).toBeLessThanOrEqual(1);
   expect(Math.abs(title!.x - grid!.x)).toBeLessThanOrEqual(1);
   const glyph = (name: string) => section.getByRole("link", { name }).locator("svg").evaluate(node => node.innerHTML);
   expect(await glyph("Open Files")).not.toBe(await glyph("Open Messages"));

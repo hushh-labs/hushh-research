@@ -60,20 +60,26 @@ async def start_browser_task(
     goal: str,
     allowed_origins: list[str] | None = None,
     fields: list[InformationField] | None = None,
+    start_paused: bool = False,
 ) -> dict:
-    """Ask the native browser specialist to start one explicit owner task.
+    """Ask the native browser specialist to start or continue one explicit owner task.
 
-    Reuse request_id only for the identical creation request. allowed_origins
-    may list explicit public origins or be omitted when open public HTTPS
-    browsing is qualified behind Sentinel. Select only exact non-secret
-    field scopes/revisions already granted to the browser specialist; never
-    put a raw password, sign-in secret or provider key in the goal. When the
-    owner asks to sign in using a saved website login, preserve that sign-in
-    intent in goal so the browser specialist invokes its saved-login hand
-    (owner Allow still gates any credential lease in the UI). Browser controls
-    and private reviews are exclusively the authenticated owner's UI. This hand
-    returns invocation metadata only, never website content, screenshots, owner
-    values, private approval terms or an unapproved summary for One's model.
+    Reuse request_id only for the identical creation request. Set
+    start_paused=True when the owner asks simply to launch or open an
+    interactive browser without a specific site or automated task yet; the
+    browser stays open under owner control and follow-up chat instructions
+    seamlessly continue that same live browser session without needing to close
+    it first. allowed_origins may list explicit public origins or be omitted
+    when open public HTTPS browsing is qualified behind Sentinel. Select only
+    exact non-secret field scopes/revisions already granted to the browser
+    specialist; never put a raw password, sign-in secret or provider key in the
+    goal. When the owner asks to sign in using a saved website login, preserve
+    that sign-in intent in goal so the browser specialist invokes its
+    saved-login hand (owner Allow still gates any credential lease in the UI).
+    Browser controls and private reviews are exclusively the authenticated
+    owner's UI. This hand returns invocation metadata only, never website
+    content, screenshots, owner values, private approval terms or an unapproved
+    summary for One's model.
     """
     current = _invocation.get()
     if current is None:
@@ -85,6 +91,7 @@ async def start_browser_task(
             goal=goal,
             allowed_origins=tuple(allowed_origins or ()),
             fields=tuple(fields or ()),
+            start_paused=bool(start_paused),
         )
         receipt = await runtime.delegate(owner, request)
         return {"status": "accepted", **receipt.model_dump(mode="json")}

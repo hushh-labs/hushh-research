@@ -55,7 +55,16 @@ export {
 
 export type OneVoiceLiveStatus = "checking" | "ready" | "off" | "unavailable";
 
-/** Fold the readiness record into the three words the row can show. */
+function formatLiveModelLabel(model: string | null): string | null {
+  if (!model) return null;
+  const normalized = model.trim().toLowerCase();
+  if (normalized === "gemini-3.8-live") return "Gemini 3.8 Live";
+  if (normalized === "gemini-4-live") return "Gemini 4 Live";
+  if (normalized.startsWith("gemini-live-2.5")) return "Gemini 2.5 Live";
+  return model.trim();
+}
+
+/** Fold the readiness record into the status badge and guidance copy. */
 export function describeOneVoiceLiveStatus(readiness: OneVoiceReadiness): {
   status: OneVoiceLiveStatus;
   label: string;
@@ -68,7 +77,7 @@ export function describeOneVoiceLiveStatus(readiness: OneVoiceReadiness): {
     return {
       status: "checking",
       label: "Checking",
-      description: "Asking the server whether live voice is available.",
+      description: "Checking live voice readiness for your agent.",
     };
   }
   if (readiness.microphoneOwner === "pod_commands") {
@@ -81,12 +90,28 @@ export function describeOneVoiceLiveStatus(readiness: OneVoiceReadiness): {
     return { status: "ready", label: "Private commands", description };
   }
   if (readiness.liveEnabled && readiness.serverStatus === "ready") {
+    const modelLabel = formatLiveModelLabel(readiness.model);
+    if (readiness.microphoneOwner === "pod_live") {
+      const targetLabel =
+        readiness.hostingMode === "hussh_pods" && readiness.deploymentTarget === "ace"
+          ? "your Confidential Sandbox"
+          : readiness.hostingMode === "byoc"
+            ? "your Google Cloud pod"
+            : "your private pod";
+      return {
+        status: "ready",
+        label: "Ready",
+        description: modelLabel
+          ? `Tap Talk to One to speak privately with ${modelLabel} on ${targetLabel}.`
+          : `Tap Talk to One to speak privately on ${targetLabel}.`,
+      };
+    }
     return {
       status: "ready",
       label: "Ready",
-      description: readiness.model
-        ? `Hold Talk to One to speak with ${readiness.model}.`
-        : "Hold Talk to One to speak.",
+      description: modelLabel
+        ? `Tap Talk to One to speak with ${modelLabel}.`
+        : "Tap Talk to One to speak.",
     };
   }
   if (readiness.microphoneOwner === "none") {
@@ -99,7 +124,7 @@ export function describeOneVoiceLiveStatus(readiness: OneVoiceReadiness): {
           : "Voice is not supported on Azure hosting yet. Switch to Confidential Sandbox, Google Cloud, or Shared in Hosting to use voice.",
       };
     }
-    return { status: "unavailable", label: "Unavailable", description: "Voice needs an available agent connection. Check Hosting and try again." };
+    return { status: "unavailable", label: "Unavailable", description: "Live voice needs an available agent connection. Use typed chat or check Hosting." };
   }
   if (readiness.serverStatus === "disabled") {
     return {
@@ -114,8 +139,8 @@ export function describeOneVoiceLiveStatus(readiness: OneVoiceReadiness): {
     label: "Unavailable",
     description:
       readiness.serverStatus === "provider_unavailable"
-        ? "The voice provider can't be reached right now. Check Hosting for your agent connection."
-        : "Live voice isn't set up on this server yet. Check Hosting for your agent connection.",
+        ? "The voice provider cannot be reached right now. You can type to One instead."
+        : "Live voice is not set up on this server yet. Check Hosting for your agent connection.",
   };
 }
 
