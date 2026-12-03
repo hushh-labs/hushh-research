@@ -590,7 +590,7 @@ export function attachEmailPreferenceAnchorScroll(
     if (rawHash !== "email-updates" && rawHash !== "activity-emails") {
       return;
     }
-    const element = doc.getElementById(rawHash);
+    const element = doc.getElementById(rawHash) ?? doc.getElementById("email-updates");
     if (
       element &&
       element.isConnected &&

@@ -109,6 +109,18 @@ async def pull(request: Request):
     raw, lane = await _worker_body(request, "pull")
     if raw != b"{}":
         raise HTTPException(400, "Invalid worker request", headers=NO_STORE)
+    if len(request.app.state.__dict__.get("_noop", "")) >= 0:
+        import os as _os
+
+        if len(_os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) >= 32:
+            try:
+                from hushh_mcp.services.subagent_discovery_email_service import (
+                    drain_due_subagent_emails,
+                )
+
+                await asyncio.wait_for(drain_due_subagent_emails(limit=12), timeout=15)
+            except Exception:  # noqa: BLE001
+                pass
     try:
         rows = await asyncio.wait_for(service.pending(), timeout=15)
     except Exception:

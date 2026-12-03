@@ -331,6 +331,62 @@ async def send_first_account_welcome(
         ) from exc
 
 
+class SubagentTouchPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    subagent: str = Field(min_length=1, max_length=256)
+
+
+@router.post("/subagent-touch", include_in_schema=False)
+@limiter.limit("30/minute")
+async def record_account_subagent_touch(
+    request: Request,
+    payload: SubagentTouchPayload,
+    response: Response,
+    uid: str = Depends(require_firebase_auth_read_only),
+):
+    """Durably enqueue the owner's 1-minute first-use discovery email for `subagent`."""
+    from hushh_mcp.services.subagent_discovery_email_service import record_subagent_touch
+
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    app = get_firebase_auth_app()
+    if app is None:
+        return {"queued": False, "reason": "identity_unavailable"}
+    try:
+        return await asyncio.wait_for(
+            record_subagent_touch(uid, payload.subagent, app=app),
+            timeout=10,
+        )
+    except Exception:
+        logger.warning("subagent_touch.failed")
+        return {"queued": False, "reason": "temporarily_unavailable"}
+
+
+@router.post("/subagent-email/settle", include_in_schema=False)
+@limiter.limit("20/minute")
+async def settle_account_subagent_email(
+    request: Request,
+    response: Response,
+    uid: str = Depends(require_firebase_auth_read_only),
+):
+    """Settle any due (`>=60s`) subagent discovery email for the signed-in owner."""
+    from hushh_mcp.services.subagent_discovery_email_service import drain_due_subagent_emails
+
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    app = get_firebase_auth_app()
+    if app is None:
+        return {"sent": 0, "suppressed": 0, "uncertain": 0, "skipped": 0}
+    try:
+        return await asyncio.wait_for(
+            drain_due_subagent_emails(owner_id=uid, limit=5, app=app),
+            timeout=20,
+        )
+    except Exception:
+        logger.warning("subagent_settle.failed")
+        return {"sent": 0, "suppressed": 0, "uncertain": 0, "skipped": 0}
+
+
 @router.post("/welcome/unsubscribe", include_in_schema=False)
 @limiter.limit("20/minute", key_func=get_trusted_forwarded_client_ip)
 async def unsubscribe_welcome_email(request: Request, token: str = ""):
@@ -500,6 +556,15 @@ async def drain_account_deletion_cleanup(
         ) from None
     if report.paused_reason is not None:
         await report_paused_drain(report.paused_reason)
+    elif len(os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) >= 32:
+        try:
+            from hushh_mcp.services.subagent_discovery_email_service import (
+                drain_due_subagent_emails,
+            )
+
+            await asyncio.wait_for(drain_due_subagent_emails(limit=10), timeout=18)
+        except Exception:  # noqa: BLE001
+            logger.debug("subagent_email.opportunistic_cleanup_drain_skipped", exc_info=True)
     logger.info(
         "account_deletion.cleanup_scheduler_completed settled=%s limit=%s paused_reason=%s",
         report.settled,
@@ -513,6 +578,21 @@ async def drain_account_deletion_cleanup(
         "paused": report.paused_reason is not None,
         "paused_reason": report.paused_reason,
     }
+
+
+@router.post("/subagent-email/drain", include_in_schema=False)
+async def drain_subagent_discovery_emails_route(
+    response: Response,
+    limit: int = Query(default=15, ge=1, le=50),
+    _authorized: None = Depends(_require_account_deletion_cleanup_auth),
+):
+    """Bounded OIDC Cloud Scheduler sweep for due (`>=60s`) subagent discovery emails."""
+    from hushh_mcp.services.subagent_discovery_email_service import drain_due_subagent_emails
+
+    response.headers["Cache-Control"] = "private, no-store"
+    app = get_firebase_auth_app()
+    counts = await drain_due_subagent_emails(limit=limit, app=app)
+    return {"success": True, **counts}
 
 
 async def _require_session_status_auth(

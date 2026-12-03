@@ -108,7 +108,7 @@ describe("One-domain email unsubscribe flow", () => {
     expect(classifyEmailUnsubscribeToken("native-unsubscribe-token")).toBeNull();
 
     expect(manageHrefForCategory("activity")).toBe(
-      "/one/profile/account#activity-emails",
+      "/one/profile/account#email-updates",
     );
     expect(manageHrefForCategory("updates")).toBe(
       "/one/profile/account#email-updates",
@@ -252,7 +252,7 @@ describe("One-domain email unsubscribe flow", () => {
       version: 1,
       unsubscribed: true,
       category: "activity",
-      manageHref: "/one/profile/account#activity-emails",
+      manageHref: "/one/profile/account#email-updates",
     });
 
     const boundary = "----HusshRfc8058Boundary";
@@ -610,12 +610,6 @@ describe("One-domain email unsubscribe flow", () => {
     emailUpdatesCard.scrollIntoView = scrollEmailUpdates;
     detachedHost.appendChild(emailUpdatesCard);
 
-    const activityEmailsCard = document.createElement("section");
-    activityEmailsCard.id = "activity-emails";
-    const scrollActivityEmails = vi.fn();
-    activityEmailsCard.scrollIntoView = scrollActivityEmails;
-    detachedHost.appendChild(activityEmailsCard);
-
     window.location.hash = "#email-updates";
     const detach = attachEmailPreferenceAnchorScroll(window, document);
 
@@ -632,11 +626,10 @@ describe("One-domain email unsubscribe flow", () => {
     expect(scrollEmailUpdates).toHaveBeenCalledTimes(1);
     expect(scrollEmailUpdates).toHaveBeenCalledWith({ block: "start" });
 
-    // Reopening Account from heldLocation with #activity-emails fires PROFILE_PANE_SHOWN_EVENT
+    // Legacy #activity-emails hash falls back to #email-updates when reopened
     window.location.hash = "#activity-emails";
     window.dispatchEvent(new CustomEvent(PROFILE_PANE_SHOWN_EVENT));
-    expect(scrollActivityEmails).toHaveBeenCalledTimes(1);
-    expect(scrollActivityEmails).toHaveBeenCalledWith({ block: "start" });
+    expect(scrollEmailUpdates).toHaveBeenCalledTimes(2);
 
     detach();
     detachedHost.remove();
