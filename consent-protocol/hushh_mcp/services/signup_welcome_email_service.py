@@ -20,9 +20,11 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from typing import Any, Literal
+from uuid import UUID
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -141,21 +143,55 @@ def welcome_unsubscribe_authority() -> tuple[str, str]:
     return lane, secret
 
 
+@dataclass(frozen=True, slots=True)
+class _WelcomeUnsubscribeClaims:
+    owner_hash: str
+    issued_at: datetime
+    bound: bool
+    marketing_generation: UUID | None
+    attempt_generation: UUID | None
+
+
 def build_welcome_unsubscribe_token(
     owner_id: str,
     *,
     issued_at: int | None = None,
+    issued_at_us: int | None = None,
+    marketing_generation: UUID | str | None = None,
+    attempt_generation: UUID | str | None = None,
+    enrollment_bound: bool = False,
 ) -> str:
-    """Mint a lane/project-pinned, timestamp-fenced opt-out token for `owner_id`."""
+    """Mint a lane/project-pinned, enrollment- and timestamp-fenced opt-out token."""
     lane, secret = welcome_unsubscribe_authority()
     cleaned_owner = str(owner_id or "").strip()
     if not 1 <= len(cleaned_owner) <= 128:
         raise ValueError("Invalid application owner ID")
-    stamp = int(time.time()) if issued_at is None else int(issued_at)
-    if not 1 <= stamp <= 9_999_999_999:
-        raise ValueError("Invalid unsubscribe timestamp")
     owner_hash = account_deletion_user_hash(cleaned_owner).removeprefix("sha256:")
-    payload = f"{owner_hash}.{stamp}"
+
+    use_bound = (
+        enrollment_bound
+        or issued_at_us is not None
+        or marketing_generation is not None
+        or attempt_generation is not None
+    )
+    if use_bound:
+        if issued_at_us is not None:
+            stamp_us = int(issued_at_us)
+        elif issued_at is not None:
+            stamp_us = int(issued_at) * 1_000_000 + 999_999
+        else:
+            stamp_us = int(time.time() * 1_000_000)
+        if not 1_000_000 <= stamp_us <= 9_999_999_999_999_999:
+            raise ValueError("Invalid unsubscribe timestamp")
+        mkt_hex = UUID(str(marketing_generation)).hex if marketing_generation else "0"
+        att_hex = UUID(str(attempt_generation)).hex if attempt_generation else "0"
+        payload = f"{owner_hash}.{stamp_us}.{mkt_hex}.{att_hex}"
+    else:
+        stamp = int(time.time()) if issued_at is None else int(issued_at)
+        if not 1 <= stamp <= 9_999_999_999:
+            raise ValueError("Invalid unsubscribe timestamp")
+        payload = f"{owner_hash}.{stamp}"
+
     signature = hmac.new(
         secret.encode("utf-8"),
         f"welcome-email-unsubscribe.{lane}.{payload}".encode("utf-8"),
@@ -164,41 +200,84 @@ def build_welcome_unsubscribe_token(
     return f"welcome.{payload}.{signature}"
 
 
+def _parse_welcome_unsubscribe_token(token: str) -> _WelcomeUnsubscribeClaims:
+    lane, secret = welcome_unsubscribe_authority()
+    cleaned = str(token or "").strip()
+
+    legacy_match = re.fullmatch(
+        r"welcome\.([0-9a-f]{64})\.([1-9][0-9]{0,9})\.([0-9a-f]{64})",
+        cleaned,
+    )
+    if legacy_match:
+        owner_hash, stamp_text, signature = legacy_match.groups()
+        stamp = int(stamp_text)
+        if stamp > int(time.time()) + _MAX_TOKEN_CLOCK_SKEW_SECONDS:
+            raise ValueError("Invalid unsubscribe link")
+        payload = f"{owner_hash}.{stamp}"
+        expected = hmac.new(
+            secret.encode("utf-8"),
+            f"welcome-email-unsubscribe.{lane}.{payload}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError("Invalid unsubscribe link")
+        return _WelcomeUnsubscribeClaims(
+            owner_hash=owner_hash,
+            issued_at=datetime.fromtimestamp(stamp, tz=timezone.utc),
+            bound=False,
+            marketing_generation=None,
+            attempt_generation=None,
+        )
+
+    bound_match = re.fullmatch(
+        r"welcome\.([0-9a-f]{64})\.([1-9][0-9]{6,15})\.(0|[0-9a-f]{32})\.(0|[0-9a-f]{32})\.([0-9a-f]{64})",
+        cleaned,
+    )
+    if bound_match:
+        owner_hash, stamp_us_text, mkt_hex, att_hex, signature = bound_match.groups()
+        stamp_us = int(stamp_us_text)
+        max_allowed_us = (int(time.time()) + _MAX_TOKEN_CLOCK_SKEW_SECONDS) * 1_000_000 + 999_999
+        if stamp_us > max_allowed_us:
+            raise ValueError("Invalid unsubscribe link")
+        payload = f"{owner_hash}.{stamp_us}.{mkt_hex}.{att_hex}"
+        expected = hmac.new(
+            secret.encode("utf-8"),
+            f"welcome-email-unsubscribe.{lane}.{payload}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError("Invalid unsubscribe link")
+        return _WelcomeUnsubscribeClaims(
+            owner_hash=owner_hash,
+            issued_at=datetime.fromtimestamp(stamp_us / 1_000_000, tz=timezone.utc),
+            bound=True,
+            marketing_generation=None if mkt_hex == "0" else UUID(hex=mkt_hex),
+            attempt_generation=None if att_hex == "0" else UUID(hex=att_hex),
+        )
+
+    raise ValueError("Invalid unsubscribe link")
+
+
 def verify_welcome_unsubscribe_token(token: str) -> tuple[str, datetime]:
     """Validate token and return `(owner_hash_hex, issued_at_utc)`.
 
     Raises `PermissionError` when lane secret authority is unconfigured (503)
     and `ValueError` when the token format, timestamp, or HMAC is invalid (400).
     """
-    lane, secret = welcome_unsubscribe_authority()
-    cleaned = str(token or "").strip()
-    if not re.fullmatch(r"welcome\.[0-9a-f]{64}\.[1-9][0-9]{0,9}\.[0-9a-f]{64}", cleaned):
-        raise ValueError("Invalid unsubscribe link")
-    _, owner_hash, stamp_text, signature = cleaned.split(".")
-    stamp = int(stamp_text)
-    if stamp > int(time.time()) + _MAX_TOKEN_CLOCK_SKEW_SECONDS:
-        raise ValueError("Invalid unsubscribe link")
-    payload = f"{owner_hash}.{stamp}"
-    expected = hmac.new(
-        secret.encode("utf-8"),
-        f"welcome-email-unsubscribe.{lane}.{payload}".encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-    if not hmac.compare_digest(signature, expected):
-        raise ValueError("Invalid unsubscribe link")
-    return owner_hash, datetime.fromtimestamp(stamp, tz=timezone.utc)
+    claims = _parse_welcome_unsubscribe_token(token)
+    return claims.owner_hash, claims.issued_at
 
 
 async def unsubscribe_welcome_followups(token: str) -> dict[str, Any]:
-    """Handle 1-click One-domain opt-out with owner hash + issued-at consent fence.
+    """Handle 1-click One-domain opt-out bound to exact enrollment generations + consent fence.
 
     Database or pool failures are intentionally never swallowed so callers
     surface `503` instead of a false-positive `200`.
     """
     from db.connection import get_pool
 
-    owner_hash, issued_at = verify_welcome_unsubscribe_token(token)
-    owner_hash_prefixed = f"sha256:{owner_hash}"
+    claims = _parse_welcome_unsubscribe_token(token)
+    owner_hash_prefixed = f"sha256:{claims.owner_hash}"
     pool = await get_pool()
     async with pool.acquire(timeout=5) as conn, conn.transaction():
         row = await conn.fetchrow(
@@ -231,15 +310,30 @@ async def unsubscribe_welcome_followups(token: str) -> dict[str, Any]:
             uid,
             timeout=5,
         )
-        changed_mkt = await conn.fetchrow(
-            """UPDATE one_marketing_preferences
-               SET enabled=FALSE, revision=revision+1, chosen_at=NOW(), surface='email_link'
-               WHERE user_id=$1 AND enabled AND consent_at <= $2
-               RETURNING revision""",
-            uid,
-            issued_at,
-            timeout=5,
-        )
+        changed_mkt = None
+        if claims.bound:
+            if claims.marketing_generation is not None:
+                changed_mkt = await conn.fetchrow(
+                    """UPDATE one_marketing_preferences
+                       SET enabled=FALSE, revision=revision+1, chosen_at=NOW(), surface='email_link'
+                       WHERE user_id=$1 AND enabled AND generation=$2 AND consent_at <= $3
+                       RETURNING revision""",
+                    uid,
+                    claims.marketing_generation,
+                    claims.issued_at,
+                    timeout=5,
+                )
+        else:
+            changed_mkt = await conn.fetchrow(
+                """UPDATE one_marketing_preferences
+                   SET enabled=FALSE, revision=revision+1, chosen_at=NOW(), surface='email_link'
+                   WHERE user_id=$1 AND enabled AND consent_at <= $2
+                   RETURNING revision""",
+                uid,
+                claims.issued_at,
+                timeout=5,
+            )
+
         changed_attempt = None
         if has_attempt_prefs:
             await conn.execute(
@@ -247,15 +341,29 @@ async def unsubscribe_welcome_followups(token: str) -> dict[str, Any]:
                 uid,
                 timeout=5,
             )
-            changed_attempt = await conn.fetchrow(
-                """UPDATE one_attempt_email_preferences
-                   SET enabled=FALSE, revision=revision+1, chosen_at=NOW()
-                   WHERE user_id=$1 AND enabled AND (consent_at IS NULL OR consent_at <= $2)
-                   RETURNING revision""",
-                uid,
-                issued_at,
-                timeout=5,
-            )
+            if claims.bound:
+                if claims.attempt_generation is not None:
+                    changed_attempt = await conn.fetchrow(
+                        """UPDATE one_attempt_email_preferences
+                           SET enabled=FALSE, revision=revision+1, chosen_at=NOW()
+                           WHERE user_id=$1 AND enabled AND generation=$2
+                             AND (consent_at IS NULL OR consent_at <= $3)
+                           RETURNING revision""",
+                        uid,
+                        claims.attempt_generation,
+                        claims.issued_at,
+                        timeout=5,
+                    )
+            else:
+                changed_attempt = await conn.fetchrow(
+                    """UPDATE one_attempt_email_preferences
+                       SET enabled=FALSE, revision=revision+1, chosen_at=NOW()
+                       WHERE user_id=$1 AND enabled AND (consent_at IS NULL OR consent_at <= $2)
+                       RETURNING revision""",
+                    uid,
+                    claims.issued_at,
+                    timeout=5,
+                )
     return {
         "version": 1,
         "unsubscribed": True,
@@ -368,6 +476,10 @@ class SignupWelcomeEmailService:
         user_id: str,
         display_name: str | None = None,
         issued_at: int | None = None,
+        issued_at_us: int | None = None,
+        marketing_generation: UUID | str | None = None,
+        attempt_generation: UUID | str | None = None,
+        enrollment_bound: bool = False,
         delivery_mode: str | None = None,
         test_to_email: str | None = None,
         variant: WelcomeVariant = "welcome_option_a",
@@ -379,7 +491,14 @@ class SignupWelcomeEmailService:
         try:
             lane, _ = welcome_unsubscribe_authority()
             one_origin = resolve_one_public_origin(lane)
-            unsub_token = build_welcome_unsubscribe_token(user_id, issued_at=issued_at)
+            unsub_token = build_welcome_unsubscribe_token(
+                user_id,
+                issued_at=issued_at,
+                issued_at_us=issued_at_us,
+                marketing_generation=marketing_generation,
+                attempt_generation=attempt_generation,
+                enrollment_bound=enrollment_bound,
+            )
         except PermissionError as exc:
             raise SupportEmailNotConfiguredError(
                 "One welcome unsubscribe secret is not configured."
@@ -730,13 +849,14 @@ async def deliver_first_account_welcome(
             logger.warning("account_welcome.claim_failed error_type=%s", type(exc).__name__)
             return {"status": "uncertain"}
 
-        if uses_canonical_db_runner:
+        enrollment: dict[str, Any] | None = None
+        if legacy_notice_sender is None:
             try:
                 from hushh_mcp.services.subagent_discovery_email_service import (
                     ensure_default_subagent_email_enrollment,
                 )
 
-                await ensure_default_subagent_email_enrollment(
+                enrollment = await ensure_default_subagent_email_enrollment(
                     cleaned_owner,
                     verified_email=resolved_email,
                 )
@@ -754,6 +874,25 @@ async def deliver_first_account_welcome(
                 if prepared_variants is None or prepared_token is None:
                     return {"status": "failed"}
                 selected_raw = prepared_variants.get(chosen_variant)
+                if enrollment is not None:
+                    consent_dt = enrollment.get("consent_at")
+                    stamp_us = max(max(1, current_now_ms) * 1_000, int(time.time() * 1_000_000))
+                    if isinstance(consent_dt, datetime):
+                        stamp_us = max(stamp_us, int(consent_dt.timestamp() * 1_000_000) + 1)
+                    bound_message = await run_in_threadpool(
+                        get_signup_welcome_email_service().build_message,
+                        to_email=resolved_email,
+                        user_id=cleaned_owner,
+                        display_name=display_name,
+                        issued_at_us=stamp_us,
+                        marketing_generation=enrollment.get("marketing_generation"),
+                        attempt_generation=enrollment.get("permission_generation"),
+                        enrollment_bound=True,
+                        variant=chosen_variant,
+                    )
+                    selected_raw = base64.urlsafe_b64encode(bound_message.as_bytes()).decode(
+                        "utf-8"
+                    )
                 if not selected_raw:
                     return {"status": "failed"}
                 await run_in_threadpool(

@@ -628,3 +628,300 @@ def test_welcome_unsubscribe_multipart_form_data_and_plg_isolation_controls(
     with pytest.raises(HTTPException) as prod_exc:
         _owner_export_scope("production")
     assert prod_exc.value.status_code == 404
+
+
+def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_later_reoptin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression for Finding 2: welcome token revokes post-claim DB enrollment and spares re-opt-in."""
+    import re
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from firebase_admin import auth as firebase_auth
+
+    from hushh_mcp.services import marketing_preferences, subagent_discovery_email_service
+    from hushh_mcp.services.signup_welcome_email_service import unsubscribe_welcome_followups
+
+    _configure_lane_authority(monkeypatch, lane="uat")
+    owner_id = "acct_44444444444444444444444444444444"
+    firebase_uid = "firebase-uid-4444"
+    owner_hash = account_deletion_user_hash(owner_id)
+    now_ms = 1_700_000_500_000
+    # Simulate PostgreSQL NOW() executing 650ms AFTER `now_ms // 1000`
+    db_clock = {"now": datetime.fromtimestamp(1_700_000_500.650421, tz=timezone.utc)}
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_owner_admission.firebase_uid_for_owner_read",
+        lambda uid: firebase_uid if uid == owner_id else uid,
+    )
+    claims: dict[str, object] = {}
+    monkeypatch.setattr(
+        firebase_auth,
+        "get_user",
+        lambda uid, **_kw: SimpleNamespace(
+            uid=uid,
+            disabled=False,
+            user_metadata=SimpleNamespace(
+                creation_timestamp=now_ms - 2_000,
+                last_sign_in_timestamp=None,
+            ),
+            custom_claims=claims,
+            email_verified=True,
+            email="subsecond@hushh.ai",
+            display_name="Subsecond Signup",
+            provider_data=[],
+        ),
+    )
+
+    state: dict[str, dict[str, object] | None] = {
+        "mkt": None,
+        "attempt": None,
+        "epoch": {"generation": uuid4()},
+    }
+
+    class FakeTx:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class FakeConn:
+        def transaction(self) -> FakeTx:
+            return FakeTx()
+
+        async def execute(self, sql: str, *args, **_kwargs):
+            if "INSERT INTO one_attempt_email_preferences" in sql and "ON CONFLICT" in sql:
+                # Re-opt-in branch inside marketing_preferences.choose_preference
+                state["attempt"] = {
+                    "user_id": args[0],
+                    "user_hash": owner_hash,
+                    "enabled": True,
+                    "delivery_blocked": False,
+                    "revision": (int(state["attempt"]["revision"]) + 1) if state["attempt"] else 1,
+                    "generation": args[1],
+                    "activity_generation": args[2],
+                    "email_hash": args[3],
+                    "consent_at": db_clock["now"],
+                    "chosen_at": db_clock["now"],
+                }
+            return "OK"
+
+        async def fetchval(self, sql: str, *_args, **_kwargs):
+            if "to_regclass" in sql:
+                return True
+            if "INSERT INTO one_product_activity_epochs" in sql:
+                return state["epoch"]["generation"]
+            return None
+
+        async def fetchrow(self, sql: str, *args, **_kwargs):
+            if "SELECT user_id FROM one_marketing_preferences WHERE user_hash=$1" in sql:
+                if state["mkt"] and args[0] == owner_hash:
+                    return {"user_id": owner_id}
+                return None
+            if "SELECT user_id FROM one_attempt_email_preferences WHERE user_hash=$1" in sql:
+                if state["attempt"] and args[0] == owner_hash:
+                    return {"user_id": owner_id}
+                return None
+            if "SELECT * FROM one_marketing_preferences WHERE user_id=$1" in sql:
+                return state["mkt"]
+            if "SELECT * FROM one_attempt_email_preferences WHERE user_id=$1" in sql:
+                return state["attempt"]
+            if "INSERT INTO one_marketing_preferences" in sql and "surface) VALUES" not in sql:
+                if "ON CONFLICT(user_id) DO UPDATE SET user_id=EXCLUDED.user_id" in sql:
+                    if state["mkt"] is None:
+                        state["mkt"] = {
+                            "user_id": args[0],
+                            "user_hash": args[1],
+                            "enabled": True,
+                            "frequency": "weekly",
+                            "revision": 1,
+                            "generation": args[2],
+                            "disclosure_version": args[3],
+                            "email_hash": args[4],
+                            "consent_at": db_clock["now"],
+                            "chosen_at": db_clock["now"],
+                        }
+                    return state["mkt"]
+                # marketing_preferences.choose_preference upsert
+                renewed = bool(args[8])
+                state["mkt"] = {
+                    "user_id": args[0],
+                    "user_hash": args[1],
+                    "enabled": bool(args[2]),
+                    "frequency": args[3],
+                    "revision": int(args[4]),
+                    "generation": args[5],
+                    "disclosure_version": args[6],
+                    "email_hash": args[7],
+                    "consent_at": db_clock["now"] if renewed else args[9],
+                    "chosen_at": db_clock["now"],
+                }
+                return state["mkt"]
+            if "INSERT INTO one_attempt_email_preferences" in sql and "RETURNING *" in sql:
+                state["attempt"] = {
+                    "user_id": args[0],
+                    "user_hash": owner_hash,
+                    "enabled": True,
+                    "delivery_blocked": False,
+                    "revision": 1,
+                    "generation": args[1],
+                    "activity_generation": args[2],
+                    "email_hash": args[3],
+                    "consent_at": db_clock["now"],
+                    "chosen_at": db_clock["now"],
+                }
+                return state["attempt"]
+            if "UPDATE one_marketing_preferences" in sql and "generation=$2" in sql:
+                mkt = state["mkt"]
+                if (
+                    mkt
+                    and mkt["enabled"]
+                    and mkt["generation"] == args[1]
+                    and mkt["consent_at"] <= args[2]
+                ):
+                    mkt["enabled"] = False
+                    mkt["revision"] = int(mkt["revision"]) + 1
+                    return {"revision": mkt["revision"]}
+                return None
+            if "UPDATE one_attempt_email_preferences" in sql and "generation=$2" in sql:
+                att = state["attempt"]
+                if (
+                    att
+                    and att["enabled"]
+                    and att["generation"] == args[1]
+                    and (att["consent_at"] is None or att["consent_at"] <= args[2])
+                ):
+                    att["enabled"] = False
+                    att["revision"] = int(att["revision"]) + 1
+                    return {"revision": att["revision"]}
+                return None
+            return None
+
+    class FakeAcquire:
+        async def __aenter__(self):
+            return FakeConn()
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class FakePool:
+        def acquire(self, **_kwargs):
+            return FakeAcquire()
+
+    async def fake_get_pool():
+        return FakePool()
+
+    monkeypatch.setattr("db.connection.get_pool", fake_get_pool)
+    monkeypatch.setattr(marketing_preferences, "get_pool", fake_get_pool)
+    monkeypatch.setattr(
+        welcome_service.AccountDeletionLifecycleService,
+        "active_projection_user_ids",
+        lambda _conn, *, user_ids: asyncio.sleep(0, result=set(user_ids)),
+    )
+    monkeypatch.setattr(
+        subagent_discovery_email_service.AccountDeletionLifecycleService,
+        "active_projection_user_ids",
+        lambda _conn, *, user_ids: asyncio.sleep(0, result=set(user_ids)),
+    )
+    monkeypatch.setattr(
+        marketing_preferences,
+        "_active_owner",
+        lambda _conn, _uid: asyncio.sleep(0),
+    )
+    monkeypatch.setattr(
+        marketing_preferences,
+        "verified_recipient",
+        lambda _uid: asyncio.sleep(
+            0,
+            result={
+                "email": "subsecond@hushh.ai",
+                "email_hash": marketing_preferences._email_hash("subsecond@hushh.ai"),
+                "name": "Subsecond Signup",
+                "created_at": db_clock["now"],
+            },
+        ),
+    )
+
+    sent_envelopes: list[bytes] = []
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.trust_env = True
+
+        def __enter__(self) -> "FakeSession":
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def mount(self, *_args, **_kwargs) -> None:
+            return None
+
+        def post(self, _url: str, *, json: dict, **_kwargs):
+            sent_envelopes.append(base64.urlsafe_b64decode(json["raw"] + "==="))
+            return SimpleNamespace(status_code=200, json=lambda: {"id": "gmail-welcome-subsec"})
+
+    monkeypatch.setattr(welcome_service.requests, "Session", FakeSession)
+    monkeypatch.setattr(
+        welcome_service,
+        "get_signup_welcome_email_service",
+        lambda: SignupWelcomeEmailService(
+            token_provider=SimpleNamespace(_get=lambda: "delegated-one-token")
+        ),
+    )
+
+    async def fake_mutation_runner(target_owner: str, *, operation, **_kwargs):
+        assert target_owner == owner_id
+        return account.account_firebase_mutations.FirebaseMutationResult(
+            operation(firebase_uid), settled=True
+        )
+
+    fake_app = SimpleNamespace(project_id="hushh-pda-uat")
+    result = asyncio.run(
+        deliver_first_account_welcome(
+            owner_id,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms,
+        )
+    )
+    assert result["status"] == "sent"
+    assert state["mkt"] is not None and state["mkt"]["enabled"] is True
+    assert state["attempt"] is not None and state["attempt"]["enabled"] is True
+
+    mime = message_from_bytes(sent_envelopes[0], policy=email_default_policy)
+    list_unsub = str(mime["List-Unsubscribe"])
+    match = re.search(r"/email/unsubscribe/(welcome\.[^>]+)", list_unsub)
+    assert match is not None
+    welcome_token = match.group(1)
+    assert len(welcome_token) <= 220
+
+    # 1. Clicking welcome unsubscribe revokes BOTH enrolled preferences (`revoked: True`)
+    unsub_res = asyncio.run(unsubscribe_welcome_followups(welcome_token))
+    assert unsub_res == {"version": 1, "unsubscribed": True, "revoked": True}
+    assert state["mkt"]["enabled"] is False
+    assert state["attempt"]["enabled"] is False
+
+    # 2. Negative control: explicit re-opt-in within the exact same second (+100ms) is protected
+    db_clock["now"] = db_clock["now"] + timedelta(milliseconds=100)
+    reopted = asyncio.run(
+        marketing_preferences.choose_preference(
+            owner_id,
+            enabled=True,
+            frequency="weekly",
+            expected_revision=int(state["mkt"]["revision"]),
+            disclosure_version=marketing_preferences.DISCLOSURE_VERSION,
+            surface="account",
+        )
+    )
+    assert reopted["enabled"] is True
+    assert state["mkt"]["enabled"] is True
+    assert state["attempt"]["enabled"] is True
+
+    stale_replay = asyncio.run(unsubscribe_welcome_followups(welcome_token))
+    assert stale_replay == {"version": 1, "unsubscribed": True, "revoked": False}
+    assert state["mkt"]["enabled"] is True
+    assert state["attempt"]["enabled"] is True
