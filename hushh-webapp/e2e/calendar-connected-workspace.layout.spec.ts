@@ -29,25 +29,15 @@ test("Calendar product font and real action targets survive responsive boundarie
   }
   await page.setViewportSize({ width: 393, height: 950 });
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-  await page.getByRole("button", { name: /Open invitation: QA Product Sync/ }).first().click();
-  const dialog = page.getByRole("dialog");
-  await expect.poll(() => dialog.evaluate(element => element.getAnimations().filter(animation => animation.playState === "running").length)).toBe(0);
-  const title = dialog.getByRole("heading", { name: "QA Product Sync" });
-  expect(await title.evaluate(element => ({ family: getComputedStyle(element).fontFamily, size: getComputedStyle(element).fontSize, line: getComputedStyle(element).lineHeight }))).toMatchObject({ size: "20px", line: "28px" });
-  await expect(title).toHaveCSS("font-family", /Plus Jakarta Sans/);
-  const offerAction = dialog.getByRole("button", { name: "Decline & offer another time" });
-  await expect(offerAction).toHaveCSS("font-weight", "550");
-  const invitationBack = dialog.getByRole("button", { name: "Invitations", exact: true });
-  await expect(invitationBack).toHaveCSS("font-size", "12px");
-  expect((await invitationBack.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  const invitationJoin = dialog.getByRole("link", { name: "Join meeting" });
-  expect((await invitationJoin.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await expect(invitationJoin).toHaveCSS("background-color", /rgb/);
-  for (const name of ["Accept", "Decline", "Decline & offer another time"]) {
-    const button = dialog.getByRole("button", { name, exact: true });
+  const card = page.getByRole("article", { name: "QA Product Sync" });
+  await expect(card.getByText("You’re booked for all 30 minutes")).toBeVisible();
+  await expect(card.getByRole("heading", { name: "QA Product Sync" })).toHaveCSS("font-family", /Plus Jakarta Sans/);
+  for (const target of [card.getByRole("link", { name: "Join" }), card.getByRole("button", { name: "Original invitation from Priya Mehta" }), card.getByRole("button", { name: /^View .* in Schedule$/ })]) {
+    expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+  for (const name of ["Offer 11:30 am", "Decline QA Product Sync", "Accept 10:00 am"]) {
+    const button = card.getByRole("button", { name, exact: true });
     await page.mouse.move(0, 0);
-    await expect.poll(() => button.evaluate(element => getComputedStyle(element).backgroundColor)).toBeTruthy();
-    const restingBackground = await button.evaluate(element => getComputedStyle(element).backgroundColor);
     const normal = (await button.boundingBox())!;
     expect(normal.height, `${name} target`).toBeGreaterThanOrEqual(44);
     await button.hover();
@@ -55,10 +45,8 @@ test("Calendar product font and real action targets survive responsive boundarie
     expect(hovered.width, `${name} hover width`).toBe(normal.width);
     expect(hovered.height, `${name} hover height`).toBe(normal.height);
     expect(hovered.x, `${name} hover alignment`).toBe(normal.x);
-    await expect.poll(() => button.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe(restingBackground);
-    expect(await button.evaluate(element => getComputedStyle(element).borderRadius)).toBe("999px");
   }
-  const accept = dialog.getByRole("button", { name: "Accept", exact: true });
+  const accept = card.getByRole("button", { name: "Accept 10:00 am", exact: true });
   await accept.focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
@@ -67,11 +55,10 @@ test("Calendar product font and real action targets survive responsive boundarie
   await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, "calendar-invitation-keyboard-focus-393.png") });
   await accept.evaluate(element => element.blur());
   await page.mouse.move(0, 0);
+  const lightCard = await card.evaluate(element => getComputedStyle(element).backgroundColor);
   await page.evaluate(() => document.documentElement.classList.add("dark"));
-  const darkRestingBackground = await accept.evaluate(element => getComputedStyle(element).backgroundColor);
-  await accept.hover();
-  await expect.poll(() => accept.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe(darkRestingBackground);
-  await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, "calendar-invitation-dark-hover-393.png") });
+  await expect.poll(() => card.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe(lightCard);
+  await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, "calendar-invitation-dark-393.png") });
   expect(unexpectedRequests).toEqual([]);
   expect(errors).toEqual([]);
 });
@@ -82,7 +69,7 @@ test("@presentation Calendar account pickers show verified portraits and readabl
     await page.getByRole("tab", { name: section, exact: true }).click();
     const owner = page.getByRole("button", { name: "Calendar account: qa-owner@example.com" });
     await expect.poll(() => owner.locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
-    if (section === "Invitations") await expect(page.getByRole("tab", { name: "Pending (2)" })).toBeVisible();
+    if (section === "Invitations") await expect(page.getByRole("heading", { name: "Needs your reply" })).toBeVisible();
     await owner.press("Enter");
     await expect(owner).toHaveAttribute("aria-expanded", "true");
     const work = page.getByRole("menuitemradio", { name: /qa-work@example.com/ });
@@ -222,7 +209,7 @@ for (const width of [320, 390, 1440]) {
     await expect(menu).toBeFocused();
     await tabs.getByRole("tab", { name: "Schedule", exact: true }).focus();
     await page.keyboard.press("ArrowRight"); await expect(tabs.getByRole("tab", { name: "Invitations", exact: true })).toBeFocused();
-    await expect(page.getByRole("tablist", { name: "Invitation filters" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Needs your reply" })).toBeVisible();
     await page.keyboard.press("ArrowRight"); await expect(tabs.getByRole("tab", { name: "Insights", exact: true })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Home");
     await page.getByRole("tab", { name: "Free time", exact: true }).click();
@@ -388,155 +375,70 @@ for (const width of [320, 390, 1440]) {
 
 
 for (const width of [320, 390, 1440]) {
-  test(`Invitations list, detail, conflict confirmation and RSVP at ${width}px`, async ({ page }, testInfo) => {
+  test(`Invitations cards, compare times, clash confirmation and accept at ${width}px`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests, calls } = await openFixture(page, width);
     const cta = page.getByRole("button", { name: "Try Calendar Agent with One", exact: true });
     const scheduleBounds = (await cta.boundingBox())!;
     expect(scheduleBounds.height).toBe(50);
     expect(scheduleBounds.width).toBeLessThanOrEqual(420);
-    await expect(page.getByText("See your full day in Google Calendar")).toHaveCount(0);
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-    await expect(page.getByRole("tab", { name: "Pending (2)" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Open invitation: QA Product Sync" }).locator("..").locator("[data-photo-source=hussh]")).toHaveCount(1);
-    await expect.poll(() => page.getByRole("button", { name: "Open invitation: QA Product Sync" }).locator("..").locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
-    await expect(page.getByRole("button", { name: "Show Google contact photos" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Needs your reply" })).toBeVisible();
+    await expect(page.getByRole("tablist", { name: "Invitation filters" })).toHaveCount(0);
+    await expect(page.getByLabel("Invitation date")).toHaveCount(0);
     const invitationBounds = (await cta.boundingBox())!;
     expect(invitationBounds.width).toBe(scheduleBounds.width);
     expect(invitationBounds.height).toBe(scheduleBounds.height);
-    const disconnect = page.getByRole("button", { name: "Disconnect Calendar", exact: true });
-    expect((await disconnect.boundingBox())!.width).toBe(invitationBounds.width);
-    await expect(page.getByText("See more in Google Calendar")).toHaveCount(0);
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-list-${testInfo.project.name}-${width}.png`) });
-    await page.getByRole("button", { name: "Open invitation: QA Product Sync" }).click();
-    await expect(page.getByRole("link", { name: "Join meeting", exact: true })).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=qa-owner%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Dqa-owner%2540example.com");
-    const dialog = page.getByRole("dialog", { name: "Invitation details", exact: true });
-    await expect(dialog).toBeVisible();
-    await expect.poll(() => dialog.evaluate(element => element.getAnimations().filter(animation => animation.playState === "running").length)).toBe(0);
-    const bounds = (await dialog.boundingBox())!;
-    expect(Math.abs(bounds.x + bounds.width / 2 - width / 2)).toBeLessThanOrEqual(2);
-    const guests = dialog.getByRole("list", { name: "Guests" }).getByRole("listitem");
-    await expect(guests).toHaveCount(9);
-    await expect(dialog.getByText("3 yes, 6 awaiting")).toBeVisible();
-    const acceptedBadges = guests.locator("[data-accepted-indicator]");
-    await expect(acceptedBadges).toHaveCount(3);
-    expect(await acceptedBadges.evaluateAll(badges => badges.every(badge => {
-      const avatar = badge.parentElement?.querySelector('[data-slot="avatar"]');
-      if (!avatar) return false;
-      const image = avatar.getBoundingClientRect();
-      const tick = badge.getBoundingClientRect();
-      return tick.width <= 14 && tick.height <= 14
-        && tick.left >= image.right - 6 && tick.left < image.right
-        && tick.top >= image.bottom - 10 && tick.top < image.bottom
-        && tick.right > image.right && tick.bottom > image.bottom;
-    }))).toBe(true);
-    expect(await guests.evaluateAll(items => items.every(item => {
-      const accepted = item.textContent?.includes("Accepted") ?? false;
-      return Boolean(item.querySelector("[data-accepted-indicator]")) === accepted;
-    }))).toBe(true);
-    expect(await guests.evaluateAll(items => items.every(item => {
-      const declined = item.textContent?.includes("Declined") ?? false;
-      return Boolean(item.querySelector("[data-declined-indicator]")) === declined;
-    }))).toBe(true);
-    await expect(guests.filter({ hasText: "Manish" }).locator("[data-photo-source=hussh]")).toHaveCount(1);
-    await expect(guests.filter({ hasText: "You" }).locator("[data-photo-source=hussh]")).toHaveCount(1);
-    for (const name of ["Manish", "You"]) {
-      await expect.poll(() => guests.filter({ hasText: name }).locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
-    }
-    expect(calls.some(call => call.path.endsWith("/guest-photo-token"))).toBe(false);
-    const guestBounds = await guests.evaluateAll(items => items.map(item => {
-      const { x, y, width: rowWidth } = item.getBoundingClientRect();
-      return { x, y, rowWidth };
-    }));
-    expect(guestBounds.every((row, index) => row.rowWidth > 0 && row.x === guestBounds[0]?.x && (index === 0 || row.y > guestBounds[index - 1]!.y))).toBe(true);
-    expect(guestBounds.every(row => row.x + row.rowWidth <= bounds.x + bounds.width + 1)).toBe(true);
-    const decline = (await dialog.getByRole("button", { name: "Decline", exact: true }).boundingBox())!;
-    const acceptBounds = (await dialog.getByRole("button", { name: "Accept", exact: true }).boundingBox())!;
-    const offer = (await dialog.getByRole("button", { name: "Decline & offer another time", exact: true }).boundingBox())!;
-    expect(decline.x + decline.width).toBeLessThan(acceptBounds.x);
-    expect(decline.y).toBe(acceptBounds.y);
-    expect(decline.width).toBeCloseTo(acceptBounds.width, 0);
-    expect(decline.height).toBe(acceptBounds.height);
-    expect(offer.width).toBeLessThan(acceptBounds.x + acceptBounds.width - decline.x);
-    expect(offer.y).toBeGreaterThanOrEqual(decline.y + decline.height);
-    const join = dialog.getByRole("link", { name: "Join meeting", exact: true });
-    await expect(join).toHaveCSS("border-top-width", "0px");
-    await expect(join).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    expect((await join.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    const actionButtons = dialog.getByRole("button", { name: /^(Accept|Decline|Decline & offer another time)$/ });
-    for (const button of await actionButtons.all()) {
-      const normal = (await button.boundingBox())!;
-      expect(normal.height).toBeGreaterThanOrEqual(44);
-      await button.hover();
-      const hovered = (await button.boundingBox())!;
-      expect(hovered.width).toBe(normal.width);
-      expect(hovered.height).toBe(normal.height);
-      expect(hovered.x).toBe(normal.x);
-      expect(await button.evaluate(element => getComputedStyle(element).borderRadius)).toBe("999px");
-    }
-    await expect(page.locator('[data-slot="dialog-overlay"]')).toBeVisible();
-    expect(await page.locator('[data-slot="dialog-overlay"]').evaluate(node => getComputedStyle(node).backdropFilter)).not.toBe("none");
+    const card = page.getByRole("article", { name: "QA Product Sync" });
+    await expect(card.getByRole("heading", { name: "From One" })).toBeVisible();
+    await expect(card.getByText("You’re booked for all 30 minutes")).toBeVisible();
+    await expect(card.getByText("QA Existing meeting overlaps this request.")).toBeVisible();
+    await expect(card.getByText(/UTC\+05:30/)).toBeVisible();
+    await expect(card.getByRole("link", { name: "Join" })).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=qa-owner%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Dqa-owner%2540example.com");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await dialog.evaluate(element => { element.scrollTop = 0; });
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-detail-top-${testInfo.project.name}-${width}.png`) });
-    await page.getByRole("button", { name: "Decline & offer another time" }).scrollIntoViewIfNeeded();
-    const offerBounds = (await page.getByRole("button", { name: "Decline & offer another time" }).boundingBox())!;
-    expect(offerBounds.y + offerBounds.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-list-${testInfo.project.name}-${width}.png`) });
+    await card.getByText("Compare times").click();
+    await expect(card.getByText("2 calendars checked")).toBeVisible();
+    await card.getByRole("button", { name: "1 overlap" }).click();
+    const overlaps = page.getByRole("dialog", { name: "Overlapping meetings" });
+    await expect(overlaps.getByText("QA Existing meeting")).toBeVisible();
+    await overlaps.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(overlaps).toBeHidden();
+    await card.getByRole("button", { name: "Original invitation from Priya Mehta" }).click();
+    const original = page.getByRole("dialog", { name: "Original invitation" });
+    await expect(original.getByText("Synthetic event details for rendered QA.")).toBeVisible();
+    await original.getByRole("button", { name: "Done", exact: true }).click();
+    await card.getByRole("button", { name: "Offer 11:30 am" }).click();
+    const suggest = page.getByRole("dialog", { name: "Suggest a time" });
+    await expect(suggest.getByRole("button", { name: "Send suggestion" })).toBeEnabled();
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-detail-${testInfo.project.name}-${width}.png`) });
-    await page.getByRole("button", { name: "Decline & offer another time" }).click();
-    await expect(dialog.getByLabel("Alternative date")).toBeVisible();
-    await expect(dialog.getByLabel("Alternative duration in minutes")).toHaveCount(0);
-    await expect(dialog.getByRole("button", { name: "Check time & send email" })).toBeDisabled();
-    await expect(page.getByTestId("calendar-action")).toBeEmpty();
-    await dialog.getByRole("button", { name: "Back", exact: true }).click();
-    const accept = page.getByRole("button", { name: "Accept", exact: true });
-    await accept.scrollIntoViewIfNeeded();
-    await accept.click();
-    await expect(page.getByText("This time is already booked")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(suggest).toBeHidden();
+    await card.getByRole("button", { name: "Accept 10:00 am" }).click();
+    const sheet = page.getByRole("dialog", { name: "Accept this invitation?" });
+    await expect(sheet.getByText("QA Existing meeting")).toBeVisible();
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(0);
-    await page.getByRole("button", { name: "Accept anyway" }).click();
-    await expect(dialog).toBeHidden();
+    await sheet.getByRole("button", { name: "Accept anyway" }).click();
+    await expect(sheet).toBeHidden();
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(1);
-    await page.getByRole("tab", { name: "Responded", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Open invitation: QA Product Sync" })).toBeVisible();
-    await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Open invitation: QA Product Sync" }).click();
-    await expect(dialog.getByRole("article")).toBeVisible();
-    await expect(dialog.getByLabel("Invitation actions")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
+    await expect(page.getByRole("article", { name: "QA Product Sync" }).getByText("Accepted", { exact: true })).toBeVisible();
     expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
   });
 }
 
-test("invitation titles retain source spacing and wrap within their available measure", async ({ page }) => {
+test("invitation titles retain source spacing and wrap within the card", async ({ page }) => {
   const { errors, unexpectedRequests } = await openFixture(page, 390, false, "long", false, true);
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-  const card = page.getByRole("button", { name: `Open invitation: ${privateLongTitle}` });
-  await expect(card.locator("..").locator("strong").filter({ hasText: privateLongTitle })).toHaveText(privateLongTitle);
+  const title = page.getByRole("heading", { name: privateLongTitle });
+  await expect(title).toHaveText(privateLongTitle);
+  await expect(title).toHaveCSS("white-space", "pre-wrap");
+  expect(await title.evaluate(element => element.textContent)).toBe(privateLongTitle);
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 950 });
-    const account = (await page.getByRole("button", { name: "Calendar account: qa-owner@example.com" }).boundingBox())!;
-    const filters = (await page.getByRole("tablist", { name: "Invitation filters" }).boundingBox())!;
-    const date = (await page.getByLabel("Invitation date").boundingBox())!;
-    const heading = (await page.getByRole("heading", { name: "Needs your response" }).boundingBox())!;
-    const invitation = (await card.boundingBox())!;
-    for (const element of [filters, date, heading, invitation]) expect(element.x).toBeCloseTo(account.x, 0);
-    expect(filters.y).toBeGreaterThanOrEqual(account.y + account.height);
-    expect(date.y).toBeGreaterThanOrEqual(filters.y + filters.height);
-    expect(heading.y).toBeGreaterThanOrEqual(date.y + date.height);
-    expect(invitation.y).toBeGreaterThanOrEqual(heading.y + heading.height);
-    const warning = card.locator("..").getByText("Overlaps QA Existing meeting", { exact: true }).locator("..");
-    expect(await warning.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeLessThan(await card.locator("..").locator("strong").filter({ hasText: privateLongTitle }).evaluate(element => parseFloat(getComputedStyle(element).fontSize)));
-  }
-  await page.setViewportSize({ width: 390, height: 950 });
-  await card.click();
-  const dialog = page.getByRole("dialog");
-  const title = dialog.getByRole("heading", { name: privateLongTitle });
-  for (const width of [320, 390, 768, 1440]) {
-    await page.setViewportSize({ width, height: 950 });
-    await expect(title).toHaveCSS("letter-spacing", "normal");
-    await expect(title).toHaveCSS("white-space", "pre-wrap");
-    expect(await title.evaluate(element => element.textContent)).toBe(privateLongTitle);
+    const card = (await page.getByRole("article", { name: privateLongTitle }).boundingBox())!;
+    const heading = (await title.boundingBox())!;
+    expect(heading.x + heading.width).toBeLessThanOrEqual(card.x + card.width + 1);
     expect(await title.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-    expect(await title.evaluate(element => element.getBoundingClientRect().height > parseFloat(getComputedStyle(element).lineHeight))).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
@@ -640,50 +542,37 @@ for (const width of [390, 1280]) {
 }
 
 for (const width of [390, 1280]) {
-  test(`date-only invitations and centered modal details at ${width}px`, async ({ page }) => {
+  test(`many invitations on one day stay in one list, with centered sheets at ${width}px`, async ({ page }) => {
     const fixture = await openFixture(page, width);
     const events = Array.from({ length: 10 }, (_, index) => ({ ...dayEvents("2026-10-14")[0], id: `invitation-${index + 1}`, title: `QA Invitation ${index + 1}`, response_status: "needsAction", can_respond: true, conflicts: [] }));
     events.push({ ...events[0], ...dayEvents("2026-10-15")[0], id: "tomorrow", title: "QA Tomorrow" });
     let reads = 0;
     await page.route("**/api/one/calendar/invitations", route => {
       reads++;
-      return route.fulfill({ json: { events, pending_count: 11, unreadable_calendars: [], complete: true, time_zone: "Asia/Kolkata", start_at: "2026-10-13T00:00:00Z", end_at: "2026-10-17T00:00:00Z" } });
+      return route.fulfill({ json: { events, pending_count: 11, unreadable_calendars: [], complete: true, time_zone: "Asia/Kolkata", start_at: "2026-10-13T00:00:00Z", end_at: "2026-12-12T00:00:00Z" } });
     });
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-    const rows = page.getByRole("button", { name: /^Open invitation:/ });
-    await expect(rows).toHaveCount(10);
-    await expect(page.getByRole("tab", { name: "Pending (10)" })).toBeVisible();
-    await expect(page.getByText("Select an invitation to see its details.")).toHaveCount(0);
+    const cards = page.getByRole("article");
+    await expect(cards).toHaveCount(11);
+    await expect(page.getByRole("heading", { name: "Needs your reply" })).toHaveCount(1);
+    await expect(page.getByRole("tablist", { name: "Invitation filters" })).toHaveCount(0);
     await page.screenshot({ path: path.join(screenshotDirectory, `invitations-day-list-${width}.png`) });
     for (const index of [1, 9]) {
-      const row = page.getByRole("button", { name: `Open invitation: QA Invitation ${index}`, exact: true });
-      await row.scrollIntoViewIfNeeded();
-      await row.click();
-      await expect(page.getByRole("article", { name: `Invitation details: QA Invitation ${index}` })).toBeVisible();
-      const modal = page.getByRole("dialog", { name: "Invitation details", exact: true });
+      const source = page.getByRole("article", { name: `QA Invitation ${index}`, exact: true }).getByRole("button", { name: /^Original invitation from/ });
+      await source.scrollIntoViewIfNeeded();
+      await source.click();
+      const modal = page.getByRole("dialog", { name: "Original invitation", exact: true });
+      await expect(modal.getByRole("heading", { name: `QA Invitation ${index}` })).toBeVisible();
       const detailBox = (await modal.boundingBox())!;
       expect(Math.abs(detailBox.x + detailBox.width / 2 - width / 2)).toBeLessThanOrEqual(2);
       await page.screenshot({ path: path.join(screenshotDirectory, `invitations-day-selected-${index}-${width}.png`) });
-      await page.getByRole("button", { name: "Invitations", exact: true }).click();
-      await expect(row).toBeFocused();
+      await modal.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(modal).toBeHidden();
     }
-    await page.getByRole("button", { name: "Next day", exact: true }).click();
-    await expect(rows).toHaveCount(1);
-    await expect(rows).toHaveAccessibleName("Open invitation: QA Tomorrow");
-    await page.getByRole("button", { name: "Next day", exact: true }).click();
-    const empty = page.getByText("No pending invitations on this date.");
-    await expect(empty).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Needs your response" })).toHaveCount(0);
-    const pendingTab = page.getByRole("tab", { name: "Pending (0)" });
-    expect(Math.abs((await empty.boundingBox())!.x - (await pendingTab.boundingBox())!.x)).toBeLessThanOrEqual(2);
-    await page.getByRole("button", { name: "Previous day", exact: true }).click();
-    await expect(rows).toHaveCount(1);
-    await page.getByRole("button", { name: "Back to today", exact: true }).click();
-    await expect(rows).toHaveCount(10);
     const before = reads;
     await page.getByRole("tab", { name: "Schedule", exact: true }).click();
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-    await expect(rows).toHaveCount(10);
+    await expect(cards).toHaveCount(11);
     await expect(page.getByRole("status", { name: "Invitations loading" })).toHaveCount(0);
     expect(reads).toBe(before);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -744,18 +633,21 @@ test("quiet loading preserves same-context previews and exposes real failures", 
 });
 
 
-test("decline reason sends once and returns to the same Calendar page", async ({ page }) => {
+test("decline drafts the email from one line, sends it once and stays on the same Calendar page", async ({ page }) => {
   const { calls, errors, unexpectedRequests } = await openFixture(page, 390);
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-  await page.getByRole("button", { name: "Open invitation: QA Product Sync" }).click();
-  await page.getByRole("button", { name: "Decline", exact: true }).click();
-  const send = page.getByRole("button", { name: "Decline", exact: true });
-  await expect(send).toBeDisabled();
-  await page.getByLabel("Reason for declining").fill("I have another commitment.");
+  await page.getByRole("button", { name: "Decline QA Product Sync", exact: true }).click();
+  const reason = page.getByRole("dialog", { name: "Decline QA Product Sync" });
+  const draft = reason.getByRole("button", { name: "Draft reply", exact: true });
+  await expect(draft).toBeDisabled();
+  await reason.getByLabel("Reason (one line)").fill("I have another commitment.");
+  await draft.click();
+  const review = page.getByRole("dialog", { name: "Review your reply" });
+  await expect(review.getByText("qa-organizer-0@example.test")).toBeVisible();
+  await expect(review.getByLabel("Message")).toHaveValue("I have another commitment.");
   expect(calls.filter(call => call.path.endsWith("/attendance/workspace/confirm"))).toHaveLength(0);
-  await send.click();
+  await review.getByRole("button", { name: "Decline & send", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByTestId("calendar-action")).toHaveText("");
   expect(page.url()).toContain("/calendar-connected-fixture");
   expect(calls.filter(call => call.path.endsWith("/attendance/workspace/confirm"))).toHaveLength(1);
   expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);

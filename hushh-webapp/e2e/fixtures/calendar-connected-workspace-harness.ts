@@ -221,6 +221,19 @@ export async function openFixture(page: Page, width: number, locked = false, var
       complete: true, meeting_count: 0, meeting_minutes: 0, overlaps: 0, back_to_back: 0,
       time_zone: body.time_zone, days: [], recurring: [], focus: [],
     } });
+    if (routePath.endsWith("/holds")) return route.fulfill({ json: { holds: [], hold_hours: 24, enabled: true } });
+    // The whole requested interval, read on every connected calendar: only the first invitation clashes.
+    if (routePath.endsWith("/invitations/decision")) {
+      const events = fixtureEvents("2026-10-14", variant === "long" ? "long" : "standard").slice(0, 3);
+      const index = Math.max(0, events.findIndex(event => event.id === body.event_id && event.calendar_id === body.calendar_id));
+      const event = events[index]!, clash = index === 0, length = Date.parse(event.end.dateTime) - Date.parse(event.start.dateTime);
+      const opening = Date.parse(event.end.dateTime) + 3_600_000;
+      return route.fulfill({ json: { event_id: event.id, calendar_id: event.calendar_id, account_email: "qa-owner@example.com",
+        conflicts: clash ? [{ title: "QA Existing meeting", start: event.start, end: event.end, account_email: "qa-owner@example.com" }] : [],
+        availability: { state: clash ? "busy" : "free", complete: true, checked_at: new Date(qaNow).toISOString(),
+          accounts: [{ account_id: "default", account_email: "qa-owner@example.com", invited: true, status: "checked", calendars: [{ id: "primary", name: "QA Personal" }, { id: "work", name: "QA Work" }], unchecked_calendars: [] }],
+          suggested_openings: clash ? [{ start_at: new Date(opening).toISOString(), end_at: new Date(opening + length).toISOString() }] : [] } } });
+    }
     if (routePath.endsWith("/invitations")) return route.fulfill({ json: {
       events: fixtureEvents("2026-10-14", variant === "long" ? "long" : "standard").slice(0, 3).map((event, index) => ({ ...event,
         response_status: invitationResponses.get(event.id) || (index === 2 ? "declined" : "needsAction"),

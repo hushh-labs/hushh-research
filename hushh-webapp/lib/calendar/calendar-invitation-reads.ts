@@ -1,0 +1,101 @@
+import { sessionUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
+import {
+  GoogleCalendarError, GoogleCalendarService, privateScheduleRead,
+  type CalendarInvitation, type CalendarInvitationAvailability, type CalendarInvitationsResponse,
+} from "@/lib/services/google-calendar-service";
+import { scheduleRead } from "@/lib/services/google-calendar-transport";
+import type { CalendarEventTime } from "@/lib/calendar/calendar-event-types";
+import type { InvitationCheck, InvitationClash, InvitationHold } from "./calendar-invitation-model";
+
+/**
+ * One typed read per Invitations question, whichever cloud holds the owner's Google login. The
+ * shared hub answers from its own grant; a private agent answers from its pod. Both return the
+ * same shapes, so the board never branches on hosting for what it shows.
+ */
+
+type ReadAuth = { firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean };
+export type InvitationWindow = { startAt: string; endAt: string };
+
+const REPLIES = ["needsAction", "accepted", "declined", "tentative"];
+const PRIVATE_ID = /^[a-f0-9]{64}$/;
+
+function invalid(message: string): GoogleCalendarError {
+  return new GoogleCalendarError(message, "calendar_invalid_response", 502);
+}
+
+type PrivateInvitation = Omit<CalendarInvitation, "organizer" | "calendar_id"> & {
+  organizer?: { email?: string; display_name?: string } | null;
+};
+type PrivateInvitationsResponse = Omit<CalendarInvitationsResponse, "events" | "complete"> & { events: PrivateInvitation[] };
+
+/** A private agent names an invitation by a keyed digest only; there is no calendar id to carry. */
+export const PRIVATE_CALENDAR_ID = "";
+
+export async function readInvitations(params: ReadAuth & InvitationWindow & { timeZone: string; accountId?: string; accountEmail?: string | null }): Promise<CalendarInvitationsResponse & { custody: "private" | "shared" }> {
+  if (!(await sessionUsesPrivateConnectorCustody())) {
+    const result = await GoogleCalendarService.invitations({ ...params, startAt: params.startAt, endAt: params.endAt });
+    return { ...result, custody: "shared" };
+  }
+  const result = await privateScheduleRead<PrivateInvitationsResponse>("calendar/invitations", { time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt }, params);
+  if (!result || !Array.isArray(result.events) || !Array.isArray(result.unreadable_calendars)
+    || result.events.some(event => typeof event.id !== "string" || !PRIVATE_ID.test(event.id) || !REPLIES.includes(event.response_status) || !Array.isArray(event.conflicts))) {
+    throw invalid("Invitations could not be checked.");
+  }
+  if (params.accountEmail && result.account_email && params.accountEmail.toLowerCase() !== result.account_email.toLowerCase()) {
+    throw new GoogleCalendarError("The connected Calendar account changed. Load this invitation again.", "calendar_connection_changed", 409);
+  }
+  const events: CalendarInvitation[] = result.events.map(event => ({
+    ...event, calendar_id: PRIVATE_CALENDAR_ID,
+    organizer: event.organizer?.email ? { email: event.organizer.email, ...(event.organizer.display_name ? { displayName: event.organizer.display_name } : {}) } : undefined,
+    conflicts: event.conflicts,
+  }));
+  return { ...result, events, complete: result.unreadable_calendars.length === 0, custody: "private" };
+}
+
+type DecisionConflict = { title?: string; start?: CalendarEventTime; end?: CalendarEventTime; account_email?: string | null };
+type DecisionResponse = { account_email?: string | null; conflicts: DecisionConflict[]; availability: CalendarInvitationAvailability };
+
+/** The whole requested interval, read on every connected calendar. Unreadable is never free. */
+export async function readInvitationCheck(params: ReadAuth & InvitationWindow & {
+  event: CalendarInvitation; timeZone: string; custody: "private" | "shared"; accountId?: string; expectedAccountEmail?: string | null;
+}): Promise<InvitationCheck> {
+  const { event } = params;
+  const result = params.custody === "private"
+    ? await privateScheduleRead<DecisionResponse>("calendar/invitations/decision", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt }, params)
+    : await scheduleRead<DecisionResponse>("invitations/decision", {
+      event_id: event.id, calendar_id: event.calendar_id, time_zone: params.timeZone,
+      ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
+      ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}),
+    }, params);
+  const availability = result?.availability;
+  if (!result || !availability || !["free", "busy", "unknown"].includes(availability.state) || !Array.isArray(result.conflicts) || !Array.isArray(availability.accounts) || !Array.isArray(availability.suggested_openings)) {
+    throw invalid("This time could not be checked.");
+  }
+  const clashes: InvitationClash[] = result.conflicts.map(clash => ({
+    title: clash.title || "Busy", start: clash.start ?? null, end: clash.end ?? null, accountEmail: clash.account_email ?? null,
+  }));
+  const name = (calendar: { name: string }) => calendar.name || "Calendar";
+  return {
+    state: availability.state, complete: availability.complete === true, clashes,
+    calendars: availability.accounts.flatMap(account => account.calendars.map(calendar => ({ name: name(calendar), email: account.account_email }))),
+    unchecked: availability.accounts.flatMap(account => account.unchecked_calendars.map(calendar => ({ name: name(calendar), email: account.account_email }))),
+    openings: availability.suggested_openings,
+  };
+}
+
+/** Open offers of an invitation's time, kept private on the owner's calendar until the organizer answers. */
+export async function readInvitationHolds(params: ReadAuth & { accountId?: string }): Promise<{ open: Map<string, InvitationHold>; /** False while an operator has switched new holds off, or for a private agent, which cannot hold. */ offersEnabled: boolean }> {
+  // A private agent holds nothing: an offer needs the hub's Mail and Calendar, which it does not have.
+  if (await sessionUsesPrivateConnectorCustody()) return { open: new Map(), offersEnabled: false };
+  const { holds, enabled } = await GoogleCalendarService.holds(params);
+  const open = new Map<string, InvitationHold>();
+  for (const hold of holds) {
+    if (hold.state !== "active" || !hold.invitation) continue;
+    open.set(invitationKey(hold.invitation.calendar_id, hold.invitation.event_id), { holdId: hold.hold_id, startAt: hold.start_at, endAt: hold.end_at, expiresAt: hold.expires_at });
+  }
+  return { open, offersEnabled: enabled !== false };
+}
+
+export function invitationKey(calendarId: string, eventId: string): string {
+  return `${calendarId}:${eventId}`;
+}
