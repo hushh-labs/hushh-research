@@ -105,14 +105,15 @@ export function RetainedSidePane({
     setHasBeenOpened(true);
   }
 
-  const nativeOverlayRef = useNativeNavigationOverlayRef(overlayRef, open, nativeLayer);
-  const attachPanel = useCallback(
+  const nativeOverlayRef = useNativeNavigationOverlayRef(overlayRef, true, nativeLayer);
+  const attachPanelBase = useCallback(
     (node: HTMLDivElement | null) => {
       panelNodeRef.current = node;
       assignRef(contentRef, node);
     },
     [contentRef],
   );
+  const attachPanel = useNativeNavigationOverlayRef(attachPanelBase, true, nativeLayer);
 
   // Focus handoff on open / close transitions without stealing focus from a
   // nested Radix transient menu or dialog.
