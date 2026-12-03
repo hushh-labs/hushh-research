@@ -2,43 +2,69 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/hussh-one-hero-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/hussh-one-hero-light.png" />
-    <img alt="hussh One: Your agents. Your information." src="docs/assets/brand/hussh-one-hero-light.png" width="100%" />
+    <img alt="hussh One: Your private AI. Your information." src="docs/assets/brand/hussh-one-hero-light.png" width="100%" />
   </picture>
 </p>
 
 <p align="center">
   <a href="https://one.hussh.si/"><strong>one.hussh.si</strong></a> &middot;
-  <a href="docs/README.md">Docs</a> &middot;
-  <a href="docs/architecture/system.md">Architecture</a> &middot;
+  <a href="#what-one-puts-in-your-hands">Overview</a> &middot;
+  <a href="#how-it-protects-your-information">How It Works</a> &middot;
   <a href="#quick-start">Quick Start</a> &middot;
-  <a href="AGENTS.md">Agents</a> &middot;
+  <a href="docs/README.md">Docs</a> &middot;
   <a href="#community">Community</a> &middot;
   <a href="LICENSE">Apache-2.0</a>
 </p>
 
-**hussh** is a sovereign personal agent platform, trusted by design, consent-first by default, and accountable only to you. **One** is your private [Personal Information Agent](docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity) across Web, iOS, and Android: your encryption keys stay on your device, your vault stays private, and every external action requires your explicit consent.
+Most AI tools ask you to hand over your emails, calendar, finances, and documents to servers you do not control. **`hussh`** flips that model: your information stays encrypted with keys only you hold, and **One** is your private [Personal Information Agent](docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity) across Web, iOS, and Android that works strictly for you.
 
-## What One does
+## What One puts in your hands
 
-- **Encrypted personal vault and memory:** Organize your Personal Knowledge Model, Personal Wiki, and encrypted files unlocked strictly on your own device with sub-150ms local reads.
-- **Bounded specialists under one agent:** Coordinate finance (`Kai`), mail, calendar, files, location, live voice, supervised browser, and terminal workflows behind explicit consent scopes.
-- **Zero-knowledge sharing and MCP:** Share scoped encrypted slices, single-item Secrets, and consented exports through the Personal Consent Handshake Protocol (`PCHP`) and `@hushh/mcp`.
-- **Flexible sovereign hosting:** Run your agent inside **`hussh` Confidential Sandbox** (isolated single-use containers on GKE Autopilot at `$0` idle compute), **Bring Your Own Cloud** (Google Cloud or Microsoft Azure with your own KMS), or **Local Puppy** on your own computer.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/one-product-ecosystem-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/one-product-ecosystem-light.png" />
+    <img alt="What hussh One puts in your hands: Personal Vault, One and Specialists, Explicit Consent, Sovereign Compute" src="docs/assets/brand/one-product-ecosystem-light.png" width="100%" />
+  </picture>
+</p>
+
+- **A Private Vault Only You Can Unlock:** Your notes, documents, and personal memory are encrypted on your device before anything reaches cloud storage. Not even `hussh` holds your decryption key.
+- **One Agent, Focused Specialists:** Ask **One** to organize email and calendar, search encrypted files, analyze your finances (through **Kai**, One's finance specialist), browse the web under your supervision, or talk hands-free with live voice.
+- **Share by Explicit Consent, Never by Default:** Whenever you want to share one receipt, one financial summary, or one specific slice of context with a person, advisor, or external AI tool (using our consent protocol `PCHP` and `@hushh/mcp`), you approve the exact scope and can revoke it anytime.
+- **Run Your Agent Wherever You Trust Most:** Choose between managed single-use cloud sandboxes, your own cloud account, or your own computer.
+
+## Choose where your agent runs
+
+Every person starts with the same private app on Web, iOS, or Android and chooses where **One** executes:
+
+1. **`hussh` Confidential Sandbox (Managed, `$0` idle):** Ready in seconds on isolated single-use Google Cloud containers (`2 vCPU / 4 GiB`). Your sandbox wakes on demand, wipes local scratch when done, and retires after 10 minutes of inactivity.
+2. **Bring Your Own Cloud (BYOC):** Deploy **One** inside your own Google Cloud project or Microsoft Azure subscription using your own encryption keys and cloud storage bucket.
+3. **Your Own Computer (`Puppy`):** Connect **One** to a local AI model running right on your laptop or desktop so prompts stay on your personal hardware with zero silent cloud fallback.
 
 ## Visual Map
+
+<a id="how-it-protects-your-information"></a>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/one-how-it-works-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/one-how-it-works-light.png" />
+    <img alt="How hussh One protects your information across Your Device, Isolated Agent One, and Approved Services" src="docs/assets/brand/one-how-it-works-light.png" width="100%" />
+  </picture>
+</p>
 
 ```mermaid
 flowchart TB
   device["Your Device<br/>Web · iOS · Android · Vault Keys"]
-  control["hussh Control Plane<br/>Identity · PCHP Consent · Wake"]
+  control["hussh Control Plane<br/>Identity · Consent · Wake"]
   edge["Stateless TLS Edge Gateway"]
-  runtime["Isolated Agent One Runtime<br/>Confidential Sandbox · BYOC · Local Puppy"]
-  storage["Encrypted PKM & Object Store"]
-  sentinel["Out-of-Sandbox Sentinel Egress"]
-  services["Opted-In Models & Services"]
+  runtime["Isolated Agent One Runtime<br/>Managed Sandbox · Your Cloud · Your Computer"]
+  storage["Encrypted Personal Storage"]
+  sentinel["Out-of-Sandbox Sentinel Proxy"]
+  services["Only Services You Approve"]
 
   device -->|"Signed consent"| control
-  device <-->|"Direct TLS"| edge
+  device <-->|"Direct encrypted TLS"| edge
   edge --> runtime
   control -->|"Zero-content wake"| runtime
   runtime <-->|"Ciphertext only"| storage
@@ -46,7 +72,17 @@ flowchart TB
   sentinel --> services
 ```
 
-Dive deeper in [System Architecture](docs/architecture/system.md), [Hosting and Confidential Sandbox](docs/architecture/modules/hosting.md), and the [12-module architecture atlas](docs/architecture/README.md#modules).
+Explore [System Architecture](docs/architecture/system.md), [Hosting and Confidential Sandbox](docs/architecture/modules/hosting.md), and the [12-module architecture atlas](docs/architecture/README.md#modules).
+
+## Start here by persona
+
+| Who you are | Best starting path |
+| --- | --- |
+| **New to `hussh`** | [Product overview](docs/product/README.md) · [Personal Information Agent principles](docs/product/principles/agent-ontology.md) |
+| **Cloud & sandbox engineers** | [System architecture](docs/architecture/system.md) · [Hosting & Confidential Sandbox](docs/architecture/modules/hosting.md) · [MicroVM & Google ACE architecture](docs/roadmap/personal-agent/agent-sandbox-microvm-plan.md) |
+| **App & protocol builders** | [Getting started](docs/development/guides/getting-started.md) · [Repository map](docs/development/repository-map.md) · [Contributor guide](contributing.md) |
+| **Operators & self-hosters** | [Operations runbooks](docs/operations/README.md) · [Environments](docs/operations/environments.md) · [Portable Kubernetes manifests](deploy/agent-sandbox/README.md) |
+| **Coding agents** | [AGENTS.md](AGENTS.md) · [llms.txt](llms.txt) · [`.agents` framework](.agents/README.md) |
 
 ## Quick start
 
@@ -72,7 +108,7 @@ See [Getting started](docs/development/guides/getting-started.md) for prerequisi
 | Directory | Purpose |
 | --- | --- |
 | [hushh-webapp](hushh-webapp) | Next.js 16, React 19, and Capacitor app for Web, iOS, and Android |
-| [consent-protocol](consent-protocol) | FastAPI runtime, PCHP consent protocol, encrypted PKM, Google ADK agents, and MCP server |
+| [consent-protocol](consent-protocol) | FastAPI runtime, consent protocol (`PCHP`), encrypted memory, Google ADK agents, and MCP server |
 | [deploy/agent-sandbox](deploy/agent-sandbox/README.md) | Portable `kubernetes-sigs/agent-sandbox` manifests, warm pool, Sentinel proxy, and network policies |
 | [packages](packages) | Shared packages and external developer integrations (`@hushh/mcp`) |
 | [docs](docs/README.md) | Product, architecture, development, operations, and roadmap documentation |

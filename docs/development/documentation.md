@@ -48,7 +48,7 @@ Every root, pillar, and module entrypoint uses a **Hybrid Tiered** layout:
 
 ### 2. Full brand visual system and living diagrams
 
-- **Mobile-first dark/light hero assets:** Root `README.md` and `docs/README.md` use compact `800px`-logical 2x Retina `<picture>` hero banners (`docs/assets/brand/`) with large display typography (`>= 22px` logical) and zero text-heavy raster diagrams or skinny pillar banners, so pages remain effortless to read on phones and desktop alike.
+- **Balanced, product-connected 2x Retina diagrams (`800px` logical):** Core landing and architecture pages (`README.md`, `docs/README.md`, `system.md`, `hosting.md`) use compact `800px`-logical 2x Retina `<picture>` dark/light visuals (`docs/assets/brand/`) depicting the real `hussh One` product (device, encrypted vault, consent rings, and sandbox lifecycle) in balanced 2x2 grids or stacked horizontal bands so typography stays crisp on both `390px` phones and `896px` GitHub desktop columns.
 - **Three-tier living Mermaid standard:** Upgrade flat box charts into reviewable Mermaid-as-code diagrams covering:
   1. **Trust-boundary and topology subgraphs** separating Owner Device, Control Plane, Private Runtimes (Personal Sandbox / BYOC), and External Connectors.
   2. **End-to-end sequence flows** showing consent, encryption, wake, and refusal paths.
