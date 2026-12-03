@@ -7,6 +7,31 @@ import { cn } from "@/lib/utils";
 import { useAgentDockSurface } from "./agent-dock";
 import { useNativeDockPorts } from "./native-dock-port";
 
+/**
+ * Shared 3-slot Agent Dock geometry used by Chat composer, OneVoiceControl,
+ * and CommandAgentBar so the leading left wave orb never shifts pixels when
+ * switching tabs (`Chat` / `One` / `Connect` / `Feed`) or hosting modes.
+ * Full 44x44px hit targets paint a crisp 36x36px (r=18px) inner circle.
+ */
+export const AGENT_DOCK_ROW_CLASSNAME =
+  "flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center gap-2 px-[7px]";
+export const AGENT_DOCK_TARGET_CLASSNAME =
+  "group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full transition-colors duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
+export const AGENT_DOCK_ORB_BASE_CLASSNAME =
+  "pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] group-active:scale-[0.94] motion-reduce:transition-none";
+export const AGENT_DOCK_ORB_ACCENT_CLASSNAME = cn(
+  AGENT_DOCK_ORB_BASE_CLASSNAME,
+  "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]",
+);
+export const AGENT_DOCK_ORB_NEUTRAL_CLASSNAME = cn(
+  AGENT_DOCK_ORB_BASE_CLASSNAME,
+  "border border-foreground/[0.06] bg-foreground/[0.055] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
+);
+export const AGENT_DOCK_ORB_MUTED_CLASSNAME = cn(
+  AGENT_DOCK_ORB_BASE_CLASSNAME,
+  "bg-foreground/[0.055] text-[color:var(--app-tertiary-label)] opacity-65 dark:bg-white/[0.08]",
+);
+
 type BarPress = ComponentPropsWithRef<"div">["onPointerDown"];
 type VoiceSeat = { host: HTMLDivElement | null; registerPress: (handler: BarPress) => () => void };
 const VoiceSeatContext = createContext<VoiceSeat | undefined>(undefined);

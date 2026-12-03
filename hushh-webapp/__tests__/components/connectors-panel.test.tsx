@@ -177,12 +177,12 @@ describe("supported connector catalog", () => {
     expect(state.overview).not.toHaveBeenCalled();
     expect(state.calendarStartNativeConnect).not.toHaveBeenCalled();
 
-    // Drilling into Gmail exposes Allow changes, Disconnect, Check connection, and Background preparation.
+    // Drilling into Gmail exposes Allow changes, Disconnect, quiet Refresh connection icon, and Background preparation.
     fireEvent.click(within(screen.getByTestId('private-connector-row-gmail')).getByRole('button'));
     const gmailDetail = await screen.findByTestId('private-connector-detail-gmail');
     expect(within(gmailDetail).getByRole('button', { name: 'Allow changes' })).toBeEnabled();
     expect(within(gmailDetail).getByRole('button', { name: 'Disconnect' })).toHaveAttribute('data-connector-action', 'destructive');
-    expect(within(gmailDetail).getByRole('button', { name: 'Check connection' })).toBeEnabled();
+    expect(within(gmailDetail).getByRole('button', { name: 'Refresh connection' })).toBeEnabled();
 
     // Drilling into Plaid shows projection summary, primary Add bank, Refresh live, and connected bank Disconnect.
     view.rerender(<ConnectorsPanel open surface="profile" activeConnector="plaid" showAccessDetails {...callbacks} />);

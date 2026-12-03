@@ -141,12 +141,15 @@ export function AgentConnectionsDrawer({
   const modeAtOpen = useRef(mode);
   const wasHistoryOpen = useRef(false);
   const historyScrimPointerActivationRef = useRef(0);
-  const historyOpenedAtRef = useRef(historyDisplayed ? nowSidePaneTimestamp() : 0);
-  const previousHistoryDisplayedRef = useRef(historyDisplayed);
-  if (historyDisplayed && !previousHistoryDisplayedRef.current) {
-    historyOpenedAtRef.current = nowSidePaneTimestamp();
-  }
-  previousHistoryDisplayedRef.current = historyDisplayed;
+  const historyOpenedAtRef = useRef(0);
+  const previousHistoryDisplayedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (historyDisplayed && !previousHistoryDisplayedRef.current) {
+      historyOpenedAtRef.current = nowSidePaneTimestamp();
+      historyScrimPointerActivationRef.current = 0;
+    }
+    previousHistoryDisplayedRef.current = historyDisplayed;
+  }, [historyDisplayed]);
   useLayoutEffect(() => {
     modeAtOpen.current = mode;
   }, [mode]);

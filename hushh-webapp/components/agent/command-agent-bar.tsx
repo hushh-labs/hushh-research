@@ -3,7 +3,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { usePathname } from "next/navigation";
 import { AudioLines, Send, X, ChevronUp } from "@/components/icons";
-import { AgentBarSurface, useRetainedAgentBarFrame } from "./agent-bar-surface";
+import {
+  AGENT_DOCK_ROW_CLASSNAME,
+  AgentBarSurface,
+  useRetainedAgentBarFrame,
+} from "./agent-bar-surface";
 import { useAgentDockSurface } from "./agent-dock";
 import { useNativeDockPort } from "./native-dock-port";
 import { AgentVoiceWaveform } from "@/components/agent/agent-voice-waveform";
@@ -158,7 +162,7 @@ export function CommandAgentBar({
           if (!control && active && event.button === 0 && (event.isPrimary || !event.pointerType)) cancelTask();
         }}
       >
-        <div className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center gap-1.5 px-[7px]">
+        <div className={AGENT_DOCK_ROW_CLASSNAME} data-agent-dock-slots="left-voice">
         <button
           type="button"
           data-native-voice-control-id="one_voice_agent_bar_start"

@@ -38,13 +38,13 @@ describe("ProfileStackNavigator", () => {
     const view = render(<ProfileStackNavigator rootContent={<div>Root</div>} entries={[entry]} />);
     view.rerender(<ProfileStackNavigator rootContent={<div>Root</div>} entries={[]} />);
     view.rerender(<ProfileStackNavigator rootContent={<div>Root</div>} entries={[entry]} />);
-    act(() => vi.advanceTimersByTime(200));
+    act(() => vi.advanceTimersByTime(240));
     expect(screen.getByText("Method controls").closest("[data-profile-stack-screen]")).toHaveAttribute("data-profile-stack-active", "true");
     const detail = { key: "detail", title: "Method", content: <div>Details</div> };
     view.rerender(<ProfileStackNavigator rootContent={<div>Root</div>} entries={[entry, detail]} />);
     view.rerender(<ProfileStackNavigator rootContent={<div>Root</div>} entries={[entry]} />);
     act(() => { [...frames.values()].forEach((callback) => callback(0)); frames.clear(); });
-    act(() => vi.advanceTimersByTime(200));
+    act(() => vi.advanceTimersByTime(240));
     expect(screen.queryByText("Details")).toBeNull();
     expect(screen.getByText("Method controls").closest("[data-profile-stack-screen]")).toHaveAttribute("data-profile-stack-active", "true");
     view.rerender(<ProfileStackNavigator rootContent={<div>Root</div>} entries={[entry, detail]} />);

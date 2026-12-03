@@ -12,7 +12,7 @@
  *   session epoch advances (lock, sign-out, or owner switch).
  */
 
-import { CACHE_KEYS, CACHE_TTL, CacheService } from "@/lib/services/cache-service";
+import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { privateGoogleStatus } from "@/lib/services/private-google-connections";
 import { GOOGLE_CONNECTORS, type GoogleConnector } from "@/lib/one/connector-credential-seal";
 import {
@@ -47,13 +47,25 @@ export interface PeekedConnectorStatuses {
   ageMs: number;
 }
 
-/** Fresh window before quiet background SWR revalidation triggers. */
-export const CONNECTOR_STATUS_FRESH_TTL_MS = CACHE_TTL.SHORT; // 60s
+/** Fresh window before quiet background SWR revalidation triggers (matches CACHE_TTL.SHORT). */
+export const CONNECTOR_STATUS_FRESH_TTL_MS = 60 * 1000; // 60s
 /** Maximum stale fallback window rendered synchronously while revalidating. */
 export const CONNECTOR_STATUS_STALE_WINDOW_MS = 10 * 60 * 1000; // 10m
 
 const PRIVATE_GOOGLE_PREFIX = "private_google_connectors_";
 const STRIPE_STATUS_PREFIX = "stripe_connector_status_";
+
+function privateGoogleCacheKey(userId: string, vaultEpoch: number): string {
+  return typeof CACHE_KEYS?.PRIVATE_GOOGLE_CONNECTOR_STATUSES === "function"
+    ? CACHE_KEYS.PRIVATE_GOOGLE_CONNECTOR_STATUSES(userId, vaultEpoch)
+    : `${PRIVATE_GOOGLE_PREFIX}${userId}_e${vaultEpoch}`;
+}
+
+function stripeStatusCacheKey(userId: string, vaultEpoch: number): string {
+  return typeof CACHE_KEYS?.STRIPE_CONNECTOR_STATUS === "function"
+    ? CACHE_KEYS.STRIPE_CONNECTOR_STATUS(userId, vaultEpoch)
+    : `${STRIPE_STATUS_PREFIX}${userId}_e${vaultEpoch}`;
+}
 
 let epochWatcherBound = false;
 
@@ -62,8 +74,8 @@ function ensureEpochPurgeSubscription(): void {
   epochWatcherBound = true;
   subscribeVaultSessionEpoch(() => {
     const cache = CacheService.getInstance();
-    cache.invalidatePattern(PRIVATE_GOOGLE_PREFIX);
-    cache.invalidatePattern(STRIPE_STATUS_PREFIX);
+    cache?.invalidatePattern?.(PRIVATE_GOOGLE_PREFIX);
+    cache?.invalidatePattern?.(STRIPE_STATUS_PREFIX);
   });
 }
 
@@ -86,7 +98,8 @@ export function peekPrivateGoogleConnectorStatuses(
   ensureEpochPurgeSubscription();
   if (!userId || !isVaultSessionEpochCurrent(vaultEpoch)) return null;
   const cache = CacheService.getInstance();
-  const key = CACHE_KEYS.PRIVATE_GOOGLE_CONNECTOR_STATUSES(userId, vaultEpoch);
+  if (typeof cache?.peek !== "function") return null;
+  const key = privateGoogleCacheKey(userId, vaultEpoch);
   const snapshot = cache.peek<PrivateGoogleConnectorSnapshot>(key);
   if (!snapshot) return null;
   if (snapshot.ageMs > CONNECTOR_STATUS_STALE_WINDOW_MS) {
@@ -113,7 +126,8 @@ export function writePrivateGoogleConnectorStatuses(
   ensureEpochPurgeSubscription();
   if (!userId || !isVaultSessionEpochCurrent(vaultEpoch)) return false;
   const cache = CacheService.getInstance();
-  const key = CACHE_KEYS.PRIVATE_GOOGLE_CONNECTOR_STATUSES(userId, vaultEpoch);
+  if (typeof cache?.setIfChanged !== "function") return false;
+  const key = privateGoogleCacheKey(userId, vaultEpoch);
   return cache.setIfChanged(
     key,
     snapshot,
@@ -146,9 +160,9 @@ export async function fetchPrivateGoogleConnectorStatuses(
     }
   }
   const cache = CacheService.getInstance();
-  const key = CACHE_KEYS.PRIVATE_GOOGLE_CONNECTOR_STATUSES(userId, vaultEpoch);
+  const key = privateGoogleCacheKey(userId, vaultEpoch);
   const dedupeKey = force ? `${key}:force` : key;
-  const result = await cache.dedupe<PrivateGoogleConnectorSnapshot>(dedupeKey, async () => {
+  const runFetch = async (): Promise<PrivateGoogleConnectorSnapshot> => {
     const rows = await Promise.all(
       GOOGLE_CONNECTORS.map(async (connector) => {
         try {
@@ -169,7 +183,11 @@ export async function fetchPrivateGoogleConnectorStatuses(
       managed: Object.fromEntries(rows.map(([connector, , manage]) => [connector, manage])),
       readable: Object.fromEntries(rows.map(([connector, , , read]) => [connector, read])),
     };
-  });
+  };
+  const result =
+    typeof cache?.dedupe === "function"
+      ? await cache.dedupe<PrivateGoogleConnectorSnapshot>(dedupeKey, runFetch)
+      : await runFetch();
   if (!isVaultSessionEpochCurrent(vaultEpoch) || isCurrent?.() === false) {
     return null;
   }
@@ -199,12 +217,12 @@ export function prewarmPrivateGoogleConnectorStatuses(
 export function purgePrivateGoogleConnectorStatuses(userId?: string | null): void {
   const cache = CacheService.getInstance();
   if (userId) {
-    cache.invalidatePattern(`${PRIVATE_GOOGLE_PREFIX}${userId}_`);
-    cache.invalidatePattern(`${STRIPE_STATUS_PREFIX}${userId}_`);
+    cache?.invalidatePattern?.(`${PRIVATE_GOOGLE_PREFIX}${userId}_`);
+    cache?.invalidatePattern?.(`${STRIPE_STATUS_PREFIX}${userId}_`);
     return;
   }
-  cache.invalidatePattern(PRIVATE_GOOGLE_PREFIX);
-  cache.invalidatePattern(STRIPE_STATUS_PREFIX);
+  cache?.invalidatePattern?.(PRIVATE_GOOGLE_PREFIX);
+  cache?.invalidatePattern?.(STRIPE_STATUS_PREFIX);
 }
 
 export function peekStripeConnectorStatus(
@@ -214,7 +232,8 @@ export function peekStripeConnectorStatus(
   ensureEpochPurgeSubscription();
   if (!userId || !isVaultSessionEpochCurrent(vaultEpoch)) return null;
   const cache = CacheService.getInstance();
-  const key = CACHE_KEYS.STRIPE_CONNECTOR_STATUS(userId, vaultEpoch);
+  if (typeof cache?.peek !== "function") return null;
+  const key = stripeStatusCacheKey(userId, vaultEpoch);
   const snapshot = cache.peek<StripeConnectorStatusValue>(key);
   if (!snapshot || snapshot.ageMs > CONNECTOR_STATUS_STALE_WINDOW_MS) {
     if (snapshot) cache.invalidate(key);
@@ -231,8 +250,9 @@ export function writeStripeConnectorStatus(
   ensureEpochPurgeSubscription();
   if (!userId || !isVaultSessionEpochCurrent(vaultEpoch)) return;
   const cache = CacheService.getInstance();
+  if (typeof cache?.setIfChanged !== "function") return;
   cache.setIfChanged(
-    CACHE_KEYS.STRIPE_CONNECTOR_STATUS(userId, vaultEpoch),
+    stripeStatusCacheKey(userId, vaultEpoch),
     status,
     CONNECTOR_STATUS_FRESH_TTL_MS,
     status,
@@ -244,7 +264,6 @@ export function clearStripeConnectorStatus(
   vaultEpoch: number,
 ): void {
   if (!userId) return;
-  CacheService.getInstance().invalidate(
-    CACHE_KEYS.STRIPE_CONNECTOR_STATUS(userId, vaultEpoch),
-  );
+  const cache = CacheService.getInstance();
+  cache?.invalidate?.(stripeStatusCacheKey(userId, vaultEpoch));
 }

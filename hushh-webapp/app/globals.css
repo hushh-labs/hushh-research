@@ -1118,20 +1118,37 @@ html.native-keyboard-inset.kb-open
    * Ultra it painted only 4 frames (+56/+106/+148/+156 ms, 300-500px jumps per
    * frame; 2026-09-22). One value app-wide, never per surface. The curve is
    * the iOS / vaul sheet curve: fast start, long gentle settle. */
-  --motion-sheet-enter-duration: 165ms;
-  --motion-sheet-exit-duration: 125ms;
-  --motion-drawer-settle-duration: 180ms;
-  --motion-sheet-enter-ease: cubic-bezier(0.19, 1, 0.22, 1);
-  --motion-sheet-exit-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  /* Unified canonical motion token family (GPU transform + opacity ONLY).
+   * One calibrated Apple deceleration curve shared across outer panes, bottom
+   * sheets, inner Profile stack slides, Cloud/Local cross-slide, and popovers. */
+  --motion-curve-enter: cubic-bezier(0.19, 1, 0.22, 1);
+  --motion-curve-exit: cubic-bezier(0.32, 0.72, 0, 1);
 
-  /* Edge-anchored side-pane sliders (left Chat history, right Profile, right
-   * One profile): smooth 0.42s Apple deceleration glide on enter, 0.36s exit.
-   * Transitions BOTH `transform` (drag gesture inline style) and `translate`
-   * (Tailwind CSS v4 `translate-x-*` individual property) on the GPU. */
-  --motion-side-pane-enter-duration: 420ms;
-  --motion-side-pane-exit-duration: 360ms;
-  --motion-side-pane-enter-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --motion-side-pane-exit-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  /* Tier 1: Micro popovers, anchored menus, dropdowns, and selects. */
+  --motion-popover-enter-duration: 150ms;
+  --motion-popover-exit-duration: 110ms;
+
+  /* Tier 2: Inner stack push/pop (ProfileStackNavigator) & Cloud/Local stage. */
+  --motion-stack-duration: 220ms;
+  --motion-stack-ease: var(--motion-curve-enter);
+
+  /* Tier 3: Outer side panes (History, Profile) & bottom sheets. */
+  --motion-sheet-enter-duration: 240ms;
+  --motion-sheet-exit-duration: 190ms;
+  --motion-drawer-settle-duration: 220ms;
+  --motion-sheet-enter-ease: var(--motion-curve-enter);
+  --motion-sheet-exit-ease: var(--motion-curve-exit);
+
+  --motion-side-pane-enter-duration: 240ms;
+  --motion-side-pane-exit-duration: 190ms;
+  --motion-side-pane-enter-ease: var(--motion-curve-enter);
+  --motion-side-pane-exit-ease: var(--motion-curve-exit);
+
+  /* 120fps Web blur budget: tight GPU-capped frost (<= 10px) strictly for
+   * small static floating chrome (dock, header pills). Moving drawers, side
+   * panes, and attachment sheets/popovers use crisp opaque elevated surfaces
+   * with dim-only scrims (zero heavy 24px+ Gaussian blur kernels). */
+  --app-surface-blur-budget: 10px;
 
   /* The modal scrim. Modal sheets, dialogs, and modal popovers use a subtle
    * GPU-cheap 4px frosted dim; edge-anchored side panes (Profile, Chats) override
@@ -1334,7 +1351,7 @@ html.native-keyboard-inset.kb-open
   --app-shell-surface-foreground: #111827;
   --app-shell-surface-fill: var(--app-glass-surface);
   --app-shell-surface-shadow: var(--app-glass-shadow);
-  --app-shell-surface-blur: 20px;
+  --app-shell-surface-blur: 10px;
 }
 
 /* The scroll-collapsed app bar writes --top-chrome-progress and
@@ -5593,7 +5610,7 @@ body:has([data-voice-mode="typing"]) .one-siri-edge-glow .one-siri-edge-pools {
   --app-shell-surface-foreground: #ffffff;
   --app-shell-surface-fill: var(--app-glass-surface);
   --app-shell-surface-shadow: var(--app-glass-shadow);
-  --app-shell-surface-blur: 20px;
+  --app-shell-surface-blur: 10px;
 }
 
 @media (max-width: 639px) {

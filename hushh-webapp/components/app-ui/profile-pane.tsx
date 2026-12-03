@@ -27,6 +27,7 @@ import { ArrowLeftIcon as ArrowLeft, XIcon as X } from "@/components/icons";
 import { usePathname, useSearchParams } from "next/navigation";
 
 import { ProfilePage } from "@/components/profile/profile-workspace-page";
+import { resolveProfilePaneHeaderIcon } from "@/components/profile/profile-pane-header-icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useVault } from "@/lib/vault/vault-context";
 import { prewarmPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
@@ -485,6 +486,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
   const title = detail
     ? (PROFILE_DETAIL_TITLES[detail] ?? connectorDetailTitle(detail) ?? panelTitle)
     : panelTitle;
+  const headerIcon = canGoBack ? resolveProfilePaneHeaderIcon(location) : null;
 
   // URL state requests a destination, not admission. Keep it for resume, but
   // unmount the modal while the vault gate owns the screen (including cold
@@ -573,9 +575,10 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
             ref={titleRef}
             data-slot="sheet-title"
             tabIndex={-1}
-            className={`${canGoBack ? "whitespace-normal text-center" : "truncate"} text-foreground outline-none font-[family-name:var(--font-app-display)] text-[22px] font-bold leading-[27px] tracking-normal`}
+            className={`${canGoBack ? "inline-flex min-w-0 items-center justify-center gap-2 whitespace-normal text-center" : "truncate"} text-foreground outline-none font-[family-name:var(--font-app-display)] text-[22px] font-bold leading-[27px] tracking-normal`}
           >
-            {title}
+            {headerIcon}
+            <span className={canGoBack ? "min-w-0 truncate" : undefined}>{title}</span>
           </h2>
         </div>
         {/* On a panel the page opens with its own description, so the

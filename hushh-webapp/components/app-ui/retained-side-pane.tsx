@@ -96,15 +96,18 @@ export function RetainedSidePane({
   const [hasBeenOpened, setHasBeenOpened] = useState(open);
   const panelNodeRef = useRef<HTMLDivElement | null>(null);
   const scrimPointerActivationRef = useRef(0);
-  const openedAtRef = useRef(open ? nowSidePaneTimestamp() : 0);
-  const previousRenderOpenRef = useRef(open);
+  const openedAtRef = useRef(0);
+  const previousRenderOpenRef = useRef(false);
   const previousOpenRef = useRef(open);
   const openerRef = useRef<HTMLElement | null>(null);
 
-  if (open && !previousRenderOpenRef.current) {
-    openedAtRef.current = nowSidePaneTimestamp();
-  }
-  previousRenderOpenRef.current = open;
+  useLayoutEffect(() => {
+    if (open && !previousRenderOpenRef.current) {
+      openedAtRef.current = nowSidePaneTimestamp();
+      scrimPointerActivationRef.current = 0;
+    }
+    previousRenderOpenRef.current = open;
+  }, [open]);
 
   useLayoutEffect(() => {
     setHydrated(true);

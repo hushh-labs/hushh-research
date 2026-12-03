@@ -33,7 +33,15 @@ import { usePathname } from "next/navigation";
 import { AudioLines, Keyboard, Maximize2, Send, X } from "@/components/icons";
 
 import { useVoiceSession } from "@/components/one-voice/voice-session-provider";
-import { AgentBarSurface, useRetainedAgentBarFrame } from "@/components/agent/agent-bar-surface";
+import {
+  AGENT_DOCK_ORB_ACCENT_CLASSNAME,
+  AGENT_DOCK_ORB_MUTED_CLASSNAME,
+  AGENT_DOCK_ORB_NEUTRAL_CLASSNAME,
+  AGENT_DOCK_ROW_CLASSNAME,
+  AGENT_DOCK_TARGET_CLASSNAME,
+  AgentBarSurface,
+  useRetainedAgentBarFrame,
+} from "@/components/agent/agent-bar-surface";
 import { useAgentDockSurface } from "@/components/agent/agent-dock";
 import { useNativeDockPort } from "@/components/agent/native-dock-port";
 import { useAuth } from "@/hooks/use-auth";
@@ -308,12 +316,12 @@ export function OneVoiceControl({
                   setTyping(false);
                 }
               }}
-              className="group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors duration-150 hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
+              className={cn(
+                AGENT_DOCK_TARGET_CLASSNAME,
+                "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+              )}
             >
-              <span
-                aria-hidden="true"
-                className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] duration-150 group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
-              >
+              <span aria-hidden="true" className={AGENT_DOCK_ORB_NEUTRAL_CLASSNAME}>
                 <X className="size-4" aria-hidden />
               </span>
             </button>
@@ -339,7 +347,10 @@ export function OneVoiceControl({
                   aria-label="Expand conversation"
                   title="Expand conversation"
                   onClick={() => setCollapsed(false)}
-                  className="group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
+                  className={cn(
+                    AGENT_DOCK_TARGET_CLASSNAME,
+                    "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+                  )}
                 >
                   <span
                     aria-hidden="true"
@@ -358,7 +369,7 @@ export function OneVoiceControl({
                     setTyping(false);
                     if (state.muted) session.setMuted(false);
                   }}
-                  className="group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[color:var(--app-accent)] transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
+                  className={cn(AGENT_DOCK_TARGET_CLASSNAME, "text-[color:var(--app-accent)]")}
                 >
                   <span
                     aria-hidden="true"
@@ -373,16 +384,15 @@ export function OneVoiceControl({
                 data-testid="one-voice-type-send"
                 aria-label="Send"
                 disabled={!draft.trim()}
-                className="group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:pointer-events-none"
+                className={cn(AGENT_DOCK_TARGET_CLASSNAME, "disabled:pointer-events-none")}
               >
                 <span
                   aria-hidden="true"
-                  className={cn(
-                    "pointer-events-none flex size-[42px] items-center justify-center rounded-full transition-[background-color,color,opacity] duration-150",
+                  className={
                     draft.trim()
-                      ? "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]"
-                      : "bg-foreground/[0.055] text-[color:var(--app-tertiary-label)] opacity-65 dark:bg-white/[0.08]",
-                  )}
+                      ? AGENT_DOCK_ORB_ACCENT_CLASSNAME
+                      : AGENT_DOCK_ORB_MUTED_CLASSNAME
+                  }
                 >
                   <Send className="size-4" aria-hidden />
                 </span>
@@ -414,7 +424,10 @@ export function OneVoiceControl({
                   aria-label="Type instead"
                   aria-expanded={typing}
                   onClick={() => setTyping(true)}
-                  className="group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors duration-150 hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
+                  className={cn(
+                    AGENT_DOCK_TARGET_CLASSNAME,
+                    "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+                  )}
                 >
                   <span
                     aria-hidden="true"
@@ -427,22 +440,7 @@ export function OneVoiceControl({
             />
           </div>
         ) : (
-          <div className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center gap-2 px-[7px]">
-            <button
-              type="button"
-              data-testid="one-voice-type-instead"
-              aria-label="Type instead"
-              aria-expanded={typing}
-              onClick={() => setTyping(true)}
-              className="group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors duration-150 hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
-            >
-              <span
-                aria-hidden="true"
-                className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] duration-150 group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
-              >
-                <Keyboard className="size-4" aria-hidden />
-              </span>
-            </button>
+          <div className={AGENT_DOCK_ROW_CLASSNAME} data-agent-dock-slots="left-voice">
             <button
               type="button"
               data-native-voice-control-id="one_voice_agent_bar_start"
@@ -458,18 +456,33 @@ export function OneVoiceControl({
                 // Pointer starts on press, never again on the following click.
                 if (event.detail === 0) start("agent_bar");
               }}
-              className="agent-bar-voice-launcher group relative flex h-11 min-w-0 flex-1 touch-manipulation select-none items-center justify-between gap-2.5 rounded-r-full pl-1 pr-0 text-left text-[15.5px] font-normal tracking-[-0.01em] text-[color:var(--app-secondary-label)] transition-colors duration-150 hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-60"
+              className="agent-bar-voice-launcher group relative flex h-11 min-w-0 flex-1 touch-manipulation select-none items-center gap-2.5 rounded-l-full pl-0 pr-1 text-left text-[15.5px] font-normal tracking-[-0.01em] text-[color:var(--app-secondary-label)] transition-colors duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-60"
             >
-              <span className="min-w-0 truncate" role="status" aria-live="polite">
-                {state.error ? "Try again" : "Talk to One"}
-              </span>
               <span
                 aria-hidden="true"
                 className="flex h-11 w-11 shrink-0 items-center justify-center"
               >
-                <span className="flex size-[42px] items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]">
+                <span className={AGENT_DOCK_ORB_ACCENT_CLASSNAME}>
                   <AudioLines className="size-4 shrink-0" aria-hidden />
                 </span>
+              </span>
+              <span className="min-w-0 truncate" role="status" aria-live="polite">
+                {state.error ? "Try again" : "Talk to One"}
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="one-voice-type-instead"
+              aria-label="Type instead"
+              aria-expanded={typing}
+              onClick={() => setTyping(true)}
+              className={cn(
+                AGENT_DOCK_TARGET_CLASSNAME,
+                "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+              )}
+            >
+              <span aria-hidden="true" className={AGENT_DOCK_ORB_NEUTRAL_CLASSNAME}>
+                <Keyboard className="size-4" aria-hidden />
               </span>
             </button>
           </div>

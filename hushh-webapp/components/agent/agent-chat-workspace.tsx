@@ -992,7 +992,8 @@ export function syncHeaderScrollCompaction(
     const splitSection = activeState.splitSection;
     if (!splitSection?.isConnected) return;
     const p = activeState.progress;
-    const formatted = p <= 0.0005 ? "0" : p >= 0.9995 ? "1" : p.toFixed(4);
+    const clamped = p <= 0.0005 ? 0 : p >= 0.9995 ? 1 : p;
+    const formatted = clamped.toFixed(4);
     const target = activeState.identityEl ?? activeState.headerEl ?? splitSection;
     if (formatted !== activeState.lastFormatted || settling) {
       activeState.lastFormatted = formatted;
@@ -1036,13 +1037,10 @@ export function syncHeaderScrollCompaction(
     }
   };
 
-  if (options?.reset || typeof window === "undefined") {
-    flush(false);
-    return;
-  }
-  if (activeState.pendingRaf === 0) {
-    activeState.pendingRaf = window.requestAnimationFrame(() => flush(false));
-  }
+  // Passive scroll events already align with display vsync (60/120Hz), and
+  // `target` is isolated to the 2-node GPU identity pill (never the transcript
+  // wrapper), so flushing directly gives 0ms thumb tracking with zero reflow.
+  flush(false);
 }
 
 function AgentChatSplitSection({
@@ -12370,7 +12368,7 @@ export function AgentChatWorkspace({
                     aria-label="One's model"
                     aria-busy={modelPreferenceSaving || undefined}
                     title={`Running ${formatOwnerModelDisplayLabel(modelPreference.effective_provider, modelPreference.effective_model)}`}
-                    className="agent-chat-model-picker relative !h-11 !min-h-11 w-auto max-w-[7.5rem] shrink-0 gap-1.5 overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 py-0 text-[12px] font-medium leading-none text-foreground/90 shadow-[var(--app-glass-shadow)] backdrop-blur-xl transition-[background-color,border-color,color] duration-[140ms] active:enabled:duration-0 hover:bg-[color:var(--app-shell-surface-bg-hover)] hover:text-foreground dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:hover:border-white/[0.2] lg:max-w-[9rem] xl:max-w-[13.5rem]"
+                    className="agent-chat-model-picker relative !h-11 !min-h-11 w-auto max-w-[7.5rem] shrink-0 gap-1.5 overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 py-0 text-[12px] font-medium leading-none text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] active:enabled:duration-0 hover:bg-[color:var(--app-shell-surface-bg-hover)] hover:text-foreground dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:hover:border-white/[0.2] lg:max-w-[9rem] xl:max-w-[13.5rem]"
                   >
                     <MaterialRipple variant="none" effect="fade" disableHover disabled={modelPreferenceSaving} />
                     {/* The verified catalog owns labels; Hydrogen preserves full brand denotation with a crisp compact narrow label. */}
@@ -12521,22 +12519,23 @@ export function AgentChatWorkspace({
               </Select>
             ) : null} />
 
-          {/* Both surfaces share ONE GPU-composited cross-slide stage so switching
-              between Cloud (One) and Local (Puppy One) animates purely on transform
-              and opacity with zero display:none layout thrash while preserving
-              in-flight turns, accessibility inertness, and zero-network idle prewarm. */}
+          {/* Both transcripts are HIDDEN rather than unmounted inside ONE
+              GPU-composited cross-slide stage so switching between Cloud (One)
+              and Local (Puppy One) animates purely on transform and opacity
+              with zero display:none layout thrash while preserving in-flight
+              turns, accessibility inertness, and zero-network idle prewarm. */}
           <div
             data-agent-surface-stage="true"
             data-active-agent-surface={agentSurface}
             className="relative min-h-0 flex-1 overflow-hidden"
           >
-            {puppyEverOpened || isPuppySurface ? (
+            {puppyEverOpened ? (
               <div
                 data-puppy-surface-layer="true"
                 aria-hidden={!isPuppySurface || undefined}
                 inert={isHistoryDrawerOpen || !isPuppySurface}
                 className={cn(
-                  "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] transition-[transform,opacity,visibility] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                  "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] transition-[transform,opacity,visibility] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
                   isPuppySurface
                     ? "z-[1] translate-x-0 opacity-100 visible pointer-events-auto"
                     : "z-0 translate-x-3 opacity-0 invisible pointer-events-none",
@@ -12587,7 +12586,7 @@ export function AgentChatWorkspace({
               data-one-transcript-viewport="true"
               aria-hidden={isPuppySurface || undefined}
               className={cn(
-                "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] transition-[transform,opacity,visibility] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] transition-[transform,opacity,visibility] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
                 !isPuppySurface
                   ? "z-[1] translate-x-0 opacity-100 visible pointer-events-auto"
                   : "z-0 -translate-x-3 opacity-0 invisible pointer-events-none",
@@ -14453,7 +14452,7 @@ export function AgentChatWorkspace({
                     data-testid="agent-chat-voice-unavailable-banner"
                     role="status"
                     aria-live="polite"
-                    className="mb-2 flex items-center justify-between gap-2 rounded-full border border-[color:var(--app-glass-border)] bg-background/88 px-3.5 py-1.5 text-xs text-foreground shadow-[0_12px_32px_-20px_rgba(15,23,42,0.35)] backdrop-blur-xl supports-[backdrop-filter]:bg-background/76"
+                    className="mb-2 flex items-center justify-between gap-2 rounded-full border border-[color:var(--app-glass-border)] bg-background/94 px-3.5 py-1.5 text-xs text-foreground shadow-[0_12px_32px_-20px_rgba(15,23,42,0.35)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint]"
                   >
                     <span className="min-w-0 truncate font-medium text-[color:var(--app-secondary-label)]">
                       {voiceUnavailableNotice}
