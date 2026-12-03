@@ -2,22 +2,30 @@
 
 [Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)
 
-People run **One** on one unified single-owner runtime across three sovereign placements:
+Every person runs **One** on the same unified architecture and chooses where their private agent executes:
 
-- **`hussh` Confidential Sandbox:** Managed single-use `gVisor`-isolated containers on Google Cloud GKE Autopilot (`2 vCPU / 4 GiB`, `$0` idle compute after 10 minutes of inactivity).
-- **Bring Your Own Cloud (BYOC):** Dedicated private agent running inside your own Google Cloud project or Microsoft Azure subscription with customer KMS custody and owner-bucket ciphertext residency.
-- **Local Puppy:** Private model relay on your own computer paired directly to your sandbox or cloud pod with zero silent cloud fallback.
+- **`hussh` Confidential Sandbox (Managed):** Ready immediately on single-use `gVisor`-isolated containers on Google Cloud GKE Autopilot (`2 vCPU / 4 GiB`, `$0` idle compute after 10 minutes of inactivity).
+- **Bring Your Own Cloud (BYOC):** Runs **One** inside your own Google Cloud project or Microsoft Azure subscription with customer-managed encryption keys and your own storage bucket.
+- **Your Own Computer (`Puppy`):** Connects **One** to a local AI model running on your own laptop or desktop with zero silent cloud fallback.
 
-Standing reads across devices, Scope Paid Sharing, and MCP resolve in under `50ms` from the Zero-Knowledge Central Encrypted PKM Mirror (`hussh` holds zero decryption keys) without waking sleeping compute, while active sessions route through a stateless TLS Edge Gateway and an out-of-sandbox multi-replica `Sentinel` egress gate.
+Standing reads across devices, sharing, and MCP resolve in under `50ms` from the Zero-Knowledge Central Encrypted PKM Mirror (`hussh` holds zero decryption keys) without waking sleeping compute, while active sessions route through a stateless TLS Edge Gateway and an out-of-sandbox multi-replica `Sentinel` egress gate.
 
 ## Visual Map
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/confidential-sandbox-architecture-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../../assets/brand/confidential-sandbox-architecture-light.png" />
+    <img alt="hussh Confidential Sandbox lifecycle: Wake (~3s), Work (Isolated), Sleep ($0 Idle)" src="../../assets/brand/confidential-sandbox-architecture-light.png" width="100%" />
+  </picture>
+</p>
 
 ```mermaid
 stateDiagram-v2
   [*] --> Unplaced: New account
-  Unplaced --> ConfidentialSandbox: Confidential Sandbox (GKE Autopilot)
+  Unplaced --> ConfidentialSandbox: Managed Sandbox (GKE Autopilot)
   Unplaced --> Provisioning: Bring Your Own Cloud (GCP / Azure)
-  Unplaced --> LocalPuppy: Pair Local Puppy
+  Unplaced --> LocalPuppy: Pair Your Computer (Puppy)
   Provisioning --> ByocActive: Direct TLS & custody verified
   ByocActive --> CutoverGrace: Lossless placement switch
   CutoverGrace --> ConfidentialSandbox: 3-day safety window or confirm
@@ -29,9 +37,9 @@ stateDiagram-v2
 
 ## Owner journey
 
-1. **Choose your placement deliberately:** Select **`hussh` Confidential Sandbox**, **Bring Your Own Cloud** (Google Cloud or Azure), or **Local Puppy**. Unplaced, unknown, and pending states stay distinct and never silently degrade.
+1. **Choose your placement deliberately:** Select **`hussh` Confidential Sandbox**, **Bring Your Own Cloud** (Google Cloud or Azure), or **Your Own Computer (`Puppy`)**. Unplaced, unknown, and pending states stay distinct and never silently degrade.
 2. **Switch clouds without information loss:** Moving between BYOC and Confidential Sandbox exports and verifies the sealed commit-log head (flushing compacted recovery checkpoints on shutdown) and retains a 3-day safety window on the previous placement.
-3. **Wake quietly and read immediately:** A cloud-neutral Zero-Content Wake Coalescer wakes Confidential Sandbox, GCP BYOC, and Azure BYOC identically (~3s fast path for interactive triggers; 15-minute quiet batching for routine connectors). Returning clients reuse 12-hour placement-bound sessions while rendering Chats, Files, and Personal Wiki in `0ms to 150ms` from the device's encrypted IndexedDB replica.
+3. **Wake quietly and read immediately:** A cloud-neutral Zero-Content Wake Coalescer wakes Confidential Sandbox, GCP BYOC, and Azure BYOC identically (~3s fast path for interactive triggers; 15-minute quiet batching for routine connectors). Returning clients reuse 12-hour placement-bound sessions while rendering Chats, Files, and Personal Wiki in `0ms to 150ms` from the device's encrypted local cache.
 4. **Relay, upgrade, or remove transparently:** Puppy pairs through the Edge Gateway WebSocket relay; BYOC updates require owner approval for the exact release; removal cleans up only deployment-owned resources and warns before cloud-only information loss.
 
 ## Trust boundary and isolation
