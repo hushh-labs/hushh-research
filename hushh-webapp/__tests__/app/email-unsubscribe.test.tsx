@@ -95,6 +95,16 @@ describe("One-domain email unsubscribe flow", () => {
     expect(classifyEmailUnsubscribeToken(SAMPLE_UPDATES_TOKEN)).toBe("updates");
     expect(classifyEmailUnsubscribeToken(SAMPLE_SUBSCRIPTION_TOKEN)).toBe("updates");
     expect(classifyEmailUnsubscribeToken(SAMPLE_WELCOME_TOKEN)).toBe("welcome");
+    expect(
+      classifyEmailUnsubscribeToken(
+        `welcome.${"e".repeat(64)}.1700000000650421.${"1".repeat(32)}.${"2".repeat(32)}.${"f".repeat(64)}`,
+      ),
+    ).toBe("welcome");
+    expect(
+      classifyEmailUnsubscribeToken(
+        `welcome.${"e".repeat(64)}.1700000000650421.0.0.${"f".repeat(64)}`,
+      ),
+    ).toBe("welcome");
     // Unfenced welcome token without timestamp must be rejected
     expect(
       classifyEmailUnsubscribeToken(`welcome.${"e".repeat(64)}.${"f".repeat(64)}`),
