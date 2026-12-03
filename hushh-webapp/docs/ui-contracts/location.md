@@ -415,7 +415,7 @@ Sources: [invitation sheet](../../components/connections/contact-invitation-shee
 | Step titles | `Invite your contacts` / `Review invitations` / `Your invitation` |
 | Selection description / review/queue description | `Choose up to 15. Contact details stay on your device.` / `One message for all selected contacts.` |
 | Search placeholder / aria | `Search contacts…` / `Search contacts to invite` |
-| Candidate group headings | `No match found` / `Not checked—mail only` |
+| Candidate group headings | `Not checked—mail only` (mail-only group) |
 | Group helper | `No match does not necessarily mean they are not on One.` |
 | Select aria / destination aria | `Select {name}` / `Destination for {name}` |
 | No selected destination | `Choose a number below` / `Choose an email below` |

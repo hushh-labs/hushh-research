@@ -19,7 +19,7 @@ export function LocationPickerUnavailable({ descriptionId, compact, onRecapture 
       >
         {compact ? "Map preview unavailable. You can enter the address for this point." : "The interactive map isn't available right now. You can continue with the captured point and complete the address manually."}
       </p>
-      {onRecapture && <button type="button" onClick={onRecapture} className="min-h-11 rounded-full bg-white px-4 text-[color:var(--app-accent-deep,#0b62c4)] shadow-sm dark:bg-[#1c2430] dark:text-[#9bc7f5]">Retry location capture</button>}
+      {onRecapture && <button type="button" onClick={onRecapture} data-location-type-role="utility-action" className="min-h-11 rounded-full bg-white px-4 text-[color:var(--app-accent-deep,#0b62c4)] shadow-sm dark:bg-[#1c2430] dark:text-[#9bc7f5]">Retry location capture</button>}
     </div>
   );
 }
