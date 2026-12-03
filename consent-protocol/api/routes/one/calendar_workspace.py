@@ -26,6 +26,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarHoldRelease,
     CalendarHolds,
     CalendarInsightsDay,
+    CalendarInvitationDecision,
     CalendarInvitationsWindow,
     CalendarMeetingDownload,
     CalendarMeetingFileRequest,
@@ -249,6 +250,26 @@ async def invitations(
         response.headers["Cache-Control"] = "private, no-store"
         return await invitation_response_with_portraits(
             firebase_uid, _selected_schedule(payload.account_id), payload
+        )
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/invitations/decision")
+async def invitation_decision(
+    payload: CalendarInvitationDecision,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    """Whether the whole requested interval is free on every connected calendar, and the next opening.
+
+    Read only: it starts no reply, writes nothing and creates no review. An account or calendar that
+    could not be read leaves the answer unknown, never free.
+    """
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        return await _selected_schedule(payload.account_id).invitation_decision(
+            user_id=firebase_uid, **payload.model_dump(exclude={"account_id"})
         )
     except Exception as exc:
         raise _http(exc) from exc

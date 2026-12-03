@@ -22,6 +22,24 @@ import owner_direct_acceptance as acceptance  # noqa: E402
 SCRIPT = Path(acceptance.__file__)
 
 
+@pytest.fixture(autouse=True)
+def _the_dry_run_owns_its_environment(monkeypatch):
+    """Run as a fresh pod, whatever an earlier file on this xdist worker left behind.
+
+    The dry run acts as its own owner. When the pod's local PKM is switched on, the first
+    owner a process serves is pinned for good, so a pod-turn file that ran earlier on the
+    same worker made this run fail with "403: pod owner mismatch" (CI only: ``--dist
+    loadfile`` decides which files share a worker). The dry run is about the owner-direct
+    sequence, not about grounding, so the switch is off for it and the pin is dropped.
+    """
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setenv("POD_LOCAL_PKM_ENABLED", "0")
+    pod_pkm_resolver.reset_for_tests()
+    yield
+    pod_pkm_resolver.reset_for_tests()
+
+
 async def test_the_dry_run_holds_every_assertion_and_writes_a_local_receipt(tmp_path):
     run = await acceptance.run_dry_run(tmp_path)
     receipt = acceptance.build_receipt(run, mode="local", environment="dry-run")

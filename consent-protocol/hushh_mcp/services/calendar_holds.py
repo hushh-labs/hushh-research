@@ -104,9 +104,19 @@ def _error(message: str, status: int = 409, reason: str = "calendar_hold_unavail
 
 
 def public_hold(row: dict[str, Any]) -> dict[str, Any]:
-    """What an owner may see. No provider event id, no organizer, no source event."""
+    """What an owner may see. No provider event id for the hold and no organizer.
+
+    ``invitation`` names the owner's own invitation the time was offered for, so the screen can show
+    which reply is waiting; it is the identifier the owner's invitation list already carries.
+    """
+    source_calendar, source_event = row.get("source_calendar_id"), row.get("source_event_id")
     return {
         "hold_id": row["hold_id"],
+        "invitation": (
+            {"calendar_id": source_calendar, "event_id": source_event}
+            if source_calendar and source_event
+            else None
+        ),
         "state": row["state"],
         "reason": row.get("state_reason"),
         "calendar_id": row["calendar_id"],

@@ -41,8 +41,8 @@ flowchart TD
   fallback --> event["Today, Free time, settings and attendance detail"]
   event --> chat["One conversation and exact selection handoff"]
   board --> chat
-  workspace --> invitations["Invitations: Pending, Responded, All"]
-  invitations --> detail["Invitation detail and response"]
+  workspace --> invitations["Invitations: Needs your reply, Waiting, Responded"]
+  invitations --> detail["Card, Compare times and response sheets"]
   detail --> review["Review, confirm and separate Calendar/Mail outcomes"]
   detail --> chat
   review --> public["Recipient rescheduling link"]
@@ -60,7 +60,7 @@ flowchart TD
 | Workspace | [Header, tabs and controls](#connected-header-tab-state-and-shared-controls) |
 | Current Board | [Multi-account Board](#multi-account-board-in-this-checkout), [presentation reconciliation](#mounted-presentation-reconciliation--24-october-2026-updated-29-october) |
 | Conditional Schedule fallback | [Today/event rows](#schedule-today-selected-dates-and-every-event-control), [Free time](#schedule-free-time-and-slot-handoff), [settings](#calendar-settings-and-exclusion-confirmation), [attendance modal](#schedule-event-detail-attendance-and-checked-alternatives) |
-| Invitations | [Filters, rows and every response path](#invitations-tab-filters-dates-and-rows), [recipient page](#recipient-rescheduling-page) |
+| Invitations | [Cards, advice and every response path](#invitations-tab), [conversation review](#conversation-invitation-review-list-filters-dates-and-rows), [recipient page](#recipient-rescheduling-page) |
 | Insights | [Overview, library, detail and artifacts](#insights-selected-account-day-library-and-meeting-files) |
 | Private agent | [Conversation, proposals and voice](#one-conversation-proposal-cards-and-voice) |
 | Wire and state | [API, response fields, provider reads and storage](#api-contract-and-row-level-information-provenance) |
@@ -574,10 +574,41 @@ Auth owner changes remount the workspace.
 
 Owner: [Schedule attendance state and dialog](../../components/calendar/calendar-connected-workspace.tsx).
 
-## Invitations tab, filters, dates and rows
+## Invitations tab
 
-Mounted owner: [CalendarInvitations](../../components/calendar/calendar-invitations.tsx).
-The workspace passes `workspaceLayout`, owner ID, connected `google_email`,
+Mounted owner: [CalendarInvitationsBoard](../../components/calendar/calendar-invitations-board.tsx)
+(cards: [InvitationCard](../../components/calendar/calendar-invitation-card.tsx), sheets:
+[calendar-invitation-sheets](../../components/calendar/calendar-invitation-sheets.tsx), styles:
+[module](../../components/calendar/calendar-invitations-board.module.css), decision and wording:
+[model](../../lib/calendar/calendar-invitation-model.ts), reads:
+[reads](../../lib/calendar/calendar-invitation-reads.ts), answers:
+[replies](../../lib/calendar/calendar-invitation-replies.ts)). It replaces the filters, date
+navigation and detail dialog in the workspace; those remain only in the conversation review below.
+One component serves both clouds. A shared owner reads and answers through the hub; a private
+agent reads and answers through its own pod (`calendar/invitations`, `calendar/invitations/decision`
+and `actions/calendar/invitation-response`), naming an invitation by a keyed digest only.
+
+| Element or condition | Exact content and read/action boundary |
+| --- | --- |
+| Tab panel | `top-shell-calendar-panel-invitations`; section accessible name **Invitations** with a visually hidden **Invitations** h1. Account picker above it is unchanged. |
+| Window | From the start of today in the selected zone for 60 days (the read allows at most 93). No filters, date navigation or per-day paging. |
+| Sections | **Needs your reply** (unanswered, not held), **Waiting for {first name}** or **Waiting for a reply** (an offer with an active hold), **Responded** (accepted, tentative or declined, ten at a time with **Show more**), then **Found in email**. An empty window reads **No invitations in the next 60 days.** |
+| Card header | Date tile (month, day; button **View {date} in Schedule** opens the Schedule on that day), event title (source spacing kept), **From {organizer}** (button **Original invitation from {organizer}**), **Requested time** (**Confirmed time** once accepted) with weekday, range and UTC offset, the place (Meet, Zoom, Teams or location) and **Join**. |
+| From One | Heading **From One**. Free: **This time works for you** / **You’re free for all {n} minutes on your connected calendar(s).** Busy: **You’re booked for {all }{n} minutes** / **{titles} overlap(s) this request.** (+ **No other opening found.** only when an offer could be made). Unread: **Some calendars couldn’t be checked** / **One won’t call this time free until every connected calendar has been read.** Passed: **The requested time has passed**. Waiting: **{day} · {range} is on hold** / **Kept free on your calendar until {first name} replies.** |
+| Checking | While the whole-interval check is on its way: **Checking every connected calendar for the full time…**; **Accept** is disabled. A failed check reads **This time couldn’t be checked** with **Try again**; it is never shown as free. |
+| Actions | **Offer another time** (or **Offer {time}** with the soonest full-length opening, **Find a time** when none) while new holds are on, **Decline**, **Accept** (**Accept {time}** when busy). Accept is absent once the request has started and disabled until the whole-interval check has answered. A calendar that only allows viewing shows **This calendar only allows viewing. Respond from your own Calendar invitation.** Waiting: **Withdraw offer**. Accepted: **✓ Accepted** and **View in Schedule**. Identical for a shared owner and a private agent. |
+| Compare times | Disclosure under the card: the day, **{n} overlap(s)** (opens **Overlapping meetings**), the requested time (dashed), each overlap, the soonest same-day opening, a later opening as **Next opening**, and **{n} calendar(s) checked** listing each calendar and account, with **Not checked: …** for calendars that could not be read. |
+| Sheets | **Original invitation** (organizer’s own words, When, Organizer, Where, overlaps), **Accept this invitation?** (**Accept anyway**), **Decline {title}** (**Reason (one line)**, **Draft reply**, **Decline without email**), **Suggest a time** (the openings that fit the full length; **Review suggestion**), **Review your reply** (From, To, Subject, an editable **Message**, **Decline & send** or **Send suggestion**, **Edit reason** or **Change time**), **Withdraw offer?**, **Meeting from email**. |
+| Email | One writes the email from the owner’s one line (the existing tool-free response writer; nothing is sent), the owner edits it, the exact email is prepared in their own Gmail log first so a Mail that cannot send is found before anything changes, then Calendar is answered with the reason and the email is sent. An offered time is held on the owner’s own calendar while the organizer decides, as a marked private busy event with no guests that nothing is mailed about. A failed or unconfirmed email after Calendar changed is reported as such with what did change. |
+| Consent | Calendar never asks for Mail access once an owner is inside it. A Mail that cannot send is a plain notice in the sheet (**Mail can’t send this email right now, so nothing was changed. You can still answer without an email.**), and answering without an email stays available. At onboarding the Calendar consent asks only for the Mail scopes the owner does not already hold. |
+| Found in email | Its own group below Responded, never mixed into the invitations: **Found in email**, one row per meeting an email proposed (title, day and time, **From {sender}**, **Review**). Shown only for a shared owner whose account has Mail follow-ups on, for a proposed meeting with a clear future start; a time, day or zone the email left open hides it, a missing length is asked for. **Meeting from email**: **Original email**, subject, sender, time, the original words, **Length**, **Add to Schedule** (opens the existing reviewed booking, which checks every connected calendar before anything is booked) and **Dismiss** (kept dismissed). A read that fails says **Meetings suggested by email couldn’t be checked right now.** A private agent has no source for these yet and shows none. |
+| Snapshot | A 60-second memory-only snapshot is shown when the tab is reopened; a confirmed Calendar change drops it. |
+
+## Conversation invitation review (list, filters, dates and rows)
+
+Mounted owner: [CalendarInvitations](../../components/calendar/calendar-invitations.tsx), used by
+the conversation handoff only. The workspace tab no longer mounts it (see above).
+The conversation passes owner ID, connected `google_email`,
 selected zone, current ID-token getter, connection revision and busy callbacks.
 It passes `onSend` for a confirmed Mail outcome to continue in the existing
 conversation. It does **not** pass the optional `onOfferTimes` callback: the
