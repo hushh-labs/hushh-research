@@ -38,11 +38,11 @@ export function SavedLocationDetailFields({
         <div className={ADDRESS_LABEL_ROW_CLASSNAME}>
           <label data-location-type-role="form-label"
             htmlFor="onboarding-saved-location-address"
-            className={cn(controlLabelClassName, "mb-0")}
+            className={cn(controlLabelClassName, "mb-0 text-[color:var(--app-label)]")}
           >
             Address
           </label>
-          <span data-location-type-role="row-description" aria-hidden className={REQUIRED_BADGE_CLASSNAME}>
+          <span aria-hidden className={REQUIRED_BADGE_CLASSNAME}>
             Required
           </span>
         </div>
@@ -82,16 +82,16 @@ export function SavedLocationDetailFields({
         ) : null}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <div className={ADDRESS_LABEL_ROW_CLASSNAME}>
             <label data-location-type-role="form-label"
               htmlFor="onboarding-saved-location-house"
-              className={cn(controlLabelClassName, "mb-0")}
+              className={cn(controlLabelClassName, "mb-0 text-[color:var(--app-label)]")}
             >
               House or flat
             </label>
-            <span data-location-type-role="row-description" aria-hidden className={OPTIONAL_BADGE_CLASSNAME}>
+            <span aria-hidden className={OPTIONAL_BADGE_CLASSNAME}>
               Optional
             </span>
           </div>
@@ -115,11 +115,11 @@ export function SavedLocationDetailFields({
           <div className={ADDRESS_LABEL_ROW_CLASSNAME}>
             <label data-location-type-role="form-label"
               htmlFor="onboarding-saved-location-landmark"
-              className={cn(controlLabelClassName, "mb-0")}
+              className={cn(controlLabelClassName, "mb-0 text-[color:var(--app-label)]")}
             >
               Landmark
             </label>
-            <span data-location-type-role="row-description" aria-hidden className={OPTIONAL_BADGE_CLASSNAME}>
+            <span aria-hidden className={OPTIONAL_BADGE_CLASSNAME}>
               Optional
             </span>
           </div>
