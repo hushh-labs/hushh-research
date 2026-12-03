@@ -141,7 +141,7 @@ const ICON_BUTTON =
   "group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
 
 const ICON_ORB =
-  "pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 group-hover:bg-foreground/[0.06] group-active:scale-[0.94] dark:group-hover:bg-white/[0.09]";
+  "pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,color] duration-150 group-hover:bg-foreground/[0.06] dark:group-hover:bg-white/[0.09]";
 
 // Sleek icon-only toggle on the active strip while keeping full accessible text
 // ("Expand" / "Minimize") for screen readers and keyboard focus.
@@ -308,7 +308,7 @@ export function VoiceStatePill({
         >
           <span
             aria-hidden="true"
-            className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,transform] duration-150 group-hover:bg-foreground/[0.09] group-active:scale-[0.95] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
+            className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] duration-150 group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
           >
             <X className="h-4 w-4" aria-hidden />
           </span>

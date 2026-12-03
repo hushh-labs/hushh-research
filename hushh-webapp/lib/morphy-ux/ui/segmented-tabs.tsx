@@ -76,7 +76,7 @@ export function SegmentedTabs({
               ? "min-h-8"
               : "min-h-9 rounded-[10px] p-0.5",
         !isSubordinate && !isFilter && "border-0",
-        "bg-[color:var(--app-neutral-fill)] shadow-none",
+        "bg-[color:var(--app-segmented-track-surface)] shadow-none",
         isSubordinate && "border-b border-border/50 bg-transparent",
         isFilter && "bg-transparent",
         className,

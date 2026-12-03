@@ -33,7 +33,7 @@ export interface TopShellTabSet {
   tabs: readonly TopShellTab[];
 }
 
-/** Unified top-level Connect switcher: My connections, Find people, and Circles in one bar. */
+/** Local Connect views share labels/identity across DOM and native controls. */
 export function connectViewTabs(activeValue: string, connectionsLabel = "My connections"): TopShellTabSet {
   const compactConnectionsLabel = connectionsLabel.replace(/^My connections\b/i, "Connections");
   return { id: "connect-views", label: "Connection views", queryParam: null, activeValue, tabs: [
@@ -45,8 +45,19 @@ export function connectViewTabs(activeValue: string, connectionsLabel = "My conn
       voiceControlId: "one-connect-connections",
     },
     { value: "discover", label: "Find people", href: ROUTES.CONNECT, voiceControlId: "one-connect-discovery" },
-    { value: "circles", label: "Circles", href: `${ROUTES.CONNECT}?tab=circles`, voiceControlId: "one-connect-circles" },
   ] };
+}
+
+/** Unified web Connect top-level switcher: My connections, Find people, and Circles in one bar. */
+export function connectUnifiedTabs(activeValue: string, connectionsLabel = "My connections"): TopShellTabSet {
+  const views = connectViewTabs(activeValue, connectionsLabel);
+  return {
+    ...views,
+    tabs: [
+      ...views.tabs,
+      { value: "circles", label: "Circles", href: `${ROUTES.CONNECT}?tab=circles`, voiceControlId: "one-connect-circles" },
+    ],
+  };
 }
 
 const RIA_TOP_SHELL_TABS: readonly TopShellTab[] = RIA_ROUTE_TABS.map(

@@ -60,7 +60,7 @@ const MAX_LOOSE_ENTITIES = 3;
 const CLEAR_ACTION_BUTTON =
   "flex h-11 min-w-11 shrink-0 touch-manipulation items-center justify-center rounded-full px-3 text-[12.5px] font-medium leading-[18px] text-[color:var(--app-secondary-label)] transition-colors duration-150 hover:text-[color:var(--app-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
 const PANEL_HEADER_ICON_BUTTON =
-  "group flex h-9 w-9 shrink-0 touch-manipulation items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-[background-color,color,transform] duration-150 hover:bg-foreground/[0.06] hover:text-[color:var(--app-label)] active:scale-95 dark:hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
+  "group flex h-9 w-9 shrink-0 touch-manipulation items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-[background-color,color] duration-150 hover:bg-foreground/[0.06] hover:text-[color:var(--app-label)] dark:hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
 const PANEL_HEADER =
   "sticky top-0 z-10 flex min-h-11 items-center justify-between gap-2 border-b border-[color:var(--app-separator)]/70 bg-[color:var(--app-card-surface-default-solid)]/88 px-4 backdrop-blur-md sm:px-5";
 const PANEL_CONTENT = "flex flex-col gap-3 px-4 pb-4 pt-3 sm:px-5";

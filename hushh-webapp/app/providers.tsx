@@ -951,12 +951,14 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       <AppProfileEdgeGesture enabled={profilePaneEnabled} />
       <Fragment key={interfaceRevision}>
         <AppBottomShell model={bottomShellModel} />
-        <ProfilePane
-          owner={userId}
-          open={profilePaneOpen}
-          onOpenChange={handleProfilePaneOpenChange}
-          returnFocusRef={profileReturnFocus}
-        />
+        {profilePaneEnabled ? (
+          <ProfilePane
+            owner={userId}
+            open={profilePaneOpen}
+            onOpenChange={handleProfilePaneOpenChange}
+            returnFocusRef={profileReturnFocus}
+          />
+        ) : null}
       </Fragment>
       <WorldModelProvider>
         <ContactInvitationSessionProvider>

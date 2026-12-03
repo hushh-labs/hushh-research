@@ -50,6 +50,7 @@ vi.mock("@/lib/capacitor/native-drawers", () => ({
 }));
 
 vi.mock("@/lib/capacitor/native-interface-revision", () => ({
+  interfacePresentationSnapshot: () => 0,
   useInterfaceRevision: () => 0,
 }));
 

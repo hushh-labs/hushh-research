@@ -6652,19 +6652,25 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   -webkit-mask-image: linear-gradient(
     to top,
     #000 0%,
-    #000 48%,
-    rgba(0, 0, 0, 0.90) 64%,
-    rgba(0, 0, 0, 0.60) 78%,
-    rgba(0, 0, 0, 0.24) 90%,
+    #000 var(--ambient-chrome-fade-dense-stop),
+    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-mid))
+      var(--ambient-chrome-fade-mid-stop),
+    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-soft))
+      var(--ambient-chrome-fade-soft-stop),
+    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-trace))
+      var(--ambient-chrome-fade-trace-stop),
     transparent 100%
   );
   mask-image: linear-gradient(
     to top,
     #000 0%,
-    #000 48%,
-    rgba(0, 0, 0, 0.90) 64%,
-    rgba(0, 0, 0, 0.60) 78%,
-    rgba(0, 0, 0, 0.24) 90%,
+    #000 var(--ambient-chrome-fade-dense-stop),
+    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-mid))
+      var(--ambient-chrome-fade-mid-stop),
+    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-soft))
+      var(--ambient-chrome-fade-soft-stop),
+    rgba(0, 0, 0, var(--ambient-chrome-fade-mask-trace))
+      var(--ambient-chrome-fade-trace-stop),
     transparent 100%
   );
 }
@@ -7231,10 +7237,7 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   inset: 0.0625rem;
   border-radius: 50%;
   background: var(--app-accent);
-  transition: transform 150ms var(--ease-out, ease-out), opacity 150ms ease;
-}
-.agent-chat-composer-actions .shell-action-surface:active::before {
-  transform: scale(0.95);
+  transition: opacity 150ms ease;
 }
 .agent-chat-composer-actions .shell-action-surface:not([data-agent-composer-action="send"]):not([data-agent-composer-action="stop"]):not([data-agent-composer-primary="true"])::before {
   background: transparent;

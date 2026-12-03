@@ -292,7 +292,7 @@ export function AgentAttachmentLeadingControls({
       <span
         aria-hidden="true"
         className={cn(
-          "pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:bg-foreground/[0.09] group-active:scale-[0.95] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
+          "pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
           menuOpen &&
             "border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)] dark:border-[color:var(--app-accent-bright,var(--app-accent))]/30 dark:bg-[color:var(--app-accent-bright,var(--app-accent))]/18",
         )}

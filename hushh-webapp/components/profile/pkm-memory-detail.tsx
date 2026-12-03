@@ -234,7 +234,7 @@ export function PkmMemoryDetail({
         </AlertDialogContent>
       </AlertDialog>
 
-      <Dialog open={editOpen} onOpenChange={(open) => (saving ? undefined : setEditOpen(open))} modal>
+      <Dialog open={editOpen} onOpenChange={(open) => (saving ? undefined : setEditOpen(open))}>
         <DialogContent showCloseButton={false} className="gap-4 sm:max-w-[380px]" data-pkm-overlay="true">
           <DialogHeader>
             <DialogTitle>Edit Memory</DialogTitle>
@@ -275,7 +275,7 @@ export function PkmMemoryDetail({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={sharingOpen} onOpenChange={changeSharingOpen} modal>
+      <Dialog open={sharingOpen} onOpenChange={changeSharingOpen}>
         <DialogContent
           showCloseButton={false}
           className="gap-4 sm:max-w-[380px]"

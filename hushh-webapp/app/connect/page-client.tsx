@@ -160,7 +160,7 @@ import {
 } from "@/lib/services/connections-service";
 import { relationshipCta } from "@/lib/connections/relationship-label";
 import { connectPersonName } from "@/lib/connections/person-label";
-import { connectViewTabs, TOP_SHELL_TAB_REGISTRY } from "@/lib/navigation/top-shell-tabs";
+import { connectUnifiedTabs, TOP_SHELL_TAB_REGISTRY } from "@/lib/navigation/top-shell-tabs";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
 import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
 import {
@@ -3386,7 +3386,7 @@ export default function ConnectPageClient() {
                     className={CONNECT_STICKY_HEADER_CLASSNAME}
                   >
                     <TopShellTabs
-                      tabSet={connectViewTabs(
+                      tabSet={connectUnifiedTabs(
                         surface === "circles" ? "circles" : connectionView,
                         `${connectionsHeadingLabel}${connectionsLoaded ? ` ${connectionsTotalCount}` : ""}`,
                       )}

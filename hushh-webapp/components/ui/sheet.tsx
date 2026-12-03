@@ -317,7 +317,7 @@ function SheetContent(
           <SheetPrimitive.Close
             data-slot="sheet-close"
             className={cn(
-              "ring-offset-background focus-visible:ring-ring absolute right-4 z-10 rounded-full border border-transparent bg-foreground/[0.06] p-2 text-[color:var(--app-secondary-label)] transition-[background-color,color,transform] duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:bg-foreground/[0.11] hover:text-[color:var(--app-label)] active:scale-[0.94] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none dark:bg-white/[0.09] dark:hover:bg-white/[0.14]",
+              "ring-offset-background focus-visible:ring-ring absolute right-4 z-10 rounded-full border border-transparent bg-foreground/[0.06] p-2 text-[color:var(--app-secondary-label)] transition-[background-color,color] duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:bg-foreground/[0.11] hover:text-[color:var(--app-label)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none dark:bg-white/[0.09] dark:hover:bg-white/[0.14]",
               // Absolute against the sheet's box, so the padding above does
               // not move it: a sheet that reaches the top of the window keeps
               // its close control below the status bar (bottom sheets start

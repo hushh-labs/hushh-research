@@ -312,7 +312,7 @@ export function OneVoiceControl({
             >
               <span
                 aria-hidden="true"
-                className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,transform] duration-150 group-hover:bg-foreground/[0.09] group-active:scale-[0.95] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
+                className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] duration-150 group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
               >
                 <X className="size-4" aria-hidden />
               </span>
@@ -343,7 +343,7 @@ export function OneVoiceControl({
                 >
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,transform] duration-150 group-hover:bg-foreground/[0.06] group-active:scale-[0.94] dark:group-hover:bg-white/[0.09]"
+                    className="pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color] duration-150 group-hover:bg-foreground/[0.06] dark:group-hover:bg-white/[0.09]"
                   >
                     <Maximize2 className="size-4" aria-hidden />
                   </span>
@@ -362,7 +362,7 @@ export function OneVoiceControl({
                 >
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent)]/12 transition-[background-color,transform] duration-150 group-hover:bg-[color:var(--app-accent)]/18 group-active:scale-[0.94]"
+                    className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent)]/12 transition-[background-color] duration-150 group-hover:bg-[color:var(--app-accent)]/18"
                   >
                     <AudioLines className="size-4" aria-hidden />
                   </span>
@@ -378,7 +378,7 @@ export function OneVoiceControl({
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "pointer-events-none flex size-[42px] items-center justify-center rounded-full transition-[background-color,color,transform,opacity] duration-150 group-active:scale-[0.95]",
+                    "pointer-events-none flex size-[42px] items-center justify-center rounded-full transition-[background-color,color,opacity] duration-150",
                     draft.trim()
                       ? "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]"
                       : "bg-foreground/[0.055] text-[color:var(--app-tertiary-label)] opacity-65 dark:bg-white/[0.08]",
@@ -418,7 +418,7 @@ export function OneVoiceControl({
                 >
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,transform] duration-150 group-hover:bg-foreground/[0.06] group-active:scale-[0.94] dark:group-hover:bg-white/[0.09]"
+                    className="pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color] duration-150 group-hover:bg-foreground/[0.06] dark:group-hover:bg-white/[0.09]"
                   >
                     <Keyboard className="h-4 w-4" aria-hidden />
                   </span>
@@ -438,7 +438,7 @@ export function OneVoiceControl({
             >
               <span
                 aria-hidden="true"
-                className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,transform] duration-150 group-hover:bg-foreground/[0.09] group-active:scale-[0.95] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
+                className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] duration-150 group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
               >
                 <Keyboard className="size-4" aria-hidden />
               </span>
@@ -467,7 +467,7 @@ export function OneVoiceControl({
                 aria-hidden="true"
                 className="flex h-11 w-11 shrink-0 items-center justify-center"
               >
-                <span className="flex size-[42px] items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)] transition-transform duration-150 group-active:scale-[0.95]">
+                <span className="flex size-[42px] items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]">
                   <AudioLines className="size-4 shrink-0" aria-hidden />
                 </span>
               </span>

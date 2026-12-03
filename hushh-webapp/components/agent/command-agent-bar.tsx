@@ -249,7 +249,7 @@ export function CommandAgentBar({
             >
               <span
                 className={cn(
-                  "flex size-[42px] items-center justify-center rounded-full transition-transform duration-150 group-active:scale-[0.95]",
+                  "flex size-[42px] items-center justify-center rounded-full",
                   unavailableLabel
                     ? "border border-foreground/[0.06] bg-foreground/[0.055] text-[color:var(--app-secondary-label)] dark:border-white/[0.08] dark:bg-white/[0.08]"
                     : "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]",
@@ -283,7 +283,7 @@ export function CommandAgentBar({
             type="button"
             onClick={onOpenHosting}
             aria-label="Open Hosting settings"
-            className="mr-1 flex h-9 shrink-0 touch-manipulation items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.06] px-3.5 text-xs font-semibold text-foreground transition-[background-color,opacity,transform] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:scale-[0.96] active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.11] dark:border-white/[0.08] dark:bg-white/[0.09] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
+            className="mr-1 flex h-9 shrink-0 touch-manipulation items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.06] px-3.5 text-xs font-semibold text-foreground transition-[background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.11] dark:border-white/[0.08] dark:bg-white/[0.09] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]"
           >
             Hosting
           </button>
@@ -298,7 +298,7 @@ export function CommandAgentBar({
           >
             <span
               aria-hidden="true"
-              className="pointer-events-none flex size-[42px] items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)] transition-transform duration-150 group-active:scale-[0.95]"
+              className="pointer-events-none flex size-[42px] items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]"
             >
               <Send className="h-4 w-4" />
             </span>
@@ -314,7 +314,7 @@ export function CommandAgentBar({
           >
             <span
               aria-hidden="true"
-              className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,transform] duration-150 group-hover:bg-foreground/[0.09] group-active:scale-[0.95] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
+              className="pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color] duration-150 group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]"
             >
               <X className="h-4 w-4" />
             </span>
@@ -329,7 +329,7 @@ export function CommandAgentBar({
           >
             <span
               aria-hidden="true"
-              className="pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,transform] duration-150 group-hover:bg-foreground/[0.06] group-active:scale-[0.94] dark:group-hover:bg-white/[0.09]"
+              className="pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color] duration-150 group-hover:bg-foreground/[0.06] dark:group-hover:bg-white/[0.09]"
             >
               <ChevronUp className="h-4 w-4" />
             </span>

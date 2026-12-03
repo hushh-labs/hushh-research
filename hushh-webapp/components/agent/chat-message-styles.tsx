@@ -36,6 +36,7 @@ export function OneChatBubble({
 }: OneChatBubbleProps) {
   return (
     <div
+      data-one-chat-bubble={tone}
       className={cn(
         "text-sm leading-6",
         tone === "user"
