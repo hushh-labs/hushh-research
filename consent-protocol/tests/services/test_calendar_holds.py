@@ -214,6 +214,7 @@ async def test_a_hold_is_one_private_busy_event_without_guests_and_is_reported_o
     )
     assert set(hold) == {
         "hold_id",
+        "invitation",
         "state",
         "reason",
         "calendar_id",
@@ -221,6 +222,8 @@ async def test_a_hold_is_one_private_busy_event_without_guests_and_is_reported_o
         "end_at",
         "expires_at",
     }
+    # The owner's own invitation is named so the screen can show which reply is waiting.
+    assert hold["invitation"] == {"calendar_id": "primary", "event_id": "original"}
 
 
 async def test_confirming_the_same_review_twice_never_makes_a_second_hold(world):
