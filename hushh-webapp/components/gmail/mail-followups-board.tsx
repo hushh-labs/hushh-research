@@ -23,6 +23,8 @@ const emptyCopy = {
 
 /** One action per card: what the owner does next. The reason lives behind "Why this?". */
 function nextAction(task: TodoItem, item: MailFollowup, send?: FollowupSend) {
+  // A file that arrived and could not be read is the owner's to check, even after the follow-up was sent.
+  if (task.status !== "done" && item.arrived) return { label: "Review document", kind: "plan" as const };
   // Once the owner approved a send, the card says where it is; a failed send goes back to the draft.
   if (task.status !== "done" && (send?.kind === "sending" || send?.kind === "sent"))
     return { label: send.kind === "sending" ? "View send" : "View sent", kind: "plan" as const };

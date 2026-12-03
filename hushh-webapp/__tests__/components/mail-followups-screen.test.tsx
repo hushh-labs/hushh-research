@@ -140,6 +140,29 @@ describe("a draft the Overview asked for", () => {
     expect(screen.queryByRole("heading", { name: "Review draft" })).toBeNull();
   });
 
+  it("stops saying the reply is on its way once it has been sent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      pod.canSend = true;
+      const now = Math.floor(Date.now() / 1000);
+      const draft = { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." };
+      const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+      const scheduled = { ...task, revision: 3, mailFollowup: { ...finding, draft, scheduleId: "schedule-1", watching: true } };
+      todos.load.mockResolvedValueOnce({ tasks: [task] }).mockResolvedValue({ tasks: [scheduled] });
+      pod.tasks = [{ id: "schedule-1", state: "scheduled", next_run_at: now + 90, last_run: null }];
+      mount();
+      fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+      await waitFor(() => expect(screen.getByText(/Sending in about 2 minutes/)).toBeVisible());
+      // The pod sends it; the board asks again and the line goes, the card says where it went.
+      pod.tasks = [{ id: "schedule-1", state: "completed", next_run_at: now - 60, last_run: { started_at: now - 60, finished_at: now - 55, sent_source: "ms1.sent" } }];
+      await vi.advanceTimersByTimeAsync(9000);
+      await waitFor(() => expect(screen.queryByText(/Sending in about 2 minutes/)).toBeNull());
+      expect(screen.getByRole("button", { name: "View sent" })).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("tells the surface that opened it that the reply is sending, not that a draft was saved", async () => {
     pod.canSend = true;
     const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };

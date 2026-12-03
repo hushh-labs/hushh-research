@@ -71,6 +71,7 @@ function sendLabel(schedule: Parameters<typeof followupSend>[0]): string {
 }
 
 const ALREADY_ON_RECORD = "A follow-up is already on record for this. Its status is on the card.";
+const SENDING_SOON = "Sending in about 2 minutes. Stops if the reply arrives.";
 
 /** Sending now still goes through the one-time scheduled send, which needs more than a minute of lead. */
 const SEND_NOW_LEAD_SECONDS = 120;
@@ -160,6 +161,10 @@ export function MailFollowupsScreen({
     (row) => row.status === "pending" && row.mailFollowup?.scheduleId,
   );
   const sendActive = [...sends.values()].some((send) => send.kind === "sending");
+  // "Sending in about 2 minutes" is only true while the send waits; the card says where it went after.
+  useEffect(() => {
+    if (!sendActive) setNotice((value) => (value === SENDING_SOON ? "" : value));
+  }, [sendActive]);
   useEffect(() => {
     if (!box || !tasksReady || view !== "board" || !hasScheduled) return;
     const controller = new AbortController();
@@ -874,7 +879,7 @@ export function MailFollowupsScreen({
                       settled(
                         saved,
                         draft,
-                        outcome === "on-record" ? ALREADY_ON_RECORD : "Sending in about 2 minutes. Stops if the reply arrives.",
+                        outcome === "on-record" ? ALREADY_ON_RECORD : SENDING_SOON,
                       ),
                   ).finally(() => {
                     setSendingNow(false);
