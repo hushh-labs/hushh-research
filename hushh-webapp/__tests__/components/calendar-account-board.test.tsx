@@ -80,9 +80,9 @@ const status = {
   accounts: board.accounts.map(account => ({ account_id: account.account_id, google_email: account.google_email, google_email_verified: account.account_id === "default", status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true })),
 } satisfies GoogleCalendarStatus;
 
-function page(currentStatus: GoogleCalendarStatus = status, calendarPeople = new Map(), tasks: { tasks?: { id: string; title: string; dueDate: string; dueTime?: string | null }[]; followups?: never[] } = {}) {
+function page(currentStatus: GoogleCalendarStatus = status, calendarPeople = new Map(), tasks: { tasks?: { id: string; title: string; dueDate: string; dueTime?: string | null }[]; followups?: never[]; settled?: boolean } = {}) {
   return <CalendarAccountBoard userId="owner" status={currentStatus} calendarPeople={calendarPeople} busy={false} token="owner-token"
-    scheduleTasks={{ tasks: tasks.tasks ?? [], followups: tasks.followups ?? [], refresh: vi.fn() }} taskActions={mocks.taskActions}
+    scheduleTasks={{ tasks: tasks.tasks ?? [], followups: tasks.followups ?? [], refresh: vi.fn(), settled: tasks.settled }} taskActions={mocks.taskActions}
     getIdToken={async () => "firebase-token"} onAddAccount={vi.fn()} onReconnectAccount={vi.fn()}
     onDisconnectAccount={mocks.onDisconnect} onConnect={vi.fn()} onMailConnect={mocks.onMailConnect}
     onChat={mocks.onChat} />;
@@ -750,6 +750,35 @@ describe("three-account Calendar board", () => {
       const request = mocks.readBrief.mock.calls[0]![0].facts;
       expect(request.overlaps).toEqual([["m1", "m2"]]);
       expect(JSON.stringify(request)).not.toContain("organizer-one");
+    });
+
+    it("asks One once for the same facts, however often the schedule refreshes", async () => {
+      mocks.readBrief.mockResolvedValue({ model_ran: true, items: [{ kind: "overlap", headline: "Decide which meeting to keep", detail: "Both want you there.", meeting_refs: ["m1", "m2"] }] });
+      render(page());
+      expect(await shown("Decide which meeting to keep")).toBeInTheDocument();
+      expect(mocks.readBrief).toHaveBeenCalledTimes(1);
+      const reads = mocks.boardDay.mock.calls.length;
+      // The page re-reads the day every minute and after any change; that is not a new question for One.
+      act(() => notifyCalendarChanged("owner"));
+      await waitFor(() => expect(mocks.boardDay.mock.calls.length).toBeGreaterThan(reads), patient);
+      await new Promise(resolve => setTimeout(resolve, 900));
+      expect(mocks.readBrief).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("heading", { name: "Decide which meeting to keep" })).toBeInTheDocument();
+      expect(screen.queryByText("Reading your day…")).toBeNull();
+    });
+
+    it("does not ask One until the owner's tasks are known, then asks once with them", async () => {
+      // The day already has an overlap, so there is something to ask about before the tasks arrive.
+      mocks.readBrief.mockResolvedValue({ model_ran: true, items: [] });
+      const view = render(page(status, new Map(), { tasks: [], settled: false }));
+      await screen.findByRole("heading", { level: 2 });
+      await new Promise(resolve => setTimeout(resolve, 900));
+      expect(mocks.readBrief).not.toHaveBeenCalled();
+      view.rerender(page(status, new Map(), { tasks: [{ id: "task-1", title: "Invite customers", dueDate: date }], settled: true }));
+      await waitFor(() => expect(mocks.readBrief).toHaveBeenCalled(), patient);
+      await new Promise(resolve => setTimeout(resolve, 900));
+      expect(mocks.readBrief).toHaveBeenCalledTimes(1);
+      expect(mocks.readBrief.mock.calls[0]![0].facts.tasks).toHaveLength(1);
     });
 
     it("shows the schedule at once and never holds it for One", async () => {

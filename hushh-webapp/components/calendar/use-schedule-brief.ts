@@ -43,11 +43,14 @@ export function clearScheduleBriefAnswers() { answers.clear(); }
  */
 export function useScheduleBrief(inputs: Omit<BriefInputs, "observed"> & {
   enabled: boolean; userId: string; scopeKey: string; tasksKey: string; getIdToken: () => Promise<string>; blockEvents: ReadonlyMap<string, CalendarEventSummary[]>;
+  /** False while the tasks, earlier notes or Focus blocks this brief depends on are still being read, so One is asked once, not once per arrival. */
+  settled?: boolean;
 }): BriefState {
   const { enabled, userId, scopeKey, getIdToken, date, zone, now, privateOwner } = inputs;
-  const built = useMemo(() => !enabled ? null : buildBriefInputs({ ...inputs, observed: inputs.blockEvents }),
+  const ready = enabled && inputs.settled !== false;
+  const built = useMemo(() => !ready ? null : buildBriefInputs({ ...inputs, observed: inputs.blockEvents }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [enabled, inputs.events, inputs.openings, inputs.tasks, inputs.prep, inputs.blockEvents, date, zone, Math.floor(now / 60_000), privateOwner]);
+    [ready, inputs.events, inputs.openings, inputs.tasks, inputs.prep, inputs.blockEvents, date, zone, Math.floor(now / 60_000), privateOwner]);
   const key = built && !built.empty ? `${userId}:${scopeKey}:${built.fingerprint}` : "";
   const [state, setState] = useState<{ key: string; value: BriefState }>({ key: "", value: IDLE });
   const token = useRef(getIdToken);
@@ -96,9 +99,14 @@ export function useScheduleBrief(inputs: Omit<BriefInputs, "observed"> & {
  * The calendar around each task's remembered Focus block, so a block that was cancelled or moved is
  * noticed. One bounded range read per set of blocks; blocks it cannot cover stay unchecked.
  */
-export function useFocusBlockEvents({ enabled, tasks, today, zone, getIdToken, revision }: {
+export function useFocusBlockEvents(params: Parameters<typeof useFocusBlockState>[0]): ReadonlyMap<string, CalendarEventSummary[]> {
+  return useFocusBlockState(params).events;
+}
+
+/** The same read, and whether it has answered (or has nothing to read). */
+export function useFocusBlockState({ enabled, tasks, today, zone, getIdToken, revision }: {
   enabled: boolean; tasks: { id: string; focusBlock?: { start: string; end: string; account: string } }[]; today: string; zone: string; getIdToken: () => Promise<string>; revision: number;
-}): ReadonlyMap<string, CalendarEventSummary[]> {
+}): { events: ReadonlyMap<string, CalendarEventSummary[]>; settled: boolean } {
   const blocks = tasks.filter(task => task.focusBlock && Date.parse(task.focusBlock.end) > Date.now() - 86_400_000);
   const days = blocks.map(task => bookingLocalFields(task.focusBlock!.start, zone).date).filter(day => day >= today && day <= shiftDate(today, 40));
   const key = enabled && days.length ? `${zone}:${today}:${revision}:${blocks.map(task => `${task.id}@${task.focusBlock!.start}`).join("|")}` : "";
@@ -117,20 +125,22 @@ export function useFocusBlockEvents({ enabled, tasks, today, zone, getIdToken, r
         const range = await readScheduleRange({ firebaseIdToken, startDate: start, endDate: end, timeZone: zone, signal: controller.signal, isEffectCurrent: isCurrent });
         // An account that could not be read is unknown, never empty: only a complete range may prove a block gone.
         const complete = range.accounts.filter(account => account.status === "complete");
-        if (isCurrent() && range.complete) setRead({ key, start, end, complete: complete.map(account => account.account_id), events: complete.flatMap(account => account.events) });
-      } catch { /* The blocks stay unchecked and keep counting as held. */ }
+        if (!isCurrent()) return;
+        // A read that could not prove anything still settles: the blocks stay unchecked and keep counting as held.
+        setRead(range.complete ? { key, start, end, complete: complete.map(account => account.account_id), events: complete.flatMap(account => account.events) } : { key, start, end, complete: [], events: [] });
+      } catch { if (isCurrent()) setRead({ key, start, end, complete: [], events: [] }); }
     })();
     return () => controller.abort();
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return useMemo(() => {
     const events = read && read.key === key ? read : null;
     const map = new Map<string, CalendarEventSummary[]>();
-    if (!events) return map;
+    if (!events) return { events: map, settled: !key };
     for (const task of blocks) {
       const day = bookingLocalFields(task.focusBlock!.start, zone).date;
       if (day >= events.start && day <= events.end && events.complete.includes(task.focusBlock!.account)) map.set(task.id, events.events);
     }
-    return map;
+    return { events: map, settled: true };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [read, key, zone]);
 }
