@@ -21,9 +21,14 @@ export function prepCandidates(events: CalendarEventSummary[], now: number): Cal
  * read. Whether that occurrence has notes the owner can read is not decided here: the server reads
  * them, and One only ever hears of notes that were really read.
  */
-export function usePrepSources({ enabled, date, zone, candidates, getIdToken }: {
+export function usePrepSources(params: Parameters<typeof usePrepSourcesState>[0]): PrepSource[] {
+  return usePrepSourcesState(params).sources;
+}
+
+/** The earlier-occurrence sources, and whether the read for them has answered (so One is not asked half way). */
+export function usePrepSourcesState({ enabled, date, zone, candidates, getIdToken }: {
   enabled: boolean; date: string; zone: string; candidates: CalendarEventSummary[]; getIdToken: () => Promise<string>;
-}): PrepSource[] {
+}): { sources: PrepSource[]; settled: boolean } {
   const key = enabled && candidates.length ? `${date}:${zone}:${candidates.map(occurrenceKey).join("|")}` : "";
   const [found, setFound] = useState<{ key: string; sources: PrepSource[] }>({ key: "", sources: [] });
   const token = useRef(getIdToken);
@@ -53,7 +58,7 @@ export function usePrepSources({ enabled, date, zone, candidates, getIdToken }: 
     })();
     return () => controller.abort();
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return found.key === key ? found.sources : NO_SOURCES;
+  return found.key === key ? { sources: found.sources, settled: true } : { sources: NO_SOURCES, settled: !key };
 }
 
 const NO_SOURCES: PrepSource[] = [];
