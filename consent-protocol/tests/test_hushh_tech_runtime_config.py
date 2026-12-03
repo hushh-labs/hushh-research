@@ -231,11 +231,20 @@ def test_uat_cloud_run_binds_launch_pepper_only_as_optional_secret():
         'append_optional_secret "${_RATE_LIMIT_STORAGE_URI_SECRET}" "RATE_LIMIT_STORAGE_URI"'
         in cloudbuild
     )
-    assert "_RATE_LIMIT_STORAGE_URI_SECRET=RATE_LIMIT_STORAGE_URI" in workflow
+    gated_secret = (
+        "_RATE_LIMIT_STORAGE_URI_SECRET="
+        "${{ vars.UAT_VPC_CONNECTOR != '' && 'RATE_LIMIT_STORAGE_URI' || '' }}"
+    )
+    assert workflow.count(gated_secret) == 2
+    assert "_RATE_LIMIT_STORAGE_URI_SECRET=RATE_LIMIT_STORAGE_URI" not in workflow
     assert "RATE_LIMIT_STORAGE_URI=" not in workflow
     assert 'cmd+=("--vpc-connector=${_VPC_CONNECTOR}"' in cloudbuild
+    assert 'cmd+=("--clear-vpc-connector")' in cloudbuild
+    frontend_cloudbuild = (
+        Path(__file__).resolve().parents[2] / "deploy/frontend.cloudbuild.yaml"
+    ).read_text()
+    assert 'cmd+=("--clear-vpc-connector")' in frontend_cloudbuild
     assert "_VPC_CONNECTOR=${{ vars.UAT_VPC_CONNECTOR || '' }}" in workflow
-    assert "_RATE_LIMIT_STORAGE_URI_SECRET=RATE_LIMIT_STORAGE_URI" in workflow
     assert "_HUSHH_TECH_PROXY_AUDIENCE=${{ env.CONSENT_API_RUNTIME_ORIGIN }}" in workflow
     assert (
         "_FRONTEND_RUNTIME_SERVICE_ACCOUNT=${{ env.FRONTEND_RUNTIME_SERVICE_ACCOUNT }}" in workflow
