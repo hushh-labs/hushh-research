@@ -88,13 +88,12 @@ export function PrivateOwnerConnectorsPanel(props: {
           >
             {google.busy === entry.connector ? "Working…" : entry.connected ? "Disconnect" : "Connect"}
           </Button>
-          <Button variant="ghost" size="compact" data-connector-action="secondary" disabled={disabled} onClick={() => void google.refresh()}>
+          <Button variant="ghost" size="compact" data-connector-action="secondary" disabled={disabled} onClick={() => void google.refresh({ force: true })}>
             Check connection
           </Button>
         </div>
         {google.handoff ? <GoogleConnectorPhoneHandoff handoff={google.handoff} /> : null}
         {google.message ? <p role="status" className="text-xs text-muted-foreground">{google.message}</p> : null}
-        {google.transition.transitionDialog}
       </section>
     ) : selected === "plaid" ? (
       <section className="space-y-4" data-connector-detail="plaid" data-testid="private-connector-detail-plaid">
@@ -105,7 +104,7 @@ export function PrivateOwnerConnectorsPanel(props: {
         <StripeConnectorReadiness access={access} onPrepareRecovery={props.onPrepareRecovery} model={stripe} />
       </section>
     ) : null;
-    const stripeSummaryDescription = stripe.checking
+    const stripeSummaryDescription = stripe.checking && stripe.status === "unchecked"
       ? "Checking connection…"
       : stripe.status === "verified"
         ? "Verified · Account and balance tools ready"
@@ -184,7 +183,7 @@ export function PrivateOwnerConnectorsPanel(props: {
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),
         { label: google.busy === entry.connector ? "Working…" : entry.connected ? "Disconnect" : "Connect", disabled,
           destructive: entry.connected, run: () => { void google.run(entry.connector, entry.connected); } },
-        { label: "Check connection", disabled, run: () => { void google.refresh(); } },
+        { label: "Check connection", disabled, run: () => { void google.refresh({ force: true }); } },
       ] } : selected === "plaid" ? plaid.detailPresentation
       : selected === "stripe" ? { kind: "private-stripe", status: stripe.checking ? "Checking Stripe tools and Sandbox account…" : STRIPE_CONNECTION_STATUS[stripe.status],
       purpose: "Use Payments and earnings to fund purchases and receive earnings. Stripe tool sign-in is optional for sharing.", message: "", busy: stripe.busy || stripe.checking,
@@ -196,14 +195,12 @@ export function PrivateOwnerConnectorsPanel(props: {
         { label: "Connect or reconnect Stripe tools", disabled: !access || !props.onPrepareRecovery || stripe.busy || stripe.checking, run: () => { void stripe.connect(); } },
         { label: "Check connection", disabled: !access || stripe.busy || stripe.checking, run: () => { void stripe.check(); } },
       ] } : null;
-    const review = google.transition.review;
     return props.render({ selectedConnector: selected ? { id: selected, name: entry?.label ?? (selected === "plaid" ? "Plaid" : selected === "stripe" ? "Stripe" : "Connector") } : null,
       detail, custom, nativeComplete: !google.handoff,
       catalog: { query, search: value => { if (props.open && value.length <= 256) setQuery(value); }, show: () => select(null),
         status: access ? "ready" : "locked", groups: (["Connected", "Available"] as const).map(title => ({ title, entries: entries.filter(item => item.connected === (title === "Connected")) })),
-        retry: async () => { await google.refresh(); return google.isCurrent(); } },
-      confirmation: review ? { title: "Replace Google access?", description: `This replaces all Google grants in the affected Google projects. Existing Google connections, including Agent One, will need sign-in again. ${review.services.join(", ")}`,
-        action: "Replace and sign in", busy: false, confirm: google.transition.approveTransition, cancel: google.transition.cancelReview } : plaid.confirmation,
+        retry: async () => { await google.refresh({ force: true }); return google.isCurrent(); } },
+      confirmation: plaid.confirmation,
       webBody });
   };
   return access ? <CustomConnectorsSettings access={access} onPrepareRecovery={props.onPrepareRecovery} render={render} /> : render(null, null);

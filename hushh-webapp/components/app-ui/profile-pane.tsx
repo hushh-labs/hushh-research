@@ -29,6 +29,8 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { ProfilePage } from "@/components/profile/profile-workspace-page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useVault } from "@/lib/vault/vault-context";
+import { prewarmPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
+import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import {
   PROFILE_PANE_PREWARM_EVENT,
   PROFILE_PANE_SHOWN_EVENT,
@@ -295,17 +297,22 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
   const isRetainedDomWarm = admittedOwnerKey === ownerScopeKey;
   const [previewing, setPreviewing] = useState(false);
   useEffect(() => {
-    if (!isVaultUnlocked || isRetainedDomWarm || typeof window === "undefined") {
+    if (!isVaultUnlocked || typeof window === "undefined") {
       return;
     }
     const onPrewarm = () => {
-      markPaneAdmitted();
+      if (!isRetainedDomWarm) {
+        markPaneAdmitted();
+      }
+      if (owner) {
+        void prewarmPrivateGoogleConnectorStatuses(owner, snapshotVaultSessionEpoch());
+      }
     };
     window.addEventListener(PROFILE_PANE_PREWARM_EVENT, onPrewarm);
     return () => {
       window.removeEventListener(PROFILE_PANE_PREWARM_EVENT, onPrewarm);
     };
-  }, [isRetainedDomWarm, isVaultUnlocked, markPaneAdmitted]);
+  }, [isRetainedDomWarm, isVaultUnlocked, markPaneAdmitted, owner]);
   useEffect(() => {
     if (!isVaultUnlocked || isRetainedDomWarm || previewing || typeof window === "undefined") {
       return;

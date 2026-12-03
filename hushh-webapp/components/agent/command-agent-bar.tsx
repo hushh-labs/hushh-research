@@ -249,7 +249,7 @@ export function CommandAgentBar({
             >
               <span
                 className={cn(
-                  "flex size-[42px] items-center justify-center rounded-full",
+                  "flex size-9 items-center justify-center rounded-full",
                   unavailableLabel
                     ? "border border-foreground/[0.06] bg-foreground/[0.055] text-[color:var(--app-secondary-label)] dark:border-white/[0.08] dark:bg-white/[0.08]"
                     : "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]",

@@ -19,6 +19,7 @@ import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketpla
 import { runMarketplaceDeliverySweep } from "@/lib/one-marketplace/delivery-sweep";
 import { warmAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
 import { warmAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache";
+import { prewarmPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
 import { ensureSharedToAceMigration } from "@/lib/services/shared-to-ace-migration-service";
 import { warmGeminiRuntimeConnection } from "@/lib/connections/gemini-runtime-configuration";
 
@@ -579,6 +580,14 @@ export class UnlockWarmOrchestrator {
         vaultKey: params.vaultKey,
         vaultOwnerToken: params.vaultOwnerToken,
       }).catch(() => undefined);
+      // Quietly prewarm non-secret private Google connector status metadata so
+      // opening Profile > Connectors renders immediately without "Checking connection…".
+      if (warmPriority !== "pkm") {
+        void prewarmPrivateGoogleConnectorStatuses(
+          params.userId,
+          snapshotVaultSessionEpoch(),
+        );
+      }
       const agentHistoryWarmPromise =
         warmPriority === "pkm"
           ? Promise.resolve()

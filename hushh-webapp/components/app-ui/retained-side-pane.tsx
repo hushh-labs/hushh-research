@@ -17,6 +17,8 @@ import {
   SIDE_PANE_SCRIM_EXIT_MOTION_CLASSNAME,
   SIDE_PANE_SCRIM_MOTION_CLASSNAME,
   isDuplicateSidePaneClick,
+  isOpeningScrimGhostClick,
+  isOpeningScrimSameGesture,
   isPrimarySidePanePointerDown,
   nowSidePaneTimestamp,
   sidePaneRetainedClassName,
@@ -94,8 +96,15 @@ export function RetainedSidePane({
   const [hasBeenOpened, setHasBeenOpened] = useState(open);
   const panelNodeRef = useRef<HTMLDivElement | null>(null);
   const scrimPointerActivationRef = useRef(0);
+  const openedAtRef = useRef(open ? nowSidePaneTimestamp() : 0);
+  const previousRenderOpenRef = useRef(open);
   const previousOpenRef = useRef(open);
   const openerRef = useRef<HTMLElement | null>(null);
+
+  if (open && !previousRenderOpenRef.current) {
+    openedAtRef.current = nowSidePaneTimestamp();
+  }
+  previousRenderOpenRef.current = open;
 
   useLayoutEffect(() => {
     setHydrated(true);
@@ -233,13 +242,26 @@ export function RetainedSidePane({
           overlayClassName,
         )}
         onPointerDown={(event) => {
-          if (!open || !isPrimarySidePanePointerDown(event)) return;
+          if (
+            !open ||
+            !isPrimarySidePanePointerDown(event) ||
+            isOpeningScrimSameGesture(openedAtRef.current)
+          ) {
+            return;
+          }
           scrimPointerActivationRef.current = nowSidePaneTimestamp();
           onOpenChange(false);
         }}
         onClick={(event) => {
           if (!open) return;
-          if (isDuplicateSidePaneClick(event, scrimPointerActivationRef.current)) {
+          if (
+            isDuplicateSidePaneClick(event, scrimPointerActivationRef.current) ||
+            isOpeningScrimGhostClick(
+              event,
+              openedAtRef.current,
+              scrimPointerActivationRef.current,
+            )
+          ) {
             event.preventDefault();
             return;
           }

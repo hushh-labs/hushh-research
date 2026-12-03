@@ -218,7 +218,7 @@ export function ProfileStackNavigator({
       className="relative w-full overflow-x-clip"
       data-profile-stack="true"
     >
-      <div className="grid w-full grid-cols-1 [grid-template-areas:'stack']">
+      <div className="relative grid w-full grid-cols-1 [grid-template-areas:'stack']">
         {screens.map((entry, index) => {
           const offset = index - Math.max(activeIndex, 0);
           const isActive = offset === 0;
@@ -229,7 +229,7 @@ export function ProfileStackNavigator({
                 "w-full min-w-0 [grid-area:stack] transition-[transform,opacity] duration-[150ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
                 isActive
                   ? "relative z-10 opacity-100"
-                  : "pointer-events-none absolute inset-x-0 top-0 opacity-0",
+                  : "pointer-events-none absolute inset-0 overflow-hidden opacity-0",
               )}
               style={{ transform: `translateX(${offset * 100}%)` }}
               aria-hidden={isActive ? undefined : true}

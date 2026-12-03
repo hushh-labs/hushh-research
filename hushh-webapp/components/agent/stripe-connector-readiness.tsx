@@ -16,6 +16,11 @@ import {
 import { ExternalConnectorService, McpCatalogAuthenticationError, type StripeConnectorReadiness as StripeReadiness } from "@/lib/services/external-connector-service";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import {
+  clearStripeConnectorStatus,
+  peekStripeConnectorStatus,
+  writeStripeConnectorStatus,
+} from "@/lib/cache/connector-status-cache";
 
 const ENDPOINT = "https://mcp.stripe.com";
 type ConnectionStatus = "unchecked" | "saved" | "connected" | "verified" | "sign_in_needed" | "unavailable";
@@ -42,7 +47,10 @@ export function useStripeConnectorReadiness({ access, onPrepareRecovery }: {
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [status, setStatus] = useState<ConnectionStatus>("unchecked");
+  const initialEpoch = snapshotVaultSessionEpoch();
+  const [status, setStatus] = useState<ConnectionStatus>(
+    () => peekStripeConnectorStatus(access?.userId, initialEpoch) ?? "unchecked",
+  );
   const [verification, setVerification] = useState<StripeReadiness | null>(null);
   const checkingAbort = useRef<AbortController | null>(null);
   const statusRevision = useRef(0);
@@ -55,7 +63,9 @@ export function useStripeConnectorReadiness({ access, onPrepareRecovery }: {
     const owner = snapshotValidatedAuthSessionOwner(), epoch = snapshotVaultSessionEpoch();
     lifetime.current = () => Boolean(active && owner && owner.userId === userId &&
       isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch));
-    inFlight.current = false; setBusy(false); setChecking(false); setStatus("unchecked"); setVerification(null);
+    inFlight.current = false; setBusy(false); setChecking(false);
+    const warmStatus = peekStripeConnectorStatus(userId, epoch);
+    setStatus(warmStatus ?? "unchecked"); setVerification(null);
     const current = lifetime.current;
     const revision = ++statusRevision.current;
     if (userId && vaultKey && vaultOwnerToken && current()) {
@@ -63,13 +73,20 @@ export function useStripeConnectorReadiness({ access, onPrepareRecovery }: {
       // one-shot tools handoff available to the existing custom settings panel.
       void loadCustomConnectorSnapshot({ userId, vaultKey, vaultOwnerToken }, true).then(({ configurations }) => {
         if (current() && revision === statusRevision.current && configurations.some(record => record.enabled && isStripeEndpoint(record.endpoint) &&
-          record.authentication.kind === "oauth")) setStatus("saved");
+          record.authentication.kind === "oauth")) {
+          setStatus((previous) => {
+            const next = previous === "verified" || previous === "connected" ? previous : "saved";
+            writeStripeConnectorStatus(userId, epoch, next);
+            return next;
+          });
+        }
       }).catch(() => { if (current() && revision === statusRevision.current) setStatus("unavailable"); });
     }
     const invalidate = () => {
       if (!current()) return;
       statusRevision.current += 1;
       checkingAbort.current?.abort();
+      clearStripeConnectorStatus(userId, epoch);
       setStatus("unchecked");
       setVerification(null);
     };
@@ -87,6 +104,7 @@ export function useStripeConnectorReadiness({ access, onPrepareRecovery }: {
     const revision = ++statusRevision.current;
     const current = () => sessionCurrent() && !controller.signal.aborted && revision === statusRevision.current;
     checkingAbort.current = controller;
+    clearStripeConnectorStatus(access.userId, snapshotVaultSessionEpoch());
     inFlight.current = true; setChecking(true); setStatus("unchecked"); setVerification(null);
     try {
       const { configurations } = await loadCustomConnectorSnapshot(access, true);
@@ -112,7 +130,10 @@ export function useStripeConnectorReadiness({ access, onPrepareRecovery }: {
       const stillCurrent = after.configurations.some(record => record.enabled && record.connectorId === configuration.connectorId &&
         record.revision === configuration.revision && isStripeEndpoint(record.endpoint) && record.authentication.kind === "oauth");
       if (!stillCurrent) { setStatus("unavailable"); return; }
-      setVerification(proof); setStatus(proof.accountToolsAvailable ? "verified" : "connected");
+      const nextStatus: ConnectionStatus = proof.accountToolsAvailable ? "verified" : "connected";
+      setVerification(proof);
+      setStatus(nextStatus);
+      writeStripeConnectorStatus(access.userId, snapshotVaultSessionEpoch(), nextStatus);
     } catch (error) {
       if (current()) setStatus(error instanceof McpCatalogAuthenticationError ? "sign_in_needed" : "unavailable");
     } finally {

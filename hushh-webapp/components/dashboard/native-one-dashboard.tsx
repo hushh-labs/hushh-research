@@ -42,7 +42,7 @@ function LauncherOwner(props: OneAgentRosterProps) {
     <OneAgentRosterBody model={roster} scheduledContent={props.userId ? <ScheduledTasksPanelBody model={tasks} /> : null} />
   </>;
   return <AppPageShell as="main" width="reading" fitContent ref={frame}
-    className="relative isolate bg-[color:var(--one-launcher-background)]" data-one-launcher-root="true"
+    className="relative isolate bg-[color:var(--one-launcher-background)] [--app-page-content-bottom-gap:12px]" data-one-launcher-root="true"
     nativeTest={{ routeId: ROUTES.ONE_HOME, marker: "native-route-one-home", authState: "authenticated", dataState: "loaded" }}>
     <WalletEntryWarmup />
     {customNativePresentationEnabled()

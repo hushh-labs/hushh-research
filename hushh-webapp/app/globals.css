@@ -873,7 +873,16 @@ html.native-keyboard-inset.kb-open
    * bottom shell actually measured. Held at 24px by
    * e2e/app-shell-bottom-clearance.layout.spec.ts.
    */
-  --app-page-content-bottom-gap: 24px;
+  --app-page-content-bottom-gap: 16px;
+}
+
+@media (min-width: 640px) {
+  :root {
+    --app-page-content-bottom-gap: 24px;
+  }
+}
+
+:root {
   --app-top-safe-offset: 0px;
   --app-safe-area-top-probe: 0px;
   --app-safe-area-top: var(
@@ -2692,13 +2701,37 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
   line-height: 1.4 !important;
 }
 
-/* Inner views use the reference's balanced Back / title / Close header. */
+/* Inner views use the reference's balanced Back / title / Close header.
+   Share the exact top and inline-edge inset tokens used by `.profile-pane-close`
+   so Back (←), centered title, and Close (×) stay dead-level with 0.0px drift. */
 :root { --profile-pane-inline-gutter: 28px; }
 .profile-pane-header--inner {
   display: grid !important;
-  align-items: center;
-  min-height: 79px;
-  padding: 16px var(--profile-pane-inline-gutter) !important;
+  align-items: start;
+  min-height: calc(
+    max(
+      0px,
+      calc(
+        var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top, 0px) -
+          var(--app-side-pane-top-inset, 0px)
+      )
+    ) + 44px + 12px
+  );
+  padding-top: max(
+    0px,
+    calc(
+      var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top, 0px) -
+        var(--app-side-pane-top-inset, 0px)
+    )
+  ) !important;
+  padding-bottom: 12px !important;
+  padding-inline: max(
+    0px,
+    calc(
+      var(--agent-chat-header-inline-gutter, 16px) -
+        var(--app-side-pane-right-inset, 0px)
+    )
+  ) !important;
 }
 
 .profile-pane-header--inner > div:first-child {
@@ -7308,10 +7341,10 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 .agent-chat-composer-compact {
   min-height: calc(var(--agent-dock-resting-height, 3.75rem) - 2px);
   border-radius: 1.875rem;
-  padding: 0.4375rem 0.4375rem 0.4375rem 1.25rem;
-}
-.agent-chat-composer-compact:has([data-testid="agent-chat-attach-trigger"]) {
   padding: 0.4375rem;
+}
+.agent-chat-composer-compact:not(:has(> .agent-chat-composer-actions:first-child)) {
+  padding-left: 1.125rem;
 }
 .agent-chat-composer-field {
   box-sizing: border-box;
@@ -7325,8 +7358,8 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 .agent-chat-composer-actions .shell-action-surface {
   width: 2.75rem;
   height: 2.75rem;
-  /* Full 44px touch target painting a concentric 42px (r=21px) orb inside
-     the 60px (r=30px) outer capsule for exact 9px concentric clearance. */
+  /* Full 44px touch target painting a crisp 36px (r=18px) inner circle inside
+     the 60px outer capsule with tighter visual weight than the old 42px orb. */
   border: 0;
   box-shadow: none;
   background: transparent;
@@ -7334,12 +7367,12 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 .agent-chat-composer-actions .shell-action-surface::before {
   content: "";
   position: absolute;
-  inset: 0.0625rem;
+  inset: 0.25rem;
   border-radius: 50%;
   background: var(--app-accent);
   transition: opacity 150ms ease;
 }
-.agent-chat-composer-actions .shell-action-surface:not([data-agent-composer-action="send"]):not([data-agent-composer-action="stop"]):not([data-agent-composer-primary="true"])::before {
+.agent-chat-composer-actions .shell-action-surface:not([data-agent-composer-action="send"]):not([data-agent-composer-action="stop"]):not([data-agent-composer-primary="true"]):not([data-voice-unavailable="true"])::before {
   background: transparent;
 }
 .agent-chat-composer-actions .shell-action-surface:disabled::before {
@@ -7348,7 +7381,7 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 .agent-chat-composer-actions [data-agent-composer-primary="true"]::before,
 .agent-chat-composer-actions [data-agent-composer-action="send"]::before,
 .agent-chat-composer-actions [data-agent-composer-action="stop"]::before {
-  inset: 0.0625rem;
+  inset: 0.25rem;
   background: var(--app-accent);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
@@ -7356,7 +7389,8 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 }
 .agent-chat-composer-actions [data-agent-composer-primary="true"]:disabled::before,
 .agent-chat-composer-actions [data-agent-composer-action="send"]:disabled::before,
-.agent-chat-composer-actions [data-agent-composer-action="stop"]:disabled::before {
+.agent-chat-composer-actions [data-agent-composer-action="stop"]:disabled::before,
+.agent-chat-composer-actions [data-voice-unavailable="true"]::before {
   background: var(--app-quaternary-fill, rgba(127,127,127,0.12));
   box-shadow: none;
 }
@@ -11566,7 +11600,14 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] > :first-child,
-[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] > :last-child,
+[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] > :last-child {
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
+}
+[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] {
+  z-index: 1;
+}
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-one-profile-trigger],
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-identity-pill] {
   pointer-events: auto;
@@ -11579,6 +11620,11 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   will-change: transform;
+}
+
+[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-one-header-settling="true"] [data-agent-chat-brand-tile],
+[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-one-header-settling="true"] > div:last-child {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
@@ -11720,14 +11766,24 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control { width: 94px; }
   .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control [role="radio"] > svg { display: block; }
   .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control [role="radio"] > span { display: none; }
+  /* Keep the provider/model pill legible and matched to the exact 44px height of the hamburger, Cloud/Local toggle, and avatar across tablet and portrait widths. */
   .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-picker,
   .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-connection {
-    width: 40px;
-    min-width: 40px;
-    height: 40px;
-    min-height: 40px;
-    padding-inline: 0;
+    height: 44px;
+    min-height: 44px;
+    max-width: 7.25rem;
+    padding-inline: 0.625rem;
+    gap: 0.375rem;
     justify-content: center;
+  }
+}
+@media (max-width: 479px) {
+  /* On ultra-narrow phones keep the branded colorized mark inside a matched 44px circle so the centered identity never crowds. */
+  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-picker,
+  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-connection {
+    width: 44px;
+    min-width: 44px;
+    padding-inline: 0;
   }
   .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-picker > span,
   .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-picker > svg:last-child,
