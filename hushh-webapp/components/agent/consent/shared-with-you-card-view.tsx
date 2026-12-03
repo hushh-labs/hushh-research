@@ -331,7 +331,7 @@ function SharedItem({ item, personName, status, onRetry, compact = false, useDet
                 <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
               </Button>
             </div>
-            <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
+            <Dialog modal open={detailOpen} onOpenChange={setDetailOpen}>
               <DialogContent
                 data-testid="shared-with-you-detail-modal"
                 className="consent-presentation-surface max-w-lg gap-4"

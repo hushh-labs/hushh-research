@@ -18,6 +18,8 @@ export class ComputerUseTaskController {
   private listeners = new Set<() => void>();
   private request: AbortController | null = null;
   private disposed = false;
+  private cancelling = false;
+  private cancelledConfirmed = false;
   private inputs: Array<{ action: ManualBrowserInput; epoch: number; resolve: () => void; reject: (error: Error) => void }> = [];
   private flushing = false;
   private inputWait: AbortController | null = null;
@@ -60,10 +62,16 @@ export class ComputerUseTaskController {
     this.publish({ ...this.state, snapshot, verified: true });
   }
 
-  private async perform(run: (signal: AbortSignal) => Promise<ComputerUseSnapshot>, controlling = false, observation = false): Promise<void> {
+  private async perform(
+    run: (signal: AbortSignal) => Promise<ComputerUseSnapshot>,
+    controlling = false,
+    observation = false,
+    isCancel = false,
+  ): Promise<void> {
     if (this.disposed || this.request) throw new Error("BROWSER_CONTROL_BUSY");
     const request = new AbortController();
     this.request = request;
+    if (isCancel) this.cancelling = true;
     this.publish({ ...this.state, pending: true, controlling });
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -75,6 +83,9 @@ export class ComputerUseTaskController {
       });
       const result = await Promise.race([run(request.signal), deadline]);
       if (this.disposed || this.request !== request || request.signal.aborted) {
+        if (isCancel && (this.cancelledConfirmed || result.phase === "cancelled")) {
+          return;
+        }
         throw new Error("BROWSER_REQUEST_ENDED");
       }
       // Concurrent status/review reads can complete out of order. Discard only
@@ -82,12 +93,16 @@ export class ComputerUseTaskController {
       if (!(observation && sameComputerUseBinding(this.binding, result.binding)
         && this.state.snapshot && result.revision < this.state.snapshot.revision)) this.accept(result);
     } catch {
+      if (isCancel && (this.cancelledConfirmed || this.state.snapshot?.phase === "cancelled")) {
+        return;
+      }
       // A lost response cannot establish ownership or justify replay. Read the
       // authoritative status again before accepting another manual action.
       if (this.request === request) this.publish({ ...this.state, verified: false });
       throw new Error("BROWSER_TASK_UNAVAILABLE");
     } finally {
       clearTimeout(timeout);
+      if (isCancel) this.cancelling = false;
       if (this.request === request) {
         this.request = null;
         this.publish({ ...this.state, pending: false, controlling: false });
@@ -100,6 +115,9 @@ export class ComputerUseTaskController {
 
   applyEvent = (snapshot: ComputerUseSnapshot): void => {
     if (this.disposed) return;
+    if (sameComputerUseBinding(this.binding, snapshot.binding) && snapshot.phase === "cancelled") {
+      this.cancelledConfirmed = true;
+    }
     if (
       sameComputerUseBinding(this.binding, snapshot.binding)
       && this.state.snapshot
@@ -222,7 +240,7 @@ export class ComputerUseTaskController {
         throw new Error("BROWSER_CONTROL_UNCONFIRMED");
       }
       return receipt;
-    }, true);
+    }, true, false, action === "cancel");
   };
 
   input = (action: ManualBrowserInput): Promise<void> => {
@@ -242,6 +260,22 @@ export class ComputerUseTaskController {
       } catch {
         return Promise.reject(new Error("BROWSER_DESTINATION_REFUSED"));
       }
+    }
+    if (action.operation === "new_tab" && action.url !== undefined) {
+      try {
+        const parsed = new URL(action.url);
+        if (parsed.protocol !== "https:" || !parsed.hostname || action.url.length > 4096) {
+          return Promise.reject(new Error("BROWSER_DESTINATION_REFUSED"));
+        }
+      } catch {
+        return Promise.reject(new Error("BROWSER_DESTINATION_REFUSED"));
+      }
+    }
+    if (
+      (action.operation === "switch_tab" || action.operation === "close_tab") &&
+      !/^tab_[0-9]+$/.test(action.tab_id)
+    ) {
+      return Promise.reject(new Error("BROWSER_ACTION_INVALID"));
     }
     if (action.operation === "resize" && (!snapshot.viewport || snapshot.review || this.request
       || !Number.isSafeInteger(action.width) || action.width < 320 || action.width > 1920

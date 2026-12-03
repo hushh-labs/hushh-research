@@ -173,7 +173,7 @@ export function ScheduleFileDialog({
   };
 
   return (
-    <Dialog
+    <Dialog modal
       open={open}
       onOpenChange={(value) => {
         if (!busy) onOpenChange(value);

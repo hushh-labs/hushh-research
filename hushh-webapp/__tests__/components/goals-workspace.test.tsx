@@ -118,6 +118,7 @@ describe("Goals workspace", () => {
     await screen.findByText("No goals yet");
     expect(screen.getByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals");
     fireEvent.click(screen.getByRole("button", { name: "New goal" }));
+    expect(screen.getByLabelText("Category (optional)")).toHaveValue("General");
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: goal.title } });
     fireEvent.change(screen.getByLabelText("What would success look like?"), { target: { value: goal.outcome } });
     fireEvent.click(screen.getByRole("checkbox", { name: /Draft agenda/ }));
@@ -157,26 +158,40 @@ describe("Goals workspace", () => {
 
   it("reviews a typed Chat draft without writing, then saves edited steps only after confirmation", async () => {
     const proposal = { type: "goals.plan", status: "proposal_ready", title: goal.title, outcome: goal.outcome,
-      category: null, steps: ["Draft the notes"], taskIds: ["untrusted-id"] };
+      category: "Work", steps: ["Draft the notes", "Find a venue"], taskIds: ["untrusted-id"] };
     expect(readGoalPlanProposal({ ...proposal, steps: [""] })).toBeNull();
     const draft = readGoalPlanProposal(proposal)!;
     expect(draft.taskIds).toEqual([]);
     mocks.create.mockResolvedValue({ goalId: goal.id, result: { success: true } });
-    render(<ChatGoalPlanCard proposal={draft} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }}
-      onDismiss={vi.fn()} />);
+    render(<ChatGoalPlanCard proposal={draft} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    const review = screen.getByRole("button", { name: "Review plan" });
+    expect(review.closest("[data-a2ui-surface]")).not.toBeNull();
+    fireEvent.click(review);
     expect(await screen.findByLabelText("Task 1")).toHaveValue("Draft the notes");
     act(() => { expect(unwindBackLayer("/")).toBe(true); });
     expect(mocks.create).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
-    fireEvent.change(await screen.findByLabelText("Task 1"), { target: { value: "Organize the notes" } });
+    expect(await screen.findByLabelText("Category (optional)")).toHaveValue("Work");
+    fireEvent.click(screen.getByRole("button", { name: "Remove task 1" }));
+    expect(screen.getByLabelText("Task 1")).toHaveValue("Find a venue");
+    expect(screen.getByLabelText("Task 1")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Undo task removal" }));
+    expect(screen.getByLabelText("Task 1")).toHaveValue("Draft the notes");
+    expect(screen.getByLabelText("Task 2")).toHaveValue("Find a venue");
+    fireEvent.click(screen.getByRole("button", { name: "Remove task 2" }));
+    fireEvent.change(screen.getByLabelText("Task 1"), { target: { value: "Organize the notes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+    expect(screen.getByLabelText("Task 2")).toHaveFocus();
+    fireEvent.change(screen.getByLabelText("Task 2"), { target: { value: " Send the agenda " } });
     fireEvent.click(screen.getByRole("checkbox", { name: /Draft agenda/ }));
+    expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
-    expect(await screen.findByRole("link", { name: "Open Goals" })).toHaveAttribute("href", "/one/goals");
+    expect(await screen.findByRole("link", { name: "View in Tasks" })).toHaveAttribute("href", "/one/tasks");
+    expect(screen.queryByRole("button", { name: "Review plan" })).not.toBeInTheDocument();
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ steps: ["Organize the notes"], taskIds: [task.id] }),
+      expect.objectContaining({ category: "Work", steps: ["Organize the notes", "Send the agenda"], taskIds: [task.id] }),
       expect.objectContaining({ confirmedByUser: true, draftId: expect.any(String) }),
     );
   });

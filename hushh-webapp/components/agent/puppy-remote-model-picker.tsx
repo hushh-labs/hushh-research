@@ -36,7 +36,7 @@ function ModelScopeDialog({ choice, hasTurns, pending, onCancel, onConfirm }: {
   const [scope, setScope] = useState<Scope>("chat");
   useEffect(() => { if (choice) setScope("chat"); }, [choice]);
   return (
-    <Dialog open={Boolean(choice)} onOpenChange={(value) => { if (!value) onCancel(); }}>
+    <Dialog modal open={Boolean(choice)} onOpenChange={(value) => { if (!value) onCancel(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Use {choice}?</DialogTitle>

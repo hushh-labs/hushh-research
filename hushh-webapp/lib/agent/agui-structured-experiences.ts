@@ -884,8 +884,11 @@ export function parseAgentToolResultExperience(
   if (financeCard) return financeCard;
   const directMailReadTool =
     toolName === "gmail_search_mail" ||
+    toolName === "gmail_scan_receipts" ||
     toolName === "gmail_read_thread" ||
-    toolName === "gmail_list_needs_reply";
+    toolName === "gmail_read_attachment" ||
+    toolName === "gmail_list_needs_reply" ||
+    toolName === "gmail_mailbox_insights";
   if (toolName === "ask_email_agent" || directMailReadTool || toolName === "ask_documents_agent") {
     const unwrapped = unwrapToolResult(content);
     if (directMailReadTool || toolName === "ask_email_agent") {

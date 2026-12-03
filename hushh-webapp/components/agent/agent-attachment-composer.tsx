@@ -367,18 +367,26 @@ export function AgentAttachmentLeadingControls({
       aria-expanded={menuOpen}
       disabled={disabled}
       className={cn(
-        "!border-0 !shadow-none size-11 shrink-0 rounded-full bg-foreground/[0.06] text-foreground/85 hover:bg-foreground/[0.10] hover:text-foreground dark:bg-white/[0.09] dark:text-white/90 dark:hover:bg-white/[0.14]",
-        menuOpen && "bg-foreground/[0.11] text-foreground dark:bg-white/[0.16]",
+        "group !border-0 !shadow-none !bg-transparent relative size-11 shrink-0 rounded-full text-foreground/80 hover:text-foreground dark:text-white/85 dark:hover:text-white",
         "disabled:cursor-not-allowed disabled:opacity-45",
       )}
     >
-      <Plus
-        className={cn(
-          "size-5 transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-          menuOpen && "rotate-45",
-        )}
+      <span
         aria-hidden="true"
-      />
+        className={cn(
+          "pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
+          menuOpen &&
+            "border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)] dark:border-[color:var(--app-accent-bright,var(--app-accent))]/30 dark:bg-[color:var(--app-accent-bright,var(--app-accent))]/18",
+        )}
+      >
+        <Plus
+          className={cn(
+            "size-4 transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+            menuOpen && "rotate-45",
+          )}
+          aria-hidden="true"
+        />
+      </span>
     </ShellActionSurface>
   );
 
@@ -522,14 +530,15 @@ export function AgentAttachmentLeadingControls({
   return (
     <div className={hideTrigger ? "contents" : "flex shrink-0 items-center"}>
       {isMobile ? (
-        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+        <Sheet open={menuOpen} onOpenChange={setMenuOpen} modal>
           {hideTrigger ? null : <SheetTrigger asChild>{triggerButton}</SheetTrigger>}
           <SheetContent
             side="bottom"
             data-testid="agent-chat-attach-sheet"
-            className="mx-auto rounded-t-[26px] border-t border-[color:var(--app-separator)] bg-[color:var(--app-surface-elevated,var(--background))]/95 px-4 pb-6 pt-3 backdrop-blur-xl sm:max-w-lg"
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            className="mx-auto gap-2 rounded-t-[26px] border-t border-[color:var(--app-separator)] bg-[color:var(--app-surface-elevated,var(--background))]/96 px-4 pb-6 pt-1 backdrop-blur-xl sm:max-w-lg"
           >
-            <SheetHeader className={cn("pb-2 text-left", oneFilesView && "sr-only")}>
+            <SheetHeader className={cn("pb-1.5 text-left", oneFilesView && "sr-only")}>
               <SheetTitle className="text-base font-semibold">
                 {oneFilesView ? "Attach from One Files" : "Attach to One"}
               </SheetTitle>

@@ -49,6 +49,9 @@ _RELAY_TICKET_NONCES: dict[str, int] = {}
 
 
 def one_voice_enabled() -> bool:
+    live_flag = os.getenv("ONE_VOICE_LIVE_ENABLED", "").strip().lower()
+    if live_flag in _DISABLED_FLAG_VALUES:
+        return False
     configured = os.getenv("AGENT_GEMINI_LIVE_ENABLED", "").strip().lower()
     return configured not in _DISABLED_FLAG_VALUES
 

@@ -41,7 +41,7 @@ export function ConversationComposer({ value, onChange, onSend, maxLength, label
         }} />
     </InputGroup>
     {trailingAction}
-    {showSend ? <ShellActionSurface type="submit" rippleEffect="fill" className="size-11 border-0 bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-none hover:bg-[color:var(--app-accent-hover)] hover:text-[color:var(--app-accent-fg)]"
+    {showSend ? <ShellActionSurface variant="accent" type="submit" rippleEffect="fill" className="size-11"
       aria-label={sendLabel} disabled={busy || sendDisabled}>
       {busy ? <Loader2 aria-hidden="true" className="size-5 animate-spin motion-reduce:animate-none" /> : <Send aria-hidden="true" className="size-5" />}
     </ShellActionSurface> : emptyAction}

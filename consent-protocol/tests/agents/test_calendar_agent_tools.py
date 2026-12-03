@@ -186,7 +186,7 @@ def test_calendar_summary_uses_authenticated_state_and_never_uses_a_token(monkey
     result = asyncio.run(tools.calendar_summary(_context(), days=3))
 
     assert result["status"] == "ok"
-    assert result["events"] == [{"id": "event-1", "title": "Planning"}]
+    assert result["events"] == [{"id": "event-1", "title": "Planning", "ordinal": 1}]
 
 
 def test_calendar_read_tools_resolve_selected_calendar_and_event_from_private_offer(

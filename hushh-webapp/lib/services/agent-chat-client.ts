@@ -36,6 +36,8 @@ import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary"
 import { parseMcpCallReview, type McpCallApproval, type McpCallReviewReference } from "@/lib/agent/mcp-call-review";
 import { REACTION_TOOL_NAME, parseMessageReaction, type MessageReactionResult } from "@/lib/agent/agent-message-reaction";
 import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "@/lib/agent/follow-up-suggestions";
+
+const A2UI_TOOL_NAME = "send_a2ui_json_to_client" as const;
 import { snapshotAuthSessionGeneration, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
@@ -211,7 +213,9 @@ export type AdkToolTraceProvider =
   | "consent"
   | "location"
   | "finance"
-  | "wallet";
+  | "wallet"
+  | "web"
+  | "browser";
 
 export type AdkToolTraceStatus =
   | "ok"
@@ -1167,6 +1171,41 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Waiting for your review.",
     activity: "Waiting for your review",
   },
+  list_skills: {
+    label: "Guidance",
+    message: "Checking available domain skills.",
+    activity: "Checking skills",
+  },
+  load_skill: {
+    label: "Guidance",
+    message: "Loading domain guidance.",
+    activity: "Loading skill",
+  },
+  load_skill_resource: {
+    label: "Guidance",
+    message: "Reading domain reference.",
+    activity: "Reading reference",
+  },
+  start_browser_task: {
+    label: "Browser",
+    message: "Working in the browser.",
+    activity: "Running browser task",
+  },
+  read_google_drive: {
+    label: "Google Drive",
+    message: "Reading from Google Drive.",
+    activity: "Reading Google Drive",
+  },
+  discover_google_drive_tools: {
+    label: "Google Drive",
+    message: "Checking Google Drive access.",
+    activity: "Checking Drive access",
+  },
+  activate_capability_pack: {
+    label: "Capabilities",
+    message: "Loaded domain capabilities.",
+    activity: "Loading capabilities",
+  },
 };
 
 const WORKSPACE_PROVIDER_NAMES: Record<string, string> = {
@@ -1215,6 +1254,8 @@ const ADK_TRACE_PROVIDERS = new Set<AdkToolTraceProvider>([
   "location",
   "finance",
   "wallet",
+  "web",
+  "browser",
 ]);
 
 const ADK_TRACE_STATUSES = new Set<AdkToolTraceStatus>([
@@ -1274,11 +1315,23 @@ export function parseSafeAdkTrace(source: unknown): AdkToolTrace | null {
 }
 
 export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
-  if (trace.status === "blocked") return "Step needs permission or review.";
+  if (trace.status === "blocked") {
+    if (trace.provider === "calendar") return "Needs Google Calendar access.";
+    if (trace.provider === "gmail") return "Needs Gmail access.";
+    if (trace.provider === "drive") return "Needs Google Drive access.";
+    if (trace.provider === "finance") return "Needs financial connection.";
+    return "Needs permission or review.";
+  }
   if (trace.status === "failed") return "Step could not complete.";
   if (trace.status === "input_required") return "Waiting for more detail.";
   if (trace.status === "proposal_ready" && trace.item_count === undefined) {
     return "Ready for your confirmation.";
+  }
+  if (trace.tool === "calendar_event_detail" && trace.item_count === undefined) {
+    return "Event details checked.";
+  }
+  if (trace.tool === "load_skill" && trace.item_count === undefined) {
+    return "Loaded domain guidance.";
   }
   if (typeof trace.item_count !== "number") return null;
   const count = trace.item_count;
@@ -1298,6 +1351,15 @@ export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
   }
   if (trace.tool === "calendar_invitations") {
     return `${count} ${count === 1 ? "invitation" : "invitations"} found.`;
+  }
+  if (trace.tool === "gmail_scan_receipts") {
+    return `${count} ${count === 1 ? "receipt" : "receipts"} scanned${windowNote}.`;
+  }
+  if (trace.tool === "gmail_read_attachment") {
+    return `${count} ${count === 1 ? "page" : "pages"} read.`;
+  }
+  if (trace.tool === "gmail_mailbox_insights") {
+    return `${count} ${count === 1 ? "item" : "items"} checked${windowNote}.`;
   }
   if (
     trace.tool === "gmail_search_mail" ||
@@ -1328,7 +1390,13 @@ export function buildNativeAdkToolEvent(
   },
 ): AgentChatToolEvent | null {
   const { callId, toolName, conversationId } = input;
-  if (!callId || !toolName || toolName === FOLLOW_UP_TOOL_NAME || toolName === REACTION_TOOL_NAME) {
+  if (
+    !callId ||
+    !toolName ||
+    toolName === FOLLOW_UP_TOOL_NAME ||
+    toolName === REACTION_TOOL_NAME ||
+    toolName === A2UI_TOOL_NAME
+  ) {
     return null;
   }
   const trace = input.adkTrace ?? null;
@@ -1426,12 +1494,21 @@ export function parseRestoredTurnActivity(descriptor: unknown): RestoredActivity
   if (!record || record.activityType !== TURN_ACTIVITY_TYPE) return [];
   const steps = asRecord(record.content)?.steps;
   if (!Array.isArray(steps)) return [];
-  return steps.slice(-10).flatMap((value): RestoredActivityStep[] => {
+  return steps.slice(-32).flatMap((value): RestoredActivityStep[] => {
     const step = asRecord(value);
     const id = typeof step?.id === "string" ? step.id.trim().slice(0, 128) : "";
     const toolName = typeof step?.tool === "string" ? step.tool : "";
     const rawStatus = step?.status;
-    if (!step || !id || !toolName || (toolName === FOLLOW_UP_TOOL_NAME || toolName === REACTION_TOOL_NAME)) return [];
+    if (
+      !step ||
+      !id ||
+      !toolName ||
+      toolName === FOLLOW_UP_TOOL_NAME ||
+      toolName === REACTION_TOOL_NAME ||
+      toolName === A2UI_TOOL_NAME
+    ) {
+      return [];
+    }
     const mcp = /^mcp_[0-9a-f]{40}$/.test(toolName);
     const presentation = workspaceToolPresentation(toolName, step.provider) ??
       SERVER_TOOL_PRESENTATION[toolName];
@@ -2667,6 +2744,22 @@ async function streamAgentChatAttempt(input: {
     },
     onMessagesSnapshotEvent: (snapshot) => {
       const { event } = snapshot;
+      if (Array.isArray(event.messages)) {
+        for (const msg of event.messages) {
+          const rec = asRecord(msg);
+          const calls = rec?.toolCalls ?? rec?.tool_calls;
+          if (!Array.isArray(calls)) continue;
+          for (const call of calls) {
+            const callRec = asRecord(call);
+            const fnRec = asRecord(callRec?.function);
+            const id = typeof callRec?.id === "string" ? callRec.id : "";
+            const fnName = typeof fnRec?.name === "string" ? fnRec.name : "";
+            if (id && fnName && !toolNames.has(id)) {
+              toolNames.set(id, fnName);
+            }
+          }
+        }
+      }
       const serverMessageId = lastAssistantMessageId(event.messages);
       if (serverMessageId) handlers.onServerMessageId?.(serverMessageId);
       return publicOutputSubscriber.onMessagesSnapshotEvent?.(snapshot);
@@ -2698,8 +2791,14 @@ async function streamAgentChatAttempt(input: {
     onToolCallStartEvent: ({ event }) => {
       attemptProducedOutput = true;
       toolNames.set(event.toolCallId, event.toolCallName);
-      // Follow-ups are chips under the answer, not a step the person waits on.
-      if (event.toolCallName === FOLLOW_UP_TOOL_NAME || event.toolCallName === REACTION_TOOL_NAME) return;
+      // Follow-ups, reactions, and A2UI surface emitters render directly as UI, never as tool steps.
+      if (
+        event.toolCallName === FOLLOW_UP_TOOL_NAME ||
+        event.toolCallName === REACTION_TOOL_NAME ||
+        event.toolCallName === A2UI_TOOL_NAME
+      ) {
+        return;
+      }
       if (event.toolCallName === "adk_request_confirmation") confirmationArgs.set(event.toolCallId, "");
       if (event.toolCallName === ACCOUNT_CONTEXT_TOOL || event.toolCallName === PORTFOLIO_CONTEXT_TOOL ||
           RECEIPT_FUNCTIONS.includes(event.toolCallName as ReceiptFunction)) receiptArgs.set(event.toolCallId, "");
@@ -2754,7 +2853,13 @@ async function streamAgentChatAttempt(input: {
         startPlaidCall(event.toolCallId, toolCallName as PlaidToolName, toolCallArgs);
         return;
       }
-      if (toolCallName === FOLLOW_UP_TOOL_NAME || toolCallName === REACTION_TOOL_NAME) return;
+      if (
+        toolCallName === FOLLOW_UP_TOOL_NAME ||
+        toolCallName === REACTION_TOOL_NAME ||
+        toolCallName === A2UI_TOOL_NAME
+      ) {
+        return;
+      }
       if (toolCallName === "adk_request_confirmation") {
         const streamed = confirmationArgs.get(event.toolCallId);
         confirmationArgs.delete(event.toolCallId);
@@ -2796,14 +2901,43 @@ async function streamAgentChatAttempt(input: {
       );
     },
     onToolCallResultEvent: ({ event }) => {
-      const toolName = toolNames.get(event.toolCallId) || "";
       const wireAdkTrace = parseSafeAdkTrace((event as { metadata?: unknown }).metadata);
+      const rawToolCallName =
+        typeof (event as { toolCallName?: unknown }).toolCallName === "string"
+          ? ((event as { toolCallName?: string }).toolCallName ?? "").trim()
+          : "";
+      const envelopeRecord = parseRecord(event.content);
+      const envelopeOperation =
+        envelopeRecord &&
+        (envelopeRecord.schema === "receipt_result.v1" ||
+          envelopeRecord.schema === "wiki_result.v1" ||
+          envelopeRecord.schema === "plaid_result.v1") &&
+        typeof envelopeRecord.operation === "string"
+          ? envelopeRecord.operation
+          : "";
+      const toolName =
+        toolNames.get(event.toolCallId) ||
+        wireAdkTrace?.tool ||
+        rawToolCallName ||
+        envelopeOperation ||
+        "";
+      if (toolName === A2UI_TOOL_NAME) {
+        return;
+      }
       const emitToolResult = (payload: AgentChatToolEvent) => {
         if (wireAdkTrace) {
           payload.adkTrace = wireAdkTrace;
           const summary = formatAdkTraceSummary(wireAdkTrace);
-          if (summary && typeof wireAdkTrace.item_count === "number") {
+          if (summary) {
             payload.message = summary;
+          }
+          if (wireAdkTrace.status === "blocked") {
+            payload.status = "blocked";
+            payload.execution = "blocked";
+          } else if (wireAdkTrace.status === "failed") {
+            payload.status = "error";
+          } else if (wireAdkTrace.status === "input_required") {
+            payload.status = "waiting";
           }
         }
         handlers.onToolResult?.(payload);
@@ -2982,6 +3116,14 @@ async function streamAgentChatAttempt(input: {
           handlers.onStructuredExperience?.(experience, event.toolCallId);
         }
         return;
+      }
+      if (!toolName && !wireAdkTrace) {
+        // An unmapped internal tool-result echo without a known tool name or
+        // ADK trace should not emit a generic "Agent step" placeholder row.
+        const parkedOnly = parseParkedAppActionDirective(event.content);
+        if (!parkedOnly) {
+          return;
+        }
       }
       const payload = toolPayload(
         event.toolCallId,
@@ -3425,6 +3567,17 @@ async function streamAgentChatAttempt(input: {
       const privateReadLabel = accountRead ? "Account read" : portfolioRead ? "Portfolio read" : "Receipt analysis";
       if (mcpReviews.size) throw new Error(`${privateReadLabel} must complete in its own authorized turn. Ask again.`);
       if (!receiptSessionCurrent()) throw new Error(`${privateReadLabel} authority changed. Unlock and ask again.`);
+      for (const item of receiptToolResults) {
+        const donePayload = toolPayload(item.toolCallId, item.toolName);
+        donePayload.raw = { protocol: "ag-ui", toolName: item.toolName };
+        donePayload.message =
+          item.toolName === ACCOUNT_CONTEXT_TOOL
+            ? "Private account read finished."
+            : item.toolName === PORTFOLIO_CONTEXT_TOOL
+              ? "Private portfolio read finished."
+              : "Receipt function finished for this turn.";
+        handlers.onToolResult?.(donePayload);
+      }
       // Only the receipt replies: replaying run A's question made the bridge start a second run beside the receipt call.
       agent.setMessages(receiptToolResults.map(item => ({ id: crypto.randomUUID(), role: "tool" as const, toolCallId: item.toolCallId,
         content: JSON.stringify({ schema: "receipt_result.v1", operation: item.toolName, ephemeral_result: true }) })));

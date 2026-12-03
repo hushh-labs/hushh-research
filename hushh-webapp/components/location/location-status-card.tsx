@@ -303,7 +303,7 @@ export function TurnOffSharingDialog({
 }) {
   const busy = controls.busy === "off";
   return (
-    <Dialog
+    <Dialog modal
       open={controls.confirmOffOpen}
       onOpenChange={(open) => {
         if (busy) return;

@@ -239,40 +239,162 @@ export function KeyboardInsetManager() {
         });
       cleanups.push(() => listenerHandles.forEach((handle) => handle.remove()));
     } else {
-      // Mobile web: derive height from a thresholded visualViewport shrink.
+      // Mobile web: detect both visual-viewport keyboards (iOS Safari, Chrome
+      // resizes-visual) and layout-resizing keyboards (Android Chrome with
+      // bottom toolbar, Samsung Internet, Firefox Mobile). Computing keyboard
+      // openness from total viewport shrink (rather than bottom overlap after
+      // subtracting vv.offsetTop) ensures browser panning never drops kb-open
+      // or leaves the bottom tab bar stranded mid-screen with a dead gap.
       const vv = window.visualViewport;
-      if (vv) {
-        const onViewport = () => {
-          const overlap = window.innerHeight - vv.height - vv.offsetTop;
+      let baselineInnerHeight = Math.max(
+        window.innerHeight,
+        vv ? vv.height : window.innerHeight,
+      );
+      let baselineInnerWidth = window.innerWidth;
+      let keyboardWasOpen = false;
+      let blurSettleTimer: number | null = null;
+      let focusSyncRaf = 0;
 
-          const keyboardOpen = overlap > KB_MIN_SHRINK_PX;
-          if (!keyboardOpen) cancelScroll();
-          setKeyboardHeight(keyboardOpen ? overlap : 0);
-          // A fixed setup screen must fit the visual viewport on iPhone web.
-          // This measured height avoids subtracting the keyboard twice in
-          // browsers where CSS viewport units already shrink with it.
-          if (keyboardOpen) {
-            document.documentElement.style.setProperty(
-              "--kb-visible-height", `${Math.round(vv.height)}px`,
-            );
-            document.documentElement.style.setProperty(
-              "--kb-visible-top", `${Math.round(vv.offsetTop)}px`,
-            );
-          } else {
-            document.documentElement.style.removeProperty("--kb-visible-height");
-            document.documentElement.style.removeProperty("--kb-visible-top");
-          }
-        };
-        vv.addEventListener("resize", onViewport);
-        vv.addEventListener("scroll", onViewport);
-        onViewport();
-        cleanups.push(() => {
-          vv.removeEventListener("resize", onViewport);
-          vv.removeEventListener("scroll", onViewport);
+      const clearBlurSettle = () => {
+        if (blurSettleTimer !== null) {
+          window.clearTimeout(blurSettleTimer);
+          blurSettleTimer = null;
+        }
+      };
+
+      const onViewport = () => {
+        const innerHeight = window.innerHeight;
+        const innerWidth = window.innerWidth;
+        const visibleHeight = vv ? vv.height : innerHeight;
+        const visibleTop = vv ? vv.offsetTop : 0;
+
+        // Orientation or split-screen width change establishes a new baseline.
+        if (Math.abs(innerWidth - baselineInnerWidth) > 40) {
+          baselineInnerWidth = innerWidth;
+          baselineInnerHeight = Math.max(innerHeight, visibleHeight);
+        }
+
+        // Adopt taller viewports (browser URL bar collapsing, keyboard closing).
+        const maxObservedHeight = Math.max(innerHeight, visibleHeight);
+        if (maxObservedHeight > baselineInnerHeight) {
+          baselineInnerHeight = maxObservedHeight;
+        }
+
+        const editableFocused = isEditableElement(
+          document.activeElement as HTMLElement | null,
+        );
+        if (editableFocused) clearBlurSettle();
+
+        const visualShrink = Math.max(0, innerHeight - visibleHeight);
+        const layoutShrink = Math.max(0, baselineInnerHeight - innerHeight);
+        const bottomOverlap = Math.max(
+          0,
+          innerHeight - (visibleHeight + visibleTop),
+        );
+
+        const visualKeyboardOpen = visualShrink > KB_MIN_SHRINK_PX;
+        const resizedKeyboardOpen =
+          layoutShrink >= KB_ABSORBED_MIN_PX &&
+          (editableFocused || keyboardWasOpen);
+        const keyboardOpen = visualKeyboardOpen || resizedKeyboardOpen;
+        const resizesLayout =
+          keyboardOpen &&
+          layoutShrink >= KB_ABSORBED_MIN_PX &&
+          visualShrink <= KB_MIN_SHRINK_PX;
+
+        const justOpened = keyboardOpen && !keyboardWasOpen;
+        keyboardWasOpen = keyboardOpen;
+
+        if (!keyboardOpen) cancelScroll();
+        setKeyboardHeight(
+          keyboardOpen ? bottomOverlap : 0,
+          keyboardOpen,
+          resizesLayout,
+        );
+
+        // Publish exact visual viewport metrics so fixed surfaces and docked
+        // message/chat layers align 1:1 with the visible band across panning
+        // and layout-resizing mobile browsers.
+        if (keyboardOpen) {
+          document.documentElement.style.setProperty(
+            "--kb-visible-height",
+            `${Math.round(visibleHeight)}px`,
+          );
+          document.documentElement.style.setProperty(
+            "--kb-visible-top",
+            `${Math.round(visibleTop)}px`,
+          );
+          if (justOpened) scrollFocusedEditableIntoView();
+        } else {
           document.documentElement.style.removeProperty("--kb-visible-height");
           document.documentElement.style.removeProperty("--kb-visible-top");
+        }
+      };
+
+      const onMobileWebFocusIn = () => {
+        clearBlurSettle();
+        onViewport();
+        cancelAnimationFrame(focusSyncRaf);
+        focusSyncRaf = requestAnimationFrame(() => {
+          focusSyncRaf = 0;
+          if (!disposed) onViewport();
         });
-      }
+      };
+
+      const onMobileWebFocusOut = () => {
+        clearBlurSettle();
+        // If the browser shrank the layout viewport for a split-screen resize
+        // rather than a keyboard and the field just blurred, reconcile the
+        // baseline once the keyboard dismiss window has passed.
+        blurSettleTimer = window.setTimeout(() => {
+          blurSettleTimer = null;
+          if (disposed) return;
+          if (isEditableElement(document.activeElement as HTMLElement | null)) {
+            return;
+          }
+          const currentVisible = vv ? vv.height : window.innerHeight;
+          const currentVisualShrink = Math.max(
+            0,
+            window.innerHeight - currentVisible,
+          );
+          if (
+            currentVisualShrink <= KB_MIN_SHRINK_PX &&
+            baselineInnerHeight - window.innerHeight >= KB_ABSORBED_MIN_PX
+          ) {
+            baselineInnerHeight = Math.max(window.innerHeight, currentVisible);
+            onViewport();
+          }
+        }, 350);
+      };
+
+      const onOrientationChange = () => {
+        baselineInnerWidth = window.innerWidth;
+        baselineInnerHeight = Math.max(
+          window.innerHeight,
+          vv ? vv.height : window.innerHeight,
+        );
+        onViewport();
+      };
+
+      vv?.addEventListener("resize", onViewport);
+      vv?.addEventListener("scroll", onViewport);
+      window.addEventListener("resize", onViewport);
+      window.addEventListener("orientationchange", onOrientationChange);
+      document.addEventListener("focusin", onMobileWebFocusIn, true);
+      document.addEventListener("focusout", onMobileWebFocusOut, true);
+      onViewport();
+      cleanups.push(() => {
+        clearBlurSettle();
+        cancelAnimationFrame(focusSyncRaf);
+        vv?.removeEventListener("resize", onViewport);
+        vv?.removeEventListener("scroll", onViewport);
+        window.removeEventListener("resize", onViewport);
+        window.removeEventListener("orientationchange", onOrientationChange);
+        document.removeEventListener("focusin", onMobileWebFocusIn, true);
+        document.removeEventListener("focusout", onMobileWebFocusOut, true);
+        document.documentElement.style.removeProperty("--kb-visible-height");
+        document.documentElement.style.removeProperty("--kb-visible-top");
+      });
     }
 
     // Always reset the inset on unmount.

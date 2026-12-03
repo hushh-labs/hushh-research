@@ -12,7 +12,10 @@ import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { REQUEST_DURATION_OPTIONS } from "@/lib/agent/action-directive-summary";
+import {
+  formatStandardDurationHours,
+  REQUEST_DURATION_OPTIONS,
+} from "@/lib/agent/action-directive-summary";
 import { ScopeCommerceService, parseCommerceDollarInput, formatCommerceMoney, commerceReadinessCopy, type CommerceReadiness } from "@/lib/services/scope-commerce-service";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -122,8 +125,8 @@ export function ScopeTariffEditor({ scopeHandle, machineScope, label, showSavedP
     return () => { active = false; setReview(null); };
   }, [open, showSavedPrice, user, ownerId, scopeHandle, machineScope, capture, reviewRequest]);
   return <div className={memoryPresentation ? "min-w-0 space-y-2" : "consent-presentation-surface min-w-0 space-y-2"}>
-    <Button data-consent-role="compact-action" data-voice-control-id="pkm-review-sharing-price" data-consent-quiet-action={memoryPresentation ? undefined : "true"} data-pkm-action={memoryPresentation ? "utility" : undefined} variant="ghost" size="sm" className="h-auto min-h-11 max-w-full whitespace-normal text-right" onClick={() => setOpen(value => !value)} aria-label={`Set sharing price for ${label}`}>{showSavedPrice ? savedTariff ? savedTariff.price === 0 ? "Free · Set price" : `${formatCommerceMoney(savedTariff.price)} / ${savedTariff.hours}h` : "Check sharing price" : "Sharing price"}</Button>
-    <Dialog open={open} onOpenChange={value => { if (value) setOpen(true); else closeEditor(); }}><DialogContent className={memoryPresentation ? undefined : "consent-presentation-surface"} data-pkm-overlay={memoryPresentation ? "true" : undefined}><DialogHeader><DialogTitle>Price for {label}</DialogTitle><DialogDescription>Set the price and base term for this exact sharing section. Nothing changes until you confirm.</DialogDescription></DialogHeader><div className="space-y-3">
+    <Button data-consent-role="compact-action" data-voice-control-id="pkm-review-sharing-price" data-consent-quiet-action={memoryPresentation ? undefined : "true"} data-pkm-action={memoryPresentation ? "utility" : undefined} variant="ghost" size="sm" className="h-auto min-h-11 max-w-full whitespace-normal text-right" onClick={() => setOpen(value => !value)} aria-label={`Set sharing price for ${label}`}>{showSavedPrice ? savedTariff ? savedTariff.price === 0 ? "Free · Set price" : `${formatCommerceMoney(savedTariff.price)} / ${formatStandardDurationHours(savedTariff.hours)}` : "Check sharing price" : "Sharing price"}</Button>
+    <Dialog modal open={open} onOpenChange={value => { if (value) setOpen(true); else closeEditor(); }}><DialogContent className={memoryPresentation ? undefined : "consent-presentation-surface"} data-pkm-overlay={memoryPresentation ? "true" : undefined}><DialogHeader><DialogTitle>Price for {label}</DialogTitle><DialogDescription>Set the price and base term for this exact sharing section. Nothing changes until you confirm.</DialogDescription></DialogHeader><div className="space-y-3">
       <label data-consent-role="form-label" data-pkm-form-label={memoryPresentation ? "true" : undefined} className="block space-y-2 text-sm">USD base price<Input data-consent-input="true" inputMode="decimal" value={price} disabled={busy} onChange={event => setPrice(event.target.value)} /></label>
       <label data-consent-role="form-label" data-pkm-form-label={memoryPresentation ? "true" : undefined} className="block space-y-2 text-sm">Base access term
         <Select value={hours} onValueChange={setHours} disabled={busy}><SelectTrigger data-consent-input="true"><SelectValue /></SelectTrigger><SelectContent className={memoryPresentation ? undefined : "consent-presentation-surface"} data-pkm-overlay={memoryPresentation ? "true" : undefined}>{REQUEST_DURATION_OPTIONS.map(option => <SelectItem key={option.hours} value={String(option.hours)}>{option.label}</SelectItem>)}</SelectContent></Select>
@@ -149,7 +152,7 @@ export function ScopeTariffEditor({ scopeHandle, machineScope, label, showSavedP
     </div></DialogContent></Dialog>
     <AlertDialog open={Boolean(review)} onOpenChange={value => { if (!value) cancelReview(); }}><AlertDialogContent className={memoryPresentation ? undefined : "consent-presentation-surface"} data-pkm-overlay={memoryPresentation ? "true" : undefined}><AlertDialogHeader>
       <AlertDialogTitle>{review?.amount === 0 ? "Confirm free sharing terms" : "Confirm sharing price"}</AlertDialogTitle>
-      <AlertDialogDescription>{label}: {formatCommerceMoney(review?.amount ?? 0)} for {review?.hours} hours. Each requester still needs your approval. {review?.amount === 0 ? "Free sharing does not require payment setup. Existing paid agreements keep their accepted terms." : "Earlier revocation refunds unused paid time; you bear unrecovered processing fees."}</AlertDialogDescription>
+      <AlertDialogDescription>{label}: {formatCommerceMoney(review?.amount ?? 0)} for {formatStandardDurationHours(review?.hours ?? 0)}. Each requester still needs your approval. {review?.amount === 0 ? "Free sharing does not require payment setup. Existing paid agreements keep their accepted terms." : "Earlier revocation refunds unused paid time; you bear unrecovered processing fees."}</AlertDialogDescription>
     </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel data-voice-control-id="pkm-close-sharing-price-review" disabled={busy}>Cancel</AlertDialogCancel><AlertDialogAction disabled={busy} onClick={event => {
       event.preventDefault();
       if (!review || !user) return;

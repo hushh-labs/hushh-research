@@ -70,6 +70,7 @@ from api.routes.one.pod_connectors import router as pod_connectors_router
 from api.routes.one.pod_files import router as pod_files_router
 from api.routes.one.pod_gmail_push import router as pod_gmail_push_router
 from api.routes.one.pod_information_exchange import router as pod_information_exchange_router
+from api.routes.one.pod_live_direct import router as pod_live_direct_router
 from api.routes.one.pod_mail_followups import router as pod_mail_followups_router
 from api.routes.one.pod_maintenance import router as pod_maintenance_router  # noqa: E402
 from api.routes.one.pod_maintenance import (
@@ -144,6 +145,7 @@ _POD_ROUTERS = (
     # The turn route: this is what makes a pod run Agent One rather than merely
     # host its prompt. Flag-gated off and pod-mode-only; see api/routes/one/pod_turn.py.
     pod_turn_router,
+    pod_live_direct_router,
     pod_agent_chat_router,
     # The learning loop's doors: conversation close (review on the conversation's
     # model), owner revoke, provider consent and memory status. Same admission as

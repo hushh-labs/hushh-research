@@ -42,6 +42,16 @@ export type FileEdit = {
   operation: "rename" | "move" | "create";
   value: string;
 };
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${Math.max(1, Math.round(kb))} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
 export function FilesEntryRow({
   entry,
   busy,
@@ -187,161 +197,192 @@ export function FilesEntryRow({
       );
     },
   });
+  const sizeOrTypeLabel =
+    entry.kind === "folder" ? "Folder" : formatFileSize(entry.size);
+  const statusSuffix = [
+    entry.state !== "ready" ? entry.state : null,
+    entry.organization &&
+    ["pending_delivery", "queued", "running"].includes(entry.organization.state)
+      ? "Organizing"
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-2 px-3 py-2 sm:gap-3 sm:px-4"
+      className="flex min-w-0 flex-wrap items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-foreground/[0.025] sm:grid sm:grid-cols-[minmax(0,1fr)_6.5rem_5.75rem] sm:px-4"
       data-file-row={entry.id}
     >
-      {entry.kind === "folder" ? (
-        <FolderLock className="size-5 shrink-0" />
-      ) : (
-        <FileText className="size-5 shrink-0" />
-      )}
-      {renaming ? (
-        <form
-          className="flex min-w-0 flex-1 items-center gap-1"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!busy && rename.trim() && rename !== entry.name) onRenameSave();
-          }}
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <span
+          className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.045] text-muted-foreground"
+          aria-hidden="true"
         >
-          <Input
-            ref={nameInput}
-            aria-label="Name"
-            value={rename}
-            disabled={busy}
-            onChange={(event) => onRenameChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                if (!busy) onRenameCancel();
-              }
-            }}
-          />
-          <Button
-            type="submit"
-            variant="ghost"
-            size="icon-touch"
-            aria-label="Save name"
-            disabled={busy || !rename.trim() || rename === entry.name}
-          >
-            <Check className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-touch"
-            aria-label="Cancel rename"
-            disabled={busy}
-            onClick={onRenameCancel}
-          >
-            <X className="size-4" />
-          </Button>
-        </form>
-      ) : (
-        <div className="min-w-0 flex-[1_1_6rem]">
-          {((entry.kind === "folder") ||
-            (entry.kind === "file" &&
-              entry.state === "ready" &&
-              isPreviewableTextFilename(entry.name))) &&
-          !trash ? (
-            <button
-              type="button"
-              className="block max-w-full truncate text-left font-medium hover:underline"
-              disabled={busy}
-              onClick={() => onOpen(entry)}
-            >
-              {entry.name}
-            </button>
+          {entry.kind === "folder" ? (
+            <FolderLock className="size-[18px]" />
           ) : (
-            <p className="truncate font-medium">{entry.name}</p>
+            <FileText className="size-[18px]" />
           )}
-          <p className="truncate text-xs text-muted-foreground">
-            {entry.kind === "folder"
-              ? "Folder"
-              : `${(entry.size / 1024 / 1024).toFixed(1)} MB`}{" "}
-            {entry.state !== "ready" ? ` · ${entry.state}` : ""}
-            {entry.organization &&
-            ["pending_delivery", "queued", "running"].includes(
-              entry.organization.state,
-            )
-              ? " · Organizing"
-              : ""}
-          </p>
-        </div>
-      )}
-      {!renaming &&
-        (entry.state === "uploading" ? (
-          <Button
-            variant="outline"
-            size="compact"
-            disabled={busy}
-            aria-label="Resume upload"
-            onClick={() => {
-              onResume(entry);
+        </span>
+        {renaming ? (
+          <form
+            className="flex min-w-0 flex-1 items-center gap-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!busy && rename.trim() && rename !== entry.name) onRenameSave();
             }}
           >
-            <span aria-hidden="true">
-              Resume<span className="hidden sm:inline"> upload</span>
-            </span>
-          </Button>
-        ) : entry.kind === "file" && !trash ? (
-          <Button
-            variant="ghost"
-            size="icon-touch"
-            disabled={busy}
-            aria-label={downloads[entry.id] ? "Resume download" : "Download"}
-            onClick={() =>
-              void act(
-                () =>
-                  (async () => {
-                    try {
-                      await FilesService.download(
-                        entry,
-                        signal,
-                        downloads[entry.id],
-                      );
-                      setDownloads((previous) => {
-                        const next = { ...previous };
-                        delete next[entry.id];
-                        return next;
-                      });
-                    } catch (error) {
-                      if (error instanceof DownloadPaused && !signal.aborted)
-                        setDownloads((previous) => ({
-                          ...previous,
-                          [entry.id]: error.checkpoint,
-                        }));
-                      throw error;
-                    }
-                  })(),
-                "File saved",
-                false,
-              )
-            }
-          >
-            <Download className="size-4" aria-hidden="true" />
-          </Button>
-        ) : null)}
-      {!renaming && (
-        <ActionMenu
-          label={`Actions for ${entry.name}`}
-          title={entry.name}
-          items={actions.map((action) => ({ ...action, disabled: busy }))}
-          trigger={
+            <Input
+              ref={nameInput}
+              aria-label="Name"
+              value={rename}
+              disabled={busy}
+              onChange={(event) => onRenameChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (!busy) onRenameCancel();
+                }
+              }}
+            />
+            <Button
+              type="submit"
+              variant="ghost"
+              size="icon-touch"
+              aria-label="Save name"
+              disabled={busy || !rename.trim() || rename === entry.name}
+            >
+              <Check className="size-4" />
+            </Button>
             <Button
               type="button"
               variant="ghost"
               size="icon-touch"
+              aria-label="Cancel rename"
               disabled={busy}
-              aria-label={`Actions for ${entry.name}`}
+              onClick={onRenameCancel}
             >
-              <MoreHorizontal className="size-5" aria-hidden="true" />
+              <X className="size-4" />
             </Button>
-          }
-        />
+          </form>
+        ) : (
+          <div className="min-w-0 flex-1">
+            {((entry.kind === "folder") ||
+              (entry.kind === "file" &&
+                entry.state === "ready" &&
+                isPreviewableTextFilename(entry.name))) &&
+            !trash ? (
+              <button
+                type="button"
+                className="block max-w-full truncate text-left text-[14.5px] font-medium leading-5 text-foreground hover:underline"
+                disabled={busy}
+                onClick={() => onOpen(entry)}
+              >
+                {entry.name}
+              </button>
+            ) : (
+              <p className="truncate text-[14.5px] font-medium leading-5 text-foreground">
+                {entry.name}
+              </p>
+            )}
+            <p className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground sm:hidden">
+              {sizeOrTypeLabel}
+              {statusSuffix ? ` · ${statusSuffix}` : ""}
+            </p>
+            {statusSuffix ? (
+              <p className="mt-0.5 hidden truncate text-[12px] leading-4 text-muted-foreground sm:block">
+                {statusSuffix}
+              </p>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      {!renaming ? (
+        <span className="hidden text-right text-[12.5px] font-medium tabular-nums text-muted-foreground sm:block">
+          {sizeOrTypeLabel}
+        </span>
+      ) : (
+        <span className="hidden sm:block" aria-hidden="true" />
       )}
+
+      <div className="ms-auto flex shrink-0 items-center justify-end gap-0.5 sm:ms-0">
+        {!renaming &&
+          (entry.state === "uploading" ? (
+            <Button
+              variant="outline"
+              size="compact"
+              disabled={busy}
+              aria-label="Resume upload"
+              onClick={() => {
+                onResume(entry);
+              }}
+            >
+              <span aria-hidden="true">
+                Resume<span className="hidden sm:inline"> upload</span>
+              </span>
+            </Button>
+          ) : entry.kind === "file" && !trash ? (
+            <Button
+              variant="ghost"
+              size="icon-touch"
+              disabled={busy}
+              aria-label={downloads[entry.id] ? "Resume download" : "Download"}
+              className="size-10 rounded-full"
+              onClick={() =>
+                void act(
+                  () =>
+                    (async () => {
+                      try {
+                        await FilesService.download(
+                          entry,
+                          signal,
+                          downloads[entry.id],
+                        );
+                        setDownloads((previous) => {
+                          const next = { ...previous };
+                          delete next[entry.id];
+                          return next;
+                        });
+                      } catch (error) {
+                        if (error instanceof DownloadPaused && !signal.aborted)
+                          setDownloads((previous) => ({
+                            ...previous,
+                            [entry.id]: error.checkpoint,
+                          }));
+                        throw error;
+                      }
+                    })(),
+                  "File saved",
+                  false,
+                )
+              }
+            >
+              <Download className="size-4" aria-hidden="true" />
+            </Button>
+          ) : null)}
+        {!renaming && (
+          <ActionMenu
+            label={`Actions for ${entry.name}`}
+            title={entry.name}
+            items={actions.map((action) => ({ ...action, disabled: busy }))}
+            trigger={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-touch"
+                disabled={busy}
+                aria-label={`Actions for ${entry.name}`}
+                className="size-10 rounded-full"
+              >
+                <MoreHorizontal className="size-5" aria-hidden="true" />
+              </Button>
+            }
+          />
+        )}
+      </div>
       {scheduleOpen && areScheduledTasksAvailable() && (
         <ScheduleFileDialog
           file={{ id: entry.id, name: entry.name }}

@@ -352,7 +352,7 @@ _READ_STATUSES = frozenset(
         "receipt_functions_required",
     }
 )
-_MAX_ACTIVITY_STEPS = 10
+_MAX_ACTIVITY_STEPS = 32
 
 
 def _activity_step_from_response(name: str, response: Any) -> dict[str, Any]:

@@ -601,7 +601,7 @@ export function PkmDomainDetailPanel({
         </SurfaceCardContent>
       </SurfaceCard>
 
-      <Dialog open={previewOpen} onOpenChange={onPreviewOpenChange}>
+      <Dialog open={previewOpen} onOpenChange={onPreviewOpenChange} modal>
         <DialogContent
           showCloseButton={false}
           className="w-[calc(100%-2.5rem)] max-h-[calc(100svh-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[min(42rem,calc(100vw-4rem))] lg:max-w-[min(48rem,calc(100vw-6rem))]"

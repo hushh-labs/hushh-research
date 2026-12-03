@@ -139,6 +139,9 @@ case "$COMMAND" in
       if [ -f tests/test_pod_prefix_storage_gateway.py ]; then
         floci_targets+=(tests/test_pod_prefix_storage_gateway.py)
       fi
+      if [ -f tests/test_pod_live_resumption_floci.py ]; then
+        floci_targets+=(tests/test_pod_live_resumption_floci.py)
+      fi
       if command -v uv >/dev/null 2>&1; then
         run_test_env uv run pytest -n auto --dist loadfile -q "${floci_targets[@]}"
       else

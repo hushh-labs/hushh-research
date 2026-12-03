@@ -529,7 +529,7 @@ describe("free sharing independent of payment setup", () => {
     }
     render(<Overview />);
     const button = screen.getByRole("button", { name: "Set sharing price for Food preferences" });
-    await waitFor(() => expect(button).toHaveTextContent("1 Hussh coin ($0.01) / 1h"));
+    await waitFor(() => expect(button).toHaveTextContent("1 Hussh coin ($0.01) / 1 hour"));
     expect(mocks.tariff).toHaveBeenCalledWith("owner-token", "exact_handle", "attr.food.preferences.*");
     fireEvent.click(button);
     await screen.findByRole("heading", { name: "Price for Food preferences" });
@@ -542,6 +542,14 @@ describe("free sharing independent of payment setup", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(leaveOverview).toHaveBeenCalledOnce();
     expect(mocks.saveTariff).not.toHaveBeenCalled();
+  });
+
+  it("formats a 604800-second base tariff in standard days instead of 168h or 168 hours", async () => {
+    mocks.tariff.mockResolvedValue({ price_cents: 500, base_duration_seconds: 604800 });
+    render(<ScopeTariffEditor scopeHandle="exact_handle" machineScope="attr.financial.profile.*" label="Financial profile" showSavedPrice />);
+    const button = screen.getByRole("button", { name: "Set sharing price for Financial profile" });
+    await waitFor(() => expect(button).toHaveTextContent("500 Hussh coins ($5.00) / 7 days"));
+    expect(button.textContent).not.toContain("168");
   });
 
   it("preserves a positive saved price when paid setup is unavailable and allows only an explicitly confirmed free change", async () => {

@@ -39,7 +39,18 @@ _REVIEW_OUTCOMES = frozenset({"read_only", "no_credential", "approved"})
 _TRACE_TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{1,95}\Z")
 _ISO_DATE_PREFIX = re.compile(r"(\d{4}-\d{2}-\d{2})")
 _TRACE_PROVIDERS = frozenset(
-    {"gmail", "calendar", "drive", "memory", "consent", "location", "finance", "wallet"}
+    {
+        "gmail",
+        "calendar",
+        "drive",
+        "memory",
+        "consent",
+        "location",
+        "finance",
+        "wallet",
+        "web",
+        "browser",
+    }
 )
 _TRACE_STATUSES = frozenset({"ok", "input_required", "proposal_ready", "blocked", "failed"})
 _TRACE_LIST_KEYS = (
@@ -50,6 +61,7 @@ _TRACE_LIST_KEYS = (
     "invitations",
     "messages",
     "threads",
+    "untrusted_external_content",
     "items",
     "files",
     "matches",
@@ -70,6 +82,9 @@ _TRACE_COUNT_KEYS = (
     "message_count",
     "event_count",
     "slot_count",
+    "page_count",
+    "messages_analyzed",
+    "unreplied_count",
 )
 _recent_wire_tool_names: dict[str, str] = {}
 
@@ -121,6 +136,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         return "calendar"
     if tool_name in {
         DRIVE_READ_TOOL_NAME,
+        "discover_google_drive_tools",
         "ask_documents_agent",
         "inspect_selected_drive_files",
         "read_selected_drive_search_result",
@@ -194,6 +210,10 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         return "finance"
     if tool_name == "wallet":
         return "wallet"
+    if tool_name == "google_search":
+        return "web"
+    if tool_name == "start_browser_task":
+        return "browser"
     return (
         raw_provider if isinstance(raw_provider, str) and raw_provider in _TRACE_PROVIDERS else None
     )
@@ -211,7 +231,22 @@ def _trace_status(tool_name: str, result: dict[str, Any]) -> str:
     if tool_name in {"list_skills", "load_skill", "load_skill_resource"} and result.get("error"):
         return "failed"
     raw = str(result.get("status") or "").strip().lower()
-    if raw in {"input_required", "clarification_needed", "ambiguous", "needs_input"}:
+    if raw in {"", "ok"}:
+        structured = result.get("structured")
+        if isinstance(structured, dict):
+            nested_raw = str(structured.get("status") or "").strip().lower()
+            if nested_raw and nested_raw != "ok":
+                raw = nested_raw
+    if raw in {
+        "input_required",
+        "clarification_needed",
+        "ambiguous",
+        "needs_input",
+        "missing_reply",
+        "invalid_reply",
+        "invalid_schedule_time",
+        "recipient_address_required",
+    }:
         return "input_required"
     if raw in {
         "blocked",
@@ -219,11 +254,39 @@ def _trace_status(tool_name: str, result: dict[str, Any]) -> str:
         "needs_location_permission",
         "denied",
         "forbidden",
+        "not_accessible",
+        "connect_required",
+        "reconnect_required",
+        "connection_required",
+        "connection_changed",
+        "unsupported",
+        "source_changed",
+        "calendar_request_read_only",
     }:
         return "blocked"
-    if raw in {"failed", "error", "unavailable"}:
+    if raw in {
+        "failed",
+        "error",
+        "unavailable",
+        "runtime_unavailable",
+        "timeout",
+        "rate_limited",
+        "retryable",
+        "unresolved",
+        "invalid_argument",
+        "not_found",
+        "no_attachments",
+        "attachment_not_found",
+    }:
         return "failed"
-    if raw in {"proposal_ready", "staged", "pending_confirmation", "review_required"}:
+    if raw in {
+        "proposal_ready",
+        "staged",
+        "pending_confirmation",
+        "review_required",
+        "confirmation_required",
+        "draft_opened",
+    }:
         return "proposal_ready"
     if _is_proposal_tool_name(tool_name) and (raw in {"", "ok", "ready"}):
         return "proposal_ready"
@@ -233,6 +296,15 @@ def _trace_status(tool_name: str, result: dict[str, Any]) -> str:
 def _trace_item_count(result: dict[str, Any]) -> int | None:
     if str(result.get("status") or "").strip().lower() == "no_match":
         return 0
+    counts = result.get("counts")
+    if isinstance(counts, dict):
+        total_financial = counts.get("total_financial_items")
+        if (
+            isinstance(total_financial, int)
+            and not isinstance(total_financial, bool)
+            and 0 <= total_financial <= 10_000
+        ):
+            return total_financial
     for key in _TRACE_COUNT_KEYS:
         val = result.get(key)
         if isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= 10_000:
@@ -254,6 +326,13 @@ def _trace_item_count(result: dict[str, Any]) -> int | None:
     mail_brief = result.get("mail_brief")
     if isinstance(mail_brief, dict) and isinstance(mail_brief.get("items"), list):
         return min(len(mail_brief["items"]), 10_000)
+    if str(result.get("mode") or "").strip().lower() in {
+        "counts",
+        "sender_stats",
+        "status",
+        "history",
+    }:
+        return None
     structured = result.get("structured")
     if isinstance(structured, dict) and isinstance(structured.get("sources"), list):
         return min(len(structured["sources"]), 10_000)
@@ -276,13 +355,20 @@ def _trace_window(result: dict[str, Any]) -> dict[str, Any] | None:
     window: dict[str, Any] = {}
     for source in candidates:
         if "start_date" not in window:
-            for key in ("start_date", "period_start", "start_at", "time_min", "start"):
+            for key in (
+                "start_date",
+                "period_start",
+                "range_start",
+                "start_at",
+                "time_min",
+                "start",
+            ):
                 parsed = _iso_date_only(source.get(key))
                 if parsed:
                     window["start_date"] = parsed
                     break
         if "end_date" not in window:
-            for key in ("end_date", "period_end", "end_at", "time_max", "end"):
+            for key in ("end_date", "period_end", "range_end", "end_at", "time_max", "end"):
                 parsed = _iso_date_only(source.get(key))
                 if parsed:
                     window["end_date"] = parsed
@@ -300,7 +386,13 @@ def extract_safe_adk_trace(tool_name: str | None, raw_result: object) -> dict[st
         not isinstance(tool_name, str)
         or not _TRACE_TOOL_NAME.fullmatch(tool_name)
         or _DYNAMIC_MCP_TOOL.fullmatch(tool_name) is not None
-        or tool_name in {"adk_request_confirmation", "suggest_follow_ups", "react_to_message"}
+        or tool_name
+        in {
+            "adk_request_confirmation",
+            "suggest_follow_ups",
+            "react_to_message",
+            "send_a2ui_json_to_client",
+        }
     ):
         return None
     parsed = raw_result
@@ -316,12 +408,13 @@ def extract_safe_adk_trace(tool_name: str | None, raw_result: object) -> dict[st
     provider = _trace_provider_for_tool(tool_name, result)
     if provider is None:
         return None
+    status = _trace_status(tool_name, result)
     trace: dict[str, Any] = {
         "tool": tool_name,
         "provider": provider,
-        "status": _trace_status(tool_name, result),
+        "status": status,
     }
-    item_count = _trace_item_count(result)
+    item_count = _trace_item_count(result) if status in {"ok", "proposal_ready"} else None
     if item_count is None and tool_name == "list_skills" and isinstance(raw_result, str):
         skill_tags = raw_result.count("<skill>")
         if 0 <= skill_tags <= 10_000:
@@ -778,10 +871,11 @@ def redact_drive_wire_event(event: BaseEvent, private_call_ids: set[str]) -> Bas
     if event_type == EventType.TOOL_CALL_RESULT:
         call_id = str(getattr(event, "tool_call_id", ""))
         raw_content = getattr(event, "content", None)
-        existing_trace = _validated_adk_trace(getattr(event, "metadata", None))
-        trace = existing_trace or extract_safe_adk_trace(
-            _recent_wire_tool_names.get(call_id), raw_content
+        resolved_tool_name = _recent_wire_tool_names.get(call_id) or getattr(
+            event, "tool_call_name", None
         )
+        existing_trace = _validated_adk_trace(getattr(event, "metadata", None))
+        trace = existing_trace or extract_safe_adk_trace(resolved_tool_name, raw_content)
         if call_id in private_call_ids or _is_private_result(raw_content):
             return event.model_copy(
                 update={
@@ -805,7 +899,10 @@ def redact_drive_wire_event(event: BaseEvent, private_call_ids: set[str]) -> Bas
             if getattr(message, "role", None) == "user":
                 external_content = False
             for call in getattr(message, "tool_calls", None) or []:
-                if _private_tool_name(getattr(call.function, "name", None)):
+                call_fn_name = getattr(getattr(call, "function", None), "name", None)
+                if isinstance(getattr(call, "id", None), str) and isinstance(call_fn_name, str):
+                    _remember_wire_tool_name(call.id, call_fn_name)
+                if _private_tool_name(call_fn_name):
                     if call.function.name != _CONTACTS_TOOL:
                         external_content = True
                     private_call_ids.add(str(getattr(call, "id", "")))

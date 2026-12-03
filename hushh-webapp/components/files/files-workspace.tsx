@@ -658,16 +658,16 @@ export function FilesWorkspace({
                 </div>
               ) : (
               <div
-                className="divide-y rounded-2xl border overflow-hidden"
+                className="divide-y divide-[color:var(--app-separator)] overflow-hidden rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)]"
                 aria-label={trash ? "Trash" : "Files and folders"}
               >
                 <div
                   aria-hidden="true"
-                  className="hidden sm:flex items-center gap-3 bg-muted/30 px-4 py-2 text-xs font-medium text-muted-foreground"
+                  className="hidden sm:grid sm:grid-cols-[minmax(0,1fr)_6.5rem_5.75rem] items-center gap-3 bg-foreground/[0.025] px-4 py-2.5 text-[11.5px] font-semibold uppercase tracking-[0.04em] text-muted-foreground"
                 >
-                  <span className="min-w-0 flex-1">Name</span>
-                  <span className="w-24 shrink-0 text-right">Type / Size</span>
-                  <span className="w-20 shrink-0 text-right">Actions</span>
+                  <span className="min-w-0">Name</span>
+                  <span className="text-right">Type / Size</span>
+                  <span className="text-right">Actions</span>
                 </div>
                 {edit?.operation === "create" ? (
                   <FilesFolderDraft
@@ -681,35 +681,39 @@ export function FilesWorkspace({
                 {showRootWikiFolder && !message && !loading ? (
                   <div
                     data-testid="files-personal-wiki-folder"
-                    className="flex min-w-0 items-center gap-2.5 px-3 py-2.5 hover:bg-muted/30 transition-colors sm:gap-3 sm:px-4"
+                    className="flex min-w-0 items-center gap-3 px-3.5 py-3 transition-colors hover:bg-foreground/[0.025] sm:grid sm:grid-cols-[minmax(0,1fr)_6.5rem_5.75rem] sm:px-4"
                   >
-                    <FolderLock
-                      className="size-5 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0 flex-[1_1_6rem]">
-                      <button
-                        type="button"
-                        className="block max-w-full truncate text-left font-medium hover:underline"
-                        disabled={busy || Boolean(edit)}
-                        onClick={() => {
-                          setTrash(false);
-                          setFolders([
-                            { id: "root", name: "Files" },
-                            { id: PERSONAL_WIKI_FOLDER_ID, name: "Personal wiki" },
-                          ]);
-                        }}
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span
+                        className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.045] text-muted-foreground"
+                        aria-hidden="true"
                       >
-                        Personal wiki
-                      </button>
-                      <p className="truncate text-xs text-muted-foreground">
-                        wiki/ · Nested domain folders and markdown files
-                      </p>
+                        <FolderLock className="size-[18px]" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          className="block max-w-full truncate text-left text-[14.5px] font-semibold leading-5 text-foreground hover:underline"
+                          disabled={busy || Boolean(edit)}
+                          onClick={() => {
+                            setTrash(false);
+                            setFolders([
+                              { id: "root", name: "Files" },
+                              { id: PERSONAL_WIKI_FOLDER_ID, name: "Personal wiki" },
+                            ]);
+                          }}
+                        >
+                          Personal wiki
+                        </button>
+                        <p className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground">
+                          wiki/ · Nested domain folders and markdown files
+                        </p>
+                      </div>
                     </div>
-                    <span className="hidden sm:inline-block w-24 shrink-0 text-right text-xs text-muted-foreground">
+                    <span className="hidden text-right text-[12.5px] font-medium tabular-nums text-muted-foreground sm:block">
                       Folder
                     </span>
-                    <span className="hidden sm:inline-block w-20 shrink-0" aria-hidden="true" />
+                    <span className="hidden sm:block" aria-hidden="true" />
                   </div>
                 ) : null}
                 {visibleEntries.map((entry) => (

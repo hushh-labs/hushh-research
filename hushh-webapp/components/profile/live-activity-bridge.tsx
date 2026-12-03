@@ -22,6 +22,7 @@ import {
   peekLiveActivity,
   setLiveActivityEnabled,
 } from "@/lib/pkm/live-activity/live-activity-journal";
+import { attachAgentActionLogStore } from "@/lib/agent/agent-action-log-store";
 import {
   consolidateLiveActivity,
   shouldConsolidateLiveActivity,
@@ -201,5 +202,9 @@ export function LiveActivityBridge(): null {
     if (!ownerId || !isVaultUnlocked || !vaultKey || !hasToken) return;
     return startLiveActivitySession({ userId: ownerId, vaultKey, vaultOwnerToken: () => tokenRef.current });
   }, [ownerId, isVaultUnlocked, vaultKey, hasToken, authGeneration, ownerReset]);
+  useEffect(() => {
+    if (!ownerId || !isVaultUnlocked || !vaultKey) return;
+    return attachAgentActionLogStore({ userId: ownerId, vaultKey });
+  }, [ownerId, isVaultUnlocked, vaultKey, authGeneration, ownerReset]);
   return null;
 }

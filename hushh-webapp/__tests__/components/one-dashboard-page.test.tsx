@@ -70,6 +70,13 @@ describe("Scheduled tasks placement", () => {
     expect(screen.getByRole("link", { name: "Open Location" })).toBeInTheDocument();
     expect(schedule.status).not.toHaveBeenCalled();
   });
+  it("uses Goals as the dashboard entry on Dev without opening the legacy schedule panel", () => {
+    render(<OneDashboardPage userId="owner" />);
+    expect(screen.getByRole("link", { name: "Open Goals" })).toHaveAttribute("href", "/one/goals");
+    expect(screen.queryByRole("button", { name: "Scheduled tasks" })).not.toBeInTheDocument();
+    expect(schedule.hosting).not.toHaveBeenCalled();
+    expect(schedule.status).not.toHaveBeenCalled();
+  });
   it("explains the Shared limit without admitting or waking a pod", async () => {
     schedule.hosting.mockResolvedValue({ hostingMode: "shared" });
     render(<ScheduledTasksPanel ownerId="owner" />);
@@ -191,9 +198,6 @@ describe("OneDashboardPage", () => {
     render(<OneDashboardPage userId="owner" />);
     expect(screen.queryByTestId("dashboard-pod-presence")).toBeNull();
     expect(screen.getByTestId("one-agents-section")).toBeTruthy();
-    expect(screen.getByTestId("one-agents-section")).toContainElement(
-      screen.getByRole("button", { name: "Scheduled tasks" }),
-    );
     const files = screen.getByRole("link", { name: "Open Files" }).querySelector("svg");
     const messages = screen.getByRole("link", { name: "Open Messages" }).querySelector("svg");
     expect(files?.innerHTML).not.toEqual(messages?.innerHTML);

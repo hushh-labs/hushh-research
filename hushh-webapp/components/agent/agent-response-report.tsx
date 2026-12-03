@@ -89,7 +89,7 @@ export function AgentResponseReportButton({
         <Flag className="h-3.5 w-3.5" weight={reported ? "fill" : "regular"} />
         <MaterialRipple variant="none" effect="glass" />
       </button>
-      <Dialog open={open} onOpenChange={close}>
+      <Dialog modal open={open} onOpenChange={close}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Report this response</DialogTitle>

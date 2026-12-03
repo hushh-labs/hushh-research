@@ -7,6 +7,7 @@ binding before constructing this session. Every use rechecks that same binding.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 from dataclasses import dataclass, field
@@ -16,6 +17,10 @@ from fastapi import HTTPException
 
 from api.routes.one.pod_turn import _require_enabled, _validate_consent
 from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+from hushh_mcp.operons.voice.live_resumption import (
+    PodLiveResumptionStore,
+    ResumptionAuthorityContext,
+)
 from hushh_mcp.services.pod_memory_service import _resolve_log
 
 logger = logging.getLogger(__name__)
@@ -28,10 +33,15 @@ class PodLiveSession:
     session_id: str
     consent_token: str = field(repr=False)
     data_door_grants: dict[str, str] = field(default_factory=dict, repr=False)
+    local_floci_direct: bool = False
     _log: Any = field(default=None, init=False, repr=False, compare=False)
 
     async def require_access(self) -> None:
-        _require_enabled()
+        from api.routes.one.pod_live_direct import _is_local_floci_sandbox_mode
+
+        local_floci = self.local_floci_direct and _is_local_floci_sandbox_mode()
+        if not local_floci:
+            _require_enabled()
         if (
             not self.user_id
             or not self.hushh_id
@@ -39,14 +49,47 @@ class PodLiveSession:
             or self.hushh_id != (os.getenv("HUSSH_ID") or "").strip()
         ):
             raise HTTPException(status_code=403, detail="private voice owner unavailable")
-        claims = await _validate_consent(self.consent_token)
-        if claims.get("user_id") != self.user_id:
-            raise HTTPException(status_code=403, detail="private voice owner unavailable")
+        if not local_floci:
+            claims = await _validate_consent(self.consent_token)
+            if claims.get("user_id") != self.user_id:
+                raise HTTPException(status_code=403, detail="private voice owner unavailable")
         if self._log is None:
             object.__setattr__(self, "_log", await asyncio.to_thread(_resolve_log))
         if self._log is None:
             raise HTTPException(status_code=503, detail="private voice recovery unavailable")
         await self._log.require_open()
+
+    def resumption_authority(self, *, model_id: str) -> ResumptionAuthorityContext:
+        """Bind provider resumption handles to current owner, vault, consent, and model."""
+        consent_gen = hashlib.sha256(self.consent_token.encode("utf-8")).hexdigest()[:24]
+        raw_epoch = getattr(self._log, "vault_epoch", None)
+        vault_epoch = (
+            str(raw_epoch).strip()
+            if isinstance(raw_epoch, str) and raw_epoch.strip()
+            else (os.getenv("HUSSH_POD_VAULT_EPOCH") or "epoch-1").strip()
+        )
+        return ResumptionAuthorityContext(
+            user_id=self.user_id,
+            hushh_id=self.hushh_id,
+            vault_epoch=vault_epoch,
+            consent_generation=consent_gen,
+            model_id=str(model_id or "").strip(),
+        )
+
+    def resumption_store(self) -> PodLiveResumptionStore | None:
+        """Return an encrypted pod resumption store backed by the pod's commit-log store."""
+        log = self._log
+        if log is None:
+            return None
+        store = getattr(log, "object_store", None)
+        key = getattr(log, "live_resumption_subkey", None)
+        if store is None or not isinstance(key, (bytes, bytearray)) or len(key) != 32:
+            return None
+        return PodLiveResumptionStore(
+            store,
+            bytes(key),
+            require_open=getattr(log, "require_open", None),
+        )
 
 
 def memory_session(session: Any) -> Any:

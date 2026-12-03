@@ -1,4 +1,5 @@
 import { compactActivityReceipts, type CompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
+import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import type { MeetingSelection } from "@/lib/services/calendar-insights-service";
 import type { AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
@@ -24,6 +25,7 @@ import {
   type SpecialistPendingConsentRequestItem,
 } from "@/components/agent/specialist-directive-card";
 import {
+  canonicalAdkToolBadge,
   connectorBrandForTool,
   agentActivityIconForTool,
   isRoutineReadinessTool,
@@ -72,6 +74,7 @@ import type { LocationConversationScope } from "@/lib/agent/main-chat-location-c
 
 export type AgentMessage = {
   compactActivityReceipts?: CompactActivityReceipt[];
+  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[] };
   locationChatProposal?: MainLocationProposal;
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
@@ -145,6 +148,8 @@ export type AgentMessage = {
    * (`metadata.consentBundleId`) when the server tags it.
    */
   consentBundleId?: string;
+  /** Client-only optimistic tag cleared when authoritative server history confirms no consent linkage. */
+  optimisticConsentBundleId?: string;
   /** The outcome chip's words for the person; the message text stays the fixed sent label. */
   consentChipText?: string;
   /** The server already hid this answer because the sharing it used ended. */
@@ -328,7 +333,7 @@ export function upsertVisibleStreamEvent(
       } : item,
     );
   }
-  return [...current, event].slice(-10);
+  return [...current, event].slice(-32);
 }
 
 export function settleVisibleStreamEvents(
@@ -1515,12 +1520,14 @@ export function storedMessageToAgentMessage(
     ? parseRestoredTurnActivity(message.metadata?.turnActivity).map((step) => {
       // The same product mark the live row carried, from the same rule.
       const brand = connectorBrandForTool(step.toolName, step.provider) ?? step.provider;
+      const toolBadge = canonicalAdkToolBadge(step.toolName);
       return {
         id: step.id,
         label: step.label,
         message: step.message,
         status: step.status,
         ...(step.tag ? { tag: step.tag } : {}),
+        ...(toolBadge ? { toolBadge } : {}),
         ...(brand ? { brand } : {}),
         icon: agentActivityIconForTool(step.toolName),
         ...(step.connectorId ? { connectorId: step.connectorId } : {}),

@@ -53,25 +53,22 @@ export function productFontStyle(): string {
   if (cachedCss) return cachedCss;
 
   // Playwright runs from the webapp root (its config lives there).
-  const fontFaces = ([400, 600, 700] as const).map((weight) => {
-    const file = path.join(
-      process.cwd(),
-      `public/fonts/PlusJakartaSans/plus-jakarta-sans-latin-${weight}-normal.woff2`,
-    );
-    const base64 = fs.readFileSync(file).toString("base64");
-    return `@font-face {
-  font-family: "Plus Jakarta Sans";
+  const file = path.join(
+    process.cwd(),
+    "public/fonts/GoogleSansFlex/google-sans-flex-latin-variable.woff2",
+  );
+  const base64 = fs.readFileSync(file).toString("base64");
+
+  cachedCss = `@font-face {
+  font-family: "Google Sans Flex";
   src: url("data:font/woff2;base64,${base64}") format("woff2");
-  /* Block until the exact shipped face is ready for geometry assertions. */
+  /* Block until the exact shipped variable face is ready for geometry assertions. */
   font-display: block;
   font-style: normal;
-  font-weight: ${weight};
-}`;
-  });
-
-  cachedCss = `${fontFaces.join("\n")}
+  font-weight: 100 1000;
+}
 body {
-  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  font-family: "Google Sans Flex", system-ui, sans-serif;
 }`;
   return cachedCss;
 }
@@ -99,20 +96,20 @@ export async function awaitProductFont(page: {
     // does not load a registered face until some rendered text needs it.
     await Promise.all(
       [400, 600, 700].map((weight) =>
-        document.fonts.load(`${weight} 16px "Plus Jakarta Sans"`),
+        document.fonts.load(`${weight} 16px "Google Sans Flex"`),
       ),
     );
     await document.fonts.ready;
     const probe = document.createElement("span");
     probe.style.cssText =
-      'position:absolute;visibility:hidden;font:400 16px "Plus Jakarta Sans"';
+      'position:absolute;visibility:hidden;font:400 16px "Google Sans Flex"';
     probe.textContent = "0123456789";
     document.body.appendChild(probe);
     const usedFamily = getComputedStyle(document.body).fontFamily;
     probe.remove();
     return {
       loaded: [400, 600, 700].every((weight) =>
-        document.fonts.check(`${weight} 16px "Plus Jakarta Sans"`),
+        document.fonts.check(`${weight} 16px "Google Sans Flex"`),
       ),
       faces: [...document.fonts].map((f) => f.family),
       usedFamily,

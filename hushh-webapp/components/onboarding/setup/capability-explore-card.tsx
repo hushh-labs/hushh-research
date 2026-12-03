@@ -105,7 +105,7 @@ export function CapabilityExploreCard({
   };
 
   return (
-    <Dialog
+    <Dialog modal
       open={open}
       onOpenChange={(next) => {
         // Any dismissal (button, overlay, escape) counts as having explored.

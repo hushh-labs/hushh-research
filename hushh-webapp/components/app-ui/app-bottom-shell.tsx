@@ -121,6 +121,8 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       const navigationHeight = navigationSlotRef.current
         ? Math.ceil(navigationSlotRef.current.getBoundingClientRect().height)
         : 0;
+      const navCollapsedByKeyboard =
+        navigationHeight === 0 && root.classList.contains("kb-open");
       // Keep the hide transform clear of the navigation pill's outer border.
       const navigationTravel = `${bottomChromeScrollTravel(navigationHeight)}px`;
       // Keyboard lift reserves navigation and outer insets, never the input.
@@ -128,16 +130,25 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       // Complete every geometry read before publishing values that change
       // route padding. A second shell read after the first root write forced
       // the incoming route to resolve style synchronously.
-      if (shell.style.getPropertyValue("--app-bottom-shell-keyboard-reservation") !== keyboardReservation) {
+      if (
+        !navCollapsedByKeyboard &&
+        shell.style.getPropertyValue("--app-bottom-shell-keyboard-reservation") !== keyboardReservation
+      ) {
         shell.style.setProperty("--app-bottom-shell-keyboard-reservation", keyboardReservation);
       }
       if (root.style.getPropertyValue("--app-bottom-shell-height") !== height) {
         root.style.setProperty("--app-bottom-shell-height", height);
       }
-      if (root.style.getPropertyValue("--bottom-nav-travel") !== navigationTravel) {
+      if (
+        !navCollapsedByKeyboard &&
+        root.style.getPropertyValue("--bottom-nav-travel") !== navigationTravel
+      ) {
         root.style.setProperty("--bottom-nav-travel", navigationTravel);
       }
-      if (root.style.getPropertyValue("--bottom-chrome-hide-distance") !== navigationTravel) {
+      if (
+        !navCollapsedByKeyboard &&
+        root.style.getPropertyValue("--bottom-chrome-hide-distance") !== navigationTravel
+      ) {
         root.style.setProperty("--bottom-chrome-hide-distance", navigationTravel);
       }
       const fullHeight = `calc(${height} + var(--bottom-chrome-fade-overscan))`;
@@ -231,7 +242,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         {/* The one column both bars fill. Neither bar sets its own width. */}
         <div
           data-bottom-shell-motion-stack
-          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1.5 transform-gpu active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
+          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1.5 transform-gpu will-change-transform [backface-visibility:hidden] [contain:layout_style] active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
           style={{
             transform: model.navigationHidden
               ? undefined

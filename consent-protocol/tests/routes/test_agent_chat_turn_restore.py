@@ -256,11 +256,15 @@ def _browser_presentations() -> dict[str, dict[str, str]]:
     return parsed
 
 
-# ADK's confirmation envelope for a reviewed connector call. The browser names
-# it live; history restores the reviewed call's own row instead.
-_LIVE_ONLY_TOOLS = {"adk_request_confirmation"}
-# ADK SkillToolset tools stream live adk_trace metadata directly from backend.
-_ADK_SKILL_TOOLSET_TOOLS = {"list_skills", "load_skill", "load_skill_resource"}
+# Live-only or conditionally mounted tools that are named in the browser live
+# trace table even when omitted from the static default roster snapshot.
+_LIVE_ONLY_TOOLS = {
+    "adk_request_confirmation",
+    "activate_capability_pack",
+    "start_browser_task",
+    "read_google_drive",
+    "discover_google_drive_tools",
+}
 # Reactions decorate live user bubbles and never become history activity.
 _SESSION_ONLY_PRESENTATION_TOOLS = {"react_to_message"}
 _GENERIC_LABELS = {"", "Agent step", "Connected tool", "Action", "Working on your request"}
@@ -273,10 +277,7 @@ def test_every_tool_one_can_call_has_a_specific_name_live_and_restored() -> None
     roster = _roster_tool_names()
     presentations = _browser_presentations()
     assert roster - agent_chat._ACTIVITY_TOOLS == _SESSION_ONLY_PRESENTATION_TOOLS
-    assert (
-        set(presentations)
-        == (agent_chat._ACTIVITY_TOOLS - _ADK_SKILL_TOOLSET_TOOLS) | _LIVE_ONLY_TOOLS
-    )
+    assert set(presentations) == agent_chat._ACTIVITY_TOOLS | _LIVE_ONLY_TOOLS
     assert _SESSION_ONLY_PRESENTATION_TOOLS.isdisjoint(presentations)
     for tool, presentation in presentations.items():
         assert presentation["label"] not in _GENERIC_LABELS, tool

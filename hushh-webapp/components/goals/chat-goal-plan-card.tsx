@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { SurfaceCard } from "@/components/app-ui/surfaces";
+import { ChatPlanningPreview, ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { GoalEditor } from "./goal-editor";
@@ -14,11 +13,10 @@ import type { TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-export function ChatGoalPlanCard({ proposal, credentials, onDismiss, onSettled, onEditorOpenChange, hidden }: {
+export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpenChange, hidden }: {
   proposal: GoalPlanInput;
   credentials: TodoWriteParams;
-  onDismiss: () => void;
-  onSettled?: () => void;
+  onSettled?: (outcome: ChatPlanningOutcome) => void;
   onEditorOpenChange?: (open: boolean) => void;
   hidden?: boolean;
 }) {
@@ -27,7 +25,7 @@ export function ChatGoalPlanCard({ proposal, credentials, onDismiss, onSettled, 
     onEditorOpenChange?.(open);
     return () => onEditorOpenChange?.(false);
   }, [onEditorOpenChange, open]);
-  const [saved, setSaved] = useState(false);
+  const [outcome, setOutcome] = useState<ChatPlanningOutcome | null>(null);
   const [tasks, setTasks] = useState<TodoItem[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +55,12 @@ export function ChatGoalPlanCard({ proposal, credentials, onDismiss, onSettled, 
 
   useBackLayer(ROUTES.HOME, open ? 3 : 0, close);
 
+  function settle(state: "saved" | "dismissed") {
+    const next = { kind: "goal", state } as const;
+    setOutcome(next);
+    onSettled?.(next);
+  }
+
   async function loadReview() {
     const current = currentReview();
     if (!current()) return;
@@ -85,9 +89,8 @@ export function ChatGoalPlanCard({ proposal, credentials, onDismiss, onSettled, 
       if (!current()) return;
       if (!result.success) throw new Error("GOAL_SAVE_UNCONFIRMED");
       setOpen(false);
-      setSaved(true);
-      onSettled?.();
       setTasks(null);
+      settle("saved");
     } catch {
       if (current()) setError("Couldn’t confirm the save. Check your plan and try again.");
     } finally {
@@ -97,24 +100,12 @@ export function ChatGoalPlanCard({ proposal, credentials, onDismiss, onSettled, 
   }
 
   return (
-    <div hidden={hidden && !saved}>
-    <SurfaceCard className="my-3 space-y-3 p-4" aria-label="Goal proposal">
-      <h3 className="font-medium">{saved ? "Goal saved" : "Review your goal"}</h3>
-      {!saved ? <p className="break-words text-sm text-muted-foreground">{proposal.title}</p> : null}
-      <div className="flex flex-wrap gap-2">
-        {saved ? (
-          <>
-            <Button asChild variant="outline"><Link href={ROUTES.ONE_GOALS}>Open Goals</Link></Button>
-            <Button asChild variant="outline"><Link href={ROUTES.ONE_TASKS}>Open Tasks</Link></Button>
-          </>
-        ) : (
-          <>
-            <Button onClick={() => void loadReview()}>Review plan</Button>
-            <Button variant="ghost" onClick={onDismiss}>Dismiss goal proposal</Button>
-          </>
-        )}
-      </div>
-      <Dialog open={open} onOpenChange={value => { if (!value) close(); }}>
+    <div hidden={hidden && !outcome}>
+      {outcome ? <ChatPlanningReceipt outcome={outcome} /> : !hidden ? (
+        <ChatPlanningPreview kind="goal" title="Review your goal" description={proposal.title}
+          onReview={() => void loadReview()} onDismiss={() => settle("dismissed")} />
+      ) : null}
+      <Dialog modal open={open} onOpenChange={value => { if (!value) close(); }}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!saving}>
           <DialogHeader className="px-4 pt-4 sm:px-5 sm:pt-5">
             <DialogTitle>Review goal plan</DialogTitle>
@@ -131,7 +122,6 @@ export function ChatGoalPlanCard({ proposal, credentials, onDismiss, onSettled, 
           ) : <p role="status" className="p-4 text-sm">Checking your saved tasks…</p>}
         </DialogContent>
       </Dialog>
-    </SurfaceCard>
     </div>
   );
 }

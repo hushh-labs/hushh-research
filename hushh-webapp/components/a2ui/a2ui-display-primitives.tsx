@@ -70,7 +70,7 @@ const A2uiBars = dynamic(() => import("./a2ui-charts").then((m) => m.A2uiBarChar
 });
 
 const ALLOCATION_FILLS = [
-  "bg-[color:var(--chart-1)]",
+  "bg-[color:var(--app-accent)]",
   "bg-[color:var(--chart-2)]",
   "bg-[color:var(--chart-3)]",
   "bg-[color:var(--chart-4)]",
@@ -96,6 +96,14 @@ export function A2uiInstitutionChip({ badge }: { badge: A2uiInstitutionBadge }) 
   );
 }
 
+const A2UI_NUMERIC_CELL_RE = /^[+-]?(?:\$[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?%?|~?\$[\d,]+(?:\.\d+)?)$/;
+
+function isA2uiNumericValue(cell: A2uiTableCell): boolean {
+  if (typeof cell === "number") return true;
+  if (typeof cell !== "string") return false;
+  return A2UI_NUMERIC_CELL_RE.test(cell.trim());
+}
+
 function SurfaceTable({
   label,
   columns,
@@ -113,22 +121,42 @@ function SurfaceTable({
 
   const canExpand = previewRows !== undefined && previewRows < rows.length;
   const visible = canExpand && !expanded ? rows.slice(0, previewRows) : rows;
+  const numericCols = columns.map((_, colIdx) =>
+    visible.some((row) => isA2uiNumericValue(row[colIdx] ?? null)),
+  );
   return (
     <div className="min-w-0 space-y-2" data-slot="a2ui-data-table">
-      <SurfaceDataTableShell>
+      <SurfaceDataTableShell className="border-t-[1.5px] border-t-[color:var(--app-accent)]/40 dark:bg-[#0A0A0C]">
         <Table id={tableId} aria-label={label}>
           <TableHeader>
-            <TableRow>
+            <TableRow className="bg-[color:color-mix(in_srgb,var(--app-accent)_6%,transparent)]">
               {columns.map((column, index) => (
-                <TableHead key={index}>{column}</TableHead>
+                <TableHead
+                  key={index}
+                  className={cn(
+                    "text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground",
+                    numericCols[index] && "text-right",
+                  )}
+                >
+                  {column}
+                </TableHead>
               ))}
             </TableRow>
           </TableHeader>
           <TableBody>
             {visible.map((row, index) => (
-              <TableRow key={index}>
+              <TableRow
+                key={index}
+                className="transition-colors hover:bg-[color:var(--app-accent-tint)]/35"
+              >
                 {row.map((cell, columnIndex) => (
-                  <TableCell key={columnIndex} className="tabular-nums">
+                  <TableCell
+                    key={columnIndex}
+                    className={cn(
+                      "tabular-nums",
+                      numericCols[columnIndex] && "text-right font-medium",
+                    )}
+                  >
                     {cell ?? "Unavailable"}
                   </TableCell>
                 ))}
@@ -283,7 +311,7 @@ export function renderA2uiDisplayPrimitive(
               <HoverCardTrigger asChild>
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  className="inline-flex items-center gap-1 rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-2.5 py-1 text-xs text-muted-foreground transition-[color,background-color,opacity] duration-[120ms] active:duration-0 active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-neutral-fill)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
                 >
                   <Globe className="size-3" />
                   <span>{item.label}</span>
@@ -401,7 +429,7 @@ export function renderA2uiDisplayPrimitive(
             <TooltipTrigger asChild>
               <button
                 type="button"
-                className="inline-flex items-center text-xs text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
+                className="inline-flex items-center rounded-sm text-xs text-muted-foreground underline decoration-dotted underline-offset-2 transition-[color,opacity] duration-[120ms] active:duration-0 active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
                 {label}
               </button>
@@ -441,7 +469,7 @@ export function renderA2uiDisplayPrimitive(
       return (
         <div
           data-slot="a2ui-metric-strip"
-          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+          className="grid grid-cols-2 gap-2.5 sm:grid-cols-4"
         >
           {node.items.map((item) => {
             const val = readA2uiString(surface, item.value) ?? "";
@@ -450,14 +478,23 @@ export function renderA2uiDisplayPrimitive(
             return (
               <div
                 key={item.label}
-                className="min-w-0 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] p-2.5"
+                className="min-w-0 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_2px_8px_-6px_rgba(15,23,42,0.08)] transition-colors duration-[140ms] hover:border-[color:var(--app-accent-border)]/70 dark:border-white/[0.09] dark:bg-[#0A0A0C] dark:shadow-none"
               >
-                <SectionLabel className="truncate">{item.label}</SectionLabel>
-                <div className="mt-1 truncate text-base font-semibold text-foreground tabular-nums">
+                <SectionLabel className="truncate text-[10.5px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                  {item.label}
+                </SectionLabel>
+                <div className="mt-1.5 truncate text-[19px] font-semibold leading-6 tracking-[-0.025em] text-foreground tabular-nums">
                   {val}
                 </div>
                 {delta ? (
-                  <div className={cn("mt-0.5 truncate text-xs tabular-nums", role?.glyph ?? "text-muted-foreground")}>
+                  <div
+                    className={cn(
+                      "mt-1.5 inline-flex max-w-full items-center truncate rounded-full border border-transparent px-2 py-0.5 text-[11px] font-semibold tabular-nums",
+                      role
+                        ? cn(role.tile, role.border, role.glyph)
+                        : "border-[color:var(--app-accent-border)]/40 bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]",
+                    )}
+                  >
                     {delta}
                   </div>
                 ) : null}
@@ -518,24 +555,32 @@ export function renderA2uiDisplayPrimitive(
       if (total <= 0) return null;
       const label = readA2uiString(surface, node.label);
       return (
-        <div data-slot="a2ui-allocation-bar" className="space-y-2">
-          {label ? <RowLabel>{label}</RowLabel> : null}
-          <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
+        <div
+          data-slot="a2ui-allocation-bar"
+          className="space-y-2.5 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+        >
+          {label ? (
+            <RowLabel className="text-[13.5px] font-semibold tracking-[-0.01em]">{label}</RowLabel>
+          ) : null}
+          <div className="flex h-3 w-full gap-[2px] overflow-hidden rounded-full bg-foreground/[0.06] p-[2px]">
             {items.map((item, idx) => (
               <div
                 key={item.name}
                 style={{ width: `${(item.value / total) * 100}%` }}
-                className={ALLOCATION_FILLS[idx % ALLOCATION_FILLS.length]}
+                className={cn(
+                  "h-full first:rounded-l-full last:rounded-r-full",
+                  ALLOCATION_FILLS[idx % ALLOCATION_FILLS.length],
+                )}
                 title={`${item.name}: ${item.displayValue ?? `${Math.round((item.value / total) * 100)}%`}`}
               />
             ))}
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[12px]">
             {items.map((item, idx) => (
               <div key={item.name} className="inline-flex items-center gap-1.5">
-                <span className={cn("size-2 rounded-full", ALLOCATION_FILLS[idx % ALLOCATION_FILLS.length])} />
-                <span className="text-foreground">{item.name}</span>
-                <span className="text-muted-foreground tabular-nums">
+                <span className={cn("size-2.5 rounded-full", ALLOCATION_FILLS[idx % ALLOCATION_FILLS.length])} />
+                <span className="font-medium text-foreground">{item.name}</span>
+                <span className="font-medium text-muted-foreground tabular-nums">
                   {item.displayValue ?? `${Math.round((item.value / total) * 100)}%`}
                 </span>
               </div>

@@ -46,10 +46,7 @@ export function OneThinkingIndicator({
   const explicitLabel =
     typeof label === "string" && label.trim().length > 0 ? label.trim() : null;
   const fallbackLabel = ONE_TURN_PHASE_LABELS[phase];
-  const isGenericThinking =
-    phase === "thinking" &&
-    (!explicitLabel || /^thinking\.{0,3}$|^thinking…$/i.test(explicitLabel));
-  const showVisibleLabel = !hideLabel && !isGenericThinking;
+  const showVisibleLabel = !hideLabel;
   const accessibleLabel = explicitLabel ?? fallbackLabel;
 
   return (
@@ -57,12 +54,12 @@ export function OneThinkingIndicator({
       data-testid="one-thinking-indicator"
       data-turn-phase={phase}
       className={cn(
-        "inline-flex items-center gap-2.5 py-1 text-[13.5px] leading-6 text-muted-foreground",
+        "inline-flex items-center gap-2 rounded-full border border-[color:var(--app-glass-border)]/75 bg-[color:var(--app-card-surface-default-solid)]/85 px-3 py-1 text-[13px] font-medium leading-5 shadow-[0_1px_4px_rgba(15,23,42,0.04)] backdrop-blur-md dark:border-white/[0.1] dark:bg-[#0A0A0C]/90 dark:shadow-none",
         className,
       )}
     >
       <span
-        className="one-typing-rhythm inline-flex items-center gap-[5px] px-0.5 py-1"
+        className="one-typing-rhythm inline-flex items-center gap-[4px] py-0.5"
         aria-hidden="true"
       >
         <span className="one-typing-rhythm-dot" />
@@ -70,7 +67,9 @@ export function OneThinkingIndicator({
         <span className="one-typing-rhythm-dot" />
       </span>
       {showVisibleLabel ? (
-        <span>{accessibleLabel}</span>
+        <span className="one-thinking-shimmer-text tracking-[-0.01em]">
+          {accessibleLabel}
+        </span>
       ) : (
         <span className="sr-only">{accessibleLabel}</span>
       )}

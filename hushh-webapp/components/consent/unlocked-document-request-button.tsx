@@ -73,6 +73,7 @@ export function UnlockedRequestButton({
   credentialReady,
   initialAction,
   showTrigger,
+  hideWhenUnavailable = false,
   returnFocusRef,
 }: {
   userId: string;
@@ -86,6 +87,7 @@ export function UnlockedRequestButton({
   credentialReady: boolean;
   initialAction: "files" | "query" | null;
   showTrigger: boolean;
+  hideWhenUnavailable?: boolean;
   returnFocusRef?: RefObject<HTMLButtonElement | null>;
   getToken: () => string | null;
 }) {
@@ -291,7 +293,7 @@ export function UnlockedRequestButton({
     {availability?.status === "error" || featureError ? <Button data-consent-quiet-action="true" data-consent-role="compact-action" type="button" size="compact" variant="none" onClick={() => { if (onAvailabilityRetry) void onAvailabilityRetry(); else setFeatureRetry((value) => value + 1); }}>Try again</Button> : null}
   </div> : null;
   if (!enabled && draft && !created)
-    return draft ? (
+    return draft && !hideWhenUnavailable ? (
       <HelperText>Drive questions are unavailable here.</HelperText>
     ) : null;
   if (draft)

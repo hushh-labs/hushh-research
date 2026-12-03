@@ -65,6 +65,7 @@ import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/n
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { renewMarkdownMemorySession } from "@/lib/pkm/markdown-memory";
 import { clearLiveActivity, renewLiveActivitySession } from "@/lib/pkm/live-activity/live-activity-journal";
+import { clearAgentActionLog, renewAgentActionLogSession } from "@/lib/agent/agent-action-log-store";
 import { dispatchAuthSessionVerificationRequired, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import {
@@ -288,6 +289,7 @@ export function VaultProvider({ children }: VaultProviderProps) {
     }
     // Live activity captures only while unlocked; drop it and its key for every owner.
     clearLiveActivity();
+    clearAgentActionLog();
     if (!lockedUserId) {
       clearActiveAgentTurnSession();
     }
@@ -494,6 +496,7 @@ export function VaultProvider({ children }: VaultProviderProps) {
         storedVaultOwnerTokenRef.current = issued.token;
         tokenExpiresAtRef.current = issued.expiresAt;
         renewLiveActivitySession({ userId: ownerId, previousEpoch: priorVaultEpoch, vaultKey: key });
+        renewAgentActionLogSession({ userId: ownerId, previousEpoch: priorVaultEpoch, vaultKey: key });
         renewMarkdownMemorySession({ userId: ownerId, previousEpoch: priorVaultEpoch,
           vaultKey: key, vaultOwnerToken: issued.token,
           beforeEffect: async () => {
@@ -959,6 +962,7 @@ export function VaultProvider({ children }: VaultProviderProps) {
       if (renewsSession) {
         // Keep the live activity journal and memory.md sync attached, exactly as a token renewal does.
         renewLiveActivitySession({ userId: unlockingUserId, previousEpoch: priorVaultEpoch, vaultKey: key });
+        renewAgentActionLogSession({ userId: unlockingUserId, previousEpoch: priorVaultEpoch, vaultKey: key });
         renewMarkdownMemorySession({ userId: unlockingUserId, previousEpoch: priorVaultEpoch, vaultKey: key, vaultOwnerToken: token,
           beforeEffect: async () => {
             if (sessionEpochRef.current !== epoch || !authStateRef.current.ready || authStateRef.current.ownerId !== unlockingUserId ||

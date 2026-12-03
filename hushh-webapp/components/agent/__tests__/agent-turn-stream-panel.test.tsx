@@ -39,7 +39,6 @@ vi.mock("@/lib/services/one-kyc-client-zk-service", () => ({
 }));
 
 beforeEach(() => {
-  window.localStorage.removeItem(ADK_TRACE_ALWAYS_OPEN_STORAGE_KEY);
   mocks.getViewer.mockResolvedValue({
     personRef: "1234567890abcdef",
     displayName: "Alex Morgan",
@@ -91,7 +90,6 @@ import {
   agentToolEventToVisibleStreamEvent,
   driveBatchProgressToVisibleStreamEvent,
 } from "@/components/agent/agent-turn-stream-panel";
-import { ADK_TRACE_ALWAYS_OPEN_STORAGE_KEY } from "@/components/app-ui/stream-progress-panel";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
 import { HoldingsSurfaceSpecimen } from "@/components/design-system/holdings-surface-specimen";
@@ -566,7 +564,7 @@ describe("AgentTurnStreamPanel", () => {
     expect(screen.queryByText("Duplicate source.")).not.toBeInTheDocument();
   });
 
-  it("persists the Always expand toggle across turns via localStorage and displays ADK tool badges and durations", () => {
+  it("collapses finished single-domain traces cleanly without an Always expand toggle and expands flat step rows on click", () => {
     const slotsStep = {
       ...agentToolEventToVisibleStreamEvent(
         "result",
@@ -600,7 +598,7 @@ describe("AgentTurnStreamPanel", () => {
       durationMs: 400,
     };
 
-    const firstTurn = render(
+    render(
       <AgentTurnStreamPanel
         streamEvents={[slotsStep, proposeStep]}
         responseText="Prepared your 2pm event."
@@ -610,30 +608,49 @@ describe("AgentTurnStreamPanel", () => {
 
     const summary = screen.getByRole("button", { name: /Used 2 tools · 1\.2s/i });
     expect(summary).toHaveAttribute("aria-expanded", "false");
-    const pinButton = screen.getByRole("button", { name: "Always expand tool trace" });
-    expect(pinButton).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("button", { name: /Always expand/i })).not.toBeInTheDocument();
 
-    fireEvent.click(pinButton);
-    expect(window.localStorage.getItem(ADK_TRACE_ALWAYS_OPEN_STORAGE_KEY)).toBe("true");
-    expect(pinButton).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(summary);
     expect(summary).toHaveAttribute("aria-expanded", "true");
+    // Single-domain finished trace renders flat 1-line steps without a redundant nested domain disclosure.
+    expect(screen.queryByRole("button", { name: /Google Calendar.*2 steps/i })).not.toBeInTheDocument();
     expect(screen.getByText("calendar_free_slots")).toHaveAttribute("data-adk-tool-badge", "calendar_free_slots");
     expect(screen.getByText("propose_calendar_event")).toHaveAttribute("data-adk-tool-badge", "propose_calendar_event");
     expect(screen.getByText("3 slots found.")).toBeInTheDocument();
     expect(screen.getByText("0.8s")).toBeInTheDocument();
     expect(screen.getByText("0.4s")).toBeInTheDocument();
-    firstTurn.unmount();
+  });
 
-    // A subsequent completed turn mounts already expanded when the preference is stored.
+  it("collapses finished connector-blocked turns cleanly until the person expands them", () => {
+    const blockedStep = {
+      ...agentToolEventToVisibleStreamEvent(
+        "result",
+        makeToolEvent({
+          callId: "cal-blocked",
+          actionId: null,
+          label: "Google Calendar",
+          execution: "blocked",
+          message: "Needs Google Calendar access.",
+          raw: { protocol: "ag-ui", toolName: "calendar_invitations" },
+          adkTrace: { tool: "calendar_invitations", provider: "calendar", status: "blocked" },
+        }),
+        10,
+      ),
+      durationMs: 600,
+    };
+
     render(
       <AgentTurnStreamPanel
-        streamEvents={[slotsStep]}
-        responseText="Checked availability."
+        streamEvents={[blockedStep]}
+        responseText="Connect Google Calendar to check invitations."
         isStreaming={false}
       />,
     );
-    expect(screen.getByRole("button", { name: /Used 1 tool · 0\.8s/i })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("calendar_free_slots")).toBeInTheDocument();
+
+    const summary = screen.getByRole("button", { name: /Used 1 tool · 0\.6s/i });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(summary);
+    expect(screen.getByText("Needs Google Calendar access.")).toBeInTheDocument();
   });
 
   it("renders validated AG-UI scope discovery as a Morphy information surface", async () => {
