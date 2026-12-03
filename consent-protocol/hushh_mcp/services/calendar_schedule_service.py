@@ -984,6 +984,91 @@ class CalendarScheduleService:
             "availability": checked["availability"],
         }
 
+    async def respond_direct(
+        self,
+        *,
+        user_id,
+        event_id,
+        calendar_id,
+        response_status,
+        time_zone,
+        reason="",
+        accept_conflicts=False,
+        expected_account_email=None,
+    ):
+        """Answer one invitation on the owner's own calendar: no email, no hold, no stored review.
+
+        The Calendar write is the whole of it. The invitation is read again, one already answered
+        is refused, an accept is checked on every connected calendar and a clash is refused until
+        the owner has said they accept it, and the change is sent with the event's etag so an
+        invitation that moved is refused. The answer is read back before it is reported.
+        """
+        if response_status not in {"accepted", "declined", "tentative"}:
+            raise _error("Choose a valid invitation response.")
+        binding = await self._read_binding(user_id)
+        event, patch, email = await self._event(
+            user_id, event_id, calendar_id, binding, response_status
+        )
+        require_review_account_email(expected_account_email, email)
+        own = own_attendee(event, email, raw=True) or {}
+        _require_unanswered_invitation(own.get("responseStatus"), "rsvp", False)
+        if response_status == "accepted" and not accept_conflicts:
+            checked = await self._invitation_availability(
+                user_id=user_id,
+                event=event,
+                calendar_id=calendar_id,
+                time_zone=time_zone,
+                binding=binding,
+            )
+            if checked["availability"]["state"] != "free":
+                raise _error(
+                    "This time is already booked or could not be fully checked. Confirm to accept anyway.",
+                    409,
+                    "calendar_conflict_unconfirmed",
+                )
+        await self.calendar._check_read_binding(user_id, binding)
+        comment = clean_decline_reason(reason, response_status)
+        result: dict[str, Any] = {
+            "calendar": "failed",
+            "email": "not_sent",
+            "calendar_error": None,
+            "email_error": None,
+        }
+        try:
+            response = await self.calendar._request(
+                user_id=user_id,
+                method="PATCH",
+                path=f"/calendars/{quote(calendar_id, safe='')}/events/{quote(event_id, safe='')}",
+                access="manage",
+                headers={"If-Match": event["etag"]},
+                params={"sendUpdates": "all"},
+                payload=patch_with_comment(patch, comment),
+                expected_binding=binding,
+            )
+        except GoogleConnectionError as exc:
+            # A write that may have landed is unknown, never failed: the owner checks before retrying.
+            result["calendar"] = "unknown" if exc.status_code in (409, 502, 503, 504) else "failed"
+            result["calendar_error"] = str(exc)
+            return result
+        mine = next(
+            (
+                item
+                for item in response.get("attendees", [])
+                if str(item.get("email") or "").casefold() == email.casefold()
+            ),
+            {},
+        )
+        if mine.get("responseStatus") != response_status or (
+            comment and mine.get("comment") != comment
+        ):
+            result["calendar"] = "unknown"
+            result["calendar_error"] = (
+                "Calendar did not confirm your response. Check the invitation before retrying."
+            )
+            return result
+        result["calendar"] = response_status
+        return result
+
     async def _proposed_time(self, *, user_id, date, time_zone, start_time, end_time):
         """An exact proposal, never represented as a free opening when busy."""
         start, end = day_window(date, time_zone, start_time, end_time)
