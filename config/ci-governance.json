@@ -1,6 +1,19 @@
 {
   "branch_flow": {
     "intake_branch": "dev",
+    "uat_branch": "uat",
+    "uat_allowed_head_prefixes": [
+      "train/",
+      "release/",
+      "ops/promote-dev-to-uat",
+      "promote/dev-to-uat",
+      "ops/sync-main-to-uat",
+      "sync/main-to-uat",
+      "ops/backsync-",
+      "hotfix/uat-",
+      "uat-hotfix/",
+      "fix/uat-hotfix-"
+    ],
     "train_branch": "integration/pr-train",
     "promotion_branch": "main",
     "main_allowed_head_branches": [
@@ -68,6 +81,7 @@
       "config/protected-behaviors.json",
       "config/runtime-capacity.json",
       "config/release-cadence.json",
+      "config/release-version.json",
       ".github/CODEOWNERS",
       "AGENTS.md",
       ".agents/instructions.md",
@@ -200,6 +214,7 @@
       "config/protected-behaviors.json",
       "config/runtime-capacity.json",
       "config/release-cadence.json",
+      "config/release-version.json",
       ".github/CODEOWNERS",
       "AGENTS.md",
       ".agents/instructions.md",
