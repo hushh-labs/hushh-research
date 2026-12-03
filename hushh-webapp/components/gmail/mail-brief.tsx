@@ -16,9 +16,7 @@ import type { ReactNode } from "react";
 
 import type {
   AttentionItem,
-  CompletedItem,
   MailBrief,
-  MailCompleted,
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
 import {
@@ -29,7 +27,6 @@ import {
 import type { ReceiptPriceUpdate } from "@/lib/mail/receipt-price-update";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import styles from "./mail-brief.module.css";
-import { CompletedStack } from "./mail-completed-stack";
 import type { WhyTarget } from "./mail-brief-why";
 
 /** What a draft button asks for. `key` ties the button to its busy and failure state. */
@@ -277,7 +274,6 @@ function ReceiptUpdateRow({
 export type MailBriefSectionsProps = {
   inlineSuggestions?: boolean;
   brief: BriefPart<MailBrief>;
-  completed: BriefPart<MailCompleted>;
   receiptUpdates: ReceiptPriceUpdate[];
   ownerInitial: string;
   /** The draft being prepared, by card key. Only one runs at a time. */
@@ -286,7 +282,6 @@ export type MailBriefSectionsProps = {
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
   onOpenReceipt: (findingId: string) => void;
-  onViewSent: (item: CompletedItem) => void;
   onOpenFollowups: () => void;
   onRetry: () => void;
   onReconnect: () => void;
@@ -304,11 +299,10 @@ export function scanLine(brief: MailBrief): string {
 }
 
 export function MailBriefSections(props: MailBriefSectionsProps) {
-  const { brief, completed, receiptUpdates } = props;
+  const { brief, receiptUpdates } = props;
   const failureOf = (part: BriefPart<unknown>) =>
     part.error ? mailBriefFailureCopy(part.error, { kept: Boolean(part.data) }) : null;
   const briefFailure = failureOf(brief);
-  const completedFailure = failureOf(completed);
   const attention = brief.data?.attention ?? [];
   const updates = brief.data?.updates ?? [];
   const [expanded, setExpanded] = useState(false);
@@ -414,21 +408,6 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
           ) : null}
         </section>
 
-        <section className={styles.section} aria-labelledby="brief-completed-title">
-          <div className={styles.head}>
-            <h2 id="brief-completed-title" className={styles.h2}>
-              Recently completed
-            </h2>
-          </div>
-          {completed.status === "loading" && !completed.data ? (
-            <div className={styles.skeleton} aria-busy="true" aria-label="Checking what was sent" />
-          ) : null}
-          {completedFailure && !completed.data ? <SectionState failure={completedFailure} {...state} /> : null}
-          {completed.data?.items.length ? <CompletedStack items={completed.data.items} onView={props.onViewSent} /> : null}
-          {completed.data && !completed.data.items.length ? (
-            <SectionState {...state}>{props.inlineSuggestions ? "No completed mail follow-ups in the last 30 days." : "Nothing sent through One in the last 30 days."}</SectionState>
-          ) : null}
-        </section>
       </div>
 
       {Number.isFinite(fetchedAt) ? (
@@ -439,10 +418,10 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             type="button"
             className={styles.link}
             onClick={props.onRetry}
-            disabled={brief.refreshing || completed.refreshing}
+            disabled={brief.refreshing}
             data-testid="brief-refresh"
           >
-            {brief.refreshing || completed.refreshing ? "Refreshing…" : "Refresh"}
+            {brief.refreshing ? "Refreshing…" : "Refresh"}
           </button>
         </p>
       ) : null}

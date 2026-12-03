@@ -30,7 +30,11 @@ export function followupTasksFrom(items: TodoItem[]): FollowupTask[] {
     ? [{ id: task.id, title: task.title, done: task.status === "done", series: task.meetingFollowup.series, item: task }] : []);
 }
 
-export type ScheduleTasks = { tasks: ScheduleTask[]; followups: FollowupTask[]; refresh: () => void };
+export type ScheduleTasks = {
+  tasks: ScheduleTask[]; followups: FollowupTask[]; refresh: () => void;
+  /** False only while the owner's To-do store is still being read, so the Schedule does not ask One before its tasks are known. */
+  settled?: boolean;
+};
 
 export function useScheduleTasks(userId: string, vault: { getVaultKey: () => string | null; vaultOwnerToken: string | null }): ScheduleTasks {
   const { getVaultKey, vaultOwnerToken } = vault;
@@ -58,7 +62,9 @@ export function useScheduleTasks(userId: string, vault: { getVaultKey: () => str
   }, [userId, unlocked, vaultOwnerToken, refreshKey]);
   const refresh = useCallback(() => setRefreshKey(value => value + 1), []);
   const here = read.owner === userId && unlocked;
-  return useMemo(() => ({ tasks: here ? read.tasks : NO_TASKS, followups: here ? read.followups : NO_FOLLOWUPS, refresh }), [here, read, refresh]);
+  // A locked vault has no tasks to wait for; an open one is settled once its read has answered.
+  const settled = !unlocked || here;
+  return useMemo(() => ({ tasks: here ? read.tasks : NO_TASKS, followups: here ? read.followups : NO_FOLLOWUPS, refresh, settled }), [here, read, refresh, settled]);
 }
 
 /** What the owner may confirm from Schedule. Each writes through the existing To-do store, in the unlocked browser. */

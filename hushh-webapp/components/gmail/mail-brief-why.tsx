@@ -14,6 +14,7 @@ import {
   formatEvidenceDay,
   mailReadFailureCopy,
 } from "@/lib/mail/mail-overview-copy";
+import { readableEmailText } from "@/lib/mail/readable-email-text";
 import styles from "./mail-brief.module.css";
 import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import mailStyles from "./mail-workspace.module.css";
@@ -244,7 +245,7 @@ export function MailWhySheet({
             <section className={styles.whySection} aria-label="Email">
               {readSummary ? <p className={styles.whyLabel}>Email</p> : null}
               <p className={styles.whyBody} data-testid="brief-message-body">
-                <Marked text={message.body} quote={viewing.quote} />
+                <Marked text={readableEmailText(message.body)} quote={viewing.quote} />
               </p>
               {message.bodyTruncated ? <p className={styles.whyFrom}>Showing the available portion of this email.</p> : null}
             </section>

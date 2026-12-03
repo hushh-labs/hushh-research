@@ -10,9 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MailBriefSections, type MailBriefSectionsProps } from "@/components/gmail/mail-brief";
 import type {
   AttentionItem,
-  CompletedItem,
   MailBrief,
-  MailCompleted,
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
@@ -58,15 +56,6 @@ const update = (over: Partial<UpdateItem> = {}): UpdateItem => ({
   ...over,
 });
 
-const done = (over: Partial<CompletedItem> = {}): CompletedItem => ({
-  id: "done_1",
-  title: "Pricing sheet sent to Priya",
-  line: null,
-  sentAt: "2026-11-22T09:38:00.000Z",
-  to: "Priya Nair",
-  sourceId: sid("sentmail"),
-  ...over,
-});
 
 const part = <T,>(data: T | null, over: Partial<BriefPart<T>> = {}): BriefPart<T> => ({
   status: data ? "ready" : "idle",
@@ -84,12 +73,10 @@ const briefOf = (items: AttentionItem[] = [], updates: UpdateItem[] = [], messag
   attention: items,
   updates,
 });
-const completedOf = (items: CompletedItem[] = []): MailCompleted => ({ account: "acct", items });
 
 function props(over: Partial<MailBriefSectionsProps> = {}): MailBriefSectionsProps {
   return {
     brief: part(briefOf([attention("a")])),
-    completed: part(completedOf()),
     receiptUpdates: [],
     ownerInitial: "N",
     draftBusy: null,
@@ -97,7 +84,6 @@ function props(over: Partial<MailBriefSectionsProps> = {}): MailBriefSectionsPro
     onWhy: vi.fn(),
     onDraft: vi.fn(),
     onOpenReceipt: vi.fn(),
-    onViewSent: vi.fn(),
     onOpenFollowups: vi.fn(),
     onRetry: vi.fn(),
     onReconnect: vi.fn(),
@@ -398,78 +384,6 @@ describe("Recent updates", () => {
   });
 });
 
-describe("Recently completed", () => {
-  const several = () => [
-    done({ line: "Attached: pricing.pdf" }),
-    done({ id: "done_2", title: "Quick note sent to Sam", line: null, sentAt: "2026-11-21T09:00:00.000Z" }),
-    done({ id: "done_3", title: "Lease copy received", line: "Received lease.pdf", sentAt: "2026-11-20T09:00:00.000Z", viewLabel: "View email" }),
-  ];
-
-  it("shows one completed item as a plain row, not a stack", () => {
-    render(<MailBriefSections {...props({ completed: part(completedOf([done()])) })} />);
-    expect(screen.getAllByTestId("completed-row")).toHaveLength(1);
-    expect(screen.queryByTestId("completed-stack")).toBeNull();
-  });
-
-  it("stacks several completed items under the newest, so the page does not grow with them", () => {
-    render(<MailBriefSections {...props({ completed: part(completedOf(several())) })} />);
-    const stack = screen.getByTestId("completed-stack");
-    expect(within(stack).getByText("Pricing sheet sent to Priya")).toBeVisible();
-    expect(within(stack).getByTestId("completed-stack-count")).toHaveTextContent("3 completed");
-    // Only the newest is on the page; the rest wait inside the stack.
-    expect(screen.queryByText("Quick note sent to Sam")).toBeNull();
-    expect(screen.queryAllByTestId("completed-row")).toHaveLength(0);
-    expect(stack).toHaveAttribute("aria-haspopup", "dialog");
-  });
-
-  it("opens every completed item, card by card, and mentions an attachment only when the sent message has it", () => {
-    render(<MailBriefSections {...props({ completed: part(completedOf(several())) })} />);
-    fireEvent.click(screen.getByTestId("completed-stack"));
-
-    const dialog = screen.getByRole("dialog", { name: "Recently completed" });
-    expect(within(dialog).getByText("3 completed in the last 30 days.")).toBeInTheDocument();
-    const entries = within(dialog).getAllByTestId("completed-entry");
-    expect(entries).toHaveLength(3);
-    expect(within(entries[0]!).getByText("Attached: pricing.pdf")).toBeVisible();
-    expect(within(entries[1]!).queryByText(/attach/i)).toBeNull();
-    expect(within(entries[1]!).getByRole("button", { name: "View sent email" })).toBeVisible();
-    expect(within(entries[2]!).getByRole("button", { name: "View email" })).toBeVisible();
-  });
-
-  it("opens the exact message of the card that was chosen in the dialog", () => {
-    const onViewSent = vi.fn();
-    const items = several();
-    render(<MailBriefSections {...props({ completed: part(completedOf(items)), onViewSent })} />);
-    fireEvent.click(screen.getByTestId("completed-stack"));
-
-    const entries = within(screen.getByRole("dialog", { name: "Recently completed" })).getAllByTestId("completed-entry");
-    fireEvent.click(within(entries[1]!).getByRole("button", { name: "View sent email" }));
-    expect(onViewSent).toHaveBeenCalledWith(items[1]);
-  });
-
-  it("opens the exact sent message", () => {
-    const onViewSent = vi.fn();
-    const item = done();
-    render(<MailBriefSections {...props({ completed: part(completedOf([item])), onViewSent })} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "View sent email" }));
-    expect(onViewSent).toHaveBeenCalledWith(item);
-  });
-
-  it("says nothing was sent only after a read that found nothing, and a failure is not that", () => {
-    const { rerender } = render(<MailBriefSections {...props({ completed: part(completedOf()) })} />);
-    expect(screen.getByText("Nothing sent through One in the last 30 days.")).toBeVisible();
-
-    rerender(
-      <MailBriefSections
-        {...props({ completed: part<MailCompleted>(null, { status: "error", error: new MailOverviewError("retryable") }) })}
-      />,
-    );
-    expect(screen.queryByText("Nothing sent through One in the last 30 days.")).toBeNull();
-    expect(screen.getAllByRole("alert").some((node) => /couldn't load your mail/i.test(node.textContent ?? ""))).toBe(true);
-  });
-});
-
 describe("freshness", () => {
   it("says when it was updated and offers Refresh, which waits for the read in flight", () => {
     const onRetry = vi.fn();
@@ -483,7 +397,7 @@ describe("freshness", () => {
   });
 
   it("claims no time before a read has succeeded", () => {
-    render(<MailBriefSections {...props({ brief: part<MailBrief>(null, { status: "loading" }), completed: part<MailCompleted>(null) })} />);
+    render(<MailBriefSections {...props({ brief: part<MailBrief>(null, { status: "loading" }) })} />);
     expect(screen.queryByTestId("brief-updated")).toBeNull();
   });
 });

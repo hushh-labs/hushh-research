@@ -42,8 +42,8 @@ import { eventIdentity as focusEventIdentity } from "@/lib/calendar/calendar-foc
 import type { ScheduleTaskActions, ScheduleTasks } from "@/lib/calendar/use-schedule-tasks";
 import { CalendarMeetingWorkspace } from "./calendar-meeting-workspace";
 import { MeetingPeople, useMeetingExtras } from "./calendar-meeting-detail";
-import { prepCandidates, usePrepSources } from "./use-schedule-prep";
-import { useFocusBlockEvents, useScheduleBrief } from "./use-schedule-brief";
+import { prepCandidates, usePrepSourcesState } from "./use-schedule-prep";
+import { useFocusBlockState, useScheduleBrief } from "./use-schedule-brief";
 import { useScheduleFiles } from "./use-schedule-files";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import { eventInterval, monthGrid, occurrenceKey, overlappingEvents, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
@@ -368,11 +368,13 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const scheduleEvents = useMemo(() => scopedDayEvents(board, scope), [board, scope]);
   const privateOwner = knownConnectorCustody(userId) === true;
   const briefOn = tab === "board" && period === "day" && date >= today && Boolean(board);
-  const prepSources = usePrepSources({ enabled: briefOn && !board?.accounts.some(account => account.status !== "complete"), date, zone, candidates: useMemo(() => briefOn ? prepCandidates(scheduleEvents, now) : [], [briefOn, scheduleEvents, now]), getIdToken });
-  const focusEvents = useFocusBlockEvents({ enabled: tab === "board", tasks: scheduleTasks.tasks, today, zone, getIdToken, revision });
+  const prep = usePrepSourcesState({ enabled: briefOn && !board?.accounts.some(account => account.status !== "complete"), date, zone, candidates: useMemo(() => briefOn ? prepCandidates(scheduleEvents, now) : [], [briefOn, scheduleEvents, now]), getIdToken });
+  const focus = useFocusBlockState({ enabled: tab === "board", tasks: scheduleTasks.tasks, today, zone, getIdToken, revision });
   const brief = useScheduleBrief({
-    enabled: briefOn, userId, scopeKey: `${date}:${scope}:${zone}:${ownerKey}:${accountGeneration}:${revision}`, tasksKey: scheduleTasks.tasks.map(task => `${task.id}:${task.focusBlock?.eventRef ?? ""}`).join("|"), getIdToken,
-    date, zone, now, privateOwner, events: scheduleEvents, openings: board?.complete ? board.shared_free_windows : [], tasks: scheduleTasks.tasks, prep: prepSources, blockEvents: focusEvents,
+    // The refresh counter is not part of the key: a refresh re-reads data, and One is asked again only when the facts differ.
+    enabled: briefOn, userId, scopeKey: `${date}:${scope}:${zone}:${ownerKey}:${accountGeneration}`, tasksKey: scheduleTasks.tasks.map(task => `${task.id}:${task.focusBlock?.eventRef ?? ""}`).join("|"), getIdToken,
+    settled: scheduleTasks.settled !== false && prep.settled && focus.settled,
+    date, zone, now, privateOwner, events: scheduleEvents, openings: board?.complete ? board.shared_free_windows : [], tasks: scheduleTasks.tasks, prep: prep.sources, blockEvents: focus.events,
   });
   const openBriefAction = (item: BriefItem, button: HTMLButtonElement) => {
     const action = item.action;
