@@ -54,6 +54,7 @@ def uat_audience_secret() -> str | None:
                 "ONE_PLG_UAT_EXPORT_SECRET",
                 "ONE_PLG_SUBSCRIPTION_SECRET",
                 "ONE_PLG_ATTEMPT_EMAIL_SECRET",
+                "ONE_PLG_WELCOME_EMAIL_SECRET",
             ),
         )
     ):

@@ -58,6 +58,31 @@ describe("PostAuthRouteService", () => {
     refreshIdentityMock.mockReset();
   });
 
+  it.each([
+    "/one/profile/account#email-updates",
+    "/one/profile/account#activity-emails",
+    "/one?profile_pane=1&profile_panel=account#email-updates",
+    "/one?profile_pane=1&profile_panel=account#activity-emails",
+  ])(
+    "preserves account email preference anchor %s across signed-out login redirect",
+    async (target) => {
+      bootstrapStateMock.mockResolvedValue({
+        hasVault: true,
+        setupCompleted: true,
+        phoneVerified: true,
+      });
+      loadPendingOnboardingMock.mockResolvedValue(null);
+      peekIdentityMock.mockReturnValue({ data: { phone_verified: true } });
+      await expect(
+        PostAuthRouteService.resolveAfterLogin({
+          userId: "email-preference-owner",
+          redirectPath: target,
+          hostname: "one.hussh.ai",
+        }),
+      ).resolves.toBe(target);
+    },
+  );
+
   it("initializes a missing fresh-account phone claim before requiring verification", async () => {
     bootstrapStateMock.mockResolvedValue({ hasVault: false, setupCompleted: false, phoneVerified: null });
     loadPendingOnboardingMock.mockResolvedValue(null);
