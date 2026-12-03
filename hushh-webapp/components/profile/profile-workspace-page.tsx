@@ -2,7 +2,6 @@
 
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { EMAIL_UPDATES_DESCRIPTION, MarketingPreferencePanel } from "@/components/account/marketing-preference-panel";
-import { AttemptEmailPanel } from "@/components/account/attempt-email-panel";
 import { useMarketingPreference } from "@/components/account/use-marketing-preference";
 
 import { useDocumentFeedStream } from "@/lib/feed/use-document-feed-stream";
@@ -3779,9 +3778,6 @@ function ProfilePageContent({
       <SettingsGroup title="Email preferences">
         <div id="email-updates">
           <MarketingPreferencePanel model={emailPreference} />
-        </div>
-        <div id="activity-emails">
-          <AttemptEmailPanel owner={activePanel === "account" ? applicationOwnerId ?? null : null} />
         </div>
       </SettingsGroup>
       <SettingsGroup title="Account actions">

@@ -219,6 +219,13 @@ async def report_activity(request: Request, uid: str = Depends(require_firebase_
         raise HTTPException(400, "Invalid product observation", headers=NO_STORE) from None
     except Exception:
         raise HTTPException(503, "Product observation unavailable", headers=NO_STORE) from None
+    if len(os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) >= 32:
+        try:
+            from hushh_mcp.services.subagent_discovery_email_service import record_subagent_touch
+
+            asyncio.create_task(record_subagent_touch(uid, payload.actionId))
+        except Exception:  # noqa: BLE001
+            pass
     return JSONResponse({"recorded": recorded}, headers=NO_STORE)
 
 

@@ -176,6 +176,52 @@ async def choose_preference(
             surface,
             timeout=5,
         )
+        if await conn.fetchval(
+            "SELECT to_regclass('public.one_attempt_email_preferences') IS NOT NULL",
+            timeout=5,
+        ):
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1,448))", user_id, timeout=5
+            )
+            if not enabled:
+                await conn.execute(
+                    """UPDATE one_attempt_email_preferences
+                       SET enabled=FALSE, revision=revision+1, chosen_at=NOW()
+                       WHERE user_id=$1 AND enabled""",
+                    user_id,
+                    timeout=5,
+                )
+            elif address_hash and await conn.fetchval(
+                "SELECT to_regclass('public.one_product_activity_epochs') IS NOT NULL",
+                timeout=5,
+            ):
+                epoch = await conn.fetchval(
+                    """INSERT INTO one_product_activity_epochs(user_id)
+                       VALUES($1)
+                       ON CONFLICT(user_id) DO UPDATE SET user_id=EXCLUDED.user_id
+                       RETURNING generation""",
+                    user_id,
+                    timeout=5,
+                )
+                await conn.execute(
+                    """INSERT INTO one_attempt_email_preferences
+                       (user_id, enabled, revision, generation, activity_generation,
+                        email_hash, disclosure_version, consent_at)
+                       VALUES($1, TRUE, 1, $2, $3, $4, 'one-attempt-email-v1', NOW())
+                       ON CONFLICT(user_id) DO UPDATE
+                         SET enabled = CASE WHEN one_attempt_email_preferences.delivery_blocked THEN FALSE ELSE TRUE END,
+                             revision = CASE WHEN one_attempt_email_preferences.delivery_blocked THEN one_attempt_email_preferences.revision ELSE one_attempt_email_preferences.revision + 1 END,
+                             generation = CASE WHEN one_attempt_email_preferences.delivery_blocked THEN one_attempt_email_preferences.generation ELSE EXCLUDED.generation END,
+                             activity_generation = CASE WHEN one_attempt_email_preferences.delivery_blocked THEN one_attempt_email_preferences.activity_generation ELSE EXCLUDED.activity_generation END,
+                             email_hash = CASE WHEN one_attempt_email_preferences.delivery_blocked THEN one_attempt_email_preferences.email_hash ELSE EXCLUDED.email_hash END,
+                             consent_at = CASE WHEN one_attempt_email_preferences.delivery_blocked THEN one_attempt_email_preferences.consent_at ELSE NOW() END,
+                             chosen_at = NOW()""",
+                    user_id,
+                    uuid.uuid4(),
+                    epoch,
+                    address_hash,
+                    timeout=5,
+                )
     return public_preference(row)
 
 
