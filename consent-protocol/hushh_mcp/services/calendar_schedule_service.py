@@ -953,6 +953,37 @@ class CalendarScheduleService:
             },
         }
 
+    async def invitation_decision(
+        self, *, user_id, event_id, calendar_id, time_zone, expected_account_email=None
+    ):
+        """The invitation's whole interval checked on every connected account, without replying.
+
+        The same check an accept review makes, so what the card shows is what accepting would
+        find: the meetings that overlap, which calendars were and were not read, and the earliest
+        openings free on every connected account for the full duration. Nothing is written.
+        """
+        binding = await self._read_binding(user_id)
+        event, _patch, email = await self._event(
+            user_id, event_id, calendar_id, binding, "accepted"
+        )
+        require_review_account_email(expected_account_email, email)
+        checked = await self._invitation_availability(
+            user_id=user_id,
+            event=event,
+            calendar_id=calendar_id,
+            time_zone=time_zone,
+            binding=binding,
+            suggest=True,
+        )
+        await self.calendar._check_read_binding(user_id, binding)
+        return {
+            "event_id": event_id,
+            "calendar_id": calendar_id,
+            "account_email": email,
+            "conflicts": checked["conflicts"],
+            "availability": checked["availability"],
+        }
+
     async def _proposed_time(self, *, user_id, date, time_zone, start_time, end_time):
         """An exact proposal, never represented as a free opening when busy."""
         start, end = day_window(date, time_zone, start_time, end_time)
