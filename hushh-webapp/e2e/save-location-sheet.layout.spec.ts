@@ -191,6 +191,7 @@ test.describe("Place-saving flow with persistent app chrome", () => {
         load(id) {
           if (id === "\0fixture-platform") return `
             export const isNative = () => window.placeFixture.native;
+            export const isIOS = () => isNative();
             export const getPlatform = () => isNative() ? "ios" : "web";`;
           if (id === "\0fixture-maps") return `export const GoogleMap = {
             create: async () => ({

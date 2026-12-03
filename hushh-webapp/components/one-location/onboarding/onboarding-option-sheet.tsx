@@ -43,7 +43,7 @@ export function OnboardingOptionSheet({
           onPointerDownOutside={(event) => { if (busy) event.preventDefault(); }}
         >
           <header className="shrink-0 px-6 pb-4 pt-6 pr-14">
-            <DialogTitle className="ui-text-navigation-title">{title}</DialogTitle>
+            <DialogTitle data-location-type-role="overlay-title" className="text-[color:var(--app-label)]">{title}</DialogTitle>
           </header>
           <div className="min-h-0 overflow-y-auto overscroll-contain px-6 pb-5">
             {children}
@@ -60,14 +60,14 @@ export function OnboardingOptionSheet({
         data-location-type-scale="connect"
         data-location-type-context="overlay"
         aria-describedby={undefined}
-        className={(overPlace ? "z-[9201] " : "z-[9051] ") + "mx-auto flex max-h-[min(88dvh,calc(100dvh-var(--kb-height,0px)-24px))] w-full sm:max-w-[520px] flex-col gap-0 overflow-hidden rounded-t-[28px] p-0"}
+        className={(overPlace ? "z-[9201] " : "z-[9051] ") + "mx-auto flex max-h-[min(88dvh,calc(100dvh-var(--kb-height,0px)-24px))] w-full sm:max-w-[520px] flex-col gap-0 overflow-hidden rounded-t-[28px] sm:bottom-6 sm:rounded-[28px] sm:border p-0"}
         overlayClassName={overPlace ? "z-[9200]" : "z-[9050]"}
         showCloseButton={!busy}
         onEscapeKeyDown={(event) => { if (busy) event.preventDefault(); }}
         onPointerDownOutside={(event) => { if (busy) event.preventDefault(); }}
       >
         <header className="shrink-0 px-6 pb-4 pt-6 pr-14">
-          <SheetTitle className="ui-text-navigation-title">{title}</SheetTitle>
+          <SheetTitle data-location-type-role="overlay-title" className="text-[color:var(--app-label)]">{title}</SheetTitle>
         </header>
         <div className="min-h-0 overflow-y-auto overscroll-contain px-6 pb-[calc(env(safe-area-inset-bottom,0px)+20px)]">
           {children}

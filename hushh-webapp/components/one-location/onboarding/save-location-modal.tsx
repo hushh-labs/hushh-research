@@ -62,6 +62,7 @@ import { SavedLocationDetailFields } from "./saved-location-detail-fields";
 import { ONBOARDING_PLACE_TITLE, OnboardingPlaceScreen } from "./onboarding-place-screen";
 import { OnboardingLiveMap } from "./onboarding-live-map";
 import { isNative } from "@/lib/capacitor/platform";
+import { useGoogleMaps } from "@/lib/one-location/use-google-maps";
 import { useSessionChromeSuppression } from "@/lib/auth/use-session-chrome-suppression";
 import { cn } from "@/lib/utils";
 import { SearchClearButton } from "@/components/app-ui/search-clear-button";
@@ -584,8 +585,17 @@ export function SaveLocationModal({
   onSkip,
 }: SaveLocationModalProps) {
   const native = useNativeLocationEnabled();
+  // Preload the browser Maps JS SDK as soon as onboarding/save-place opens so
+  // it downloads in parallel with GPS capture instead of waiting afterward.
+  useGoogleMaps({ enabled: open && !isNative() });
   const [nativeField, setNativeField] = useState<"address" | "house" | "landmark" | "label" | null>(null);
-  useEffect(() => { if (!open) setNativeField(null); }, [open]);
+  const [editingAddressDetails, setEditingAddressDetails] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      setNativeField(null);
+      setEditingAddressDetails(false);
+    }
+  }, [open]);
   // Native Maps draws below the WebView, so the picker surface is transparent.
   // Isolate the entire saving task from persistent chrome, including native
   // controls, and release only this modal's suppression when it closes.
@@ -1201,14 +1211,17 @@ export function SaveLocationModal({
           <OnboardingPlaceScreen
             routeId={onboardingRouteId}
             nativeMapShowing={nativeMapShowing}
+            onEditingChange={setEditingAddressDetails}
             map={onboardingPlaceSaved ? (
               <OnboardingLiveMap point={mapInitial ? { lat: mapInitial.latitude, lng: mapInitial.longitude } : null} emptyLabel="Place saved." className="absolute inset-0" />
             ) : canPickOnMap ? (
               <LocationPickerMap
-                key={captureRevision}
                 ref={mapPickerRef}
                 embedded
                 compact
+                captureRevision={captureRevision}
+                hasLocationError={Boolean(locationError)}
+                interactionPaused={editingAddressDetails}
                 onRecapture={onRequestLocation}
                 initialLatitude={mapInitial!.latitude}
                 initialLongitude={mapInitial!.longitude}
