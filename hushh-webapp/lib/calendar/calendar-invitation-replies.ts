@@ -1,6 +1,7 @@
 import { ApiService } from "@/lib/services/api-service";
+import { EmailDeliveryError, EmailDeliveryService, type EmailDraft } from "@/lib/services/email-delivery-service";
 import {
-  GoogleCalendarError, GoogleCalendarService,
+  GoogleCalendarError, GoogleCalendarService, privateScheduleRead,
   type CalendarAttendanceResult, type CalendarAttendanceReview, type CalendarHold, type CalendarInvitation,
 } from "@/lib/services/google-calendar-service";
 import { calendarError } from "@/lib/services/google-calendar-transport";
@@ -11,10 +12,15 @@ import { intervalOf, type InvitationOpening } from "./calendar-invitation-model"
 /**
  * Every answer to an invitation, whichever cloud holds the owner's Google login.
  *
- * A private agent answers on its own Calendar login: one etag-guarded write that carries the
- * owner's one-line reason, no email and no hold (those need the hub's Mail and Calendar, which a
- * private agent does not have, so the board does not offer them). A shared owner uses the hub's
- * reviewed flows: a review names exactly what will happen, a confirmation does it once.
+ * The same four steps serve both. One writes the email from the owner's one line (nothing is
+ * sent), the owner edits it, the exact email is prepared (which proves Mail can send before
+ * anything changes), then Calendar is answered and the email sent.
+ *
+ * A shared owner uses the hub's reviewed flows: a review names exactly what will happen and a
+ * confirmation does it once. A private agent does the same on its own login: one etag-guarded
+ * Calendar write, a hold that is itself a marked Calendar event, and its own reviewed Gmail send.
+ * Nothing in these flows asks for Mail access: a Mail that cannot send is reported, never
+ * requested.
  */
 
 export type ReplyContext = {
@@ -25,15 +31,17 @@ export type ReplyContext = {
 export const MAX_REASON = MAX_CALENDAR_DECLINE_REASON_LENGTH;
 
 const FINAL = ["accepted", "declined", "tentative"] as const;
+const PROPOSED = "\n\nProposed time:";
 
 function validated(result: CalendarAttendanceResult): CalendarAttendanceResult {
-  if (!result || ![...FINAL, "failed", "unknown"].includes(result.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(result.email)) {
+  if (!result || ![...FINAL, "failed", "unknown"].includes(result.calendar) || !["sent", "not_sent", "failed", "unknown"].includes(result.email)
+    || (result.hold !== undefined && result.hold !== null && typeof result.hold.state !== "string")) {
     throw new GoogleCalendarError("Calendar did not confirm the outcome. Check the invitation before retrying.", "calendar_invalid_response", 502);
   }
   return result;
 }
 
-/** A private agent's answer: Calendar only. A clash is refused until the owner has said they accept it. */
+/** A private agent's Calendar answer. A clash is refused until the owner has said they accept it. */
 export async function answerPrivately(ctx: ReplyContext, answer: { response: "accepted" | "declined" | "tentative"; reason?: string; acceptConflicts?: boolean }): Promise<CalendarAttendanceResult> {
   const reason = (answer.reason ?? "").trim();
   const response = await ApiService.ownerPodRequest("actions/calendar/invitation-response", {
@@ -82,65 +90,178 @@ export async function confirmReview(ctx: ReplyContext, review: CalendarAttendanc
   return kind === "rsvp" ? GoogleCalendarService.confirmRsvp(params) : GoogleCalendarService.confirmWorkspaceAttendance(params);
 }
 
-/** Shared: decline on Calendar only, with no email. */
-export async function declineWithoutEmail(ctx: ReplyContext): Promise<CalendarAttendanceResult> {
+/** Decline on Calendar only, with no email: a shared owner by review and confirmation, a private agent directly. */
+export async function declineWithoutEmail(ctx: ReplyContext, reason = ""): Promise<CalendarAttendanceResult> {
+  if (ctx.custody === "private") return answerPrivately(ctx, { response: "declined", reason });
   const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), responseStatus: "declined" });
   return confirmReview(ctx, review, "rsvp");
 }
 
-/** Shared: One turns the owner's one line into an email to the organizer. Nothing is sent yet. */
-export async function draftDecline(ctx: ReplyContext, reason: string): Promise<CalendarAttendanceReview> {
-  const terms = eventTerms(ctx), line = reason.trim();
-  if (!line) throw new GoogleCalendarError("Add a one-line reason first.", "calendar_reason_required", 422);
-  const review = await GoogleCalendarService.reviewWorkspaceAttendance({
-    ...base(ctx, await ctx.getIdToken()), ...terms, responseStatus: "declined", offerTimes: false, exactTime: false,
-    sendMessage: true, composeMessage: true, message: line, declineReason: line,
-  });
-  if (!review.recipient || !review.message) throw new GoogleCalendarError("The organizer email could not be prepared. Nothing was sent.", "calendar_mail_review_required", 409);
-  return review;
+/* ---------------------------------------------------------------------------------------------
+ * The email: drafted from one line, edited by the owner, prepared, then sent after Calendar.
+ * ------------------------------------------------------------------------------------------- */
+
+export type MailDraft = { recipient: string; subject: string; body: string; senderLabel: string | null };
+export type EmailPlan = {
+  draft: MailDraft;
+  /** The words that go on the Calendar response with the answer. */
+  reason: string;
+  /** The offered time, or null for a plain decline. */
+  opening: InvitationOpening | null;
+  /** Shared only: the reviewed plan the hub holds for one confirmation. */
+  review: CalendarAttendanceReview | null;
+};
+
+/** What an offer says when the owner has not added words of their own. */
+export function offerReason(title: string): string {
+  return `I can’t make the requested time for ${title.trim() || "our meeting"}, but I can offer another.`;
 }
 
-/** Shared: send the reviewed email. An edited body is reviewed again so exactly that text is what goes out. */
-export async function sendDecline(ctx: ReplyContext, draft: CalendarAttendanceReview, reason: string, body: string): Promise<CalendarAttendanceResult> {
-  let review = draft;
-  if (body.trim() !== (draft.message ?? "").trim()) {
+/** One writes the email from the owner's one line. Nothing is sent and nothing changes. */
+export async function draftEmail(ctx: ReplyContext, input: { reason: string; opening?: InvitationOpening | null }): Promise<EmailPlan> {
+  const reason = input.reason.trim(), opening = input.opening ?? null;
+  if (!reason) throw new GoogleCalendarError("Add a one-line reason first.", "calendar_reason_required", 422);
+  if (ctx.custody === "private") {
+    const result = await privateScheduleRead<{ recipient?: string; subject?: string; body?: string; reason?: string }>("calendar/invitations/draft", {
+      id: ctx.event.id, time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, reason,
+      ...(opening ? { offer_start: opening.start_at, offer_end: opening.end_at } : {}),
+    }, ctx);
+    if (!result?.recipient || !result.subject || !result.body) throw new GoogleCalendarError("The email could not be drafted. Nothing was changed or sent.", "calendar_invalid_response", 502);
+    return { draft: { recipient: result.recipient, subject: result.subject, body: result.body, senderLabel: null }, reason: result.reason || reason, opening, review: null };
+  }
+  const terms = eventTerms(ctx);
+  const slot = opening ? intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at }) : null;
+  if (opening && !slot) throw new GoogleCalendarError("Choose a valid time.", "calendar_invalid_time", 422);
+  const offered = slot ? { date: wall(slot.start, ctx.zone).date, startTime: wall(slot.start, ctx.zone).time, endTime: wall(slot.end, ctx.zone).time, durationMinutes: Math.max(1, Math.round((slot.end - slot.start) / 60_000)) } : null;
+  if (slot && wall(slot.start, ctx.zone).date !== wall(slot.end, ctx.zone).date) throw new GoogleCalendarError("Offer a time that starts and ends on the same day.", "calendar_invalid_time", 422);
+  const review = await GoogleCalendarService.reviewWorkspaceAttendance({
+    ...base(ctx, await ctx.getIdToken()), ...(offered ?? terms), responseStatus: "declined", offerTimes: Boolean(offered), exactTime: Boolean(offered),
+    ...(offered ? { hold: true } : {}), sendMessage: true, composeMessage: true, message: reason, declineReason: reason,
+  });
+  if (!review.recipient || !review.message) throw new GoogleCalendarError("The organizer email could not be prepared. Nothing was sent.", "calendar_mail_review_required", 409);
+  if (offered && (review.conflicts?.length || review.unchecked_calendars?.length)) throw new GoogleCalendarError("That time is no longer free on every calendar. Choose another time. Nothing was sent.", "calendar_hold_conflict", 409);
+  return { draft: { recipient: review.recipient, subject: review.subject ?? "", body: review.message, senderLabel: review.sender_label ?? null }, reason, opening, review };
+}
+
+type PreparedMail = { actionId: string; email: EmailDraft };
+
+/** Prepare the exact email in the owner's own log. This sends nothing, and it fails first when Mail cannot send. */
+async function prepareMail(ctx: ReplyContext, draft: MailDraft, body: string): Promise<PreparedMail> {
+  const email: EmailDraft = { to: draft.recipient, cc: "", bcc: "", subject: draft.subject, body };
+  // A private agent's Mail needs no hub token; only the shared hub path reads these, and that path is not used here.
+  const auth = { firebaseIdToken: await ctx.getIdToken(), vaultOwnerToken: "" };
+  const prepared = await EmailDeliveryService.prepare({ ...auth, draft: email, idempotencyKey: crypto.randomUUID() });
+  return { actionId: prepared.actionId, email };
+}
+
+async function sendMail(ctx: ReplyContext, prepared: PreparedMail): Promise<{ email: "sent" | "failed" | "unknown"; email_error: string | null }> {
+  try {
+    await EmailDeliveryService.send({ firebaseIdToken: await ctx.getIdToken(), vaultOwnerToken: "", actionId: prepared.actionId, draft: prepared.email });
+    return { email: "sent", email_error: null };
+  } catch (error) {
+    if (error instanceof EmailDeliveryError && error.code === "EMAIL_ACTION_OUTCOME_UNKNOWN") return { email: "unknown", email_error: "Check Sent Mail before trying again." };
+    return { email: "failed", email_error: "The email was not sent." };
+  }
+}
+
+/** True when Mail is why the email cannot be sent. The answer is a plain notice, never a request for access. */
+export function mailCannotSend(error: unknown): boolean {
+  if (error instanceof EmailDeliveryError) return true;
+  return error instanceof GoogleCalendarError && /^GMAIL_|^calendar_mail_/i.test(error.reasonCode ?? "");
+}
+
+export const MAIL_UNAVAILABLE = "Mail can’t send this email right now, so nothing was changed. You can still answer without an email.";
+
+async function declinePrivatelyWithEmail(ctx: ReplyContext, plan: EmailPlan, body: string): Promise<CalendarAttendanceResult> {
+  const mail = await prepareMail(ctx, plan.draft, body);
+  const calendar = await answerPrivately(ctx, { response: "declined", reason: plan.reason });
+  if (calendar.calendar !== "declined") return { ...calendar, email: "not_sent" };
+  return { ...calendar, ...await sendMail(ctx, mail) };
+}
+
+async function offerPrivately(ctx: ReplyContext, plan: EmailPlan, body: string): Promise<CalendarAttendanceResult> {
+  const opening = plan.opening!;
+  const mail = await prepareMail(ctx, plan.draft, body);
+  const response = await ApiService.ownerPodRequest("actions/calendar/invitation-offer", {
+    method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: ctx.event.id, time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, offer_start: opening.start_at, offer_end: opening.end_at,
+      reason: plan.reason, ...(ctx.expectedAccountEmail ? { expected_account_email: ctx.expectedAccountEmail } : {}),
+    }),
+  }, false, undefined, undefined, ctx.isEffectCurrent);
+  if (!response.ok) throw await calendarError(response, "Calendar could not hold that time.");
+  const result = validated(await response.json() as CalendarAttendanceResult);
+  if (result.calendar !== "declined") return { ...result, email: "not_sent" };
+  return { ...result, ...await sendMail(ctx, mail) };
+}
+
+/** Shared: an edited offer is reviewed again so exactly that text goes out; the hub adds the proposed time itself. */
+async function sendOfferShared(ctx: ReplyContext, plan: EmailPlan, body: string): Promise<CalendarAttendanceResult> {
+  let review = plan.review!;
+  if (body.trim() !== plan.draft.body.trim()) {
+    const opening = plan.opening!, slot = intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at })!;
+    const first = wall(slot.start, ctx.zone), last = wall(slot.end, ctx.zone);
+    const own = body.includes(PROPOSED) ? body.slice(0, body.indexOf(PROPOSED)) : body;
     review = await GoogleCalendarService.reviewWorkspaceAttendance({
-      ...base(ctx, await ctx.getIdToken()), ...eventTerms(ctx), responseStatus: "declined", offerTimes: false, exactTime: false,
-      sendMessage: true, composeMessage: false, message: body.trim(), declineReason: reason.trim(),
+      ...base(ctx, await ctx.getIdToken()), date: first.date, startTime: first.time, endTime: last.time, durationMinutes: Math.max(1, Math.round((slot.end - slot.start) / 60_000)),
+      responseStatus: "declined", offerTimes: true, exactTime: true, hold: true, sendMessage: true, composeMessage: false, message: own.trim(), declineReason: plan.reason,
     });
-    if (review.recipient?.toLowerCase() !== draft.recipient?.toLowerCase()) throw new GoogleCalendarError("The organizer changed while the email was edited. Nothing was sent.", "calendar_event_changed", 409);
+    if (review.recipient?.toLowerCase() !== plan.draft.recipient.toLowerCase()) throw new GoogleCalendarError("The organizer changed while the email was edited. Nothing was sent.", "calendar_event_changed", 409);
+    if (review.conflicts?.length || review.unchecked_calendars?.length) throw new GoogleCalendarError("That time is no longer free on every calendar. Choose another time. Nothing was sent.", "calendar_hold_conflict", 409);
   }
   return confirmReview(ctx, review, "workspace");
 }
 
-/** Shared: offer one exact time, holding it privately on the owner's calendar while the organizer decides. */
-export async function sendOffer(ctx: ReplyContext, opening: InvitationOpening, note: string): Promise<CalendarAttendanceResult> {
-  const slot = intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at });
-  if (!slot) throw new GoogleCalendarError("Choose a valid time.", "calendar_invalid_time", 422);
-  const start = wall(slot.start, ctx.zone), end = wall(slot.end, ctx.zone);
-  if (end.date !== start.date) throw new GoogleCalendarError("Offer a time that starts and ends on the same day.", "calendar_invalid_time", 422);
-  const review = await GoogleCalendarService.reviewWorkspaceAttendance({
-    ...base(ctx, await ctx.getIdToken()), responseStatus: "declined", offerTimes: true, exactTime: true, hold: true, sendMessage: true, composeMessage: false,
-    message: note.trim(), declineReason: note.trim(), date: start.date, startTime: start.time, endTime: end.time,
-    durationMinutes: Math.max(1, Math.round((slot.end - slot.start) / 60_000)),
-  });
-  if (!review.recipient) throw new GoogleCalendarError("The organizer email could not be prepared. Nothing was sent.", "calendar_mail_review_required", 409);
-  if (review.conflicts?.length || review.unchecked_calendars?.length) throw new GoogleCalendarError("That time is no longer free on every calendar. Choose another time. Nothing was sent.", "calendar_hold_conflict", 409);
+/** Shared: an edited decline is reviewed again so exactly that text is what goes out. */
+async function sendDeclineShared(ctx: ReplyContext, plan: EmailPlan, body: string): Promise<CalendarAttendanceResult> {
+  let review = plan.review!;
+  if (body.trim() !== plan.draft.body.trim()) {
+    review = await GoogleCalendarService.reviewWorkspaceAttendance({
+      ...base(ctx, await ctx.getIdToken()), ...eventTerms(ctx), responseStatus: "declined", offerTimes: false, exactTime: false,
+      sendMessage: true, composeMessage: false, message: body.trim(), declineReason: plan.reason,
+    });
+    if (review.recipient?.toLowerCase() !== plan.draft.recipient.toLowerCase()) throw new GoogleCalendarError("The organizer changed while the email was edited. Nothing was sent.", "calendar_event_changed", 409);
+  }
   return confirmReview(ctx, review, "workspace");
 }
 
-/** Shared: take the offer back and release the hold. The invitation itself still needs a reply. */
+/** Answer the invitation and send the owner's reviewed email. A decline, or an offered time held while the organizer decides. */
+export async function sendEmailReply(ctx: ReplyContext, plan: EmailPlan, body: string): Promise<CalendarAttendanceResult> {
+  if (!body.trim()) throw new GoogleCalendarError("The message can’t be empty.", "calendar_reason_required", 422);
+  if (ctx.custody === "private") return plan.opening ? offerPrivately(ctx, plan, body) : declinePrivatelyWithEmail(ctx, plan, body);
+  return plan.opening ? sendOfferShared(ctx, plan, body) : sendDeclineShared(ctx, plan, body);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Holds
+ * ------------------------------------------------------------------------------------------- */
+
+/** Take an offer back and release its hold. The invitation itself still needs a reply. */
 export async function withdrawOffer(ctx: ReplyContext, holdId: string): Promise<CalendarHold> {
+  if (ctx.custody === "private") {
+    const response = await ApiService.ownerPodRequest("actions/calendar/holds/release", {
+      method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hold_id: holdId }),
+    }, false, undefined, undefined, ctx.isEffectCurrent);
+    if (!response.ok) throw await calendarError(response, "The hold could not be released. Check your calendar.");
+    const result = await response.json() as { hold?: CalendarHold };
+    if (!result?.hold || typeof result.hold.state !== "string") throw new GoogleCalendarError("The hold could not be checked. Check your calendar before trying again.", "calendar_invalid_response", 502);
+    return result.hold;
+  }
   return GoogleCalendarService.releaseHold({ firebaseIdToken: await ctx.getIdToken(), holdId, accountId: ctx.accountId });
 }
 
 /** What happened, in words the owner would use, never more than Calendar confirmed. */
 export function outcomeNotice(result: CalendarAttendanceResult, organizerFirst: string): { ok: boolean; text: string } {
-  const calendar = result.calendar, email = result.email;
+  const calendar = result.calendar, email = result.email, offered = Boolean(result.hold && result.hold.state === "active");
   if (calendar === "unknown") return { ok: false, text: "Calendar didn’t confirm your response. Check the invitation before trying again." };
   if (calendar === "failed") return { ok: false, text: result.calendar_error || "Your response was not saved." };
-  if (email === "failed" || email === "unknown") return { ok: false, text: `${calendar === "declined" ? "Declined" : "Answered"}, but the email to ${organizerFirst} ${email === "failed" ? "wasn’t sent" : "couldn’t be confirmed"}. Check Sent Mail before trying again.` };
-  if (calendar === "declined") return { ok: true, text: email === "sent" ? `Invitation declined. Reply sent to ${organizerFirst}.` : "Invitation declined." };
+  if (email === "failed" || email === "unknown") {
+    return { ok: false, text: `${offered ? "Offered and held" : calendar === "declined" ? "Declined" : "Answered"}, but the email to ${organizerFirst} ${email === "failed" ? "wasn’t sent" : "couldn’t be confirmed"}. ${email === "failed" ? "Send it from Mail." : "Check Sent Mail before trying again."}` };
+  }
+  if (calendar === "declined") {
+    if (offered) return { ok: true, text: email === "sent" ? `Suggestion sent to ${organizerFirst}. The time is held for you.` : "The time is held for you." };
+    return { ok: true, text: email === "sent" ? `Invitation declined. Reply sent to ${organizerFirst}.` : "Invitation declined." };
+  }
   if (calendar === "tentative") return { ok: true, text: "Marked as maybe." };
   return { ok: true, text: "Invitation accepted." };
 }

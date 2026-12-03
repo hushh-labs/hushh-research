@@ -410,7 +410,7 @@ for (const width of [320, 390, 1440]) {
     await original.getByRole("button", { name: "Done", exact: true }).click();
     await card.getByRole("button", { name: "Offer 11:30 am" }).click();
     const suggest = page.getByRole("dialog", { name: "Suggest a time" });
-    await expect(suggest.getByRole("button", { name: "Send suggestion" })).toBeEnabled();
+    await expect(suggest.getByRole("button", { name: "Review suggestion" })).toBeEnabled();
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-detail-${testInfo.project.name}-${width}.png`) });
     await page.keyboard.press("Escape");
     await expect(suggest).toBeHidden();

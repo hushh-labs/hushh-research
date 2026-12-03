@@ -122,6 +122,9 @@ const OWNER_POD_ROUTES = new Set([
   "actions/gmail/proposals",
   "actions/calendar/proposals",
   "actions/calendar/invitation-response",
+  "actions/calendar/invitation-offer",
+  "actions/calendar/holds",
+  "actions/calendar/holds/release",
   "browser/capability",
   "browser/tasks",
   "browser/sessions/forget",
@@ -141,6 +144,7 @@ const OWNER_POD_ROUTES = new Set([
   "calendar/sync",
   "calendar/invitations",
   "calendar/invitations/decision",
+  "calendar/invitations/draft",
   "gmail/todos",
   "gmail/followups/account",
   "gmail/followups/recent",
@@ -364,7 +368,7 @@ export async function ownerPodRequest(
       (session.role !== "app" || !session.scopes.includes(route.endsWith("/write") ? "pod.act" : "pkm.read") || method !== "POST")) {
     throw new Error("POD_MAIL_STATE_REQUEST_REFUSED");
   }
-  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "calendar/schedule/event", "calendar/schedule/brief", "calendar/meetings/library", "calendar/meetings/files", "calendar/meetings/file-link", "calendar/meetings/workspace", "calendar/sync", "calendar/invitations", "calendar/invitations/decision", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
+  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "calendar/schedule/event", "calendar/schedule/brief", "calendar/meetings/library", "calendar/meetings/files", "calendar/meetings/file-link", "calendar/meetings/workspace", "calendar/sync", "calendar/invitations", "calendar/invitations/decision", "calendar/invitations/draft", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
     const post = route.startsWith("gmail/followups/") || route.startsWith("calendar/") || route === "todos/suggestions";
     if (session.role !== "app" || !session.scopes.includes("pkm.read") ||
       method !== (post ? "POST" : "GET") || (!post && body != null)) {

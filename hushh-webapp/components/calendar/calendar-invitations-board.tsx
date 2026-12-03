@@ -21,7 +21,8 @@ import {
   invitationKey, readInvitationCheck, readInvitationHolds, readInvitations, type InvitationWindow,
 } from "@/lib/calendar/calendar-invitation-reads";
 import {
-  answerPrivately, confirmReview, declineWithoutEmail, draftDecline, outcomeNotice, reviewAccept, sendDecline, sendOffer, withdrawOffer, type ReplyContext,
+  answerPrivately, confirmReview, declineWithoutEmail, draftEmail, MAIL_UNAVAILABLE, mailCannotSend, offerReason, outcomeNotice, reviewAccept, sendEmailReply, withdrawOffer,
+  type EmailPlan, type ReplyContext,
 } from "@/lib/calendar/calendar-invitation-replies";
 import {
   compactRange, dayLabel, intervalOf, invitationStatus, organizerFirstName, organizerName,
@@ -42,7 +43,7 @@ type Sheet =
   | { kind: "original" | "overlaps" | "suggest" | "withdraw"; event: CalendarInvitation }
   | { kind: "accept"; event: CalendarInvitation; clashes: InvitationClash[]; unchecked: boolean; review?: CalendarAttendanceReview }
   | { kind: "decline"; event: CalendarInvitation; reason: string }
-  | { kind: "draft"; event: CalendarInvitation; reason: string; draft: CalendarAttendanceReview };
+  | { kind: "draft"; event: CalendarInvitation; plan: EmailPlan };
 
 type Offers = { open: Map<string, InvitationHold>; offersEnabled: boolean };
 type Snapshot = { data: Loaded; offers: Offers; checks: Record<string, InvitationCheck | "failed"> };
@@ -67,6 +68,8 @@ export function CalendarInvitationsBoard(props: Props) {
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(!seed);
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => { setNotice(null); }, [sheet?.kind]);
   const [working, setWorking] = useState(false);
   const [shown, setShown] = useState(RESPONDED_PAGE);
   const flight = useRef(false), request = useRef(0), controller = useRef<AbortController | null>(null);
@@ -194,16 +197,17 @@ export function CalendarInvitationsBoard(props: Props) {
     finish(await confirmReview(context, review, "rsvp"), event);
   });
 
-  /** A private agent answers on Calendar with the owner's reason; a shared owner who skips the email declines without one. */
-  const decline = (event: CalendarInvitation, reason: string) => run(async () => {
-    const context = reply(event);
-    finish(context.custody === "private" ? await answerPrivately(context, { response: "declined", reason }) : await declineWithoutEmail(context), event);
-  });
-  const draft = (event: CalendarInvitation, reason: string) => run(async () => { setSheet({ kind: "draft", event, reason, draft: await draftDecline(reply(event), reason) }); });
-  const send = (event: CalendarInvitation, review: CalendarAttendanceReview, reason: string, body: string) => run(async () => { finish(await sendDecline(reply(event), review, reason, body), event); });
-  const offer = (event: CalendarInvitation, opening: InvitationOpening) => run(async () => {
-    finish(await sendOffer(reply(event), opening, `Could we find another time for ${event.title}?`), event);
-  });
+  /** Answer on Calendar only: the owner's reason goes on the response and no email is sent. */
+  const decline = (event: CalendarInvitation, reason: string) => run(async () => { finish(await declineWithoutEmail(reply(event), reason), event); });
+  /** Mail that cannot send is a plain notice in the sheet; nothing has changed yet and nothing asks for access. */
+  const mailGuard = async (work: () => Promise<void>) => {
+    try { setNotice(null); await work(); }
+    catch (failure) { if (mailCannotSend(failure)) { setNotice(MAIL_UNAVAILABLE); return; } throw failure; }
+  };
+  const draft = (event: CalendarInvitation, reason: string, opening?: InvitationOpening) => run(() => mailGuard(async () => {
+    setSheet({ kind: "draft", event, plan: await draftEmail(reply(event), { reason, opening }) });
+  }));
+  const send = (event: CalendarInvitation, plan: EmailPlan, body: string) => run(() => mailGuard(async () => { finish(await sendEmailReply(reply(event), plan, body), event); }));
   const withdraw = (event: CalendarInvitation, hold: InvitationHold) => run(async () => {
     await withdrawOffer(reply(event), hold.holdId);
     morphyToast.success(`Offer withdrawn. ${organizerFirstName(event.organizer)}’s original invitation still needs a reply.`, { className: presentationStyles.toast });
@@ -211,7 +215,7 @@ export function CalendarInvitationsBoard(props: Props) {
   });
 
   const retryCheck = (key: string) => { setChecks(previous => { const next = { ...previous }; delete next[key]; return next; }); setCheckRun(value => value + 1); };
-  const canOffer = Boolean(data) && data!.custody === "shared" && offers.offersEnabled;
+  const canOffer = Boolean(data) && offers.offersEnabled;
   const recover = () => onConnect("manage", error instanceof GoogleCalendarError && error.reasonCode === "calendar_list_permission_required");
 
   const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)}
@@ -228,10 +232,12 @@ export function CalendarInvitationsBoard(props: Props) {
       case "original": return <OriginalSheet event={event} zone={zone} accountEmail={emailOf} clashes={event.response_status === "needsAction" ? event.conflicts.map(clash => ({ title: clash.title, start: clash.start, end: clash.end })) : []} onClose={close} />;
       case "overlaps": return <OverlapSheet title={event.title} when={when} clashes={active?.check?.clashes ?? []} zone={zone} onClose={close} />;
       case "accept": return <AcceptSheet clashes={sheet.clashes} unchecked={sheet.unchecked} zone={zone} busy={working} onConfirm={() => void accept(event, { review: sheet.review })} onClose={close} />;
-      case "decline": return <DeclineReasonSheet title={event.title} organizer={name} emails={data?.custody === "shared"} initial={sheet.reason} busy={working}
+      case "decline": return <DeclineReasonSheet title={event.title} organizer={name} initial={sheet.reason} busy={working} notice={notice}
         onDraft={reason => void draft(event, reason)} onDeclineOnly={reason => void decline(event, reason)} onClose={close} />;
-      case "draft": return <DraftReplySheet draft={sheet.draft} organizerFirst={first} busy={working} onSend={body => void send(event, sheet.draft, sheet.reason, body)} onEditReason={() => setSheet({ kind: "decline", event, reason: sheet.reason })} onClose={close} />;
-      case "suggest": return <SuggestSheet title={event.title} organizer={name} when={when} openings={active?.check?.openings ?? []} zone={zone} busy={working} onSend={opening => void offer(event, opening)} onClose={close} />;
+      case "draft": return <DraftReplySheet draft={sheet.plan.draft} offer={Boolean(sheet.plan.opening)} organizerFirst={first} busy={working} notice={notice} onSend={body => void send(event, sheet.plan, body)}
+        onBack={() => { setNotice(null); setSheet(sheet.plan.opening ? { kind: "suggest", event } : { kind: "decline", event, reason: sheet.plan.reason }); }} onClose={close} />;
+      case "suggest": return <SuggestSheet title={event.title} organizer={name} when={when} openings={active?.check?.openings ?? []} zone={zone} busy={working} notice={notice}
+        onSend={opening => void draft(event, offerReason(event.title), opening)} onClose={close} />;
       case "withdraw": return active?.hold ? <WithdrawSheet organizerFirst={first} label={`${event.title} · ${dayLabel(Date.parse(active.hold.startAt), zone)} · ${compactRange({ start: Date.parse(active.hold.startAt), end: Date.parse(active.hold.endAt) }, zone)}`} busy={working} onWithdraw={() => void withdraw(event, active.hold!)} onClose={close} /> : null;
     }
   })();

@@ -187,22 +187,25 @@ it("requires owner app authority for scheduled work and permits only exact read/
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("lets only the owner's app session with pod.act answer an invitation, and only by POST", async () => {
+it("lets only the owner's app session with pod.act change an invitation, an offer or a hold, and only by POST", async () => {
   const fetch = vi.fn(async () => Response.json({ calendar: "declined" }));
   const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
   const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
     session: { session: "synthetic", role: "device", scopes: ["pod.act"] } };
   pod.currentPodConnection.mockResolvedValue(connection);
-  const route = "actions/calendar/invitation-response";
-  await expect(ownerPodRequest(route, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");
-  connection.session.role = "app";
-  connection.session.scopes = ["pkm.read", "pod.status"];
-  await expect(ownerPodRequest(route, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");
-  connection.session.scopes = ["pod.act"];
-  await expect(ownerPodRequest(route, { method: "GET" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");
+  const routes = ["actions/calendar/invitation-response", "actions/calendar/invitation-offer", "actions/calendar/holds", "actions/calendar/holds/release"];
+  for (const route of routes) {
+    connection.session.role = "device"; connection.session.scopes = ["pod.act"];
+    await expect(ownerPodRequest(route, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");
+    connection.session.role = "app";
+    connection.session.scopes = ["pkm.read", "pod.status"];
+    await expect(ownerPodRequest(route, { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");
+    connection.session.scopes = ["pod.act"];
+    await expect(ownerPodRequest(route, { method: "GET" }, ports)).rejects.toThrow("POD_ACTION_REQUEST_REFUSED");
+  }
   expect(fetch).not.toHaveBeenCalled();
-  await ownerPodRequest(route, { method: "POST", body: "{}" }, ports);
-  expect(fetch).toHaveBeenCalledOnce();
+  for (const route of routes) await ownerPodRequest(route, { method: "POST", body: "{}" }, ports);
+  expect(fetch).toHaveBeenCalledTimes(routes.length);
 });
 
 it("admits typed Calendar/Mail reads only with app pkm.read authority and exact methods", async () => {
@@ -211,7 +214,7 @@ it("admits typed Calendar/Mail reads only with app pkm.read authority and exact 
   const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
     session: { session: "synthetic", role: "device", scopes: ["pkm.read", "pod.status"] } };
   pod.currentPodConnection.mockResolvedValue(connection);
-  for (const [path, method] of [["calendar/events", "POST"], ["calendar/schedule/today", "POST"], ["calendar/schedule/availability", "POST"], ["calendar/schedule/event", "POST"], ["calendar/schedule/brief", "POST"], ["calendar/meetings/library", "POST"], ["calendar/meetings/files", "POST"], ["calendar/meetings/file-link", "POST"], ["calendar/meetings/workspace", "POST"], ["calendar/sync", "POST"], ["calendar/invitations", "POST"], ["calendar/invitations/decision", "POST"], ["gmail/todos", "GET"]]) {
+  for (const [path, method] of [["calendar/events", "POST"], ["calendar/schedule/today", "POST"], ["calendar/schedule/availability", "POST"], ["calendar/schedule/event", "POST"], ["calendar/schedule/brief", "POST"], ["calendar/meetings/library", "POST"], ["calendar/meetings/files", "POST"], ["calendar/meetings/file-link", "POST"], ["calendar/meetings/workspace", "POST"], ["calendar/sync", "POST"], ["calendar/invitations", "POST"], ["calendar/invitations/decision", "POST"], ["calendar/invitations/draft", "POST"], ["gmail/todos", "GET"]]) {
     await expect(ownerPodRequest(path!, { method }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   }
   connection.session.role = "app";

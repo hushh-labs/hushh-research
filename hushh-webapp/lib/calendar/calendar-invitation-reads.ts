@@ -1,9 +1,10 @@
 import { sessionUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import {
   GoogleCalendarError, GoogleCalendarService, privateScheduleRead,
-  type CalendarInvitation, type CalendarInvitationAvailability, type CalendarInvitationsResponse,
+  type CalendarHold, type CalendarInvitation, type CalendarInvitationAvailability, type CalendarInvitationsResponse,
 } from "@/lib/services/google-calendar-service";
-import { scheduleRead } from "@/lib/services/google-calendar-transport";
+import { ApiService } from "@/lib/services/api-service";
+import { calendarError, scheduleRead } from "@/lib/services/google-calendar-transport";
 import type { CalendarEventTime } from "@/lib/calendar/calendar-event-types";
 import type { InvitationCheck, InvitationClash, InvitationHold } from "./calendar-invitation-model";
 
@@ -83,17 +84,32 @@ export async function readInvitationCheck(params: ReadAuth & InvitationWindow & 
   };
 }
 
-/** Open offers of an invitation's time, kept private on the owner's calendar until the organizer answers. */
-export async function readInvitationHolds(params: ReadAuth & { accountId?: string }): Promise<{ open: Map<string, InvitationHold>; /** False while an operator has switched new holds off, or for a private agent, which cannot hold. */ offersEnabled: boolean }> {
-  // A private agent holds nothing: an offer needs the hub's Mail and Calendar, which it does not have.
-  if (await sessionUsesPrivateConnectorCustody()) return { open: new Map(), offersEnabled: false };
-  const { holds, enabled } = await GoogleCalendarService.holds(params);
+/**
+ * Open offers of an invitation's time, kept private on the owner's calendar until the organizer
+ * answers. The hub reads its ledger; a private agent reads its own marked Calendar events. Either
+ * way, holds that are over are removed first.
+ */
+export async function readInvitationHolds(params: ReadAuth & { accountId?: string }): Promise<{ open: Map<string, InvitationHold>; /** False while an operator has switched new holds off. */ offersEnabled: boolean }> {
+  const holds = await readHoldList(params);
   const open = new Map<string, InvitationHold>();
-  for (const hold of holds) {
+  for (const hold of holds.holds) {
     if (hold.state !== "active" || !hold.invitation) continue;
-    open.set(invitationKey(hold.invitation.calendar_id, hold.invitation.event_id), { holdId: hold.hold_id, startAt: hold.start_at, endAt: hold.end_at, expiresAt: hold.expires_at });
+    // A private agent names an invitation by its digest alone; the hub by calendar and event.
+    const key = hold.invitation.id ? invitationKey(PRIVATE_CALENDAR_ID, hold.invitation.id) : invitationKey(hold.invitation.calendar_id ?? "", hold.invitation.event_id ?? "");
+    open.set(key, { holdId: hold.hold_id, startAt: hold.start_at, endAt: hold.end_at, expiresAt: hold.expires_at });
   }
-  return { open, offersEnabled: enabled !== false };
+  return { open, offersEnabled: holds.enabled !== false };
+}
+
+async function readHoldList(params: ReadAuth & { accountId?: string }): Promise<{ holds: CalendarHold[]; hold_hours: number; enabled?: boolean }> {
+  if (!(await sessionUsesPrivateConnectorCustody())) return GoogleCalendarService.holds(params);
+  const response = await ApiService.ownerPodRequest("actions/calendar/holds", {
+    method: "POST", cache: "no-store", signal: params.signal, headers: { "Content-Type": "application/json" }, body: "{}",
+  }, false, undefined, undefined, params.isEffectCurrent);
+  if (!response.ok) throw await calendarError(response, "Holds could not be checked.");
+  const result = await response.json() as { holds?: CalendarHold[]; hold_hours?: number; enabled?: boolean };
+  if (!result || !Array.isArray(result.holds) || result.holds.some(hold => typeof hold?.state !== "string")) throw invalid("Holds could not be checked.");
+  return { holds: result.holds, hold_hours: Number(result.hold_hours) || 24, enabled: result.enabled };
 }
 
 export function invitationKey(calendarId: string, eventId: string): string {
