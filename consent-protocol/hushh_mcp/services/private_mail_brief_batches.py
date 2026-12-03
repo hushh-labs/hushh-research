@@ -52,6 +52,10 @@ _logger = logging.getLogger(__name__)
 # One request does this much work, saves it, and says where it stopped. The app asks again at
 # once, so a long first scan is a series of short requests that any replica of the pod can resume.
 SCAN_BUDGET_SECONDS = 35.0
+# A newly connected mailbox is read for this many days back, newest first. Mail older than that is
+# old by the time it is connected: it is not read, and nothing is asked about it. From then on only
+# what changes is read, and what was found stays until its conversation changes.
+FIRST_SCAN_DAYS = 21
 # A model call reads at most this many messages: what fits in one prompt, not a limit on mail.
 MODEL_BATCH_MESSAGES = 12
 # A conversation is read as its first message and its newest ones. Its signature still covers
@@ -337,6 +341,8 @@ class _Run:
         ledger = self.ledger
         if not ledger.scan["started"]:
             ledger.settle_scan(started=self.wall())
+        if ledger.scan["after"] is None:
+            ledger.settle_scan(after=int(ledger.scan["started"] - FIRST_SCAN_DAYS * _DAY_SECONDS))
         while ledger.scan["state"] == "first":
             if self._out_of_time():
                 self.paused = True
@@ -376,7 +382,6 @@ class _Run:
                     page=None,
                     target=None,
                 )
-                ledger.finish_rescan()
             await self._save(force=not page["next"])
             yield
 
@@ -463,11 +468,31 @@ class _Run:
                 await self._save()
                 return
 
+    async def _finish_rescan(self) -> AsyncIterator[None]:
+        """After a new model or new rules read the window again, what the owner can see that the
+        window did not reach is looked at too, so an open action older than the window is assessed
+        again under the new rules instead of being dropped."""
+        ledger = self.ledger
+        for chunk in _chunks(ledger.stale_shown(self.wall()), THREAD_STATE_CHUNK):
+            states = await self._read(lambda reader, ids=chunk: reader.thread_states(ids))
+            async for _ in self._assess(self._stale(states)):
+                yield
+            if self.paused:
+                await self._save()
+                return
+        ledger.finish_rescan()
+        await self._save(force=True)
+
     async def _steps(self) -> AsyncIterator[None]:
         # A first scan, a read of what changed, and at most one gap recovery between them.
         for _ in range(3):
             if self.ledger.scan["state"] == "first":
                 async for _ in self._first_scan():
+                    yield
+                if self.paused:
+                    return
+            if self.ledger.invalidated_at and self.ledger.scan["state"] == "ready":
+                async for _ in self._finish_rescan():
                     yield
                 if self.paused:
                     return

@@ -1816,9 +1816,11 @@ describe("ProfileReceiptsPage", () => {
 
     expect(screen.queryByTestId("mail-receipt-sync")).not.toBeInTheDocument();
     expect(screen.queryByText("Status", { exact: true })).not.toBeInTheDocument();
-    // The Overview is the brief, Search and Write; a failed receipt sync takes none of it away.
+    // The Overview is the brief and the mail list; a failed receipt sync takes none of it away.
     expect(screen.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Write with One" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Mail tools" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Write with One" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Browse mail" })).toBeNull();
     expect(screen.getByRole("button", { name: "Manage mailboxes" })).toBeVisible();
     expect(screen.queryByRole("status", { name: "Fetching receipts" })).not.toBeInTheDocument();
     expect(mocks.gmailReceiptsService.syncNow).not.toHaveBeenCalled();
@@ -2259,7 +2261,7 @@ describe("ProfileReceiptsPage", () => {
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByTestId("mail-followups")).toBeNull();
-    expect(screen.queryByTestId("mail-tools-toggle")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Mail tools" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Mail not connected" })).toBeNull();
   });
 
@@ -2332,10 +2334,10 @@ describe("ProfileReceiptsPage", () => {
   it("offers no way into KYC from Follow-ups", async () => {
     render(<ProfileReceiptsPage />);
     fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
-    // The tab opens the tracked board; the attention list is one tap away.
-    fireEvent.click(await screen.findByRole("button", { name: "View Overview follow-ups" }));
+    // The tab opens the Follow-ups themselves, with no buttons around them.
     expect(await screen.findByTestId("mail-followups")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Open tracked conversations" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open tracked conversations" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "View Overview follow-ups" })).toBeNull();
     expect(screen.queryByTestId("open-kyc")).toBeNull();
     expect(screen.queryByText("Requests for your details")).toBeNull();
     expect(screen.queryByRole("button", { name: /review requests/i })).toBeNull();
@@ -2365,7 +2367,6 @@ describe("ProfileReceiptsPage", () => {
     render(<ProfileReceiptsPage />);
 
     expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(await screen.findByRole("button", { name: "View Overview follow-ups" }));
     expect(await screen.findByTestId("mail-followups")).toBeVisible();
     // The mailbox the person was in is still the one shown.
     expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("akshat@example.com");
@@ -2742,7 +2743,7 @@ describe("ProfileReceiptsPage", () => {
   it("hands One an explicit Compose intent for the reviewed draft card, not a prompt", () => {
     useOneConversationSession.getState().clearSession();
     render(<ProfileReceiptsPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Write with One" }));
+    fireEvent.click(screen.getByRole("button", { name: "Compose" }));
 
     expect(mocks.navigateToAgentChat).toHaveBeenCalledOnce();
     const handoff = useOneConversationSession.getState().pendingHandoff;
@@ -2774,7 +2775,7 @@ describe("ProfileReceiptsPage", () => {
     fireEvent.click(overview.getByRole("button", { name: "All 5 in Follow-ups" }));
     expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "true");
     const followups = within(screen.getByRole("tabpanel", { name: "Follow-ups" }));
-    expect(followups.getAllByTestId("attention-card").map((card) => within(card).getByRole("heading").textContent)).toEqual(
+    expect((await followups.findAllByTestId("attention-card")).map((card) => within(card).getByRole("heading").textContent)).toEqual(
       names.map((name) => `Reply to ${name}`),
     );
   });
