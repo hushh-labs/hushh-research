@@ -38,6 +38,7 @@ from pydantic import (
     model_validator,
 )
 
+from hushh_mcp.operons.mail.category_contract import normalize_dynamic_category
 from hushh_mcp.operons.mail.currency import currency_exponent, is_valid_receipt_currency
 
 RECEIPT_INDEX_SCHEMA: Final = "receipt_canonical_index.v1"
@@ -69,18 +70,7 @@ ReceiptStatus = Literal[
     "renewal_due",
 ]
 ReceiptIdentifierKind = Literal["order", "invoice", "receipt", "pnr"]
-ReceiptCategory = Literal[
-    "Shopping",
-    "Food",
-    "Travel",
-    "Transport",
-    "Software & Subscriptions",
-    "Cloud & Infra",
-    "Bills",
-    "Uncategorized",
-    "Subscription",
-    "Other",
-]
+ReceiptCategory = str
 
 # The same labels Mail > Receipts shows (lib/profile/gmail-receipt-presentation.ts).
 _STATUS_LABELS: Final[dict[str, str]] = {
@@ -214,6 +204,16 @@ class ReceiptTransaction(BaseModel):
     transaction_date: str | None = Field(default=None, max_length=40)
     identifiers: list[ReceiptIdentifier] = Field(default_factory=list, max_length=3)
     detail: str | None = Field(default=None, max_length=400)
+
+    @field_validator("category", mode="after")
+    @classmethod
+    def _category_is_dynamic(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = normalize_dynamic_category(value)
+        if normalized is None:
+            raise ValueError("category is not a valid dynamic receipt category")
+        return normalized
 
     @field_validator("currency", mode="after")
     @classmethod

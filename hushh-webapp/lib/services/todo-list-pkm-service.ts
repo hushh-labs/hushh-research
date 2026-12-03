@@ -27,6 +27,8 @@ import {
   normalizeTodoDate as normalizeDate,
   isReminderInstant,
   type PersonalTaskReminder,
+  type FocusBlock,
+  type MeetingFollowup,
   type TodoType,
   type TodoStatus,
   type TodoSourceAgent,
@@ -172,6 +174,27 @@ function readReminder(value: unknown): PersonalTaskReminder | undefined {
   return { id: value.id, dueAt: value.dueAt, state: value.state };
 }
 
+function readFocusBlock(value: unknown): FocusBlock | undefined {
+  if (!isRecord(value) || value.status !== "confirmed") return undefined;
+  const eventRef = text(value.eventRef, 240), account = text(value.account, 128);
+  const start = Date.parse(String(value.start)), end = Date.parse(String(value.end)), bookedAt = text(value.bookedAt, 64);
+  if (!eventRef || !account || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || !bookedAt) return undefined;
+  return { eventRef, account, start: new Date(start).toISOString(), end: new Date(end).toISOString(), status: "confirmed", bookedAt };
+}
+
+function readMeetingFollowup(value: unknown): MeetingFollowup | undefined {
+  if (!isRecord(value)) return undefined;
+  const series = text(value.series, 240), occurrenceRef = text(value.occurrenceRef, 80), artifactRef = text(value.artifactRef, 80);
+  const passageId = text(value.passageId, 80), quote = text(value.quote, 400), ownerQuote = text(value.ownerQuote, 200);
+  const date = normalizeDate(value.date);
+  if (!series || !occurrenceRef || !artifactRef || !passageId || !quote || !ownerQuote || !date) return undefined;
+  if (!Number.isSafeInteger(value.start) || !Number.isSafeInteger(value.end) || Number(value.end) < Number(value.start)) return undefined;
+  return {
+    series, occurrenceRef, artifactRef, passageId, quote, ownerQuote, date, start: Number(value.start), end: Number(value.end),
+    revision: text(value.revision, 96) || null, dueWording: text(value.dueWording, 200) || null,
+  };
+}
+
 function normalizeItem(value: unknown): TodoItem | null {
   if (!isRecord(value)) return null;
   const id = text(value.id, 240);
@@ -187,8 +210,11 @@ function normalizeItem(value: unknown): TodoItem | null {
 
   const personalReminder = readReminder(value.personalReminder);
   const mail = value.mailFollowup ? followupSchema.safeParse(value.mailFollowup) : null;
+  const focusBlock = readFocusBlock(value.focusBlock), meetingFollowup = readMeetingFollowup(value.meetingFollowup);
   return {
     ...(mail?.success ? { mailFollowup: mail.data } : {}),
+    ...(focusBlock && { focusBlock }),
+    ...(meetingFollowup && { meetingFollowup }),
     ...(personalReminder && { personalReminder }),
     id,
     title,
@@ -480,6 +506,7 @@ async function write(
       // Nothing to write: a reminder already in place, or an email that is already tracked.
       // Writing again under the same plan id would be refused as a different request.
       if (updatedTasks === state.tasks && (source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder" ||
+        source === "one_todo_list_focus_block" || source === "one_todo_list_meeting_followup" ||
         (source === "one_todo_list_gmail_follow_up" && selectedCapabilities === undefined))) {
         return { unchanged: true, domainData: currentDomain, summary: {} };
       }
@@ -567,6 +594,33 @@ export const TodoListPkmService = {
   },
 
   create: createTodo,
+
+  /**
+   * Remember which confirmed Calendar event a task's Focus time became. Call only after the
+   * provider acknowledged the booking. A task the owner has since completed or removed is left alone.
+   */
+  recordFocusBlock(persistence: TodoWriteParams, taskId: string, block: FocusBlock) {
+    const stored = readFocusBlock(block);
+    if (!stored) throw new Error("Focus block is invalid.");
+    return write(persistence, "one_todo_list_focus_block", `one_todo_list:focus:${taskId}:${stored.eventRef}`, current => {
+      const row = current.tasks.find(task => task.id === taskId);
+      if (!row || row.status !== "pending" || row.focusBlock?.eventRef === stored.eventRef) return current.tasks;
+      return current.tasks.map(task => task.id === taskId ? { ...task, focusBlock: stored, updatedAt: new Date().toISOString() } : task);
+    });
+  },
+
+  /**
+   * Keep a follow-up the notes assigned to the owner as one task. The identity is the obligation's
+   * own, so the same obligation restated by a later meeting is the same task, and a task the owner
+   * already completed is never reopened or recreated.
+   */
+  trackMeetingFollowup(persistence: TodoWriteParams, input: { id: string; title: string; followup: MeetingFollowup }) {
+    const evidence = readMeetingFollowup(input.followup);
+    if (!evidence) throw new Error("Follow-up evidence is invalid.");
+    const task = { ...buildTodo({ id: input.id, title: input.title, type: "automatic", source: "calendar", sourceId: `meeting_followup:${input.id}`, notes: evidence.dueWording ? `Due: ${evidence.dueWording}` : null }), meetingFollowup: evidence };
+    return write(persistence, "one_todo_list_meeting_followup", `one_todo_list:followup:${task.id}`,
+      current => current.tasks.some(existing => existing.id === task.id) ? current.tasks : [task, ...current.tasks]);
+  },
 
   trackMail(persistence: TodoWriteParams, finding: MailFollowup) {
     const item = followupSchema.parse(finding);

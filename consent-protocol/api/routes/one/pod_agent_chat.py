@@ -266,6 +266,7 @@ async def capabilities(owner: PodChatContext = Depends(context)):
         MAX_CHAT_TURN_TOTAL_BYTES,
     )
 
+    wiki_protocol = 0 if pod_files_wiki_enabled() else 1
     return {
         **_authenticated_capabilities,
         **native,
@@ -277,9 +278,18 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "retentionDays": CHAT_STAGING_RETENTION_DAYS,
         },
         "podCommandCheckpointVersion": 1,
-        "receiptToolVersion": 2,
+        # Legacy top-level capability pins stay within the range admitted by
+        # already-shipped Production App Store / TestFlight binaries (v1) so pod
+        # upgrades never break existing clients. Newer additive versions live in
+        # `toolProtocols` under the forward-compatible expand-then-contract rule.
+        "receiptToolVersion": 1,
         "plaidConnectorToolVersion": 1,
-        "clientWikiRecallVersion": 0 if pod_files_wiki_enabled() else 1,
+        "clientWikiRecallVersion": wiki_protocol,
+        "toolProtocols": {
+            "receipt": 3,
+            "plaid": 1,
+            "wiki": wiki_protocol,
+        },
         "admittedActionIds": sorted(
             {"pkm.add", *(entry["action_id"] for entry in list_action_gateway_actions())}
         ),

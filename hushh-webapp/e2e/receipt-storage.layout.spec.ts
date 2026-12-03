@@ -27,6 +27,17 @@ test.beforeAll(async () => {
     oxc: { jsx: { runtime: "automatic" } },
     plugins: [
       {
+        name: "fixture-firebase-boundary",
+        enforce: "pre",
+        resolveId(source, importer) {
+          if (!importer || !source.startsWith(".")) return;
+          const candidate = path.resolve(path.dirname(importer), source).replace(/\.(tsx?|jsx?)$/, "");
+          if (candidate === path.join(root, "lib/firebase/config")) {
+            return path.join(root, "e2e/fixtures/private-mail-state-stub.ts");
+          }
+        },
+      },
+      {
         // Candidates are derived from every transformed module, so a class the
         // card renders cannot be missing from the CSS. A hand-maintained list
         // would let an unregistered class emit no style and still pass.
@@ -42,6 +53,9 @@ test.beforeAll(async () => {
     ],
     resolve: {
       alias: [
+        { find: "@/lib/services/private-mail-state-service", replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
+        { find: "@/lib/firebase/config", replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
+        { find: path.join(root, "lib/firebase/config"), replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
         { find: "@", replacement: root },
       ],
     },
@@ -231,5 +245,116 @@ for (const width of [390, 1000]) {
       await page.keyboard.press("Escape");
     }
     await list.screenshot({ animations: "disabled", path: testInfo.outputPath(`reviewed-training-logos-${width}.png`) });
+  });
+}
+
+for (const width of [375, 1000]) {
+  test(`V3 multi-currency, deep resolve, and custom category overrides persist encrypted across reload at ${width}px`, async ({ page }) => {
+    const consoleErrors: string[] = [];
+    page.on("pageerror", (error) => consoleErrors.push(error.message));
+    await page.setViewportSize({ width, height: 900 });
+    await page.route("http://localhost/receipt-storage.js", (route) =>
+      route.fulfill({ contentType: "application/javascript", body: script }),
+    );
+    await page.route("http://localhost/receipt-storage-fixture?phase4=true", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/receipt-storage.js"></script></body></html>`,
+      }),
+    );
+
+    await page.goto("http://localhost/receipt-storage-fixture?phase4=true");
+    await awaitProductFont(page);
+    await expect(page.getByRole("status").first()).toHaveText("live");
+
+    // Persist V3 multi-currency snapshot into real IndexedDB with real WebCrypto AES-GCM.
+    await page.getByRole("button", { name: "Persist synthetic receipts" }).click();
+    await expect(page.getByRole("status").first()).toHaveText("persisted");
+
+    const list = page.getByTestId("saved-receipt-list");
+    await expect(list).toContainText("12.345");
+    await expect(list).toContainText("¥1,500");
+    await expect(list).toContainText("₹24,899");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+    // 1. Deep resolve Apollo Clinic ("Checking details…" -> INR 1,450.00 + Scanned attachment + Items).
+    await list.getByRole("button", { name: /Apollo Clinic/ }).click();
+    const detail = page.getByTestId("receipt-detail");
+    await expect(detail).toBeVisible();
+    await detail.getByTestId("receipt-resolve-button").click();
+    await expect(detail.getByTestId("receipt-resolve-button")).toContainText("Checking details…");
+    await expect(detail.getByTestId("receipt-resolve-button")).toHaveCount(0);
+    await expect(detail).toContainText("1,450.00");
+    await expect(detail).toContainText("Scanned attachment");
+    await expect(detail.getByTestId("receipt-line-items")).toContainText("Lab Panel");
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+
+    // 2. Override Cursor category to custom "AI Tools" + "cloud" icon.
+    await list.getByRole("button", { name: /Cursor/ }).click();
+    await expect(detail).toBeVisible();
+    await detail.getByTestId("receipt-category-edit-trigger").click();
+    const picker = page.getByTestId("receipt-category-picker");
+    await expect(picker).toBeVisible();
+    await picker.getByTestId("category-scope-merchant").click();
+    await picker.getByTestId("create-category-trigger").click();
+    await picker.getByTestId("create-category-input").fill("AI Tools");
+    await picker.getByTestId("category-icon-cloud").click();
+    await picker.getByTestId("create-category-save").click();
+    await expect(picker).toHaveCount(0);
+    await expect(detail).toContainText("AI Tools");
+    await expect(
+      page.getByRole("dialog").locator('[data-slot="receipt-merchant-logo"]'),
+    ).toHaveAttribute("data-receipt-category", "AI Tools");
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+
+    // 3. Assert ZERO plaintext leaks in raw IndexedDB ciphertext store.
+    const rawIdb = await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("hushh-secure-resource-cache");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const records = await new Promise((resolve) => {
+        const request = db.transaction("durable_resources").objectStore("durable_resources").getAll();
+        request.onsuccess = () => resolve(request.result);
+      });
+      db.close();
+      return JSON.stringify(records);
+    });
+    expect(rawIdb).not.toMatch(
+      /Kuwait|Tokyo|Maple|Apollo|Cursor|12\.345|1500|24899|1450|Lab Panel|AI Tools|RAW_/,
+    );
+
+    // 4. Full page reload: verify multi-currency, deep resolve, and custom category override all survive!
+    await page.reload();
+    await awaitProductFont(page);
+    await expect(page.getByRole("status").first()).toHaveText("restored");
+    await expect(list).toContainText("12.345");
+    await expect(list).toContainText("¥1,500");
+    await expect(list).toContainText("₹24,899");
+    await expect(list).toContainText("₹1,450");
+    await expect(list.getByRole("button", { name: /Cursor/ })).toContainText("AI Tools");
+    await expect(list.getByTestId("receipt-category-filter")).toContainText("AI Tools");
+
+    // Re-open Apollo Clinic detail after reload -> deep-resolved fields & line items still persisted.
+    await list.getByRole("button", { name: /Apollo Clinic/ }).click();
+    await expect(detail).toContainText("1,450.00");
+    await expect(detail).toContainText("Scanned attachment");
+    await expect(detail.getByTestId("receipt-line-items")).toContainText("Lab Panel");
+    await expect(detail.getByTestId("receipt-resolve-button")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    // Re-open Cursor detail after reload -> Detail header logo reflects overridden "AI Tools".
+    await list.getByRole("button", { name: /Cursor/ }).click();
+    await expect(detail).toContainText("AI Tools");
+    await expect(
+      page.getByRole("dialog").locator('[data-slot="receipt-merchant-logo"]'),
+    ).toHaveAttribute("data-receipt-category", "AI Tools");
+    await page.keyboard.press("Escape");
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(consoleErrors).toEqual([]);
   });
 }

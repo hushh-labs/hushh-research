@@ -235,10 +235,10 @@ def protected_pipeline_review_rulesets(policy: dict, *, read=gh_json) -> list[di
     if team.get("slug") != "pipeline-editors" or type(team.get("id")) is not int or team["id"] <= 0:
         raise SystemExit("Protected reviewer team identity is unavailable")
     actors = [{"actor_id": team["id"], "actor_type": "Team", "bypass_mode": "pull_request"}]
-    # Keep installed pairs, eight-path supplements, seven-path adoption, and skill-authoring unchanged.
+    # Keep installed pairs, eight-path supplements, seven-path adoption, skill-authoring, and skills unchanged.
     # New entrypoints get new partitions; never reshuffle installed coverage.
-    if len(paths) < 54 or len(paths) != len(set(paths)):
-        raise SystemExit("Protected review requires the original 54 distinct installed paths")
+    if len(paths) < 55 or len(paths) != len(set(paths)):
+        raise SystemExit("Protected review requires the original 55 distinct installed paths")
     def pattern(path):
         return "/" + path + ("**" if path.endswith("/") else "")
     original = sorted(pattern(path) for path in paths[:30])
@@ -246,8 +246,9 @@ def protected_pipeline_review_rulesets(policy: dict, *, read=gh_json) -> list[di
     installed_controllers = sorted(pattern(path) for path in paths[38:46])
     installed_adoption = sorted(pattern(path) for path in paths[46:53])
     installed_skill_authoring = sorted(pattern(path) for path in paths[53:54])
-    supplemental = sorted(pattern(path) for path in paths[54:])
-    chunks = [original[:15], original[15:], installed_supplement, installed_controllers, installed_adoption, installed_skill_authoring] + [supplemental[i:i + 15] for i in range(0, len(supplemental), 15)]
+    installed_skills = sorted(pattern(path) for path in paths[54:55])
+    supplemental = sorted(pattern(path) for path in paths[55:])
+    chunks = [original[:15], original[15:], installed_supplement, installed_controllers, installed_adoption, installed_skill_authoring, installed_skills] + [supplemental[i:i + 15] for i in range(0, len(supplemental), 15)]
     return [{
         "name": f"{name}{suffix} {index + 1}", "target": "branch", "enforcement": "active",
         "conditions": {"ref_name": {"include": refs, "exclude": []}},

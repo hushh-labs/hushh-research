@@ -10,6 +10,8 @@ export type CalendarEventSummary = {
   account_email?: string;
   id?: string | null;
   etag?: string | null;
+  /** A private agent's keyed name for this event itself, stable across calendar aliases; absent on a shared read. */
+  event_ref?: string | null;
   calendar_id?: string;
   source_calendar_id?: string;
   source_time_zone?: string | null;
@@ -35,6 +37,8 @@ export type CalendarEventSummary = {
   updated?: string | null;
   transparency?: string | null;
   ical_uid?: string | null;
+  /** Provider id of the recurring series this occurrence belongs to. */
+  recurring_event_id?: string | null;
   original_start_time?: CalendarEventTime;
   /** Dim this copy: the owner declined ("self"), or the one other person in a 1-to-1 did ("only_guest"). */
   decline_view?: { kind: "self" | "only_guest"; email: string; display_name: string | null; comment: string | null } | null;

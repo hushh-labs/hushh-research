@@ -6528,47 +6528,147 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 
 .ambient-chrome-mask--top {
   --ambient-chrome-bg: var(--ambient-chrome-material-bg);
-  /* Unified top app bar progressive blur + raised-cosine mask fade (founder
-     direction, 2026-11-24): uses Agent Chat's exact continuous 0%-to-100%
-     raised-cosine curve alpha(t) = 0.5 * (1 + cos(pi * t)) and translucent
-     canvas tint with zero opaque plateau so scrolled content dissolves cleanly
-     through floating chrome without a milky wall or Mach banding. */
+  /* Keep the full fixed top chrome band (status bar, breadcrumb/nav row, and
+     optional contextual tabs) 100% opaque so scrolled heavy headings never
+     bleed through interactive top controls on web, iOS WKWebView, or blur-free
+     Android WebView while [data-app-scroll-root="true"] remains unmasked.
+     Below the solid chrome boundary, dissolve smoothly along the raised-cosine
+     curve alpha(t) = 0.5 * (1 + cos(pi * t)) within a tight feather so compact
+     first-line eyebrows (such as Location's "Step 1 of 2" at solid + 8px) stay
+     crisp at rest without a harsh cutoff line during scroll. */
   --ambient-chrome-wash: var(--ambient-chrome-fade-solid);
   --ambient-chrome-top-solid-height: var(--top-shell-mask-solid-height);
+  --ambient-chrome-top-fade-start: max(
+    0px,
+    calc(var(--ambient-chrome-top-solid-height) - 2px)
+  );
+  --ambient-chrome-top-fade-span: min(var(--top-fade-active, 22px), 10px);
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--ambient-chrome-bg) 88%, transparent) 0%,
-    color-mix(in srgb, var(--ambient-chrome-bg) 76%, transparent) 26%,
-    color-mix(in srgb, var(--ambient-chrome-bg) 50%, transparent) 52%,
-    color-mix(in srgb, var(--ambient-chrome-bg) 22%, transparent) 74%,
-    color-mix(in srgb, var(--ambient-chrome-bg) 6%, transparent) 90%,
-    transparent 100%
+    color-mix(in srgb, var(--ambient-chrome-bg) var(--ambient-chrome-wash), transparent) 0px,
+    color-mix(in srgb, var(--ambient-chrome-bg) var(--ambient-chrome-wash), transparent)
+      var(--ambient-chrome-top-fade-start),
+    color-mix(in srgb, var(--ambient-chrome-bg) 97%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.18
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 88%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.34
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 71%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.5
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 50%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.64
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 28%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.78
+      ),
+    color-mix(in srgb, var(--ambient-chrome-bg) 10%, transparent)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.9
+      ),
+    transparent
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span)
+      )
   );
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   backdrop-filter: blur(20px) saturate(180%);
-  /* Exact Agent Chat raised-cosine curve alpha(t) = 0.5 * (1 + cos(pi * t)) */
+  /* Keep mask opaque across the entire solid header, then dissolve smoothly
+     with the raised-cosine curve across --ambient-chrome-top-fade-span so
+     backdrop blur never leaks onto resting content below the bar. */
   -webkit-mask-image: linear-gradient(
     to bottom,
-    #000 0%,
-    rgba(0, 0, 0, 0.97) 18%,
-    rgba(0, 0, 0, 0.88) 34%,
-    rgba(0, 0, 0, 0.71) 50%,
-    rgba(0, 0, 0, 0.50) 64%,
-    rgba(0, 0, 0, 0.28) 78%,
-    rgba(0, 0, 0, 0.10) 90%,
-    transparent 100%
+    #000 0px,
+    #000 var(--ambient-chrome-top-fade-start),
+    rgba(0, 0, 0, 0.97)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.18
+      ),
+    rgba(0, 0, 0, 0.88)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.34
+      ),
+    rgba(0, 0, 0, 0.71)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.5
+      ),
+    rgba(0, 0, 0, 0.5)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.64
+      ),
+    rgba(0, 0, 0, 0.28)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.78
+      ),
+    rgba(0, 0, 0, 0.1)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.9
+      ),
+    transparent
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span)
+      )
   );
   mask-image: linear-gradient(
     to bottom,
-    #000 0%,
-    rgba(0, 0, 0, 0.97) 18%,
-    rgba(0, 0, 0, 0.88) 34%,
-    rgba(0, 0, 0, 0.71) 50%,
-    rgba(0, 0, 0, 0.50) 64%,
-    rgba(0, 0, 0, 0.28) 78%,
-    rgba(0, 0, 0, 0.10) 90%,
-    transparent 100%
+    #000 0px,
+    #000 var(--ambient-chrome-top-fade-start),
+    rgba(0, 0, 0, 0.97)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.18
+      ),
+    rgba(0, 0, 0, 0.88)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.34
+      ),
+    rgba(0, 0, 0, 0.71)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.5
+      ),
+    rgba(0, 0, 0, 0.5)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.64
+      ),
+    rgba(0, 0, 0, 0.28)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.78
+      ),
+    rgba(0, 0, 0, 0.1)
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span) * 0.9
+      ),
+    transparent
+      calc(
+        var(--ambient-chrome-top-fade-start) +
+          var(--ambient-chrome-top-fade-span)
+      )
   );
 }
 

@@ -262,3 +262,125 @@ def test_missing_provider_scope_claim_cannot_publish_meeting_permission(monkeypa
 
     assert caught.value.status_code == 403
     assert caught.value.reason_code == "google_permission_required"
+
+
+_MAIL_READ = "https://www.googleapis.com/auth/gmail.readonly"
+_MAIL_SEND = "https://www.googleapis.com/auth/gmail.send"
+
+
+def _native_service(monkeypatch) -> GoogleConnectionService:
+    service = GoogleConnectionService(db=_Db())
+    monkeypatch.setattr(service, "is_configured", lambda: True)
+    monkeypatch.setattr(service, "_client_id", lambda: "synthetic-client")
+    monkeypatch.setattr(service, "_signed_state", lambda _: "synthetic-state")
+    monkeypatch.setattr(
+        service,
+        "_encrypt",
+        lambda *_, **__: {"ciphertext": "synthetic", "iv": "synthetic", "tag": "aad-gcm-v1"},
+    )
+    return service
+
+
+@pytest.mark.parametrize(
+    ("missing", "expected_names", "expected_scopes"),
+    [
+        ((_MAIL_SEND,), ["send"], {_MAIL_SEND}),
+        ((_MAIL_READ,), ["read"], {_MAIL_READ}),
+        ((_MAIL_READ, _MAIL_SEND), ["read", "send"], {_MAIL_READ, _MAIL_SEND}),
+        ((), None, set()),
+    ],
+)
+def test_native_start_asks_only_for_the_mail_scopes_the_owner_does_not_hold(
+    monkeypatch, missing, expected_names, expected_scopes
+) -> None:
+    service = _native_service(monkeypatch)
+
+    async def mail_scopes(**_: object):
+        return missing
+
+    monkeypatch.setattr(service, "_calendar_mail_scopes", mail_scopes)
+    result = asyncio.run(
+        service.start_native(
+            user_id="owner", service="calendar", access_level="read", include_mail_access=True
+        )
+    )
+    if expected_names is None:
+        assert "include_mail_access" not in result and "mail_scopes" not in result
+    else:
+        assert result["include_mail_access"] is True and result["mail_scopes"] == expected_names
+    created = asyncio.run(
+        service._create_oauth_attempt(
+            user_id="owner",
+            service="calendar",
+            access_level="read",
+            redirect_uri="",
+            transport="native",
+            include_mail_access=bool(missing),
+            mail_scopes=missing if missing else None,
+        )
+    )
+    assert {s for s in created["scopes"] if "gmail" in s} == expected_scopes
+
+
+def test_a_native_attempt_for_another_service_never_reports_mail_scopes(monkeypatch) -> None:
+    service = _native_service(monkeypatch)
+    assert service._native_mail_request([_MAIL_READ, _MAIL_SEND], "gmail") == {}
+    assert service._native_mail_request(["openid"], "calendar") == {}
+
+
+@pytest.mark.parametrize(
+    ("mail_extra", "accepted"),
+    [
+        (set(), True),
+        ({_MAIL_READ}, True),
+        ({_MAIL_SEND}, True),
+        ({_MAIL_READ, _MAIL_SEND}, True),
+        ({"https://www.googleapis.com/auth/gmail.modify"}, False),
+        ({_MAIL_READ, "https://www.googleapis.com/auth/gmail.compose"}, False),
+        ({_MAIL_SEND, "https://www.googleapis.com/auth/drive"}, False),
+    ],
+)
+def test_native_completion_allows_exactly_the_mail_requests_a_native_attempt_can_carry(
+    monkeypatch, mail_extra, accepted
+) -> None:
+    service = GoogleConnectionService(db=_Db())
+    monkeypatch.setattr(service, "is_configured", lambda: True)
+    monkeypatch.setattr(service, "_client_id", lambda: "synthetic-client")
+    monkeypatch.setattr(service, "_client_secret", lambda: "synthetic-test-secret")
+    requested = {"openid", "email", "profile", *service.scopes("calendar", "read"), *mail_extra}
+    exchanged: list[bool] = []
+
+    async def consume(**_: object):
+        return "attempt-id", {
+            "service": "calendar",
+            "requested_scope_csv": " ".join(sorted(requested)),
+            "created_at": datetime.now(UTC),
+        }
+
+    async def exchange(*_: object):
+        exchanged.append(True)
+        return {"access_token": "synthetic-access", "scope": " ".join(sorted(requested))}
+
+    async def store(**_: object):
+        return {"connected": True}
+
+    monkeypatch.setattr(service, "_consume_oauth_attempt", consume)
+    monkeypatch.setattr(
+        service, "_attempt_context", lambda *_, **__: {"generation": connection_generation(None)}
+    )
+    monkeypatch.setattr(service, "_post_form", exchange)
+    monkeypatch.setattr(service, "_store_authorized_connection", store)
+    call = service.complete_native(
+        user_id="owner",
+        service="calendar",
+        access_level="read",
+        server_auth_code="synthetic-one-time-code",
+        state="synthetic-state",
+    )
+    if accepted:
+        assert asyncio.run(call)["connected"] is True
+        assert exchanged == [True]
+    else:
+        with pytest.raises(GoogleConnectionError) as caught:
+            asyncio.run(call)
+        assert caught.value.status_code == 400 and exchanged == []

@@ -882,6 +882,26 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Summarizing your calendar.",
     activity: "Checking your Calendar",
   },
+  calendar_insights: {
+    label: "Google Calendar",
+    message: "Reading your week's meeting load.",
+    activity: "Reviewing your week",
+  },
+  calendar_meeting_notes: {
+    label: "Google Calendar",
+    message: "Reading the meeting notes you can access.",
+    activity: "Reading meeting notes",
+  },
+  calendar_evidence_check: {
+    label: "Google Calendar",
+    message: "Checking each point against the notes.",
+    activity: "Checking the notes",
+  },
+  calendar_changes: {
+    label: "Google Calendar",
+    message: "Checking what changed on your calendar.",
+    activity: "Checking calendar changes",
+  },
   calendar_events: {
     label: "Google Calendar",
     message: "Reading your calendar events.",

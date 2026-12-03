@@ -211,6 +211,14 @@ class MailboxLedger:
         self.history = _history_state()
         self.dirty = True
 
+    def stale_shown(self, now: float) -> list[str]:
+        """Saved before the rules or model changed, and still behind something the owner can see."""
+        return [
+            thread
+            for thread in self.shown_threads(now)
+            if self.threads[thread][1] < self.invalidated_at
+        ]
+
     def finish_rescan(self) -> None:
         """The whole mailbox was read again: what was not seen in it is gone, and nothing is pending."""
         if not self.invalidated_at:

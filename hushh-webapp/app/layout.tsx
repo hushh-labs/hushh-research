@@ -22,6 +22,10 @@ const nativeRuntimeAttestation = (() => {
   const value = String(process.env.NEXT_PUBLIC_HUSHH_NATIVE_RUNTIME_ATTESTATION || "").trim();
   return /^[a-f0-9]{64}$/.test(value) ? value : "";
 })();
+const webReleaseSha = (() => {
+  const value = String(process.env.HUSHH_DEPLOY_SHA || "").trim();
+  return /^[a-f0-9]{40}$/.test(value) ? value : "";
+})();
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -99,6 +103,9 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning className="h-full">
       <head>
+        {webReleaseSha ? (
+          <meta name="x-hushh-web-release" content={webReleaseSha} />
+        ) : null}
         <link
           rel="preload"
           href="/fonts/GoogleSansFlex/google-sans-flex-latin-variable.woff2"

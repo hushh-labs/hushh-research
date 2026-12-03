@@ -298,20 +298,50 @@ async def test_a_mailbox_of_over_3000_messages_is_read_to_the_end_with_nothing_l
 
 
 @pytest.mark.asyncio
-async def test_an_unresolved_request_older_than_30_days_stays_whatever_arrives_after_it(
-    monkeypatch,
-):
+async def test_an_unresolved_request_stays_long_after_it_is_older_than_the_window(monkeypatch):
     Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
-    box.add("old", "tOld", days=75, text="Synthetic question")
+    box.add("old", "tOld", days=20, text="Synthetic question")
     for n in range(300):
         box.add(f"n{n}", f"tn{n}", days=1 + n / 1000)
-    first = (await sync(box, store))[-1]
+    clock = {"now": NOW}
+    first = (await sync(box, store, wall=lambda: clock["now"]))[-1]
     assert [item["title"] for item in first["attention"]] == ["Reply to the question"]
+    # Two months on, with far more mail since, the request is still the owner's to answer.
+    clock["now"] = NOW + 60 * DAY
     for n in range(300, 700):
-        box.add(f"n{n}", f"tn{n}", days=0.5 + n / 100000)
-    later = (await sync(box, store))[-1]
+        box.add(f"n{n}", f"tn{n}", days=-59 + n / 100000)
+    later = (await sync(box, store, wall=lambda: clock["now"]))[-1]
     assert [item["id"] for item in later["attention"]] == [i["id"] for i in first["attention"]]
+
+
+@pytest.mark.asyncio
+async def test_a_newly_connected_mailbox_reads_only_the_last_21_days_and_then_only_changes(
+    monkeypatch,
+):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    for n in range(30):
+        box.add(f"new{n}", f"tnew{n}", days=1 + n / 100, text="Synthetic question")
+    for n in range(20):
+        box.add(f"mid{n}", f"tmid{n}", days=22 + n, text="Synthetic question")
+    box.add("ancient", "tAncient", days=400, text="Synthetic question")
+    first = (await sync(box, store, wall=lambda: NOW))[-1]
+
+    # Nothing older than 21 days was listed, fetched or asked about.
+    assert first["scan"]["complete"] and first["coverage"]["messages"] == 30
+    assert model.messages == 30 and box.calls["body_fetch"] == 30
+    assert box.queries and all("after:" in query for query in box.queries)
+    after = int(box.queries[0].split("after:")[1].split()[0])
+    assert after == int(NOW - 21 * DAY)
+
+    # A later reply in a conversation older than the window is a change, so it is read, with its thread.
+    box.add("reply", "tmid3", days=0.1, text="Synthetic question")
+    box.calls.clear()
+    again = (await sync(box, store, wall=lambda: NOW))[-1]
+    assert box.calls["thread_states"] == 1 and box.calls["scan_page"] == 0
+    assert len(again["attention"]) == 31
+    assert "after:" not in " ".join(box.queries[1:])
 
 
 # -- not repeating work ------------------------------------------------------------------------
@@ -400,11 +430,11 @@ async def test_a_passing_update_fades_with_the_message_behind_it_but_an_open_act
     Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
     box.add("recent", "tRecent", days=3, text="Delivery confirmed")
-    box.add("old", "tOld", days=40, text="Delivery confirmed")
-    box.add("ask", "tAsk", days=40, text="Synthetic question")
+    box.add("old", "tOld", days=20, text="Delivery confirmed")
+    box.add("ask", "tAsk", days=20, text="Synthetic question")
     last = (await sync(box, store))[-1]
     assert [item["title"] for item in last["updates"]] == ["Delivered"]
-    assert len(last["attention"]) == 1  # the 40-day-old request is still the owner's to answer
+    assert len(last["attention"]) == 1  # the 20-day-old request is still the owner's to answer
 
 
 # -- interruption, restart, a lost position -----------------------------------------------------
@@ -473,8 +503,8 @@ async def test_a_history_position_gmail_no_longer_holds_is_recovered_from_the_la
 ):
     model = Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
-    questions(box, 30, days=40)
-    box.add("gone", "tGone", days=45, text="Synthetic question")
+    questions(box, 30, days=15)
+    box.add("gone", "tGone", days=19, text="Synthetic question")
     await sync(box, store)
     assert model.messages == 31
     # While the position is lost: a conversation is deleted and two arrive.
@@ -495,12 +525,34 @@ async def test_a_history_position_gmail_no_longer_holds_is_recovered_from_the_la
 
 
 @pytest.mark.asyncio
+async def test_an_open_action_older_than_the_window_is_assessed_again_by_a_new_model_not_dropped(
+    monkeypatch,
+):
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    box.add("old", "tOld", days=20, text="Synthetic question")
+    identity = {"now": "model-a"}
+    monkeypatch.setattr(batches, "model_identity", lambda: identity["now"])
+    clock = {"now": NOW}
+    first = (await sync(box, store, wall=lambda: clock["now"]))[-1]
+    assert len(first["attention"]) == 1 and model.messages == 1
+
+    # A month later the new model reads the window again. The request is now far outside it.
+    clock["now"] = NOW + 30 * DAY
+    identity["now"] = "model-b"
+    after = (await sync(box, store, wall=lambda: clock["now"]))[-1]
+    assert after["scan"]["complete"] and len(after["attention"]) == 1
+    assert model.messages == 2  # looked at once more under the new model
+    assert json.loads(log._store.data[LEDGER_KEY])["mailboxes"]["grant"]["invalidatedAt"] == 0
+
+
+@pytest.mark.asyncio
 async def test_open_findings_are_never_given_up_to_make_the_object_fit(monkeypatch):
     from hushh_mcp.services import pod_mail_sync_state as state
 
     Model(monkeypatch)
     box, (log, store) = Mailbox(), pod()
-    questions(box, 40, days=40)
+    questions(box, 40, days=18)
     for n in range(400):
         box.add(f"q{n}", f"tq{n}", days=2 + n / 1000, text="Synthetic note")
     await sync(box, store)
@@ -575,9 +627,9 @@ async def test_a_lost_history_position_after_a_long_first_scan_still_finds_chang
 async def test_a_lost_history_position_rechecks_everything_the_owner_can_see(monkeypatch):
     Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
-    box.add("update", "tUpdate", days=40, text="Synthetic note")
+    box.add("update", "tUpdate", days=15, text="Synthetic note")
     box.add("fresh-update", "tFresh", days=2, text="Delivery confirmed")
-    box.add("ask", "tAsk", days=60, text="Synthetic question")
+    box.add("ask", "tAsk", days=19, text="Synthetic question")
     first = (await sync(box, store))[-1]
     assert len(first["updates"]) == 1 and len(first["attention"]) == 1
     # While the position is lost, the conversation behind the update and the one behind the open

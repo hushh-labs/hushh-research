@@ -263,9 +263,16 @@ lane. The target-branch setting does not grant a bot Main merge authority.
 | Legacy train | Preserve `integration/pr-train` history, protections and existing promotion PRs; do not use it as the default for new intake or silently promote all Dev work. |
 
 `scripts/ci/verify-pr-base-policy.py` retains governed maintainer Main authority
-and the currently declared promotion heads. This authorizes PR routing only;
-it does not establish Dev/UAT acceptance or authorize a deployment. Keep
-`allow_auto_merge` enabled so eligible PRs can enter the ordinary queue.
+and the currently declared promotion heads, and enforces the strict one-way
+`uat` funnel: ordinary developer and agent feature/fix PRs must target `dev`,
+while PRs targeting `uat` are restricted to converged Release Train promotions
+(`train/*`, `release/*`, `ops/promote-dev-to-uat*`), Main parity syncs
+(`ops/sync-main-to-uat*`, `ops/backsync-*`), and explicit urgent UAT hotfixes
+(`hotfix/uat-*`, requiring immediate back-sync into `dev`). This authorizes PR
+routing only; it does not establish Dev/UAT acceptance or authorize a deployment.
+Keep `allow_auto_merge` enabled so eligible PRs can enter the ordinary queue.
+See [Uniform YY.M.N Release Control and Ring Visibility](release-control-and-versioning.md)
+for `config/release-version.json` parity and the canonical `UTC` release clock.
 
 ### Carry stable fixes back to development
 

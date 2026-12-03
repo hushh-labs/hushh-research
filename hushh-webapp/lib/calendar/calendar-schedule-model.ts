@@ -1,0 +1,302 @@
+import type { CalendarEventSummary, CalendarOpening } from "@/lib/services/google-calendar-service";
+import { isCountedBoardEvent } from "./calendar-board-event";
+
+/**
+ * Import-safe arithmetic for the Calendar Schedule tab. Every figure the tab
+ * shows (meeting count, booked time, Live now, Starting soon, overlaps, free
+ * windows) is derived here from real event instants and the real clock, never
+ * from a sample date or a fixed offset.
+ */
+
+export const STARTING_SOON_MINUTES = 10;
+const DAY_MS = 86_400_000;
+
+export type ScheduleInterval = { start: number; end: number };
+
+/** Pure civil-date arithmetic. UTC noon avoids every daylight-saving edge. */
+export function shiftDate(date: string, days: number): string {
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+export function isCivilDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T12:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+/** Monday-first week, as in the approved design. */
+export function weekStart(date: string): string {
+  const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+  return shiftDate(date, -((weekday + 6) % 7));
+}
+
+export function weekDays(date: string): string[] {
+  const first = weekStart(date);
+  return Array.from({ length: 7 }, (_, index) => shiftDate(first, index));
+}
+
+export function monthFirst(date: string): string {
+  return `${date.slice(0, 7)}-01`;
+}
+
+export function shiftMonth(date: string, delta: number): string {
+  const month = new Date(`${monthFirst(date)}T12:00:00Z`);
+  month.setUTCMonth(month.getUTCMonth() + delta);
+  const first = month.toISOString().slice(0, 10);
+  const length = Number(shiftDate(nextMonthFirst(first), -1).slice(-2));
+  return `${first.slice(0, 8)}${String(Math.min(Number(date.slice(-2)), length)).padStart(2, "0")}`;
+}
+
+function nextMonthFirst(first: string): string {
+  const next = new Date(`${first}T12:00:00Z`);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  return next.toISOString().slice(0, 10);
+}
+
+/** Whole weeks (Monday first) covering the month of `date`. */
+export function monthGrid(date: string): string[] {
+  const first = monthFirst(date);
+  const offset = (new Date(`${first}T12:00:00Z`).getUTCDay() + 6) % 7;
+  const length = Number(shiftDate(nextMonthFirst(first), -1).slice(-2));
+  const cells = 7 * Math.ceil((length + offset) / 7);
+  const start = shiftDate(first, -offset);
+  return Array.from({ length: cells }, (_, index) => shiftDate(start, index));
+}
+
+function civilDateAt(instant: number, zone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(instant));
+  const part = (type: string) => parts.find(value => value.type === type)!.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function firstInstantOnOrAfter(date: string, zone: string, low: number, high: number): number {
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (civilDateAt(middle, zone) < date) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/**
+ * The exact half-open instants of one civil day in `zone`. A day with a
+ * daylight-saving change is 23 or 25 hours long, never a fixed 24.
+ */
+export function dayBounds(date: string, zone: string): ScheduleInterval {
+  const midnight = Date.parse(`${date}T00:00:00Z`);
+  return {
+    start: firstInstantOnOrAfter(date, zone, midnight - DAY_MS, midnight + DAY_MS),
+    end: firstInstantOnOrAfter(shiftDate(date, 1), zone, midnight, midnight + 2 * DAY_MS),
+  };
+}
+
+export function todayIn(now: number, zone: string): string {
+  return civilDateAt(now, zone);
+}
+
+/** Instants of a timed event. All-day and malformed events have none. */
+export function eventInterval(event: Pick<CalendarEventSummary, "start" | "end">): ScheduleInterval | null {
+  const start = event.start?.dateTime ? Date.parse(event.start.dateTime) : NaN;
+  const end = event.end?.dateTime ? Date.parse(event.end.dateTime) : NaN;
+  return Number.isFinite(start) && Number.isFinite(end) && end > start ? { start, end } : null;
+}
+
+export function isAllDayEvent(event: Pick<CalendarEventSummary, "start">): boolean {
+  return Boolean(event.start?.date) && !event.start?.dateTime;
+}
+
+function declinedByOwner(event: CalendarEventSummary, accountEmail?: string | null): boolean {
+  if (event.decline_view) return true;
+  const own = event.attendees?.find(guest => accountEmail ? guest.email?.toLowerCase() === accountEmail.toLowerCase() : guest.self);
+  return own?.response_status === "declined";
+}
+
+/** Time the person is actually committed: scheduled, shown as busy and not declined. */
+export function isBusyMeeting(event: CalendarEventSummary, accountEmail?: string | null): boolean {
+  return isCountedBoardEvent(event) && !isAllDayEvent(event) && eventInterval(event) !== null
+    && event.transparency !== "transparent" && !declinedByOwner(event, accountEmail ?? event.account_email);
+}
+
+/** Union of intervals clipped to the day, so overlapping meetings never double-count. */
+export function mergedMinutes(intervals: ScheduleInterval[], within: ScheduleInterval): number {
+  const clipped = intervals
+    .map(item => ({ start: Math.max(item.start, within.start), end: Math.min(item.end, within.end) }))
+    .filter(item => item.end > item.start)
+    .sort((a, b) => a.start - b.start);
+  let total = 0, covered = within.start;
+  for (const item of clipped) {
+    const from = Math.max(item.start, covered);
+    if (item.end > from) { total += item.end - from; covered = item.end; }
+  }
+  return Math.round(total / 60_000);
+}
+
+export type DaySummary = { count: number; bookedMinutes: number };
+
+/** Meetings touching the day and the minutes of that day they really occupy. */
+export function summarizeDay(events: CalendarEventSummary[], bounds: ScheduleInterval): DaySummary {
+  const busy = events.filter(event => isBusyMeeting(event));
+  const intervals = busy.map(event => eventInterval(event)!).filter(item => item.start < bounds.end && item.end > bounds.start);
+  return { count: intervals.length, bookedMinutes: mergedMinutes(intervals, bounds) };
+}
+
+export function bookedLabel(minutes: number): string {
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return rest ? `${hours}h ${rest}m` : `${hours}h`;
+}
+
+export function meetingCountLabel(count: number): string {
+  return `${count} meeting${count === 1 ? "" : "s"}`;
+}
+
+export type MeetingPhase = "live" | "soon" | "scheduled" | "ended";
+
+export function meetingPhase(event: CalendarEventSummary, now: number): MeetingPhase {
+  const interval = eventInterval(event);
+  if (!interval) return "scheduled";
+  if (now >= interval.end) return "ended";
+  if (now >= interval.start) return "live";
+  return interval.start - now <= STARTING_SOON_MINUTES * 60_000 ? "soon" : "scheduled";
+}
+
+export type TimeSensitive = { phase: "live" | "soon"; meetings: CalendarEventSummary[]; startsInMinutes?: number };
+
+/** Live meetings win; otherwise the earliest meetings starting within ten minutes. */
+export function timeSensitiveMeetings(events: CalendarEventSummary[], now: number): TimeSensitive | null {
+  const candidates = events.filter(event => isBusyMeeting(event));
+  const live = candidates.filter(event => meetingPhase(event, now) === "live");
+  if (live.length) return { phase: "live", meetings: live };
+  const soon = candidates.filter(event => meetingPhase(event, now) === "soon")
+    .sort((a, b) => eventInterval(a)!.start - eventInterval(b)!.start);
+  if (!soon.length) return null;
+  const first = eventInterval(soon[0]!)!.start;
+  return { phase: "soon", meetings: soon.filter(event => eventInterval(event)!.start === first), startsInMinutes: Math.ceil((first - now) / 60_000) };
+}
+
+/** Half-open comparison: back-to-back meetings never overlap. */
+export function overlaps(a: ScheduleInterval, b: ScheduleInterval): boolean {
+  return a.start < b.end && b.start < a.end;
+}
+
+export function overlappingEvents(event: CalendarEventSummary, events: CalendarEventSummary[]): CalendarEventSummary[] {
+  const own = eventInterval(event);
+  if (!own || !isBusyMeeting(event)) return [];
+  return events.filter(other => other !== event && isBusyMeeting(other) && overlaps(own, eventInterval(other)!));
+}
+
+export type OverlapSegment = ScheduleInterval & { events: CalendarEventSummary[] };
+
+/**
+ * The next stretch of time (not yet ended) in which two or more busy meetings
+ * run together. Event boundaries split the day so every named meeting really
+ * shares the reported minutes.
+ */
+export function nextOverlap(events: CalendarEventSummary[], now: number): OverlapSegment | null {
+  const busy = events.filter(event => isBusyMeeting(event));
+  const edges = [...new Set(busy.flatMap(event => { const item = eventInterval(event)!; return [item.start, item.end]; }))].sort((a, b) => a - b);
+  for (let index = 1; index < edges.length; index++) {
+    const start = edges[index - 1]!, end = edges[index]!;
+    if (end <= now) continue;
+    const active = busy.filter(event => overlaps(eventInterval(event)!, { start, end }));
+    if (active.length >= 2) return { start, end, events: active };
+  }
+  return null;
+}
+
+/** The longest opening of at least `minimum` minutes, earliest on a tie. */
+export function longestOpening<T extends CalendarOpening>(windows: T[], minimum = 30): (T & { minutes: number }) | null {
+  let best: (T & { minutes: number }) | null = null;
+  for (const window of windows) {
+    const minutes = Math.floor((Date.parse(window.end_at) - Date.parse(window.start_at)) / 60_000);
+    if (minutes >= minimum && (!best || minutes > best.minutes)) best = { ...window, minutes };
+  }
+  return best;
+}
+
+export function sortByStart(events: CalendarEventSummary[]): CalendarEventSummary[] {
+  return [...events].sort((a, b) => {
+    const left = eventInterval(a)?.start ?? Date.parse(`${a.start?.date ?? "9999-12-31"}T00:00:00Z`);
+    const right = eventInterval(b)?.start ?? Date.parse(`${b.start?.date ?? "9999-12-31"}T00:00:00Z`);
+    return left - right || (eventInterval(a)?.end ?? 0) - (eventInterval(b)?.end ?? 0) || a.title.localeCompare(b.title);
+  });
+}
+
+/** Stable identity of one occurrence: account, calendar, event and recurring instance. */
+export function occurrenceKey(event: Pick<CalendarEventSummary, "account_id" | "calendar_id" | "id">): string {
+  return [event.account_id || "default", event.calendar_id || "primary", event.id || ""].join("\u001f");
+}
+
+/** Recurring series identity, shared by every occurrence of one meeting. */
+export function seriesKey(event: Pick<CalendarEventSummary, "account_id" | "calendar_id" | "recurring_event_id">): string | null {
+  return event.recurring_event_id ? [event.account_id || "default", event.calendar_id || "primary", event.recurring_event_id].join("\u001f") : null;
+}
+
+/** An event appears once even when several accounts carry a copy of the same occurrence. */
+export function dedupeOccurrences(events: CalendarEventSummary[]): CalendarEventSummary[] {
+  const seen = new Set<string>();
+  return events.filter(event => {
+    const key = event.ical_uid && eventInterval(event) ? `${event.ical_uid}\u001f${eventInterval(event)!.start}` : occurrenceKey(event);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export type RibbonKind = "recurring" | "weekdays" | "design" | "client" | "team" | "focus" | "personal" | "other";
+
+/**
+ * Card ribbon colour follows what the provider says about the event: a
+ * recurring series, a Focus time block, or the event/calendar colour group.
+ * Nothing is inferred from the title.
+ */
+export function ribbonKind(event: CalendarEventSummary): RibbonKind {
+  if (event.event_type === "focusTime") return "focus";
+  if (event.recurring_event_id) return "weekdays";
+  const color = (event.event_color || event.calendar_color || "").toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(color)) return "client";
+  const red = parseInt(color.slice(1, 3), 16), green = parseInt(color.slice(3, 5), 16), blue = parseInt(color.slice(5, 7), 16);
+  if (green > red + 20 && green >= blue) return "design";
+  if (red > 180 && green < 170) return "personal";
+  if (blue > red + 40) return "team";
+  return "other";
+}
+
+function clockParts(instant: number, zone: string): { time: string; period: string } {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(new Date(instant));
+  const part = (type: string) => parts.find(value => value.type === type)?.value ?? "";
+  return { time: `${part("hour")}:${part("minute")}`, period: part("dayPeriod").toLowerCase() };
+}
+
+/** "11:45 am" */
+export function clockLabel(instant: number, zone: string): string {
+  const { time, period } = clockParts(instant, zone);
+  return `${time} ${period}`;
+}
+
+/** "9:30–10:00 am" within one half of the day, "11:45 am–12:15 pm" across noon. */
+export function rangeLabel(start: number, end: number, zone: string): string {
+  const first = clockParts(start, zone), last = clockParts(end, zone);
+  return first.period === last.period ? `${first.time}–${last.time} ${last.period}` : `${first.time} ${first.period}–${last.time} ${last.period}`;
+}
+
+/** Slots of `minutes` inside free openings: the exact opening edge, then half-hour marks. */
+export function openingSlots(openings: CalendarOpening[], minutes: number, now: number, zone: string): ScheduleInterval[] {
+  const length = minutes * 60_000, step = 30 * 60_000;
+  const result: ScheduleInterval[] = [];
+  const offset = (instant: number) => {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(instant));
+    const read = (type: string) => Number(parts.find(item => item.type === type)?.value ?? 0);
+    return (read("minute") % 30) * 60_000 + read("second") * 1000;
+  };
+  for (const opening of openings) {
+    const from = Math.max(Date.parse(opening.start_at), Math.ceil(now / 60_000) * 60_000), to = Date.parse(opening.end_at);
+    if (!Number.isFinite(from) || !Number.isFinite(to)) continue;
+    const aligned = from + ((step - offset(from)) % step);
+    if (aligned > from && from + length <= to) result.push({ start: from, end: from + length });
+    for (let start = aligned; start + length <= to; start += step) result.push({ start, end: start + length });
+  }
+  return result;
+}

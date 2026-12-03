@@ -45,6 +45,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
     vaultOwnerToken: mocks.vaultOwnerToken,
     isVaultUnlocked: Boolean(mocks.vaultOwnerToken),
     getVaultOwnerToken: () => mocks.vaultOwnerToken,
+    getVaultKey: () => null,
     ownerTokenStatus: mocks.ownerTokenStatus,
     retryOwnerTokenRenewal: mocks.retryOwnerTokenRenewal,
   }),

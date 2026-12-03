@@ -15,6 +15,7 @@ from urllib.parse import unquote
 import pytest
 
 from hushh_mcp.runtime_settings import clear_runtime_settings_caches
+from hushh_mcp.services.calendar_holds import CalendarHoldService
 from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
@@ -288,3 +289,52 @@ def test_without_a_hold_the_offer_is_exactly_what_it_was(flow):
     assert "hold" not in review and "holding" not in review["message"]
     result = _confirm(flow, review)
     assert "hold" not in result and flow.calendar.order() == ["PATCH"] and not flow.db.holds()
+
+
+def test_switching_new_holds_off_refuses_a_hold_at_review_and_changes_nothing(flow, monkeypatch):
+    monkeypatch.setenv("CALENDAR_HOLDS_ENABLED", "false")
+    with pytest.raises(GoogleConnectionError) as refused:
+        _review(flow)
+    assert (
+        refused.value.reason_code == "calendar_hold_unavailable"
+        and refused.value.status_code == 409
+    )
+    assert not flow.calendar.order() and not flow.db.holds()
+    plain = _review(flow, hold=False)  # the same offer without a hold still works
+    assert "hold" not in plain and _confirm(flow, plain)["calendar"] == "declined"
+
+
+def test_a_hold_switched_off_after_review_stops_before_any_decline_or_mail(flow, monkeypatch):
+    review = _review(flow)
+    monkeypatch.setenv("CALENDAR_HOLDS_ENABLED", "off")
+    result = _confirm(flow, review)
+    assert result["calendar"] == "failed" and result["email"] == "not_sent"
+    assert "nothing was declined or sent" in result["calendar_error"]
+    assert not flow.calendar.order() and not flow.mail.sends and not flow.db.holds()
+    assert flow.calendar.events["event/id"]["attendees"][1]["responseStatus"] == "accepted"
+
+
+def test_switching_holds_off_never_stops_cleanup_of_holds_already_placed(flow, monkeypatch):
+    from datetime import timedelta
+
+    placed = _confirm(flow, _review(flow))["hold"]
+    second = _confirm(flow, _review(flow, date="2030-10-16"))["hold"]
+    assert {placed["state"], second["state"]} == {"active"}
+    monkeypatch.setenv("CALENDAR_HOLDS_ENABLED", "false")
+
+    def service(hours: int = 0) -> CalendarHoldService:
+        return CalendarHoldService(
+            calendar=flow.calendar,
+            db=flow.db,
+            clock=lambda: datetime.now(UTC) + timedelta(hours=hours),
+        )
+
+    released = asyncio.run(
+        service().release(
+            user_id="owner", hold_id=placed["hold_id"], reason="withdrawn", binding=BINDING
+        )
+    )
+    assert released["state"] == "released" and placed["hold_id"] not in flow.calendar.events
+    asyncio.run(service(25).reconcile(user_id="owner", binding=BINDING))
+    states = {row["hold_id"]: row["state"] for row in flow.db.holds()}
+    assert states[second["hold_id"]] == "expired" and second["hold_id"] not in flow.calendar.events

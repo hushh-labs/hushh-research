@@ -58,11 +58,9 @@ import type { DraftRequest } from "@/components/gmail/mail-brief";
 import { MailFollowupsEntry } from "@/components/gmail/mail-followups-entry";
 import { MailFollowups } from "@/components/gmail/mail-followups";
 import { MailHeader } from "@/components/gmail/mail-header";
-import { MailPrivateAgentNotice } from "@/components/gmail/mail-private-agent-notice";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import briefStyles from "@/components/gmail/mail-brief.module.css";
 import { MailOverviewError, prepareMailReply } from "@/lib/mail/mail-overview-client";
-import { PenLine, Search as SearchIcon } from "@/components/icons";
 import { mailReplyFailureCopy } from "@/lib/mail/mail-overview-copy";
 import { useMailBrief } from "@/lib/mail/use-mail-brief";
 import { SetupCompletionFooter } from "@/components/onboarding/setup/setup-completion-footer";
@@ -418,7 +416,7 @@ function MailPageContent({
         isCurrent: () => gmailOwnerIdRef.current === owner && receiptAccountKeyRef.current === account &&
           sealedReceiptAccessRef.current.key === vaultKey && sealedReceiptAccessRef.current.ownerToken === vaultOwnerToken &&
           sealedReceiptAccessRef.current.isUnlocked && !receiptReadsClosedRef.current && receiptSyncAllowedRef.current }, account,
-        () => user.getIdToken(), { privateMailbox: privateMailbox ?? undefined, onPage: (_items, page) => {
+        () => user.getIdToken(), { privateMailbox: privateMailbox ?? undefined, force: manual, onPage: (_items, page) => {
           if (isCurrent()) {
             receiptsRef.current = _items; receiptEvidenceRef.current = _items;
             setReceiptSourceAliases(previous => ({ ...previous, ...Object.fromEntries(_items.flatMap(item => item.event_id && item.source_id ? [[item.event_id, item.source_id]] : [])) }));
@@ -519,6 +517,23 @@ function MailPageContent({
     isCurrent: () => gmailOwnerIdRef.current === userId && sealedReceiptAccessRef.current.isUnlocked &&
       sealedReceiptAccessRef.current.key === vaultKey && sealedReceiptAccessRef.current.ownerToken === vaultOwnerToken,
   } : null, [userId, vaultKey, vaultOwnerToken, isVaultUnlocked]);
+  const prefsSession = useMemo(
+    () =>
+      isVaultUnlocked && userId && vaultKey && vaultOwnerToken
+        ? {
+            userId,
+            vaultKey,
+            vaultOwnerToken,
+            privateMailbox: privateMailbox ?? undefined,
+            isCurrent: () =>
+              gmailOwnerIdRef.current === userId &&
+              sealedReceiptAccessRef.current.isUnlocked &&
+              sealedReceiptAccessRef.current.key === vaultKey &&
+              sealedReceiptAccessRef.current.ownerToken === vaultOwnerToken,
+          }
+        : null,
+    [isVaultUnlocked, userId, vaultKey, vaultOwnerToken, privateMailbox],
+  );
   const receiptDisplayScope = userId
     ? `${userId}\u0000${String(receiptAccountKey || "")}`
     : null;
@@ -647,7 +662,9 @@ function MailPageContent({
       const locator = event?.locator;
       const savedDetail = () => ({ item: {
         id: 0, gmail_message_id: "", merchant_name: saved!.merchant, category: saved!.category,
-        amount: saved!.amount === null ? null : Number(saved!.amount), currency: saved!.currency,
+        amount: saved!.amount === null ? null : Number(saved!.amount), amount_decimal: saved!.amount, currency: saved!.currency,
+        line_items: saved!.line_items, extraction_tier: saved!.extraction_tier ?? null, amount_provenance: saved!.amount_provenance ?? null,
+        resolvable_signals: saved!.resolvable_signals, enrichment_state: saved!.enrichment_state,
         status: saved!.status, recurrence: saved!.recurrence, identifiers: saved!.identifiers.map(i => ({ ...i })),
         transaction_date: saved!.transaction_date, document_kind: saved!.document_kind,
         classification_confidence: saved!.confidence, category_confidence: saved!.category ? 1 : null,
@@ -705,6 +722,71 @@ function MailPageContent({
     [receiptAccountKey, userId],
   );
 
+  const handleResolveReceipt = useCallback(
+    async (
+      sourceId: string,
+      options?: { signal?: AbortSignal; timeoutMs?: number },
+    ) => {
+      const owner = userId;
+      const account = receiptAccountKeyRef.current;
+      if (
+        !user ||
+        !owner ||
+        !account ||
+        !vaultKey ||
+        !vaultOwnerToken ||
+        !isVaultUnlocked ||
+        receiptReadsClosedRef.current
+      ) {
+        throw new Error("Open your private vault to check receipt details.");
+      }
+      const locator = noticeLocators[sourceId] ?? null;
+      const isCurrent = () =>
+        gmailOwnerIdRef.current === owner &&
+        receiptAccountKeyRef.current === account &&
+        sealedReceiptAccessRef.current.key === vaultKey &&
+        sealedReceiptAccessRef.current.ownerToken === vaultOwnerToken &&
+        sealedReceiptAccessRef.current.isUnlocked &&
+        !receiptReadsClosedRef.current;
+      const result = await MailReceiptResourceService.resolveReceipt(
+        {
+          userId: owner,
+          vaultKey,
+          vaultOwnerToken,
+          isCurrent,
+        },
+        account,
+        sourceId,
+        () => user.getIdToken(),
+        {
+          privateMailbox: privateMailbox ?? undefined,
+          locator,
+          signal: options?.signal,
+          timeoutMs: options?.timeoutMs,
+        },
+      );
+      if (!isCurrent()) {
+        throw new DOMException("Receipt resolution cancelled.", "AbortError");
+      }
+      if (result.snapshot) {
+        setSavedReceiptSnapshot({
+          scope: `${owner}\u0000${account}`,
+          value: result.snapshot,
+        });
+      }
+      return { status: result.status, item: result.item };
+    },
+    [
+      isVaultUnlocked,
+      noticeLocators,
+      privateMailbox,
+      user,
+      userId,
+      vaultKey,
+      vaultOwnerToken,
+    ],
+  );
+
   useEffect(() => {
     if (loading || !userId || !vaultKey || !vaultOwnerToken || !hasSealedReceiptAccess || !mailSyncActive) return;
     const owner = userId;
@@ -718,7 +800,10 @@ function MailPageContent({
         }
         return;
       }
-      const saved = await MailReceiptResourceService.hydrate({ userId: owner, vaultKey, vaultOwnerToken }, receiptAccountKey);
+      const saved = await MailReceiptResourceService.hydrate(
+        { userId: owner, vaultKey, vaultOwnerToken, isCurrent: () => active },
+        receiptAccountKey,
+      );
       if (!active) return;
       setReceiptListReady(true); setReceiptRestoreFailed(false);
       if (saved) { setSavedReceiptSnapshot({ scope: receiptDisplayScope, value: saved }); setTotal(saved.coverage.source_count); }
@@ -796,10 +881,8 @@ function MailPageContent({
   const draftInFlight = useRef(false);
   const [whyTarget, setWhyTarget] = useState<WhyTarget | null>(null);
   const [findingRequest, setFindingRequest] = useState<{ id: string; nonce: number } | null>(null);
-  const [trackedBoardOpen, setTrackedBoardOpen] = useState(true);
-  const [toolsOpen, setToolsOpen] = useState(false);
   // A different owner or mailbox never inherits the last one's open sheet or draft state.
-  useEffect(() => { setWhyTarget(null); setDraftFailure(null); setToolsOpen(false); }, [userId, receiptAccountKey]);
+  useEffect(() => { setWhyTarget(null); setDraftFailure(null); }, [userId, receiptAccountKey]);
   useEffect(() => {
     if (isConnected) receiptReadsClosedRef.current = false;
   }, [isConnected, userId]);
@@ -2194,8 +2277,22 @@ function MailPageContent({
               accountKey={
                 gmail.status?.google_sub || gmail.status?.google_email || null
               }
+              prefsSession={prefsSession}
               loadReceiptDetail={loadReceiptDetail}
               onReceiptDetailLoaded={handleReceiptDetailLoaded}
+              resolvingKeys={receiptResource.resolvingRefs}
+              onResolveReceipt={
+                isConnected && hasSealedReceiptAccess && receiptAccountKey
+                  ? handleResolveReceipt
+                  : undefined
+              }
+              isScanning={loadingReceipts || receiptResource.refreshing}
+              autoEnrichActive={
+                receiptsWorkspaceActive &&
+                receiptsView === "all" &&
+                isConnected &&
+                hasSealedReceiptAccess
+              }
               receipts={visibleReceipts}
               savedRows={visibleSavedRows}
               sourceKeyAliases={receiptSourceAliases}
@@ -2310,20 +2407,13 @@ function MailPageContent({
   }] });
   const briefProps = {
     brief: mailBrief.brief,
-    completed: mailBrief.completed,
     ownerInitial: (gmail.status?.google_email ?? "").trim().charAt(0).toUpperCase() || "Y",
     draftBusy,
     draftFailure,
     onWhy: setWhyTarget,
     onDraft: (request: DraftRequest) => void startDraft(request),
     onOpenReceipt: openReceiptFinding,
-    onViewSent: (item: { title: string; sourceId: string; sentAt: string }) =>
-      setWhyTarget({
-        title: item.title,
-        evidence: [{ sourceId: item.sourceId, from: "You", on: item.sentAt.slice(0, 10), direction: "sent", quote: "" }],
-        openFirst: true,
-      }),
-    onOpenFollowups: () => { setTrackedBoardOpen(false); setWorkspace("followups"); },
+    onOpenFollowups: () => setWorkspace("followups"),
     onRetry: mailBrief.refresh,
     onReconnect: () => void handleConnectGmail(),
     onUnlock: () => setShowVaultUnlock(true),
@@ -2524,7 +2614,7 @@ function MailPageContent({
               value={workspace}
               onValueChange={setWorkspace}
               panels={{
-                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} userId={userId ?? undefined} savedTasks={mailSession?.savedTasks}
+                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox}
                     onDraft={requestPrivateDraft} onOpenFollowups={() => setWorkspace("followups")} onOpenReceipt={openReceiptFinding}
                     onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState) : (
                   <>
@@ -2532,45 +2622,20 @@ function MailPageContent({
                     {isConnected ? (
                       <>
                         <MailBriefPanel {...briefProps} />
-                        <MailPrivateAgentNotice scope="overview" />
                         <section className={briefStyles.section} aria-label="Mail tools">
-                          <div className={briefStyles.tools}>
-                            <button
-                              type="button"
-                              className={briefStyles.toolButton}
-                              aria-expanded={toolsOpen}
-                              aria-controls="mail-tools-panel"
-                              onClick={() => setToolsOpen((open) => !open)}
-                              data-testid="mail-tools-toggle"
-                            >
-                              <SearchIcon aria-hidden="true" className="size-4" />
-                              Browse mail
-                            </button>
-                            <button
-                              type="button"
-                              className={briefStyles.toolButton}
-                              onClick={handleComposeMail}
-                              data-testid="mail-write"
-                            >
-                              <PenLine aria-hidden="true" className="size-4" />
-                              Write with One
-                            </button>
+                          <div id="mail-tools-panel">
+                            <MailOverview
+                              userId={userId}
+                              accountKey={receiptAccountKey}
+                              expectedAccount={gmail.status?.google_sub ?? null}
+                              vaultOwnerToken={vaultOwnerToken}
+                              active={workspace === "overview"}
+                              onCompose={handleComposeMail}
+                              onReply={handleReplyToMail}
+                              onReconnect={() => void handleConnectGmail()}
+                              onRequestVaultUnlock={() => setShowVaultUnlock(true)}
+                            />
                           </div>
-                          {toolsOpen ? (
-                            <div id="mail-tools-panel">
-                              <MailOverview
-                                userId={userId}
-                                accountKey={receiptAccountKey}
-                                expectedAccount={gmail.status?.google_sub ?? null}
-                                vaultOwnerToken={vaultOwnerToken}
-                                active={workspace === "overview" && toolsOpen}
-                                onCompose={handleComposeMail}
-                                onReply={handleReplyToMail}
-                                onReconnect={() => void handleConnectGmail()}
-                                onRequestVaultUnlock={() => setShowVaultUnlock(true)}
-                              />
-                            </div>
-                          ) : null}
                         </section>
                       </>
                     ) : null}
@@ -2583,16 +2648,21 @@ function MailPageContent({
                   <>
                     {!isConnected ? mailStatusPanel : null}
                     {isConnected ? (
-                      trackedBoardOpen ? <>
-                        <Button onClick={() => setTrackedBoardOpen(false)}>View Overview follow-ups</Button>
-                        {userId && isVaultUnlocked && vaultKey && vaultOwnerToken ?
-                          <MailFollowupsEntry key={JSON.stringify([userId,receiptAccountKey,snapshotVaultSessionEpoch()])}
-                            session={{userId,vaultKey,vaultOwnerToken}} confirmTransition={confirmTransition}
-                            onBack={() => setWorkspace("overview")}/> :
-                          <Button onClick={() => setShowVaultUnlock(true)}>Unlock to track conversations</Button>}
-                      </> : <>
-                        <Button onClick={() => setTrackedBoardOpen(true)}>Open tracked conversations</Button>
-                      <MailFollowups
+                      userId && isVaultUnlocked && vaultKey && vaultOwnerToken ?
+                        <MailFollowupsEntry key={JSON.stringify([userId,receiptAccountKey,snapshotVaultSessionEpoch()])}
+                          session={{userId,vaultKey,vaultOwnerToken}}
+                          fallback={<MailFollowups
+                        brief={mailBrief.brief}
+                        ownerInitial={briefProps.ownerInitial}
+                        draftBusy={draftBusy}
+                        draftFailure={draftFailure}
+                        onWhy={setWhyTarget}
+                        onDraft={briefProps.onDraft}
+                        onRetry={mailBrief.refresh}
+                        onReconnect={() => void handleConnectGmail()}
+                        onUnlock={() => setShowVaultUnlock(true)}
+                      />} /> :
+                        <MailFollowups
                         brief={mailBrief.brief}
                         ownerInitial={briefProps.ownerInitial}
                         draftBusy={draftBusy}
@@ -2603,7 +2673,6 @@ function MailPageContent({
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
                       />
-                      </>
                     ) : null}
                   </>
                 ),
@@ -2703,7 +2772,7 @@ function MailPageContent({
   );
   // The KYC screen has no native presentation of its own: with no owner the native layer stays off and the web screen shows.
   return <NativeMailRoute frame={nativeFrame} model={{ owner: standaloneKyc || privateMail ? null : userId, onboarding: journeyVariant === "onboarding", view: workspace,
-    selectView: setWorkspace, connected: isConnected, rootOnly: showDisconnectConfirm || workspace === "overview" || workspace === "followups" || workspace === "kyc" && !isConnected || workspace === "receipts" && !(hasSealedReceiptAccess && (hasVerifiedReceiptSnapshot || visibleReceipts.length > 0 || Boolean(visibleSavedRows?.length))), webChild: (workspace === "followups" && trackedBoardOpen) || showVaultUnlock || nativeReceiptDetails || nativeHistory, root: nativeRoot,
+    selectView: setWorkspace, connected: isConnected, rootOnly: showDisconnectConfirm || workspace === "overview" || workspace === "followups" || workspace === "kyc" && !isConnected || workspace === "receipts" && !(hasSealedReceiptAccess && (hasVerifiedReceiptSnapshot || visibleReceipts.length > 0 || Boolean(visibleSavedRows?.length))), webChild: showVaultUnlock || nativeReceiptDetails || nativeHistory, root: nativeRoot,
     confirmation: showDisconnectConfirm ? { title: "Disconnect Mail?", description: "Stops Mail access and receipt sync, and deletes Mail receipts and summaries from Hussh. Information saved to private memory stays.",
       confirm: { key: "disconnect-confirm", label: "Disconnect", destructive: true, enabled: gmailActionBusy !== "disconnect", pending: gmailActionBusy === "disconnect", run: async () => { await handleDisconnectGmail(); } },
       cancelLabel: "Keep connected", cancel: () => setShowDisconnectConfirm(false) } : undefined }}>{content}</NativeMailRoute>;

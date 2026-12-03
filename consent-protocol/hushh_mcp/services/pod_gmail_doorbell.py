@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable, Optional
 import httpx
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
+from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services import pod_gmail_history as history
 from hushh_mcp.services import pod_gmail_work as work_queue
 from hushh_mcp.services.pod_connector_tokens import ConnectorTokenError, google_token_source
@@ -28,6 +29,7 @@ from hushh_mcp.services.pod_gmail_history import (
     GmailDoorbellUnavailable as GmailDoorbellUnavailable,
 )
 from hushh_mcp.services.pod_gmail_history import history_id as _history_id
+from hushh_mcp.services.pod_gmail_history import watch_all_mail_enabled, watch_scope
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +60,18 @@ def mail_topic() -> str:
     )
 
 
+def _connected_gmail_slots() -> list[str]:
+    """Return all connected Gmail account slots (preserving default '' first when present)."""
+    slots: list[str] = []
+    for cred in credentials.mail_account_credentials():
+        if cred.status != credentials.STATUS_CONNECTED:
+            continue
+        slot = str(cred.account_id or "")
+        if slot not in slots:
+            slots.append(slot)
+    return slots or [""]
+
+
 class PodGmailDoorbell:
     """One agent's mail doorbell: verified rings in, new message ids out."""
 
@@ -76,6 +90,7 @@ class PodGmailDoorbell:
         self._lock = asyncio.Lock()
         self._cursor: Any = None
         self._point: Optional[dict[str, Any]] = None
+        self._points: dict[str, dict[str, Any]] = {}
         self._projection_log: Any = None
 
     def _log(self) -> Any:
@@ -95,10 +110,18 @@ class PodGmailDoorbell:
             raise GmailDoorbellUnavailable("POD_AUTHORITY_UNAVAILABLE")
         await authority.require_held()
 
-    async def _token(self) -> str:
+    async def _token(self, *, account_id: str = "") -> str:
         await self._require_authority()
         source = self._source if self._source is not None else google_token_source()
         try:
+            if account_id:
+                held = credentials.active_mail_account(account_id)
+                if held is None or held.status != credentials.STATUS_CONNECTED:
+                    raise GmailDoorbellUnavailable("MAILBOX_CONNECTION_UNAVAILABLE")
+                if held.account_id:
+                    return str(
+                        await source.access_token("gmail", "read", account_id=held.account_id)
+                    )
             return str(await source.access_token("gmail", "read"))
         except ConnectorTokenError as exc:
             raise GmailDoorbellUnavailable(exc.code) from None
@@ -124,48 +147,67 @@ class PodGmailDoorbell:
             body = {}
         return response.status_code, body if isinstance(body, dict) else {}
 
-    async def stored_point(self) -> Optional[dict[str, Any]]:
+    async def stored_point(self, *, account_id: str = "") -> Optional[dict[str, Any]]:
         log = self._log()
         if log is None:
             raise GmailDoorbellUnavailable("NO_STORE")
         if self._projection_log is not log:
-            self._cursor, self._point, self._projection_log = None, None, log
+            self._cursor, self._point, self._points, self._projection_log = None, None, {}, log
         hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
-        latest: Optional[dict[str, Any]] = None
+        latest_by_slot: dict[str, dict[str, Any]] = {}
 
         def visit(record: dict[str, Any]) -> None:
-            nonlocal latest
             payload = record.get("payload") or {}
-            if (
-                latest is None
-                and record.get("kind") == WATCH_KIND
-                and payload.get("hushh_id") == hushh_id
-            ):
-                latest = dict(payload)
+            if record.get("kind") == WATCH_KIND and payload.get("hushh_id") == hushh_id:
+                slot = str(payload.get("accountId") or "")
+                if slot not in latest_by_slot:
+                    latest_by_slot[slot] = dict(payload)
 
         # One streaming cold replay, then only new verified records per invocation.
         cursor = await log.fold_since(self._cursor, visit)
-        if latest is not None:
-            self._point = latest
+        if latest_by_slot:
+            self._points.update(latest_by_slot)
+            if "" in latest_by_slot:
+                self._point = latest_by_slot[""]
         self._cursor = cursor
+        if account_id:
+            if account_id in self._points:
+                return dict(self._points[account_id])
+            held = credentials.active_mail_account(account_id)
+            default_point = self._points.get("")
+            if (
+                held is not None
+                and default_point is not None
+                and default_point.get("accountSubject") == held.account_subject
+            ):
+                return dict(default_point)
+            return None
         return dict(self._point) if self._point else None
 
     async def _store(
-        self, history_id: int, email: str, *, expected_seq: int | None = None, **extra: Any
+        self,
+        history_id: int,
+        email: str,
+        *,
+        expected_seq: int | None = None,
+        account_id: str = "",
+        **extra: Any,
     ) -> None:
         await self._require_authority()
         log = self._log()
         if log is None:
             raise GmailDoorbellUnavailable("NO_STORE")
-        payload = {
+        binding = work_queue.current_binding(account_id)
+        payload: dict[str, Any] = {
             "hushh_id": (os.environ.get("HUSSH_ID") or "").strip(),
             "historyId": str(history_id),
             "emailAddress": email,
-            "accountSubject": work_queue.current_binding()["accountSubject"],
+            "accountSubject": binding["accountSubject"],
             "atMs": int(self._clock() * 1000),
+            **({"accountId": account_id} if account_id else {}),
             **extra,
         }
-        if payload["accountSubject"] != work_queue.current_binding()["accountSubject"]:
+        if payload["accountSubject"] != work_queue.current_binding(account_id)["accountSubject"]:
             raise GmailDoorbellUnavailable("MAILBOX_CHANGED_REQUIRES_RECOVERY")
         await log.append(
             WATCH_KIND,
@@ -174,7 +216,7 @@ class PodGmailDoorbell:
             if expected_seq is not None
             else (self._cursor.seq if self._cursor else 0),
         )
-        if await self.stored_point() != payload:
+        if await self.stored_point(account_id=account_id) != payload:
             raise GmailDoorbellUnavailable("WORK_CHANGED_RETRY")
 
     async def _profile(self, token: str) -> tuple[str, Optional[int]]:
@@ -195,9 +237,17 @@ class PodGmailDoorbell:
         return self._cursor.seq if self._cursor else 0
 
     async def _advance(
-        self, token: str, email: str, to: Optional[int], binding: dict[str, str]
+        self,
+        token: str,
+        email: str,
+        to: Optional[int],
+        binding: dict[str, str],
+        *,
+        account_id: str = "",
     ) -> dict[str, Any]:
-        return await history.advance(self, token, email, to, binding, tuple(_LISTENERS))
+        return await history.advance(
+            self, token, email, to, binding, tuple(_LISTENERS), account_id=account_id
+        )
 
     @staticmethod
     def _watch_fields(point: dict[str, Any]) -> dict[str, Any]:
@@ -205,6 +255,25 @@ class PodGmailDoorbell:
 
     async def notification_status(self) -> dict[str, Any]:
         return await history.notification_status(self)
+
+    async def get_receipt_sync_hint(self, account_id: str, credential_id: str) -> dict[str, Any]:
+        """Content-free doorbell hint for one owner mailbox; zero email/message PII."""
+        held = credentials.active_mail_account(account_id)
+        if (
+            held is None
+            or held.credential_id != credential_id
+            or held.status != credentials.STATUS_CONNECTED
+        ):
+            raise GmailDoorbellUnavailable("MAILBOX_CHANGED_REQUIRES_RECOVERY")
+        try:
+            point = await self.stored_point(account_id=account_id) or {}
+        except GmailDoorbellUnavailable as exc:
+            if str(exc) != "NO_STORE":
+                raise
+            point = {}
+        return history.build_receipt_sync_hint(
+            point, expected_subject=held.account_subject, now_ms=int(self._clock() * 1000)
+        )
 
     async def queued_work(self) -> dict[str, Any] | None:
         """Private receipt used by the owner reader; never sent through the hub."""
@@ -264,69 +333,80 @@ class PodGmailDoorbell:
                 pending=point.get("pending", {}),
             )
 
-    async def ring(self, message: dict[str, Any]) -> dict[str, Any]:
+    async def ring(self, message: dict[str, Any], *, account_id: str = "") -> dict[str, Any]:
         """One Gmail notification ``{emailAddress, historyId}``."""
         incoming = _history_id(message.get("historyId"))
         address = str(message.get("emailAddress") or "").strip().lower()
         if incoming is None or not address:
             return {"status": "ignored", "new": 0}
         async with self._lock:
-            binding = work_queue.current_binding()
-            token = await self._token()
+            resolved_account_id = account_id
+            if not resolved_account_id:
+                for cred in credentials.mail_account_credentials():
+                    if (
+                        cred.status == credentials.STATUS_CONNECTED
+                        and cred.account_id
+                        and cred.account_email
+                        and cred.account_email.strip().lower() == address
+                    ):
+                        resolved_account_id = cred.account_id
+                        break
+            binding = work_queue.current_binding(resolved_account_id)
+            token = await self._token(account_id=resolved_account_id)
             email, _current = await self._profile(token)
             if address != email:
                 return {"status": "ignored", "new": 0}
-            return await self._advance(token, email, incoming, binding)
+            return await self._advance(
+                token, email, incoming, binding, account_id=resolved_account_id
+            )
 
-    async def catch_up(self) -> dict[str, Any]:
+    async def catch_up(self, *, account_id: str = "") -> dict[str, Any]:
         """Bounded startup or authenticated maintenance catch-up, on either cloud."""
         async with self._lock:
-            binding = work_queue.current_binding()
-            token = await self._token()
+            binding = work_queue.current_binding(account_id)
+            token = await self._token(account_id=account_id)
             email, current = await self._profile(token)
-            return await self._advance(token, email, current, binding)
+            return await self._advance(token, email, current, binding, account_id=account_id)
 
-    async def renew_watch(self) -> dict[str, Any]:
+    async def renew_watch(self, *, account_id: str = "") -> dict[str, Any]:
         """Re-arm Gmail on its OAuth-project topic; checkpoint on either owner cloud."""
         topic = mail_topic()
         if not topic:
             return {"status": "not_configured"}
         async with self._lock:
-            binding = work_queue.current_binding()
-            existing = await self.stored_point()
+            binding = work_queue.current_binding(account_id)
+            existing = await self.stored_point(account_id=account_id)
             if existing and existing.get("accountSubject") != binding["accountSubject"]:
                 raise GmailDoorbellUnavailable("MAILBOX_CHANGED_REQUIRES_RECOVERY")
-            token = await self._token()
-            status, body = await self._call(
-                "POST",
-                "/watch",
-                token,
-                json={"topicName": topic, "labelIds": ["INBOX"], "labelFilterBehavior": "INCLUDE"},
-            )
+            token = await self._token(account_id=account_id)
+            watch_payload, current_scope = history.watch_request_payload(topic)
+            status, body = await self._call("POST", "/watch", token, json=watch_payload)
             if (
                 status != 200
                 or _history_id(body.get("historyId")) is None
                 or _history_id(body.get("expiration")) is None
             ):
                 raise GmailDoorbellUnavailable("WATCH_REFUSED")
-            point = await self.stored_point()
-            work_queue.require_binding(binding)
+            point = await self.stored_point(account_id=account_id)
+            work_queue.require_binding(binding, account_id)
             observed_seq = self._cursor.seq if self._cursor else 0
             if point is None and _history_id(body.get("historyId")):
                 email, _ = await self._profile(token)
-                work_queue.require_binding(binding)
+                work_queue.require_binding(binding, account_id)
                 await self._store(
                     int(str(body["historyId"])),
                     email,
                     expected_seq=observed_seq,
+                    account_id=account_id,
                     accountSubject=binding["accountSubject"],
                 )
-                point = await self.stored_point()
+                point = await self.stored_point(account_id=account_id)
             if point is None:
                 raise GmailDoorbellUnavailable("WATCH_RESPONSE_INVALID")
             await self._store(
                 int(point["historyId"]),
                 point["emailAddress"],
+                account_id=account_id,
                 accountSubject=binding["accountSubject"],
                 work=point.get("work", {}),
                 pending=point.get("pending", {}),
@@ -334,25 +414,99 @@ class PodGmailDoorbell:
                 watchRenewedMs=int(self._clock() * 1000),
                 watchTopic=topic,
                 watchConfigGeneration=os.getenv("POD_GMAIL_CONFIG_GENERATION", ""),
+                watchScope=current_scope,
             )
-            return {"status": "watching", "expiration": str(body.get("expiration") or "")}
+            return {
+                "status": "watching",
+                "expiration": str(body.get("expiration") or ""),
+                "watch_scope": current_scope,
+            }
 
-    async def renew_if_due(self) -> dict[str, Any]:
+    async def renew_if_due(self, *, account_id: str | None = None) -> dict[str, Any]:
         """Daily maintenance calls this; no process-lifetime timer is required."""
         if not mail_topic():
             return {"status": "not_configured"}
-        point = await self.stored_point() or {}
-        if point and point.get("accountSubject") != work_queue.current_binding()["accountSubject"]:
+        if account_id is not None:
+            return await self._renew_one_if_due(account_id=account_id)
+        slots = _connected_gmail_slots()
+        if len(slots) == 1:
+            return await self._renew_one_if_due(account_id=slots[0])
+        any_watching = False
+        first_error: Exception | None = None
+        for slot in slots:
+            try:
+                outcome = await self._renew_one_if_due(account_id=slot)
+                if outcome.get("status") == "watching":
+                    any_watching = True
+            except Exception as exc:  # noqa: BLE001 - continue renewing other connected accounts
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+        return {"status": "watching" if any_watching else "watch_current", "accounts": len(slots)}
+
+    async def _renew_one_if_due(self, *, account_id: str = "") -> dict[str, Any]:
+        point = await self.stored_point(account_id=account_id) or {}
+        if (
+            point
+            and point.get("accountSubject")
+            != work_queue.current_binding(account_id)["accountSubject"]
+        ):
             raise GmailDoorbellUnavailable("MAILBOX_CHANGED_REQUIRES_RECOVERY")
         now = int(self._clock() * 1000)
         if (
             point.get("watchTopic") == mail_topic()
             and point.get("watchConfigGeneration") == os.getenv("POD_GMAIL_CONFIG_GENERATION", "")
+            and point.get("watchScope") == watch_scope()
             and now - int(point.get("watchRenewedMs") or 0) < 24 * 3600 * 1000
             and (_history_id(point.get("watchExpiresMs")) or 0) > now + 3600 * 1000
         ):
             return {"status": "watch_current"}
-        return await self.renew_watch()
+        return await self.renew_watch(account_id=account_id)
+
+    async def renew_all_watches(self) -> dict[str, Any]:
+        """Re-arm watches for every connected Gmail account on this pod."""
+        if not mail_topic():
+            return {"status": "not_configured"}
+        slots = _connected_gmail_slots()
+        if len(slots) == 1:
+            return await self.renew_watch(account_id=slots[0])
+        first_error: Exception | None = None
+        for slot in slots:
+            try:
+                await self.renew_watch(account_id=slot)
+            except Exception as exc:  # noqa: BLE001 - continue renewing other connected accounts
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+        return {"status": "watching", "accounts": len(slots), "watch_scope": watch_scope()}
+
+    async def catch_up_all(self) -> dict[str, Any]:
+        """Run bounded durable catch-up across all connected Gmail accounts."""
+        slots = _connected_gmail_slots()
+        if len(slots) == 1:
+            return await self.catch_up(account_id=slots[0])
+        total_new = 0
+        statuses: list[str] = []
+        first_error: Exception | None = None
+        for slot in slots:
+            try:
+                outcome = await self.catch_up(account_id=slot)
+                total_new += int(outcome.get("new") or 0)
+                statuses.append(str(outcome.get("status") or ""))
+            except Exception as exc:  # noqa: BLE001 - continue catching up other connected accounts
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+        if "pending" in statuses:
+            status = "pending"
+        elif "queued_for_owner_read" in statuses:
+            status = "queued_for_owner_read"
+        else:
+            status = "duplicate"
+        return {"status": status, "new": total_new, "accounts": len(slots)}
 
 
 _DOORBELL: Optional[PodGmailDoorbell] = None
@@ -370,8 +524,8 @@ def start_mail_poller() -> Optional["asyncio.Task[None]"]:
     return None
 
 
-async def arm_watch_after_connect() -> None:
-    """Call after a Gmail login is recorded: arm the watch now rather than at 04:00 UTC."""
+async def arm_watch_after_connect(*, account_id: str | None = None) -> None:
+    """Call after a Gmail login is recorded: arm watches now rather than at 04:00 UTC."""
     from hushh_mcp.services.compute_backend import (  # noqa: PLC0415
         BACKEND_USER_AZURE,
         BACKEND_USER_GCP,
@@ -387,7 +541,11 @@ async def arm_watch_after_connect() -> None:
     ):
         return
     try:
-        await pod_gmail_doorbell().renew_watch()
+        bell = pod_gmail_doorbell()
+        if account_id is not None:
+            await bell.renew_watch(account_id=account_id)
+        else:
+            await bell.renew_all_watches()
     except Exception as exc:  # noqa: BLE001 - the daily renewal retries
         logger.warning("pod_gmail_doorbell.arm_failed reason=%s", type(exc).__name__)
 
@@ -424,4 +582,6 @@ __all__ = [
     "on_new_mail",
     "pod_gmail_doorbell",
     "start_mail_poller",
+    "watch_all_mail_enabled",
+    "watch_scope",
 ]
