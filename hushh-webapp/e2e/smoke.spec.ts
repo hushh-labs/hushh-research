@@ -38,16 +38,27 @@ test.describe("Application Boot", () => {
         errors.push({ text: msg.text(), url: msg.location().url });
       }
     });
-    await page.goto("/");
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(
+      page.getByRole("button", { name: "Create your One", exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(2000);
     // Filter out known non-critical errors (e.g., Firebase init without config).
     // WebKit logs `interactive-widget` at error level even though mobile Chromium needs it in layout.tsx.
+    const isFirebaseAuthIframeLoadError = (text: string, url: string) => {
+      if (!text.startsWith("Failed to load resource:")) return false;
+      try {
+        return new URL(url).pathname === "/__/auth/iframe";
+      } catch {
+        return false;
+      }
+    };
     const criticalErrors = errors.filter(
       ({ text, url }) =>
         !text.includes("Firebase") &&
         !text.includes("analytics") &&
         !text.includes("__NEXT") &&
-        !url.includes("/__/auth/iframe") &&
+        !isFirebaseAuthIframeLoadError(text, url) &&
         !(
           browserName === "webkit" &&
           text.includes('Viewport argument key "interactive-widget" not recognized')
