@@ -1,7 +1,14 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 import packageJson from "../package.json";
 import tsconfig from "../tsconfig.json";
+
+const webappRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
 
 describe("DevEx configuration integrity", () => {
   it("keeps the package typecheck script aligned with the TypeScript project config", () => {
@@ -16,21 +23,39 @@ describe("DevEx configuration integrity", () => {
   });
 
   it("enforces design-system import boundaries inside components/ui", async () => {
-    const eslint = new ESLint({ cwd: process.cwd() });
+    const eslint = new ESLint({ cwd: webappRoot });
 
     const forbidden = [
-      'import { apiFetch } from "@/lib/services/api-client";',
-      'import Home from "@/app/page";',
-      'import { BootSurface } from "@/components/app-ui/boot-surface";',
-      'import { BootSurface } from "../app-ui/boot-surface";',
-    ];
-    for (const code of forbidden) {
-      const [result] = await eslint.lintText(code, {
+      {
+        code: 'import { apiFetch } from "@/lib/services/api-client";',
         filePath: "components/ui/boundary-probe.tsx",
-      });
+      },
+      {
+        code: 'import Home from "@/app/page";',
+        filePath: "components/ui/boundary-probe.tsx",
+      },
+      {
+        code: 'import { BootSurface } from "@/components/app-ui/boot-surface";',
+        filePath: "components/ui/boundary-probe.tsx",
+      },
+      {
+        code: 'import { BootSurface } from "../app-ui/boot-surface";',
+        filePath: "components/ui/boundary-probe.tsx",
+      },
+      {
+        code: 'import { BootSurface } from "../../app-ui/boot-surface";',
+        filePath: "components/ui/nested/boundary-probe.tsx",
+      },
+      {
+        code: 'import Home from "../../../app/page";',
+        filePath: "components/ui/nested/boundary-probe.tsx",
+      },
+    ];
+    for (const { code, filePath } of forbidden) {
+      const [result] = await eslint.lintText(code, { filePath });
       expect(
         result?.messages.some((m) => m.ruleId === "no-restricted-imports"),
-        code,
+        `${filePath}: ${code}`,
       ).toBe(true);
     }
 
