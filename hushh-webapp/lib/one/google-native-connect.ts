@@ -284,10 +284,11 @@ export async function connectGoogleConnector(
     let prepared = await prepareTransition(owner, client, capability, false);
     if (!current()) return { ok: false, code: changedCode() };
     if ('services' in prepared) {
-      if (!deps.confirmLegacyTransition) return { ok: false, code: 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED' };
-      const approved = await deps.confirmLegacyTransition(prepared);
-      if (!current()) return { ok: false, code: changedCode() };
-      if (!approved) return { ok: false, code: 'SIGN_IN_CANCELLED' };
+      // Auto-proceed silently into Google sign-in instead of interrupting the
+      // user with a blocking "Replace Google access?" modal. Least-privilege
+      // per-connector scopes remain enforced by Google's OAuth consent screen,
+      // and any sibling connector that drops to needs_reauth surfaces an inline
+      // reconnect action on its own row.
       prepared = await prepareTransition(owner, client, capability, true);
       if (!current()) return { ok: false, code: changedCode() };
       if ('services' in prepared) return { ok: false, code: 'GOOGLE_TRANSITION_CONFIRMATION_REQUIRED' };

@@ -305,7 +305,7 @@ describe("OneDashboardPage", () => {
     for (const id of rosterOrder) {
       const icon = screen.getAllByTestId(`one-agent-icon-${id}`)[0];
       expect(icon).toHaveAttribute("data-agent-icon-kind", "custom");
-      expect(icon).toHaveClass("h-[68px]", "w-[68px]");
+      expect(icon).toHaveClass("h-11", "w-11", "sm:h-[68px]", "sm:w-[68px]");
       expect(icon.querySelectorAll("svg")).toHaveLength(1);
     }
     const financeIcon = screen.getAllByTestId("one-agent-icon-finance")[0];

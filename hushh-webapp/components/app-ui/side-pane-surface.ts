@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 export type SidePaneSide = "left" | "right";
 
 const POINTER_ACTIVATION_DEDUP_MS = 450;
+const SCRIM_SAME_GESTURE_GUARD_MS = 32;
 
 /** Shared backdrop scrim classes matching SheetOverlay and AgentConnectionsDrawer. */
 export const SIDE_PANE_SCRIM_MOTION_CLASSNAME =
@@ -72,5 +73,34 @@ export function isDuplicateSidePaneClick(
     event.detail > 0 &&
     lastPointerActivationAt > 0 &&
     nowSidePaneTimestamp() - lastPointerActivationAt < POINTER_ACTIVATION_DEDUP_MS
+  );
+}
+
+/**
+ * True when a scrim pointerdown happens inside the same gesture frame that
+ * opened the pane (e.g. a mobile touch trigger flipping the fullscreen scrim
+ * visible synchronously on `pointerdown`).
+ */
+export function isOpeningScrimSameGesture(openedAt: number): boolean {
+  return openedAt > 0 && nowSidePaneTimestamp() - openedAt < SCRIM_SAME_GESTURE_GUARD_MS;
+}
+
+/**
+ * True when a touch tap opened the pane on `pointerdown`, painting the scrim
+ * under the user's finger before `touchend`, so the trailing synthetic `click`
+ * lands on the scrim without a preceding scrim `pointerdown`. Ignoring that
+ * ghost click stops mobile taps from immediately closing the pane they opened.
+ * Keyboard and synthetic unit-test clicks (`detail === 0`) always pass through.
+ */
+export function isOpeningScrimGhostClick(
+  event: Pick<MouseEvent<HTMLElement>, "detail">,
+  openedAt: number,
+  scrimPointerDownAt: number,
+): boolean {
+  return (
+    event.detail > 0 &&
+    openedAt > 0 &&
+    scrimPointerDownAt <= openedAt &&
+    nowSidePaneTimestamp() - openedAt < POINTER_ACTIVATION_DEDUP_MS
   );
 }

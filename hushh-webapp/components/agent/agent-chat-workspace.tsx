@@ -162,6 +162,7 @@ import {
   Send,
   StopSquare,
   User,
+  X,
   Zap,
 } from "@/components/icons";
 
@@ -320,7 +321,11 @@ import {
 import { useNativeDockPort, useNativeDockPorts } from "@/components/agent/native-dock-port";
 import { NativeChatChrome, NativeHistoryClose, NativeHistoryOpener, type NativeChatChromeHandle } from "@/components/app-ui/native-chat-chrome";
 import { useOptionalLocationCommand } from "@/components/agent/location-command-provider";
-import { useOneVoiceLiveEnabled } from "@/lib/one-voice/readiness";
+import {
+  useOneVoiceCommandsEnabled,
+  useOneVoiceLiveEnabled,
+  useOneVoiceReadiness,
+} from "@/lib/one-voice/readiness";
 import { useVoiceSessionStore } from "@/lib/one-voice/session-store";
 import { useAuth } from "@/hooks/use-auth";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
@@ -857,6 +862,14 @@ type HeaderScrollCompactionState = {
   progress: number;
   direction: -1 | 0 | 1;
   directionalDistance: number;
+  splitSection: HTMLElement | null;
+  identityEl: HTMLElement | null;
+  headerEl: HTMLElement | null;
+  lastFormatted: string;
+  lastScrolled: boolean | null;
+  pendingRaf: number;
+  settleTimer: number;
+  settleClearTimer: number;
 };
 
 const headerScrollCompactionStates = new WeakMap<
@@ -866,6 +879,8 @@ const headerScrollCompactionStates = new WeakMap<
 const HEADER_COMPACTION_TRAVEL_PX = 96;
 const HEADER_SCROLLED_TOP_PX = 6;
 const HEADER_SCROLL_JITTER_PX = 0.2;
+const HEADER_SETTLE_IDLE_MS = 140;
+const HEADER_SETTLE_TRANSITION_MS = 240;
 
 function clampHeaderCompaction(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
@@ -899,71 +914,133 @@ export function syncHeaderScrollCompaction(
   options?: { reset?: boolean },
 ) {
   if (!scroller) return;
-  const splitSection = scroller.closest<HTMLElement>("[data-one-chat-split-section]");
-  if (!splitSection) return;
   const scrollTop = Math.max(0, scroller.scrollTop);
-  const existing = options?.reset
+  let state = options?.reset
     ? undefined
     : headerScrollCompactionStates.get(scroller);
 
-  let progress: number;
-  if (!existing) {
-    progress =
+  if (!state) {
+    const previous = headerScrollCompactionStates.get(scroller);
+    if (previous) {
+      if (previous.pendingRaf !== 0 && typeof window !== "undefined") {
+        window.cancelAnimationFrame(previous.pendingRaf);
+      }
+      if (typeof window !== "undefined") {
+        window.clearTimeout(previous.settleTimer);
+        window.clearTimeout(previous.settleClearTimer);
+      }
+    }
+    const splitSection = scroller.closest<HTMLElement>("[data-one-chat-split-section]");
+    if (!splitSection) return;
+    const headerEl = splitSection.querySelector<HTMLElement>(":scope > .agent-chat-header");
+    const identityEl = headerEl?.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]') ?? null;
+    const initialProgress =
       scrollTop <= HEADER_SCROLLED_TOP_PX
         ? 0
         : clampHeaderCompaction(scrollTop / HEADER_COMPACTION_TRAVEL_PX);
-    headerScrollCompactionStates.set(scroller, {
+    state = {
       lastScrollTop: scrollTop,
-      progress,
+      progress: initialProgress,
       direction: 0,
       directionalDistance: 0,
-    });
-  } else if (scrollTop <= HEADER_SCROLLED_TOP_PX) {
-    progress = 0;
-    existing.lastScrollTop = scrollTop;
-    existing.progress = 0;
-    existing.direction = -1;
-    existing.directionalDistance = 0;
+      splitSection,
+      identityEl,
+      headerEl,
+      lastFormatted: "",
+      lastScrolled: null,
+      pendingRaf: 0,
+      settleTimer: 0,
+      settleClearTimer: 0,
+    };
+    headerScrollCompactionStates.set(scroller, state);
   } else {
-    const delta = scrollTop - existing.lastScrollTop;
-    if (Math.abs(delta) < HEADER_SCROLL_JITTER_PX) {
-      progress = existing.progress;
+    if (!state.splitSection?.isConnected) {
+      state.splitSection = scroller.closest<HTMLElement>("[data-one-chat-split-section]");
+      if (!state.splitSection) return;
+      state.headerEl = state.splitSection.querySelector<HTMLElement>(":scope > .agent-chat-header");
+      state.identityEl = state.headerEl?.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]') ?? null;
+    } else if (!state.identityEl?.isConnected) {
+      state.headerEl = state.splitSection.querySelector<HTMLElement>(":scope > .agent-chat-header");
+      state.identityEl = state.headerEl?.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]') ?? null;
+    }
+
+    if (scrollTop <= HEADER_SCROLLED_TOP_PX) {
+      state.lastScrollTop = scrollTop;
+      state.progress = 0;
+      state.direction = -1;
+      state.directionalDistance = 0;
     } else {
-      const direction: -1 | 1 = delta > 0 ? 1 : -1;
-      if (direction !== existing.direction) {
-        existing.direction = direction;
-        existing.directionalDistance = 0;
+      const delta = scrollTop - state.lastScrollTop;
+      if (Math.abs(delta) >= HEADER_SCROLL_JITTER_PX) {
+        const direction: -1 | 1 = delta > 0 ? 1 : -1;
+        if (direction !== state.direction) {
+          state.direction = direction;
+          state.directionalDistance = 0;
+        }
+        state.directionalDistance += Math.abs(delta);
+        state.lastScrollTop = scrollTop;
+        state.progress = clampHeaderCompaction(
+          state.progress + delta / HEADER_COMPACTION_TRAVEL_PX,
+        );
       }
-      existing.directionalDistance += Math.abs(delta);
-      existing.lastScrollTop = scrollTop;
-      progress = clampHeaderCompaction(
-        existing.progress + delta / HEADER_COMPACTION_TRAVEL_PX,
-      );
-      existing.progress = progress;
     }
   }
 
-  const formatted = progress.toFixed(4);
-  const headerEl = splitSection.querySelector<HTMLElement>(":scope > .agent-chat-header");
-  const viewportEl = splitSection.querySelector<HTMLElement>(
-    ':scope > [data-one-transcript-viewport="true"]',
-  );
-  if (headerEl) {
-    // Scope per-frame custom-property updates to the header and viewport mask
-    // directly so scrolling never triggers full-transcript style invalidation.
-    headerEl.style.setProperty("--one-header-compact", formatted);
-    viewportEl?.style.setProperty("--one-header-compact", formatted);
-  } else {
-    splitSection.style.setProperty("--one-header-compact", formatted);
-  }
-  const isScrolled = scrollTop > HEADER_SCROLLED_TOP_PX;
-  if (isScrolled !== (splitSection.getAttribute("data-one-scrolled") === "true")) {
-    if (isScrolled) {
-      splitSection.setAttribute("data-one-scrolled", "true");
-    } else {
-      splitSection.removeAttribute("data-one-scrolled");
+  const activeState = state;
+  const flush = (settling: boolean) => {
+    activeState.pendingRaf = 0;
+    const splitSection = activeState.splitSection;
+    if (!splitSection?.isConnected) return;
+    const p = activeState.progress;
+    const clamped = p <= 0.0005 ? 0 : p >= 0.9995 ? 1 : p;
+    const formatted = clamped.toFixed(4);
+    const target = activeState.identityEl ?? activeState.headerEl ?? splitSection;
+    if (formatted !== activeState.lastFormatted || settling) {
+      activeState.lastFormatted = formatted;
+      if (settling) {
+        target.setAttribute("data-one-header-settling", "true");
+      } else {
+        target.removeAttribute("data-one-header-settling");
+      }
+      // Write strictly to the 2-node GPU identity region (never the transcript
+      // wrapper or header backdrop-filter ancestor) so scrolling stays 120fps.
+      target.style.setProperty("--one-header-compact", formatted);
     }
-  }
+    const isScrolled = activeState.lastScrollTop > HEADER_SCROLLED_TOP_PX;
+    if (isScrolled !== activeState.lastScrolled) {
+      activeState.lastScrolled = isScrolled;
+      if (isScrolled) {
+        splitSection.setAttribute("data-one-scrolled", "true");
+      } else {
+        splitSection.removeAttribute("data-one-scrolled");
+      }
+    }
+    if (typeof window !== "undefined") {
+      window.clearTimeout(activeState.settleClearTimer);
+      if (settling) {
+        activeState.settleClearTimer = window.setTimeout(() => {
+          activeState.settleClearTimer = 0;
+          target.removeAttribute("data-one-header-settling");
+        }, HEADER_SETTLE_TRANSITION_MS);
+      }
+      window.clearTimeout(activeState.settleTimer);
+      if (!settling && p > 0.02 && p < 0.98) {
+        activeState.settleTimer = window.setTimeout(() => {
+          activeState.settleTimer = 0;
+          const cur = activeState.progress;
+          if (cur <= 0.02 || cur >= 0.98) return;
+          activeState.progress =
+            activeState.direction > 0 ? (cur >= 0.25 ? 1 : 0) : (cur <= 0.75 ? 0 : 1);
+          flush(true);
+        }, HEADER_SETTLE_IDLE_MS);
+      }
+    }
+  };
+
+  // Passive scroll events already align with display vsync (60/120Hz), and
+  // `target` is isolated to the 2-node GPU identity pill (never the transcript
+  // wrapper), so flushing directly gives 0ms thumb tracking with zero reflow.
+  flush(false);
 }
 
 function AgentChatSplitSection({
@@ -1159,6 +1236,25 @@ export function AgentChatWorkspace({
   // because a workspace that never opens Puppy must still cost the loopback
   // gateway and the trusted-device list nothing.
   const [puppyEverOpened, setPuppyEverOpened] = useState(false);
+  // Prewarm the retained Puppy shell quietly on browser idle (active={false}
+  // ensures zero loopback/gateway network polling until actually switched to)
+  // so even the very first tap on the Cloud / Local toggle runs strictly on GPU.
+  useEffect(() => {
+    if (puppyEverOpened || !puppyLiveOnBuild || !isCanonicalChatActive || !isVaultUnlocked) {
+      return;
+    }
+    if (typeof window === "undefined") return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(() => setPuppyEverOpened(true), { timeout: 1800 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => setPuppyEverOpened(true), 1200);
+    return () => window.clearTimeout(timer);
+  }, [puppyEverOpened, puppyLiveOnBuild, isCanonicalChatActive, isVaultUnlocked]);
   // One's transcript is hidden with display:none while Puppy is on screen, and
   // a display:none element has no layout box, so the browser discards its
   // scrollTop and it comes back at the top of a long history. Captured on
@@ -1236,15 +1332,16 @@ export function AgentChatWorkspace({
     });
   }, [agentDockOccluder, isCanonicalChatRoute, beginTranscriptProgrammaticScroll]);
   const enterPuppySurface = useCallback(() => {
-    // Unconditional, and not behind a `voiceActive` guard. It is a no-op when
-    // nothing is running, and it is the only shape that also covers the window
-    // where the microphone lease is held but the shared store still reads
-    // "idle": a session that came alive after the switch would be the cloud
-    // agent listening and speaking under a header that says "on your machine",
-    // with its mute and cancel controls inside the hidden composer.
-    requestAgentConversationStop();
+    // Flip the visual GPU cross-slide on Frame 1; run the unconditional voice
+    // stop right after the frame is queued so tapping the Cloud/Local pill
+    // stays 120fps smooth while never leaving a microphone lease behind.
     setPuppyEverOpened(true);
     setAgentSurface("puppy");
+    if (typeof queueMicrotask === "function") {
+      queueMicrotask(() => requestAgentConversationStop());
+    } else {
+      requestAgentConversationStop();
+    }
   }, []);
 
   const chatSessionRef = useRef(new AgentChatSessionEpoch(() => {
@@ -2007,6 +2104,18 @@ export function AgentChatWorkspace({
   const voiceActive = voiceState !== "idle";
   const commandPresentation = useOptionalLocationCommand();
   const liveVoiceEnabled = useOneVoiceLiveEnabled();
+  const voiceCommandsEnabled = useOneVoiceCommandsEnabled();
+  const voiceReadiness = useOneVoiceReadiness();
+  const azureVoiceHosting =
+    voiceReadiness.deploymentTarget === "user_azure" ||
+    voiceReadiness.deploymentTarget === "azure";
+  const voiceUnavailableLabel = liveVoiceEnabled || voiceCommandsEnabled
+    ? undefined
+    : voiceReadiness.status === "unknown" && voiceReadiness.microphoneOwner !== "none"
+      ? "Checking voice connection…"
+      : azureVoiceHosting
+        ? "Live voice unavailable on Azure hosting"
+        : "Live voice unavailable. Type or check Hosting";
   const liveVoiceError = useVoiceSessionStore(state => state.state.error !== null);
   const liveVoicePlaying = useVoiceSessionStore(state => state.state.speaking);
   const showVoiceBar = voiceActive || (liveVoiceEnabled
@@ -10363,8 +10472,45 @@ export function AgentChatWorkspace({
   }, [queuedHandoffPrompt, setQueuedHandoffPrompt]);
 
   // Agent Chat never owns audio. Its microphone affordance delegates to the
-  // persistent Agent Bar, which is the sole owner of command capture.
+  // persistent Agent Bar, which is the sole owner of command capture, while
+  // mirroring Agent Bar's exact unavailability message and Hosting shortcut
+  // when live/command voice is unavailable on the current hosting tier.
   const startConversationalVoice = requestAgentConversation;
+  const openVoiceHostingPanel = useCallback(() => {
+    if (typeof window === "undefined") return;
+    openProfilePane(
+      window.location.pathname,
+      window.location.search,
+      { panel: "hosting", detail: null },
+      { returnsToOrigin: true },
+    );
+  }, []);
+
+  const [voiceUnavailableNotice, setVoiceUnavailableNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!voiceUnavailableLabel && voiceUnavailableNotice) {
+      setVoiceUnavailableNotice(null);
+    }
+  }, [voiceUnavailableLabel, voiceUnavailableNotice]);
+  useEffect(() => {
+    if (!voiceUnavailableNotice) return;
+    const timer = window.setTimeout(() => setVoiceUnavailableNotice(null), 6_000);
+    return () => window.clearTimeout(timer);
+  }, [voiceUnavailableNotice]);
+
+  const handleComposerVoiceAction = useCallback(() => {
+    if (voiceUnavailableLabel) {
+      setVoiceUnavailableNotice(voiceUnavailableLabel);
+      toast.info(voiceUnavailableLabel);
+      return;
+    }
+    const result = startConversationalVoice();
+    if (result === "queued" && !liveVoiceEnabled && !voiceCommandsEnabled) {
+      const fallbackLabel = "Live voice unavailable. Type or check Hosting";
+      setVoiceUnavailableNotice(fallbackLabel);
+      toast.info(fallbackLabel);
+    }
+  }, [liveVoiceEnabled, startConversationalVoice, voiceCommandsEnabled, voiceUnavailableLabel]);
 
   // The single agent bar always works. Before the vault is unlocked it runs the
   // informational tier (help + navigation), so the access banner is a soft,
@@ -11572,7 +11718,7 @@ export function AgentChatWorkspace({
       }
       if (event.action === "send" && !recoveryInspectionPending && !isVoiceConnecting && !voiceActive) return submitComposerText(event.text, { trustedComposer: true });
       else if (event.action === "send-now") return sendImmediately(event.text);
-      else if (event.action === "mic" && canToggleVoice) void startConversationalVoice();
+      else if (event.action === "mic" && canToggleVoice) void handleComposerVoiceAction();
       else if (event.action === "cancel" && stoppableTurn) void (stopActiveTurnRef.current ?? peekActiveAgentTurnSession<AgentMessage>(isVaultUnlocked ? applicationOwnerId : null, vaultSessionEpoch)?.stop)?.();
       else if (event.action === "attachment-edit" && event.attachmentId === "paste" && longPromptAttachment) {
         setTextAttachmentEditorOpen(true);
@@ -11596,24 +11742,54 @@ export function AgentChatWorkspace({
     longPromptAttachment !== null ||
     pendingMediaAttachments.length > 0;
   const composerShowsStop = Boolean(stoppableTurn && (isStreaming || isChatLoading) && !canSend);
+  const voiceUnavailable = Boolean(voiceUnavailableLabel);
+  const rootLeadingVoiceButton = agentVoiceEnabled && compactRootComposer ? (
+    <ShellActionSurface
+      type="button"
+      data-native-voice-control-id="one_voice_agent_chat_start"
+      data-testid="one-voice-agent-chat-start"
+      data-agent-composer-action="mic"
+      data-agent-composer-primary={!voiceUnavailable || undefined}
+      data-voice-unavailable={voiceUnavailable || undefined}
+      className={
+        voiceUnavailable
+          ? "text-[color:var(--app-secondary-label)] opacity-80"
+          : "text-[color:var(--app-accent-fg)]"
+      }
+      disabled={!canToggleVoice}
+      onClick={() => {
+        void handleComposerVoiceAction();
+      }}
+      aria-label="Start voice mode"
+      aria-description={voiceUnavailableLabel}
+      title={voiceUnavailableLabel ?? "Start voice mode"}
+    >
+      <AudioLines className="size-4" />
+    </ShellActionSurface>
+  ) : null;
   const composerActionRail = (
     <>
-      {agentVoiceEnabled && (!compactRootComposer || (!composerHasDraft && !composerShowsStop)) ? (
+      {agentVoiceEnabled && !compactRootComposer ? (
         <ShellActionSurface
           type="button"
           data-native-voice-control-id="one_voice_agent_chat_start"
           data-testid="one-voice-agent-chat-start"
           data-agent-composer-action="mic"
-          data-agent-composer-primary={compactRootComposer || undefined}
-          className={compactRootComposer ? "text-[color:var(--app-accent-fg)]" : "text-[color:var(--ios-account-label)]"}
+          data-voice-unavailable={voiceUnavailable || undefined}
+          className={
+            voiceUnavailable
+              ? "text-[color:var(--app-secondary-label)] opacity-80"
+              : "text-[color:var(--ios-account-label)]"
+          }
           disabled={!canToggleVoice}
           onClick={() => {
-            void startConversationalVoice();
+            void handleComposerVoiceAction();
           }}
           aria-label="Start voice mode"
-          title="Start voice mode"
+          aria-description={voiceUnavailableLabel}
+          title={voiceUnavailableLabel ?? "Start voice mode"}
         >
-          {compactRootComposer ? <AudioLines className="size-4" /> : <ProfilePaneMicrophoneIcon size={20} />}
+          <ProfilePaneMicrophoneIcon size={20} />
         </ShellActionSurface>
       ) : null}
       {composerShowsStop ? (
@@ -12192,7 +12368,7 @@ export function AgentChatWorkspace({
                     aria-label="One's model"
                     aria-busy={modelPreferenceSaving || undefined}
                     title={`Running ${formatOwnerModelDisplayLabel(modelPreference.effective_provider, modelPreference.effective_model)}`}
-                    className="agent-chat-model-picker relative !h-10 !min-h-10 w-auto max-w-[7.5rem] shrink-0 gap-1.5 overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 py-0 text-[12px] font-medium leading-none text-foreground/90 shadow-[var(--app-glass-shadow)] backdrop-blur-xl transition-[background-color,border-color,color] duration-[140ms] active:enabled:duration-0 hover:bg-[color:var(--app-shell-surface-bg-hover)] hover:text-foreground dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:hover:border-white/[0.2] lg:max-w-[9rem] xl:max-w-[13.5rem]"
+                    className="agent-chat-model-picker relative !h-11 !min-h-11 w-auto max-w-[7.5rem] shrink-0 gap-1.5 overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 py-0 text-[12px] font-medium leading-none text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] active:enabled:duration-0 hover:bg-[color:var(--app-shell-surface-bg-hover)] hover:text-foreground dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:hover:border-white/[0.2] lg:max-w-[9rem] xl:max-w-[13.5rem]"
                   >
                     <MaterialRipple variant="none" effect="fade" disableHover disabled={modelPreferenceSaving} />
                     {/* The verified catalog owns labels; Hydrogen preserves full brand denotation with a crisp compact narrow label. */}
@@ -12291,6 +12467,8 @@ export function AgentChatWorkspace({
                 variant="avatar"
                 data-testid="profile-open-button"
                 aria-label="Open Profile"
+                className="!size-11"
+                contentClassName="!size-11"
                 onPointerEnter={requestProfilePanePrewarm}
                 onFocus={requestProfilePanePrewarm}
                 onPointerDown={(event) => {
@@ -12305,7 +12483,7 @@ export function AgentChatWorkspace({
                   requestProfilePaneOpen("tap", event.currentTarget);
                 }}
               >
-                <Avatar className="h-8 w-8">
+                <Avatar className="size-11">
                   {userAvatarUrl ? (
                     <AvatarImage src={userAvatarUrl} alt="" />
                   ) : null}
@@ -12341,73 +12519,80 @@ export function AgentChatWorkspace({
               </Select>
             ) : null} />
 
-          {/* Both transcripts are HIDDEN rather than unmounted, and the
-              symmetry is the point: `hidden` is display:none, so the surface
-              that is not on screen leaves the tab order and the accessibility
-              tree, while a turn already in flight (One's cloud stream, or a
-              local answer that can take tens of seconds) is not destroyed by a
-              glance at the other agent. Puppy is mounted lazily, so a
-              workspace that never opens it costs the loopback gateway and the
-              trusted-device list nothing, and `active` is what stops the
-              hidden one polling and what closes its portalled machine panel,
-              which a `hidden` ancestor cannot reach. Nothing is shared between
-              the two: no message, no history row. */}
-          {puppyEverOpened ? (
-            puppyLiveOnBuild ? (
-              <PuppyOneSurface
-                key={applicationOwnerId ?? "signed-out"}
-                active={isPuppySurface}
-                sharedDock={isCanonicalChatRoute}
-                composerDisabled={isHistoryDrawerOpen}
-                conversations={puppyConversations}
-                activeConversationId={puppyConversationId}
-                onCreateConversation={handleCreateNewPuppyChat}
-                className={cn(!isPuppySurface && "hidden", "lg:px-8")}
-              />
-            ) : null
-          ) : null}
-
-          {isPuppySurface && !puppyLiveOnBuild ? (
-            <section
-              data-testid="puppy-coming-soon-surface"
-              aria-live="polite"
-              className="mx-auto flex min-h-0 flex-1 max-w-md flex-col items-center justify-center gap-3 px-6 py-16 text-center"
-            >
-              <span className="inline-flex items-center rounded-full bg-foreground/[0.06] px-3 py-1 text-xs font-medium text-[var(--app-text-secondary)]">
-                Coming soon
-              </span>
-              <h2 className="text-xl font-semibold tracking-tight text-foreground">
-                Puppy One is coming soon
-              </h2>
-              <p className="text-sm leading-relaxed text-[var(--app-text-secondary)]">
-                Run a private companion model on your own computer, paired directly with One.
-              </p>
-              <div className="mt-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => setAgentSurface("one")}
-                  data-testid="puppy-coming-soon-back"
-                >
-                  Back to One
-                </Button>
-              </div>
-            </section>
-          ) : null}
-
-          {/* One's transcript region is hidden as a WHOLE, not just the
-              scroller inside it. This wrapper is `flex-1` beside Puppy's own
-              `flex-1` surface, so leaving it displayed while only its child
-              went display:none made the empty box take half the column and
-              Puppy One rendered at half height with its composer mid-screen. */}
+          {/* Both transcripts are HIDDEN rather than unmounted inside ONE
+              GPU-composited cross-slide stage so switching between Cloud (One)
+              and Local (Puppy One) animates purely on transform and opacity
+              with zero display:none layout thrash while preserving in-flight
+              turns, accessibility inertness, and zero-network idle prewarm. */}
           <div
-            data-one-transcript-viewport="true"
-            className={cn(
-              "relative min-h-0 flex-1 overflow-hidden",
-              isPuppySurface && "hidden",
-            )}
-            inert={isHistoryDrawerOpen}
+            data-agent-surface-stage="true"
+            data-active-agent-surface={agentSurface}
+            className="relative min-h-0 flex-1 overflow-hidden"
           >
+            {puppyEverOpened ? (
+              <div
+                data-puppy-surface-layer="true"
+                aria-hidden={!isPuppySurface || undefined}
+                inert={isHistoryDrawerOpen || !isPuppySurface}
+                className={cn(
+                  "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] transition-[transform,opacity,visibility] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
+                  isPuppySurface
+                    ? "z-[1] translate-x-0 opacity-100 visible pointer-events-auto"
+                    : "z-0 translate-x-3 opacity-0 invisible pointer-events-none",
+                )}
+              >
+                {puppyLiveOnBuild ? (
+                  <PuppyOneSurface
+                    key={applicationOwnerId ?? "signed-out"}
+                    active={isPuppySurface}
+                    sharedDock={isCanonicalChatRoute}
+                    composerDisabled={isHistoryDrawerOpen || !isPuppySurface}
+                    conversations={puppyConversations}
+                    activeConversationId={puppyConversationId}
+                    onCreateConversation={handleCreateNewPuppyChat}
+                    className="lg:px-8"
+                  />
+                ) : isPuppySurface ? (
+                  <section
+                    data-testid="puppy-coming-soon-surface"
+                    aria-live="polite"
+                    className="mx-auto flex min-h-0 flex-1 max-w-md flex-col items-center justify-center gap-3 px-6 py-16 text-center"
+                  >
+                    <span className="inline-flex items-center rounded-full bg-foreground/[0.06] px-3 py-1 text-xs font-medium text-[var(--app-text-secondary)]">
+                      Coming soon
+                    </span>
+                    <h2 className="text-xl font-semibold tracking-tight text-foreground">
+                      Puppy One is coming soon
+                    </h2>
+                    <p className="text-sm leading-relaxed text-[var(--app-text-secondary)]">
+                      Run a private companion model on your own computer, paired directly with One.
+                    </p>
+                    <div className="mt-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setAgentSurface("one")}
+                        data-testid="puppy-coming-soon-back"
+                      >
+                        Back to One
+                      </Button>
+                    </div>
+                  </section>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div
+              data-one-transcript-viewport="true"
+              aria-hidden={isPuppySurface || undefined}
+              className={cn(
+                "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] transition-[transform,opacity,visibility] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
+                !isPuppySurface
+                  ? "z-[1] translate-x-0 opacity-100 visible pointer-events-auto"
+                  : "z-0 -translate-x-3 opacity-0 invisible pointer-events-none",
+              )}
+              inert={isHistoryDrawerOpen || isPuppySurface}
+            >
             <div
               ref={transcriptRef}
               onScroll={(event) => {
@@ -14130,6 +14315,7 @@ export function AgentChatWorkspace({
               </BrowserTasksTimelineProvider>
               <div ref={messagesEndRef} />
             </div>
+            </div>
           </div>
 
           <AgentDockPortal enabled={isCanonicalChatRoute} active={!isPuppySurface} routeActive={isCanonicalChatActive} visible={!showVoiceBar}>
@@ -14261,6 +14447,40 @@ export function AgentChatWorkspace({
                     </Button>
                   </div>
                 ) : null}
+                {voiceUnavailableNotice && !isPuppySurface && !showVoiceBar ? (
+                  <div
+                    data-testid="agent-chat-voice-unavailable-banner"
+                    role="status"
+                    aria-live="polite"
+                    className="mb-2 flex items-center justify-between gap-2 rounded-full border border-[color:var(--app-glass-border)] bg-background/94 px-3.5 py-1.5 text-xs text-foreground shadow-[0_12px_32px_-20px_rgba(15,23,42,0.35)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint]"
+                  >
+                    <span className="min-w-0 truncate font-medium text-[color:var(--app-secondary-label)]">
+                      {voiceUnavailableNotice}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {voiceUnavailableNotice !== "Checking voice connection…" ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVoiceUnavailableNotice(null);
+                            openVoiceHostingPanel();
+                          }}
+                          className="shrink-0 rounded-full bg-foreground/[0.08] px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.14] dark:bg-white/[0.12] dark:hover:bg-white/[0.18]"
+                        >
+                          Hosting
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        aria-label="Dismiss voice status"
+                        onClick={() => setVoiceUnavailableNotice(null)}
+                        className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+                      >
+                        <X className="size-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
                 {webUpdateAvailable && !isStreaming && !isChatLoading && !nativeDockPorts?.owned ? (
                   <div
                     data-testid="agent-web-update-banner"
@@ -14387,26 +14607,9 @@ export function AgentChatWorkspace({
                           : "bg-foreground/[0.045] shadow-[0_18px_55px_-42px_rgba(0,0,0,0.55)]",
                     )}
                   >
-                    {!nativeDockPorts?.owned ? (
-                      <div
-                        className={
-                          composerExpanded
-                            ? "absolute bottom-3 left-3 z-10 flex items-center sm:bottom-4 sm:left-4"
-                            : "contents"
-                        }
-                      >
-                        <AgentAttachmentLeadingControls
-                          nativeAttachRequest={nativeAttachRequest}
-                          disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
-                          vaultUnlocked={isVaultUnlocked}
-                          ownerId={applicationOwnerId}
-                          vaultKey={vaultKey}
-                          vaultOwnerToken={vaultOwnerToken}
-                          attachmentCount={pendingMediaAttachments.length}
-                          onSelectLocalFiles={handleSelectLocalFiles}
-                          onSelectOneFile={handleSelectOneFile}
-                          onRequireVault={() => setVaultDialogOpen(true)}
-                        />
+                    {rootLeadingVoiceButton ? (
+                      <div className="agent-chat-composer-actions flex shrink-0 items-center">
+                        {rootLeadingVoiceButton}
                       </div>
                     ) : null}
                     <div
@@ -14480,7 +14683,22 @@ export function AgentChatWorkspace({
                               : "flex shrink-0 items-center gap-1.5"
                           }
                         >
-                          <div className="agent-chat-composer-actions flex items-center gap-1">
+                          <div className="agent-chat-composer-actions flex items-center gap-0.5">
+                            {!nativeDockPorts?.owned ? (
+                              <AgentAttachmentLeadingControls
+                                popoverAlign="end"
+                                nativeAttachRequest={nativeAttachRequest}
+                                disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
+                                vaultUnlocked={isVaultUnlocked}
+                                ownerId={applicationOwnerId}
+                                vaultKey={vaultKey}
+                                vaultOwnerToken={vaultOwnerToken}
+                                attachmentCount={pendingMediaAttachments.length}
+                                onSelectLocalFiles={handleSelectLocalFiles}
+                                onSelectOneFile={handleSelectOneFile}
+                                onRequireVault={() => setVaultDialogOpen(true)}
+                              />
+                            ) : null}
                             {composerActionRail}
                           </div>
                         </div>

@@ -49,6 +49,15 @@ export type BottomShellModel = {
 const BOTTOM_SCROLL_TRANSFORM =
   "translate3d(0, calc(var(--bottom-chrome-progress, 0) * var(--bottom-nav-travel, 0px)), 0)";
 
+// Extra GPU slide + opacity ramp scoped strictly to the navigation pill slot so
+// when the composer parks gently at the bottom safe area (progress = 1), 0px of
+// the white bottom navigation pill, border, or shadow peeks inside the safe-area
+// inset padding (`pb-[max(0.75rem,var(--app-safe-area-bottom-effective))]`).
+const BOTTOM_NAV_SLOT_TRANSFORM =
+  "translate3d(0, calc(var(--bottom-chrome-progress, 0) * (max(0.75rem, var(--app-safe-area-bottom-effective, 0px)) + 20px)), 0)";
+const BOTTOM_NAV_SLOT_OPACITY =
+  "clamp(0, calc(1 - var(--bottom-chrome-progress, 0) * 1.45), 1)";
+
 function isComposerOrEditableShellTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return Boolean(
@@ -242,7 +251,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         {/* The one column both bars fill. Neither bar sets its own width. */}
         <div
           data-bottom-shell-motion-stack
-          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1.5 transform-gpu will-change-transform [backface-visibility:hidden] [contain:layout_style] active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
+          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1.5 transform-gpu will-change-transform [backface-visibility:hidden] [contain:layout_style] [[data-bottom-chrome-settling="true"]_&]:transition-transform [[data-bottom-chrome-settling="true"]_&]:duration-[220ms] [[data-bottom-chrome-settling="true"]_&]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
           style={{
             transform: model.navigationHidden
               ? undefined
@@ -261,7 +270,15 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
           <div
             ref={navigationSlotRef}
             data-bottom-shell-navigation-slot
-            className="flex w-full justify-center"
+            className='flex w-full justify-center transform-gpu will-change-[transform,opacity] [backface-visibility:hidden] [[data-bottom-chrome-hidden="true"]_&]:invisible [[data-bottom-chrome-hidden="true"]_&]:pointer-events-none [[data-bottom-chrome-settling="true"]_&]:transition-[transform,opacity] [[data-bottom-chrome-settling="true"]_&]:duration-[220ms] [[data-bottom-chrome-settling="true"]_&]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
+            style={
+              model.navigationHidden
+                ? undefined
+                : {
+                    transform: BOTTOM_NAV_SLOT_TRANSFORM,
+                    opacity: BOTTOM_NAV_SLOT_OPACITY,
+                  }
+            }
           >
             <Navbar
               shellNavigationHidden={model.navigationHidden}

@@ -168,7 +168,7 @@ function CareerWorkspace({ auth, vault }: { auth: ReturnType<typeof useAuth>; va
         />
       </AppPageHeaderRegion>
 
-      <AppPageContentRegion className="space-y-4 pb-24 pt-0">
+      <AppPageContentRegion className="space-y-4 pt-0">
         {!ready ? (
           <p className="px-1 text-sm text-muted-foreground">Unlock your vault to see your resume.</p>
         ) : (

@@ -10,6 +10,7 @@ import { Capacitor } from "@capacitor/core";
 import { HushhOAuthReturn } from "@/lib/capacitor/oauth-return";
 import { rememberRefreshedMcpCatalog } from "@/lib/connections/custom-mcp-catalog-handoff";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { purgePrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
 import { dispatchPkmDomainChanged } from "@/lib/pkm/pkm-domain-change-events";
 vi.mock("@/lib/services/external-connector-service", () => ({
   ExternalConnectorService: { refreshMcpCatalog: vi.fn(), verifyStripeAccount: vi.fn(), privateMcpOAuth: vi.fn() },
@@ -41,6 +42,7 @@ const access = { userId: "synthetic-owner", vaultKey: "synthetic-key", vaultOwne
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.resetAllMocks();
+  purgePrivateGoogleConnectorStatuses();
   publishValidatedAuthSessionOwner(access.userId);
   vi.mocked(loadCustomConnectorConfigurations).mockResolvedValue([]);
   vi.mocked(loadCustomConnectorSnapshot).mockImplementation(async (ownerAccess) => ({

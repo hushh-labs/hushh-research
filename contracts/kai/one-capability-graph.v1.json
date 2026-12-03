@@ -62715,14 +62715,10 @@
   "semantic_diff": {
     "added": [],
     "breaking": [],
-    "changed": [
-      "actions:one.scheduled_tasks.open"
-    ],
+    "changed": [],
     "compatible": [],
-    "deprecated": [
-      "actions:one.scheduled_tasks.open"
-    ],
-    "from_revision": "b7ad52dc97b7ca88",
+    "deprecated": [],
+    "from_revision": null,
     "migrated": [],
     "removed": []
   },

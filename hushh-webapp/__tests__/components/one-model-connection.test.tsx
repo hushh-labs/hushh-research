@@ -26,7 +26,7 @@ describe("OneModelConnection", () => {
     expect(azureGroup).toBeVisible();
     expect(azureGroup.querySelector('svg[data-brand-mark="microsoft-azure"]')).toHaveAttribute(
       "data-brand-tone",
-      "monochrome",
+      "brand",
     );
   });
 
@@ -73,8 +73,7 @@ describe("OneModelConnection", () => {
     const geminiMark = screen
       .getByTestId("agent-chat-model-connection")
       .querySelector('svg[data-brand-mark="gemini"]');
-    expect(geminiMark).toHaveAttribute("data-brand-tone", "monochrome");
-    expect(geminiMark?.querySelector("path")).toHaveAttribute("fill", "currentColor");
+    expect(geminiMark).toHaveAttribute("data-brand-tone", "brand");
 
     rerender(
       <OneModelConnection

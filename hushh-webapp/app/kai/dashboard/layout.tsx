@@ -10,7 +10,7 @@ export default function KaiDashboardLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <section className="w-full pb-24">
+    <section className="w-full">
       {children}
     </section>
   );
