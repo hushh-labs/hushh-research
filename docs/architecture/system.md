@@ -1,29 +1,42 @@
 # How Private Agent One works
 
-[Architecture](README.md) · [Product principles](../product/principles/README.md) · [Documentation](../README.md)
+[Architecture](README.md) · [Product overview](../product/README.md) · [Documentation](../README.md)
 
-The Web, iOS, and Android clients deliver one unified experience on `one.hussh.si`. The zero-knowledge control plane coordinates identity, consent, and placement without ever seeing plaintext personal information. **One** executes inside an isolated single-container sovereign runtime, invoking bounded specialist tools rather than giving any model unrestricted access to your accounts or vault.
+Every part of **`hussh` One** is designed around one simple rule: **your private information stays encrypted with keys only you hold, and nothing leaves your vault without your explicit consent.**
+
+1. **Your Device (`one.hussh.si` on Web, iOS, Android):** Unlocks your encrypted vault locally in memory and caches encrypted reads on-device so chats, files, and notes open instantly.
+2. **Zero-Knowledge Control Plane:** Coordinates sign-in (`id.hussh.si`), consent grants, and waking sleeping agents without ever holding your decryption keys or reading plaintext.
+3. **Isolated Agent One Runtime:** Runs **One** and its specialists (`Kai` for finance, Mail, Calendar, Files, Browser, Terminal, Live Voice) inside a single-use Managed Sandbox, your own cloud (BYOC), or your own computer (`Puppy`).
+4. **Out-of-Sandbox Sentinel Egress:** Mediates every external network call outside your agent container so user pods never store raw platform credentials.
 
 ## Visual Map
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/one-how-it-works-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/one-how-it-works-light.png" />
+    <img alt="How hussh One protects your information across Your Device, Isolated Agent One, and Approved Services" src="../assets/brand/one-how-it-works-light.png" width="100%" />
+  </picture>
+</p>
+
 ```mermaid
 flowchart TB
-  client["Clients<br/>Web · iOS · Android"]
-  replica["Encrypted Local Replica<br/>Sub-150ms Passive Reads"]
-  control["Zero-Knowledge Control Plane<br/>Identity · PCHP Consent · Wake"]
+  client["Your Device<br/>Web · iOS · Android"]
+  replica["Encrypted Local Read Cache<br/>Sub-150ms Passive Reads"]
+  control["Zero-Knowledge Control Plane<br/>Identity · Consent · Wake"]
   edge["Stateless TLS Edge Gateway<br/>12h Session · Fast Self-Heal"]
-  runtime["Isolated Sovereign Runtime<br/>Confidential Sandbox · BYOC · Local Puppy"]
-  pkm["Zero-Knowledge Encrypted PKM Mirror<br/>Sub-50ms Sync · Zero-Wake Sharing & MCP"]
+  runtime["Isolated Agent One Runtime<br/>Managed Sandbox · BYOC · Puppy"]
+  pkm["Encrypted PKM Mirror<br/>Sub-50ms Sync · Zero-Wake Sharing"]
   storage["Owner Encrypted Storage"]
-  sentinel["Stateless Sentinel Egress + Audit"]
-  services["Opted-In Models & Services"]
+  sentinel["Stateless Sentinel Proxy + Audit"]
+  services["Only Approved Models & Services"]
 
   client --> replica
   replica <--> pkm
   client --> control
   client <--> edge
   edge --> runtime
-  control -->|"Signed coordination"| runtime
+  control -->|"Zero-content wake"| runtime
   runtime <--> pkm
   runtime --> storage
   runtime --> sentinel
@@ -34,23 +47,23 @@ flowchart TB
 
 | Component | Owns | Never holds |
 | --- | --- | --- |
-| **Clients (`one.hussh.si`)** | Local vault unlock, encrypted IndexedDB read replica (`0ms to 150ms`), client-side encryption, and user review | Authority from UI visibility alone |
-| **Zero-knowledge control plane** | Identity (`id.hussh.si`), placement, PCHP consent grants, zero-content wake doorbells, and settlement | Permission to read owner plaintext |
-| **Encrypted PKM Mirror** | Owner-encrypted ciphertext for `<50ms` cross-device sync, scoped MCP exports, and Scope Paid Sharing without waking sleeping pods | Any `hussh`-held vault decryption key |
-| **Single-container sovereign runtime** | `One` and bounded specialists (`Kai`, Mail, Calendar, Drive, Files, Browser, Terminal, Live Voice) inside a `2 vCPU / 4 GiB` container (`$0` asleep) | Shared-hub fallback for private pod state |
-| **Stateless Sentinel egress gate** | Out-of-sandbox destination allowlisting, HMAC-chained audit logs, and stateless operator-key mediation outside user pods | User tokens or plaintext payloads |
+| **Clients (`one.hussh.si`)** | Local vault unlock, encrypted local read cache (`0ms to 150ms`), client-side encryption, and user review | Authority from UI visibility alone |
+| **Zero-knowledge control plane** | Identity (`id.hussh.si`), placement, revocable consent grants, zero-content wake signals, and settlement | Permission to read owner plaintext |
+| **Encrypted PKM Mirror** | Owner-encrypted ciphertext for `<50ms` cross-device sync, scoped MCP exports, and sharing without waking sleeping pods | Any `hussh`-held vault decryption key |
+| **Isolated Agent One runtime** | `One` and bounded specialists (`Kai`, Mail, Calendar, Files, Browser, Terminal, Live Voice) inside a `2 vCPU / 4 GiB` container (`$0` asleep) | Shared-hub fallback for private pod state |
+| **Stateless Sentinel egress proxy** | Out-of-sandbox destination allowlisting, HMAC-chained audit logs, and stateless credential mediation outside user pods | User tokens or plaintext payloads |
 
-## A turn through the system
+## Follow a single request from start to finish
 
-1. **Instant local read:** Your device unlocks your vault in volatile memory and renders Chats, Files, and Personal Wiki in `0ms to 150ms` from its encrypted IndexedDB replica without waiting on cloud compute.
-2. **Direct private execution:** Active turns route over 12-hour placement-bound sessions through the stateless TLS Edge Gateway into your isolated runtime while sandboxes pre-warm silently.
-3. **Bounded specialist delegation:** **One** selects a specialist or tool through its Google ADK agent tree. Every tool verifies consent, owner binding, and current state before acting; consequential effects require explicit confirmation.
+1. **Open the app:** Your device unlocks your vault in volatile memory and renders Chats, Files, and Personal Wiki in `0ms to 150ms` from its encrypted local cache without waiting on cloud compute.
+2. **Ask One to act:** Active turns connect directly through the stateless TLS Edge Gateway into your isolated runtime while sandboxes pre-warm silently in the background.
+3. **Bounded specialist execution:** **One** delegates to the right specialist tool (`Kai`, Mail, Files, Browser, Terminal) after verifying your consent scope. Consequential external actions pause for your explicit confirmation.
 
 Explore the [runtime view](views/runtime.md), [information boundaries](views/information-boundary.md), [deployment view](views/deployment.md), and [hosting module](modules/hosting.md).
 
-## Identity and naming
+## Naming clarity
 
-The root agent is **One**; **Kai** is its finance specialist. Some internal implementation identifiers retain legacy names for backward compatibility and do not represent a separate top-level product.
+The root private agent is **One**; **Kai** is its finance specialist. Some internal code identifiers keep legacy names for backward compatibility and do not represent a separate top-level product.
 
 <details>
 <summary><strong>For coding agents: system seams and verification</strong></summary>
