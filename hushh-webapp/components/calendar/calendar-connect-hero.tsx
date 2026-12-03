@@ -63,12 +63,14 @@ export function CalendarConnectHero({
   return (
     <section
       aria-labelledby="calendar-connect-title"
-      className={`${presentationStyles.setup} mx-auto flex w-full max-w-[420px] flex-col items-center text-center md:max-w-[480px]`}
+      className={`${presentationStyles.setup} mx-auto flex w-full max-w-[420px] flex-col items-center pb-8 text-center md:max-w-[480px]`}
       data-testid="calendar-connect-hero"
     >
-      <CalendarConnectIllustration />
+      <div className="w-full max-w-[340px] md:max-w-[376px]">
+        <CalendarConnectIllustration />
+      </div>
 
-      <h1 id="calendar-connect-title" className="ui-text-agent-title mt-4">
+      <h1 id="calendar-connect-title" className="ui-text-agent-title mt-3">
         Bring your schedule{" "}
         <br />
         into One.
@@ -85,7 +87,7 @@ export function CalendarConnectHero({
         size="prominent"
         disabled={busy}
         onClick={onConnect}
-        className="mx-auto mt-6 w-full max-w-[244px] shrink-0 bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent-hover)]"
+        className="mx-auto mt-4 w-full max-w-[244px] shrink-0 bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent-hover)]"
         data-voice-control-id="open_calendar_connector"
         data-voice-action-id={
           journeyVariant === "onboarding" ? "setup.connect_calendar" : undefined

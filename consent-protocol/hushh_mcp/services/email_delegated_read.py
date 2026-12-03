@@ -140,9 +140,20 @@ class MailReadOffer(BaseModel):
     mailbox: Literal["inbox", "sent", "anywhere"]
     message_ids: list[str] = Field(min_length=1, max_length=25)
     thread_ids: list[str] = Field(default_factory=list, max_length=25)
+    ordinal_accounts: list[str] = Field(default_factory=list, max_length=25)
     created_at_ms: int = Field(ge=1)
     selected_ordinal: int | None = Field(default=None, ge=1, le=25)
     pod_credential_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+
+    @field_validator("ordinal_accounts")
+    @classmethod
+    def valid_ordinal_accounts(cls, values: list[str]) -> list[str]:
+        if any(
+            not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", value)
+            for value in values
+        ):
+            raise ValueError("invalid_mail_offer_accounts")
+        return values
 
     @field_validator("message_ids")
     @classmethod
@@ -176,6 +187,13 @@ class MailReadOffer(BaseModel):
             return self.thread_ids[ordinal - 1]
         if len(self.thread_ids) == 1 and ordinal == self.selected_ordinal:
             return self.thread_ids[0]
+        return None
+
+    def account_id_at(self, ordinal: int) -> str | None:
+        if 1 <= ordinal <= len(self.ordinal_accounts):
+            return self.ordinal_accounts[ordinal - 1]
+        if len(self.ordinal_accounts) == 1 and ordinal == self.selected_ordinal:
+            return self.ordinal_accounts[0]
         return None
 
 
@@ -217,6 +235,9 @@ def make_mail_read_offer(raw: Any, *, owner_id: str, conversation_id: str) -> di
     raw_threads = raw.get("thread_ids")
     if isinstance(raw_threads, list) and raw_threads:
         payload["thread_ids"] = raw_threads
+    raw_accounts = raw.get("ordinal_accounts")
+    if isinstance(raw_accounts, list) and raw_accounts:
+        payload["ordinal_accounts"] = raw_accounts
     try:
         offer = MailReadOffer.model_validate(payload)
     except (ValidationError, TypeError, ValueError):
@@ -224,6 +245,8 @@ def make_mail_read_offer(raw: Any, *, owner_id: str, conversation_id: str) -> di
     dumped = offer.model_dump(mode="json")
     if not dumped.get("thread_ids"):
         dumped.pop("thread_ids", None)
+    if not dumped.get("ordinal_accounts"):
+        dumped.pop("ordinal_accounts", None)
     return dumped
 
 

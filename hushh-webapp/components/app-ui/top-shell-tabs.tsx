@@ -289,10 +289,11 @@ export function TopShellTabs({
               aria-current={isActive ? "page" : undefined}
               tabIndex={isActive ? 0 : -1}
               className={cn(
-                "relative z-10 flex h-full flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
-                usesCompactLabels && "min-w-0 px-0.5 sm:px-3",
-                tabSet.id === "consent" && "min-w-0 px-0.5 sm:px-3",
-                tabSet.id === "calendar" && "min-w-0 px-1 sm:px-3",
+                "relative z-10 flex h-full min-w-0 flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
+                usesCompactLabels && "px-0.5 sm:px-3",
+                tabSet.id === "consent" && "px-0.5 sm:px-3",
+                tabSet.id === "calendar" && "px-1 sm:px-3",
+                tabSet.id === "connect-views" && "px-1 text-[11.5px] tracking-[-0.015em] sm:px-3 sm:text-[13px] sm:tracking-normal",
               )}
               onClick={() => selectIndex(index, false)}
               onKeyDown={(event) => {
@@ -331,7 +332,18 @@ export function TopShellTabs({
                       : "text-[color:var(--app-label)] hover:text-current",
                 )}
               >
-                {tabSet.id === "consent" && tab.label === "Connections" ? <>Connec<wbr />tions</> : tab.label}
+                {tabSet.id === "consent" && tab.label === "Connections" ? (
+                  <>Connec<wbr />tions</>
+                ) : tab.compactLabel ? (
+                  <>
+                    <span className="sm:hidden" aria-hidden="true">
+                      {tab.compactLabel}
+                    </span>
+                    <span className="sr-only sm:not-sr-only">{tab.label}</span>
+                  </>
+                ) : (
+                  tab.label
+                )}
               </span>
             </button>
           );

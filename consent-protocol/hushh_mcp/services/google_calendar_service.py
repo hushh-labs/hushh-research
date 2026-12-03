@@ -653,11 +653,64 @@ class GoogleCalendarService:
         return start, end
 
     @staticmethod
+    def _extract_drive_file_id_from_url(file_url: str | None) -> str | None:
+        if not isinstance(file_url, str) or not file_url:
+            return None
+        match = re.search(
+            r"https://(?:docs|drive)\.google\.com/(?:document|spreadsheets|presentation|file)/d/([A-Za-z0-9_-]{10,128})(?:/|\?|$)",
+            file_url.strip(),
+        )
+        if match:
+            return match.group(1)
+        query_match = re.search(
+            r"https://drive\.google\.com/open\?(?:[^#]*&)?id=([A-Za-z0-9_-]{10,128})(?:&|#|$)",
+            file_url.strip(),
+        )
+        return query_match.group(1) if query_match else None
+
+    @staticmethod
     def _event_summary(event: dict[str, Any]) -> dict[str, Any]:
         conference_data = _mapping(event.get("conferenceData"))
         meeting = _event_meeting(event)
         conference_request = _mapping(conference_data.get("createRequest"))
         conference_status = _mapping(conference_request.get("status"))
+        organizer = _mapping(event.get("organizer"))
+        raw_attendees = [item for item in (event.get("attendees") or []) if isinstance(item, dict)]
+        self_attendee = next((item for item in raw_attendees if item.get("self") is True), None)
+        is_organizer = organizer.get("self") is True or bool(
+            self_attendee and self_attendee.get("organizer") is True
+        )
+        self_response_status = (
+            str(self_attendee.get("responseStatus") or "").strip() or None
+            if self_attendee
+            else None
+        )
+        is_invitation = bool(not is_organizer and self_attendee is not None)
+        artifact_refs = [
+            {
+                "file_id": (
+                    item.get("fileId")
+                    if isinstance(item.get("fileId"), str) and item.get("fileId").strip()
+                    else GoogleCalendarService._extract_drive_file_id_from_url(
+                        item.get("fileUrl") if isinstance(item.get("fileUrl"), str) else None
+                    )
+                ),
+                "mime_type": item.get("mimeType"),
+                **(
+                    {"title": str(item.get("title") or "").strip()[:200]}
+                    if item.get("title")
+                    else {}
+                ),
+                **(
+                    {"file_url": str(item.get("fileUrl") or "").strip()[:500]}
+                    if item.get("fileUrl")
+                    else {}
+                ),
+            }
+            for item in (event.get("attachments") or [])
+            if isinstance(item, dict)
+            and (isinstance(item.get("fileId"), str) or isinstance(item.get("fileUrl"), str))
+        ]
         return {
             "id": event.get("id"),
             "etag": event.get("etag"),
@@ -669,6 +722,9 @@ class GoogleCalendarService:
             "status": event.get("status"),
             "event_type": event.get("eventType"),
             "organizer": event.get("organizer"),
+            "is_organizer": is_organizer,
+            "is_invitation": is_invitation,
+            "self_response_status": self_response_status,
             "creator": event.get("creator") if isinstance(event.get("creator"), dict) else None,
             "reminders": event.get("reminders")
             if isinstance(event.get("reminders"), dict)
@@ -676,33 +732,28 @@ class GoogleCalendarService:
             "recurrence": event.get("recurrence")
             if isinstance(event.get("recurrence"), list)
             else [],
-            "can_decline": not _mapping(event.get("organizer")).get("self")
+            "is_recurring": bool(event.get("recurringEventId") or event.get("recurrence")),
+            "can_decline": not organizer.get("self")
             and not event.get("attendeesOmitted")
-            and any(
-                isinstance(item, dict) and item.get("self") and not item.get("organizer")
-                for item in event.get("attendees", [])
-            ),
+            and any(item.get("self") and not item.get("organizer") for item in raw_attendees),
             "attendees": [
                 {
                     "email": item.get("email"),
                     "response_status": item.get("responseStatus"),
                     "display_name": item.get("displayName"),
                     "self": item.get("self") is True,
+                    "organizer": item.get("organizer") is True,
                     "resource": item.get("resource") is True,
                     # A decline note is shown only to the person who wrote it and to
                     # the organiser it was written for; no other guest sees it.
                     "comment": (
                         str(item.get("comment") or "")[:500]
                         if item.get("responseStatus") == "declined"
-                        and (
-                            item.get("self") is True
-                            or _mapping(event.get("organizer")).get("self") is True
-                        )
+                        and (item.get("self") is True or organizer.get("self") is True)
                         else None
                     ),
                 }
-                for item in event.get("attendees", [])
-                if isinstance(item, dict)
+                for item in raw_attendees
             ],
             "html_link": event.get("htmlLink"),
             "conference_id": (
@@ -715,11 +766,18 @@ class GoogleCalendarService:
                 == "hangoutsMeet"
                 else None
             ),
-            "artifact_refs": [
-                {"file_id": item["fileId"], "mime_type": item.get("mimeType")}
-                for item in (event.get("attachments") or [])
-                if isinstance(item, dict) and isinstance(item.get("fileId"), str)
-            ],
+            "has_attachments": bool(artifact_refs),
+            "artifact_refs": artifact_refs,
+            "source": (
+                {
+                    "title": str(event["source"].get("title") or "").strip()[:200] or None,
+                    "url": str(event["source"].get("url") or "").strip()[:500] or None,
+                }
+                if isinstance(event.get("source"), dict)
+                and (event["source"].get("title") or event["source"].get("url"))
+                else None
+            ),
+            "created": event.get("created"),
             "conference_url": meeting[0] if meeting else None,
             "conference_name": meeting[1] if meeting else None,
             "conference_status": conference_status.get("statusCode") or None,
@@ -987,9 +1045,32 @@ class GoogleCalendarService:
         )
         if response.get("id") != event_id:
             raise GoogleConnectionError("Calendar event is unavailable", status_code=502)
+        summary = self._event_summary(response)
+        recurring_master_id = response.get("recurringEventId")
+        if (
+            isinstance(recurring_master_id, str)
+            and recurring_master_id.strip()
+            and not summary.get("recurrence")
+        ):
+            try:
+                master = await self._request(
+                    user_id=user_id,
+                    method="GET",
+                    path=f"/calendars/{quote(calendar_id, safe='')}/events/{quote(recurring_master_id.strip(), safe='')}",
+                    params={"fields": "recurrence"},
+                    access="read",
+                    expected_binding=expected_binding,
+                )
+                if isinstance(master, dict) and isinstance(master.get("recurrence"), list):
+                    summary["recurrence"] = [
+                        str(rule) for rule in master["recurrence"] if isinstance(rule, str)
+                    ]
+                    summary["is_recurring"] = True
+            except Exception:  # noqa: BLE001 - best-effort master RRULE enrichment only
+                pass
         return {
             "calendar_id": calendar_id,
-            "event": {**self._event_summary(response), "calendar_id": calendar_id},
+            "event": {**summary, "calendar_id": calendar_id},
         }
 
     async def freebusy(

@@ -14,30 +14,124 @@ import type {
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 
-export const MAX_VAULT_STATEMENT_PDF_BYTES = 4 * 1024 * 1024;
+export const MAX_VAULT_BLOB_BYTES = 12 * 1024 * 1024;
+export const MAX_VAULT_STATEMENT_PDF_BYTES = MAX_VAULT_BLOB_BYTES;
+export const PRIVATE_FILES_ROOT_PARENT = "root";
 const MAX_INLINE_PKM_STATEMENT_BLOBS = 3;
 const BASE64_CHUNK_BYTES = 8_192;
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // "%PDF-"
+const RECOVERY_KEY_FILE_RE = /^hushh[-_ ]?recovery[-_ ]?key(?:\.[^.]+)?$/i;
+
+function isSensitiveRecoveryKeyFile(fileName?: string | null): boolean {
+  const base = String(fileName ?? "").trim().split(/[\\/]/).pop() ?? "";
+  return RECOVERY_KEY_FILE_RE.test(base);
+}
+
+const EXTENSION_MIME_MAP: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".csv": "text/csv",
+  ".json": "application/json",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".zip": "application/zip",
+};
+
+export function inferVaultBlobMimeType(fileName?: string | null, explicitType?: string | null): string {
+  const cleanedExplicit = String(explicitType ?? "").trim().toLowerCase().split(";")[0]?.trim() || "";
+  if (cleanedExplicit && cleanedExplicit !== "application/octet-stream") {
+    return cleanedExplicit;
+  }
+  const lower = String(fileName ?? "").trim().toLowerCase();
+  const dotIdx = lower.lastIndexOf(".");
+  if (dotIdx >= 0) {
+    const ext = lower.slice(dotIdx);
+    if (EXTENSION_MIME_MAP[ext]) return EXTENSION_MIME_MAP[ext];
+  }
+  return cleanedExplicit || "application/octet-stream";
+}
+
+export function isPdfVaultBlob(fileName?: string | null, mimeType?: string | null): boolean {
+  const lowerName = String(fileName ?? "").trim().toLowerCase();
+  const lowerMime = String(mimeType ?? "").trim().toLowerCase();
+  return lowerMime === "application/pdf" || lowerName.endsWith(".pdf");
+}
+
+export function isInlinePreviewableVaultBlob(mimeType?: string | null, fileName?: string | null): boolean {
+  const resolved = inferVaultBlobMimeType(fileName, mimeType);
+  return (
+    resolved === "application/pdf" ||
+    resolved.startsWith("image/") ||
+    resolved.startsWith("text/") ||
+    resolved === "application/json"
+  );
+}
+
+export interface VaultFilesAuthContext {
+  userId?: string | null;
+  vaultKey?: string | null;
+  vaultOwnerToken?: string | null;
+}
+
+async function withPrivateFilesAccess<T>(
+  auth: VaultFilesAuthContext | undefined,
+  run: () => Promise<T>,
+): Promise<T | null> {
+  if (activeFilesAccess()) {
+    return run();
+  }
+  if (!auth?.userId || !auth?.vaultKey || !auth?.vaultOwnerToken) {
+    return null;
+  }
+  const controller = new AbortController();
+  try {
+    const { withUnlockedFilesConnection } = await import("@/lib/files/use-files-connection");
+    return await withUnlockedFilesConnection(
+      {
+        userId: auth.userId,
+        vaultKey: auth.vaultKey,
+        vaultOwnerToken: auth.vaultOwnerToken,
+        signal: controller.signal,
+      },
+      async () => run(),
+    );
+  } catch {
+    return null;
+  }
+}
 
 export interface VerifiedStatementPdf {
   fileId: string;
   fileName: string;
+  mimeType: string;
   bytes: number;
   sha256: string;
   institution: string;
   scopeLabel: string;
+  blobBytes: Uint8Array<ArrayBuffer>;
   pdfBytes: Uint8Array<ArrayBuffer>;
+  blobBase64: string;
   pdfBase64: string;
 }
 
 export interface DecryptedVaultBlobDocument {
   fileId: string;
   fileName: string;
-  mimeType: "application/pdf";
+  mimeType: string;
   bytes: number;
   sha256: string;
   institution: string | null;
   scopeLabel: string;
+  blobBytes: Uint8Array<ArrayBuffer>;
   pdfBytes: Uint8Array<ArrayBuffer>;
   ownerIdentity?: {
     displayName?: string | null;
@@ -49,6 +143,7 @@ export interface DecryptedVaultBlobDocument {
 export interface SavedVaultStatementCandidate {
   id: string;
   fileName: string;
+  mimeType: string;
   bytes: number;
   sha256: string;
   institution: string;
@@ -144,48 +239,58 @@ async function readBlobArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
   return new Response(blob).arrayBuffer();
 }
 
-export async function readAndVerifyStatementPdf(
+export async function readAndVerifyVaultBlob(
   input: File | Uint8Array,
-  options: { fileName: string; institution?: string | null },
+  options: { fileName: string; mimeType?: string | null; institution?: string | null },
 ): Promise<VerifiedStatementPdf> {
-  let pdfBytes: Uint8Array<ArrayBuffer>;
+  let blobBytes: Uint8Array<ArrayBuffer>;
+  let explicitMime = options.mimeType ?? null;
   if (input instanceof Uint8Array) {
     const copy = new ArrayBuffer(input.byteLength);
-    pdfBytes = new Uint8Array(copy);
-    pdfBytes.set(input);
+    blobBytes = new Uint8Array(copy);
+    blobBytes.set(input);
   } else {
+    if (!explicitMime && input.type) explicitMime = input.type;
     const rawBuffer = await readBlobArrayBuffer(input);
     const copy = new ArrayBuffer(rawBuffer.byteLength);
-    pdfBytes = new Uint8Array(copy);
-    pdfBytes.set(new Uint8Array(rawBuffer));
+    blobBytes = new Uint8Array(copy);
+    blobBytes.set(new Uint8Array(rawBuffer));
   }
 
-  if (pdfBytes.byteLength < PDF_MAGIC.length) {
-    throw new Error("Selected file is empty or is not a valid PDF document.");
+  if (blobBytes.byteLength <= 0) {
+    throw new Error("Selected file is empty and cannot be shared.");
   }
-  if (pdfBytes.byteLength > MAX_VAULT_STATEMENT_PDF_BYTES) {
-    throw new Error("PDF exceeds the 4 MB Vault Blob release limit.");
-  }
-  if (!hasPdfMagicHeader(pdfBytes)) {
-    throw new Error("Only official PDF statements (%PDF-) can be sealed and shared.");
+  if (blobBytes.byteLength > MAX_VAULT_BLOB_BYTES) {
+    throw new Error("File exceeds the 12 MB Vault Blob release limit.");
   }
 
-  const sha256 = await sha256Hex(pdfBytes);
+  const safeFileName = (options.fileName || "vault-file").trim().slice(0, 180) || "vault-file";
+  const mimeType = inferVaultBlobMimeType(safeFileName, explicitMime);
+  if (isPdfVaultBlob(safeFileName, mimeType) && !hasPdfMagicHeader(blobBytes)) {
+    throw new Error("Selected PDF file is invalid or corrupted (%PDF- header missing).");
+  }
+
+  const sha256 = await sha256Hex(blobBytes);
   const institution = normalizeInstitutionLabel(options.institution);
   const scopeLabel = buildStatementScopeLabel(institution);
-  const safeFileName = (options.fileName || "statement.pdf").trim().slice(0, 180) || "statement.pdf";
+  const encoded = encodeBytesToBase64(blobBytes);
 
   return {
     fileId: `vault_${sha256.slice(0, 24)}`,
-    fileName: safeFileName.toLowerCase().endsWith(".pdf") ? safeFileName : `${safeFileName}.pdf`,
-    bytes: pdfBytes.byteLength,
+    fileName: safeFileName,
+    mimeType,
+    bytes: blobBytes.byteLength,
     sha256,
     institution,
     scopeLabel,
-    pdfBytes,
-    pdfBase64: encodeBytesToBase64(pdfBytes),
+    blobBytes,
+    pdfBytes: blobBytes,
+    blobBase64: encoded,
+    pdfBase64: encoded,
   };
 }
+
+export const readAndVerifyStatementPdf = readAndVerifyVaultBlob;
 
 export function toVaultBlobRef(pdf: VerifiedStatementPdf): OpenEndedVaultBlobRef {
   return {
@@ -199,8 +304,8 @@ export function toVaultBlobRef(pdf: VerifiedStatementPdf): OpenEndedVaultBlobRef
 }
 
 /**
- * Persist the verified statement PDF into the owner's Private Files (when pod files
- * access is active) and register a clean reusable PKM `financial.statements` index
+ * Persist the verified Vault Blob into the owner's Private Files (when not already
+ * stored there) and register a clean reusable PKM `financial.statements` index
  * (`attr.financial.statements`) with zero account numbers or dollar balances exposed.
  */
 export async function saveStatementToOwnerVault(params: {
@@ -208,24 +313,29 @@ export async function saveStatementToOwnerVault(params: {
   userId?: string | null;
   vaultKey?: string | null;
   vaultOwnerToken?: string | null;
+  skipPrivateFilesUpload?: boolean;
 }): Promise<{ savedToPkm: boolean; privateFileId: string | null }> {
-  const { pdf, userId, vaultKey, vaultOwnerToken } = params;
+  const { pdf, userId, vaultKey, vaultOwnerToken, skipPrivateFilesUpload } = params;
   let privateFileId: string | null = null;
 
-  if (activeFilesAccess()) {
-    try {
-      const controller = new AbortController();
-      const fileObj = new File([pdf.pdfBytes], pdf.fileName, { type: "application/pdf" });
-      const uploaded = await FilesService.upload(
-        fileObj,
-        "",
-        () => undefined,
-        controller.signal,
-      );
-      privateFileId = uploaded.id;
-    } catch {
-      // Non-fatal when pod Private Files is offline; BYOK PKM vault still persists custody.
-    }
+  if (!skipPrivateFilesUpload) {
+    const uploadedId = await withPrivateFilesAccess(
+      { userId, vaultKey, vaultOwnerToken },
+      async () => {
+        const controller = new AbortController();
+        const fileObj = new File([pdf.blobBytes], pdf.fileName, {
+          type: pdf.mimeType || "application/octet-stream",
+        });
+        const uploaded = await FilesService.upload(
+          fileObj,
+          PRIVATE_FILES_ROOT_PARENT,
+          () => undefined,
+          controller.signal,
+        );
+        return uploaded.id;
+      },
+    );
+    if (uploadedId) privateFileId = uploadedId;
   }
 
   if (!userId || !vaultKey || !vaultOwnerToken) {
@@ -281,10 +391,12 @@ export async function saveStatementToOwnerVault(params: {
         {
           fileId: pdf.fileId,
           fileName: pdf.fileName,
+          mimeType: pdf.mimeType,
           bytes: pdf.bytes,
           sha256: pdf.sha256,
           institution: pdf.institution,
           scopeLabel: pdf.scopeLabel,
+          blobBase64: pdf.blobBase64,
           pdfBase64: pdf.pdfBase64,
           savedAt: nowIso,
         },
@@ -326,9 +438,9 @@ function institutionMatchesQuery(candidateInstitution: string, fileName: string,
 }
 
 /**
- * Zero-AI-token local Vault + Private Files inspection so Manish's arrival and
- * fulfillment cards know immediately whether a matching PDF is already in Vault
- * or was freshly captured by Confidential Sandbox Browser.
+ * Zero-AI-token local Vault + Private Files inspection so the owner's arrival and
+ * fulfillment cards know immediately which files are already in Vault or Private
+ * Files (including files freshly captured by Confidential Sandbox Browser).
  */
 export async function inspectLocalVaultStatements(params: {
   userId?: string | null;
@@ -355,11 +467,17 @@ export async function inspectLocalVaultStatements(params: {
     const blobs = Array.isArray(privateBranch?.statement_blobs) ? privateBranch.statement_blobs : [];
     for (const raw of blobs) {
       const item = asRecord(raw);
+      const inlineBase64 =
+        typeof item?.blobBase64 === "string"
+          ? item.blobBase64
+          : typeof item?.pdfBase64 === "string"
+            ? item.pdfBase64
+            : null;
       if (
         !item ||
         typeof item.sha256 !== "string" ||
         typeof item.fileName !== "string" ||
-        typeof item.pdfBase64 !== "string"
+        !inlineBase64
       ) {
         continue;
       }
@@ -368,9 +486,14 @@ export async function inspectLocalVaultStatements(params: {
       );
       if (!institutionMatchesQuery(inst, item.fileName, institution)) continue;
       seenHashes.add(item.sha256);
+      const mimeType = inferVaultBlobMimeType(
+        item.fileName,
+        typeof item.mimeType === "string" ? item.mimeType : null,
+      );
       candidates.push({
         id: typeof item.fileId === "string" ? item.fileId : `vault_${item.sha256.slice(0, 24)}`,
         fileName: item.fileName,
+        mimeType,
         bytes: typeof item.bytes === "number" ? item.bytes : 0,
         sha256: item.sha256,
         institution: inst,
@@ -380,47 +503,60 @@ export async function inspectLocalVaultStatements(params: {
             : buildStatementScopeLabel(inst),
         savedAt: typeof item.savedAt === "string" ? item.savedAt : null,
         origin: "pkm_vault",
-        inlinePdfBase64: item.pdfBase64,
+        inlinePdfBase64: inlineBase64,
       });
     }
   } catch {
     // Non-fatal on empty financial domain.
   }
 
-  if (activeFilesAccess()) {
-    try {
-      const page = await FilesService.list("");
-      for (const entry of page.entries) {
-        if (
-          entry.kind !== "file" ||
-          entry.state !== "ready" ||
-          entry.size <= 0 ||
-          entry.size > MAX_VAULT_STATEMENT_PDF_BYTES ||
-          !entry.name.toLowerCase().endsWith(".pdf")
-        ) {
-          continue;
-        }
-        const inst = normalizeInstitutionLabel(institution);
-        if (!institutionMatchesQuery("", entry.name, institution) && candidates.length > 0) {
-          continue;
-        }
-        if (seenHashes.has(entry.receivedHash)) continue;
-        seenHashes.add(entry.receivedHash);
-        candidates.push({
-          id: entry.id,
-          fileName: entry.name,
-          bytes: entry.size,
-          sha256: entry.receivedHash,
-          institution: inst,
-          scopeLabel: buildStatementScopeLabel(inst),
-          savedAt: null,
-          origin: "private_files",
-          fileEntry: entry,
-        });
+  const privatePage = await withPrivateFilesAccess(
+    { userId, vaultKey, vaultOwnerToken },
+    () => FilesService.list(PRIVATE_FILES_ROOT_PARENT),
+  );
+  if (privatePage) {
+    const privateCandidates: SavedVaultStatementCandidate[] = [];
+    for (const entry of privatePage.entries) {
+      if (
+        entry.kind !== "file" ||
+        entry.state !== "ready" ||
+        entry.size <= 0 ||
+        entry.size > MAX_VAULT_BLOB_BYTES ||
+        isSensitiveRecoveryKeyFile(entry.name || entry.originalName)
+      ) {
+        continue;
       }
-    } catch {
-      // Non-fatal if pod Private Files is unreachable.
+      if (entry.receivedHash && seenHashes.has(entry.receivedHash)) continue;
+      if (entry.receivedHash) seenHashes.add(entry.receivedHash);
+      const inst = normalizeInstitutionLabel(institution);
+      const mimeType = inferVaultBlobMimeType(entry.name || entry.originalName);
+      privateCandidates.push({
+        id: entry.id,
+        fileName: entry.name,
+        mimeType,
+        bytes: entry.size,
+        sha256: entry.receivedHash,
+        institution: inst,
+        scopeLabel: buildStatementScopeLabel(inst),
+        savedAt: null,
+        origin: "private_files",
+        fileEntry: entry,
+      });
     }
+    // Prioritize institution-matching files and PDFs first, while keeping every ready Private File selectable.
+    privateCandidates.sort((a, b) => {
+      const aMatch = institutionMatchesQuery("", a.fileName, institution) ? 1 : 0;
+      const bMatch = institutionMatchesQuery("", b.fileName, institution) ? 1 : 0;
+      if (aMatch !== bMatch) return bMatch - aMatch;
+      const aPdf = isPdfVaultBlob(a.fileName, a.mimeType) ? 1 : 0;
+      const bPdf = isPdfVaultBlob(b.fileName, b.mimeType) ? 1 : 0;
+      if (aPdf !== bPdf) return bPdf - aPdf;
+      const aRev = a.fileEntry?.revision ?? 0;
+      const bRev = b.fileEntry?.revision ?? 0;
+      if (aRev !== bRev) return bRev - aRev;
+      return a.fileName.localeCompare(b.fileName);
+    });
+    candidates.push(...privateCandidates);
   }
 
   return {
@@ -431,22 +567,31 @@ export async function inspectLocalVaultStatements(params: {
 
 export async function loadSavedStatementCandidatePdf(
   candidate: SavedVaultStatementCandidate,
+  auth?: VaultFilesAuthContext,
 ): Promise<VerifiedStatementPdf> {
   if (candidate.inlinePdfBase64) {
     const bytes = decodeBase64ToBytes(candidate.inlinePdfBase64);
-    return readAndVerifyStatementPdf(bytes, {
+    return readAndVerifyVaultBlob(bytes, {
       fileName: candidate.fileName,
+      mimeType: candidate.mimeType,
       institution: candidate.institution,
     });
   }
   if (candidate.fileEntry) {
-    const bytes = await FilesService.readBytes(candidate.fileEntry);
-    return readAndVerifyStatementPdf(bytes, {
+    const entry = candidate.fileEntry;
+    const bytes = await withPrivateFilesAccess(auth, () =>
+      FilesService.readBytes(entry, undefined, MAX_VAULT_BLOB_BYTES),
+    );
+    if (!bytes) {
+      throw new Error("Could not connect to Private Files to read this file.");
+    }
+    return readAndVerifyVaultBlob(bytes, {
       fileName: candidate.fileName,
+      mimeType: candidate.mimeType,
       institution: candidate.institution,
     });
   }
-  throw new Error("Saved PDF bytes are not available on this device.");
+  throw new Error("Saved file bytes are not available on this device.");
 }
 
 export async function sealVaultBlobForRecipient(params: {
@@ -464,6 +609,7 @@ export async function sealVaultBlobForRecipient(params: {
       "The requester has not enabled secure receiving yet. Ask them to open the request on their device.",
     );
   }
+  const resolvedMime = inferVaultBlobMimeType(pdf.fileName, pdf.mimeType);
   return encryptSliceForRecipient({
     recipientKeyId: recipientKey.keyId,
     recipientPublicKeyJwk: recipientKey.publicKeyJwk,
@@ -472,17 +618,19 @@ export async function sealVaultBlobForRecipient(params: {
       answerMode: "vault_blob",
       fileId: pdf.fileId,
       fileName: pdf.fileName,
-      mimeType: "application/pdf",
+      mimeType: resolvedMime,
       bytes: pdf.bytes,
       sha256: pdf.sha256,
       institution: pdf.institution,
       scopeLabel: pdf.scopeLabel,
+      blobBase64: pdf.blobBase64,
       pdfBase64: pdf.pdfBase64,
       ...(ownerIdentity ? { ownerIdentity } : {}),
     },
     metadata: {
       answerMode: "vault_blob",
       fileName: pdf.fileName,
+      mimeType: resolvedMime,
       bytes: pdf.bytes,
       sha256: pdf.sha256,
     },
@@ -493,31 +641,43 @@ export async function verifyDecryptedVaultBlobPayload(
   decrypted: unknown,
 ): Promise<DecryptedVaultBlobDocument> {
   const record = asRecord(decrypted);
+  const encodedPayload =
+    typeof record?.blobBase64 === "string" && record.blobBase64.trim()
+      ? record.blobBase64
+      : typeof record?.pdfBase64 === "string" && record.pdfBase64.trim()
+        ? record.pdfBase64
+        : null;
   if (
     !record ||
     record.version !== 1 ||
     record.answerMode !== "vault_blob" ||
-    typeof record.pdfBase64 !== "string" ||
-    !record.pdfBase64.trim() ||
+    !encodedPayload ||
     typeof record.sha256 !== "string" ||
     !/^[a-f0-9]{64}$/u.test(record.sha256)
   ) {
-    throw new Error("This document envelope could not be verified.");
-  }
-
-  const pdfBytes = decodeBase64ToBytes(record.pdfBase64);
-  if (!hasPdfMagicHeader(pdfBytes)) {
-    throw new Error("Decrypted document is not a valid PDF.");
-  }
-  const computedHash = await sha256Hex(pdfBytes);
-  if (computedHash !== record.sha256) {
-    throw new Error("Document integrity check (SHA-256) failed.");
+    throw new Error("This file envelope could not be verified.");
   }
 
   const fileName =
     typeof record.fileName === "string" && record.fileName.trim()
       ? record.fileName.trim().slice(0, 180)
-      : "statement.pdf";
+      : "vault-file.pdf";
+  const mimeType = inferVaultBlobMimeType(
+    fileName,
+    typeof record.mimeType === "string" ? record.mimeType : null,
+  );
+  const blobBytes = decodeBase64ToBytes(encodedPayload);
+  if (blobBytes.byteLength <= 0) {
+    throw new Error("Decrypted file is empty.");
+  }
+  if (isPdfVaultBlob(fileName, mimeType) && !hasPdfMagicHeader(blobBytes)) {
+    throw new Error("Decrypted document is not a valid PDF.");
+  }
+  const computedHash = await sha256Hex(blobBytes);
+  if (computedHash !== record.sha256) {
+    throw new Error("Document integrity check (SHA-256) failed.");
+  }
+
   const institution =
     typeof record.institution === "string" && record.institution.trim()
       ? record.institution.trim().slice(0, 80)
@@ -533,12 +693,13 @@ export async function verifyDecryptedVaultBlobPayload(
         ? record.fileId.trim()
         : `vault_${computedHash.slice(0, 24)}`,
     fileName,
-    mimeType: "application/pdf",
-    bytes: pdfBytes.byteLength,
+    mimeType,
+    bytes: blobBytes.byteLength,
     sha256: computedHash,
     institution,
     scopeLabel,
-    pdfBytes,
+    blobBytes,
+    pdfBytes: blobBytes,
     ownerIdentity: asRecord(record.ownerIdentity) as DecryptedVaultBlobDocument["ownerIdentity"],
   };
 }

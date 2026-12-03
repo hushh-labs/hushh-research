@@ -1179,7 +1179,7 @@ export function RiaProfileSection({
         ) : null}
       </SettingsDetailPanel>
 
-      <Dialog open={showLicense} onOpenChange={setShowLicense}>
+      <Dialog modal open={showLicense} onOpenChange={setShowLicense}>
         <DialogContent className="sm:max-w-lg">
           <DialogTitle>Update license data</DialogTitle>
           <DialogDescription>

@@ -189,14 +189,14 @@ describe("SettingsRow", () => {
     );
   });
 
-  it("uses Plus Jakarta Sans as the product UI font family", () => {
+  it("uses self-hosted Google Sans Flex (SIL OFL 1.1) as the product UI font family", () => {
     const globalsCss = readFileSync(
       join(process.cwd(), "app/globals.css"),
       "utf8",
     );
 
     expect(globalsCss).toContain(
-      '--font-family-product: "Plus Jakarta Sans", system-ui, sans-serif;',
+      '--font-family-product: "Google Sans Flex", "Google Sans Flex Fallback", system-ui, sans-serif;',
     );
     expect(globalsCss).not.toContain(
       '--font-family-product:\n    -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans"',
@@ -471,16 +471,16 @@ describe("SegmentedTabs", () => {
     const root = container.firstElementChild;
     const active = screen.getByRole("tab", { name: "Kai list" });
 
-    expect(root?.className).toContain("rounded-[14px]");
+    expect(root?.className).toContain("rounded-[10px]");
     expect(root?.className).not.toContain("rounded-full");
-    expect(active.className).toContain("rounded-[12px]");
+    expect(active.className).toContain("rounded-[8px]");
     expect(active.className).not.toContain("press-scale");
 
-    // Preserve main's current segmented material and the keyboard contract below.
+    // Preserve the unified quiet segmented material and the keyboard contract below.
     expect(root?.className).toContain("bg-[color:var(--app-segmented-track-surface)]");
     expect(root?.className).toContain("border-0");
     expect(root?.className).not.toContain("var(--app-card-surface-compact)");
-    expect(active.className).toContain("shadow-[0_1px_3px_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.06)]");
+    expect(active.className).toContain("shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)]");
     expect(active.className).toContain("border-transparent");
     expect(active.className).toContain("font-semibold");
     expect(active.className).not.toContain("font-normal");

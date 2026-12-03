@@ -18,17 +18,20 @@ import { cn } from "@/lib/utils";
 const shellActionSurfaceVariants = cva(
   // `touch-manipulation` removes the iOS ~300ms double-tap delay that made the
   // top-bar back/close controls feel like they needed a second tap. Kept on the
-  // base so every shell control (back, close, theme, profile) gets it.
-  "shell-action-surface group/shell-action relative isolate inline-flex touch-manipulation overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] shadow-[var(--app-glass-shadow)] transition-[color,background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-[0.84] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-60",
+  // base so every shell control (back, close, theme, profile) gets it, and
+  // `active:enabled:duration-0` guarantees Frame-1 0ms visual press acknowledgment.
+  "shell-action-surface group/shell-action relative isolate inline-flex touch-manipulation overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] shadow-[var(--app-glass-shadow)] transition-[color,background-color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:duration-0 active:enabled:opacity-[0.84] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-60",
   {
     variants: {
       variant: {
         icon:
-          "h-9 w-9 items-center justify-center text-muted-foreground hover:text-foreground",
+          "h-9 w-9 items-center justify-center text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground",
+        accent:
+          "h-9 w-9 items-center justify-center border-transparent bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-accent-hover)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[color:var(--app-accent-fg)]",
         avatar:
-          "h-11 w-11 items-center justify-center !border-transparent !bg-transparent p-0 !text-[color:var(--app-accent-fg)] !shadow-none hover:!bg-transparent",
+          "h-11 w-11 items-center justify-center !border-transparent !bg-transparent p-0 !text-[color:var(--app-accent-fg)] !shadow-none",
         pill:
-          "h-9 min-w-0 max-w-full items-center justify-center gap-1.5 px-3.5 text-[14px] font-semibold tracking-normal text-foreground sm:gap-2 sm:px-4 sm:text-base",
+          "h-9 min-w-0 max-w-full items-center justify-center gap-1.5 px-3.5 text-[14px] font-semibold tracking-normal text-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-shell-surface-bg-hover)] sm:gap-2 sm:px-4 sm:text-base",
       },
     },
     defaultVariants: {
@@ -100,7 +103,7 @@ export const ShellActionSurfaceBase = React.forwardRef<
             variant === "pill" && "gap-1.5 sm:gap-2",
             // The photo stays visually 32px while the shared button owns the
             // full 44px target in both Chat and the ordinary top shell.
-            variant === "avatar" && "h-8 w-8 rounded-full bg-[color:var(--app-accent)] transition-colors group-hover/shell-action:bg-[color:var(--app-accent-hover)]",
+            variant === "avatar" && "h-8 w-8 rounded-full bg-[color:var(--app-accent)] transition-colors duration-[120ms] [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-[color:var(--app-accent-hover)]",
             contentClassName
           )}
         >

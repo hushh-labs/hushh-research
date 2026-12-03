@@ -97,7 +97,7 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
   }
 
   return (
-    <Dialog open onOpenChange={open => { if (!open) close(); }}>
+    <Dialog modal open onOpenChange={open => { if (!open) close(); }}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Schedule a run</DialogTitle>

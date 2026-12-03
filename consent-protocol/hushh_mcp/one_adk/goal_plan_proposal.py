@@ -5,8 +5,10 @@ def propose_goal_plan(title: str, outcome: str, steps: list[str], category: str 
     """Draft a goal when the person wants to plan or create one in Chat.
 
     Use a concise title, an observable outcome, and up to eight concrete task
-    steps. Category is optional. Leave steps empty if they are unknown. Open a
-    review for the owner to edit and save. Say the plan is ready for review.
+    steps. Supply a short category that reflects the person's goal, preferring
+    their wording when they provide one. Use General if no category fits.
+    Leave steps empty if they are unknown. Open a review for the owner to edit
+    and save. Say the plan is ready for review.
     This tool saves and schedules nothing. Do not claim a goal or task exists
     until the owner has saved it. For an explicit private Files scheduling
     request, offer its separate review through propose_file_schedule if available.

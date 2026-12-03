@@ -49,6 +49,26 @@ async def submit_owner_input(
     return runtime._snapshot(task)
 
 
+_FATAL_INPUT_CODES = frozenset(
+    {
+        "BROWSER_STOPPED",
+        "BROWSER_CRASHED",
+        "BROWSER_OUTCOME_UNCERTAIN",
+        "BROWSER_CONTROL_UNAVAILABLE",
+        "BROWSER_EXECUTION_NOT_READY",
+        "BROWSER_TASK_UNAVAILABLE",
+    }
+)
+
+
+def _is_fatal_owner_input_error(task: BrowserTaskState, exc: Exception) -> bool:
+    if task.control is not None and task.control.outcome_uncertain:
+        return True
+    if isinstance(exc, BrowserRefused):
+        return exc.code in _FATAL_INPUT_CODES or exc.code.startswith("BROWSER_ACCESS_")
+    return False
+
+
 async def _run_input(
     runtime: BrowserTaskRuntime,
     task: BrowserTaskState,
@@ -61,8 +81,15 @@ async def _run_input(
         raise
     except Exception as exc:
         if not task.closed and task.closing is None:
-            code = exc.code if isinstance(exc, BrowserRefused) else "BROWSER_INPUT_UNCONFIRMED"
-            await runtime._lifecycle.close(task, phase="unavailable", code=code)
+            if _is_fatal_owner_input_error(task, exc):
+                code = exc.code if isinstance(exc, BrowserRefused) else "BROWSER_INPUT_UNCONFIRMED"
+                await runtime._lifecycle.close(task, phase="unavailable", code=code)
+            else:
+                # Recoverable owner browsing hiccups (e.g. Back with empty history,
+                # invalid URL, slow-page timeout, or epoch race) must keep the
+                # owner's live Chromium session open instead of killing it.
+                task.revision += 1
+                await runtime._checkpoint(task)
     finally:
         task.input_commitment = None
         if not task.closed and task.closing is None:

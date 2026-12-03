@@ -61,17 +61,17 @@ describe("AgentHistorySidebar", () => {
     const puppy = nativeHistoryProjection({ ...port, surface: "puppy" }, handles);
     expect(puppy.actions.rows.has(first.deleteActionId!)).toBe(false);
   });
-  it("pins the main stream and gives only focused One chats the owner's category action", async () => {
-    const categorize = vi.fn(), selectMain = vi.fn();
+  it("pins the main stream and keeps focused One chats chronological without smart category pills", async () => {
+    const selectMain = vi.fn();
     const port = { owner: "test-owner", vaultEpoch: 1, ready: true, open: true, surface: "one" as const,
       conversations: [{ ...conversations[0], id: "pinned" }, { ...conversations[0], id: "legacy", title: "One" },
         { ...conversations[0], category: "Travel", category_source: "custom" as const }], selected: null, pending: null, loading: false,
-      create: vi.fn(), select: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn(), categorize,
+      create: vi.fn(), select: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn(),
       pinnedOne: { id: "pinned", selected: true, waiting: 2, select: selectMain } };
-    const { sections, historyCategories, actions } = nativeHistoryProjection(port);
+    const { sections, actions } = nativeHistoryProjection(port);
     const state = { documentId: "test", ownerEpoch: "epoch", ownerGeneration: 1, revision: 1, family: "history" as const,
       updateSequence: 1, privacyGeneration: 0, appearance: "light" as const, accentHex: "#112233", foregroundHex: "#112233",
-      title: "Chats", open: true, enabled: true, backEnabled: false, sections, historyCategories };
+      title: "Chats", open: true, enabled: true, backEnabled: false, sections };
     const event = { ...state, action: "row" as const, interactionGeneration: 1, sequence: 1 };
     expect(validNativeDrawerProjection(state)).toBe(true);
     const pin = sections[0].rows[0];
@@ -80,17 +80,7 @@ describe("AgentHistorySidebar", () => {
     await actions.rows.get(pin.id)?.({ ...event, rowId: pin.id });
     expect(selectMain).toHaveBeenCalledOnce();
     expect(nativeHistoryProjection({ ...port, conversations: [] }).sections[0].rows[0].id).toBe(pin.id);
-    const chats = sections.flatMap(section => section.rows).filter(row => row.historyTopic);
-    expect(chats).toHaveLength(1);
-    const rowId = chats[0].historyTopic!.actionId!;
-    expect(historyCategories).toContain("Travel");
-    expect(nativeDrawerChoiceAllowed({ ...event, rowId, text: "x".repeat(33) }, state)).toBe(false);
-    for (const text of ["  Trips  ", undefined]) {
-      const choice = { ...event, rowId, text };
-      expect(nativeDrawerChoiceAllowed(choice, state)).toBe(true);
-      await actions.rows.get(rowId)?.(choice);
-    }
-    expect(categorize.mock.calls).toEqual([["conv_1", "Trips"], ["conv_1", null]]);
+    expect(sections.flatMap(section => section.rows).filter(row => row.historyTopic)).toHaveLength(0);
     const puppy = nativeHistoryProjection({ ...port, surface: "puppy" });
     expect(puppy.sections.flatMap(section => section.rows).some(row => row.id === pin.id || row.historyTopic?.actionId)).toBe(false);
     expect(sections.flatMap(section => section.rows).some(row => row.label === "To-do List")).toBe(false);
@@ -539,7 +529,7 @@ describe("shared content search presentation", () => {
     const state = { documentId: "test", ownerEpoch: "epoch", ownerGeneration: 1, revision: 1, family: "history" as const,
       updateSequence: 2, privacyGeneration: 0, appearance: "light" as const, accentHex: "#112233", foregroundHex: "#112233",
       title: "Chats", open: true, enabled: true, backEnabled: false, sections: projection.sections,
-      historyCategories: projection.historyCategories, historySearch: projection.historySearch };
+      historySearch: projection.historySearch };
     expect(validNativeDrawerProjection(state)).toBe(true);
     expect(validNativeDrawerProjection({ ...state, historySearch: { ...state.historySearch!, query: "" } })).toBe(true);
     const event = { ...state, action: "row" as const, rowId: "history-query", text: "orchard", sequence: 1, interactionGeneration: 1 };

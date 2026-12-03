@@ -73,6 +73,16 @@ function formatIsoDate(statusAsOf?: string, updatedAt?: number): string {
   return "—";
 }
 
+function stripMarkdownPreviewSyntax(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function formatFolderLabel(folder: string): string {
   return folder
     .split("/")
@@ -721,8 +731,8 @@ export function PersonalWikiPanel({
                           </span>
                         </div>
                         {page.tldr ? (
-                          <p className="truncate text-[11px] text-muted-foreground/80">
-                            {page.tldr}
+                          <p className="truncate text-[11.5px] text-muted-foreground/85">
+                            {stripMarkdownPreviewSyntax(page.tldr)}
                           </p>
                         ) : null}
                       </div>

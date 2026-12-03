@@ -76,7 +76,7 @@ import {
   SurfaceCardHeader,
   SurfaceCardTitle,
 } from "@/components/app-ui/surfaces";
-import { RowDescription, RowLabel, SectionLabel } from "@/components/app-ui/typography";
+import { RowDescription, RowLabel } from "@/components/app-ui/typography";
 import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import {
   readA2uiBinding,
@@ -199,6 +199,7 @@ function SurfaceNode({
           accent={resolveMorphySurfaceAccent(node.capabilityAccent)}
           data-a2ui-capability={node.capabilityAccent ?? "neutral"}
           className={cn(
+            "relative overflow-hidden border-t-[1.5px] border-t-[color:var(--app-accent)]/45 shadow-[0_4px_18px_-10px_rgba(15,23,42,0.12)] dark:border-t-[color:var(--app-accent)]/50 dark:bg-[#0A0A0C] dark:shadow-none",
             resolveSurfaceToneClass(node.surfaceTone),
             resolveCapabilityStripeClass(node.capabilityAccent),
           )}
@@ -207,11 +208,23 @@ function SurfaceNode({
             <SurfaceCardHeader className="space-y-1.5">
               {capabilityLabel || node.institutionBadge ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  {capabilityLabel ? <SectionLabel>{capabilityLabel}</SectionLabel> : <span />}
+                  {capabilityLabel ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[color:var(--app-accent-border)]/55 bg-[color:var(--app-accent-tint)] px-2.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 rounded-full bg-[color:var(--app-accent)]"
+                      />
+                      {capabilityLabel}
+                    </span>
+                  ) : (
+                    <span />
+                  )}
                   {node.institutionBadge ? <A2uiInstitutionChip badge={node.institutionBadge} /> : null}
                 </div>
               ) : null}
-              {title ? <SurfaceCardTitle>{title}</SurfaceCardTitle> : null}
+              {title ? (
+                <SurfaceCardTitle className="tracking-[-0.018em]">{title}</SurfaceCardTitle>
+              ) : null}
               {subtitle ? <SurfaceCardDescription>{subtitle}</SurfaceCardDescription> : null}
             </SurfaceCardHeader>
           ) : null}
@@ -324,7 +337,7 @@ function SurfaceNode({
       const title = readA2uiString(surface, node.title) ?? "";
       const description = readA2uiString(surface, node.description);
       return (
-        <Dialog>
+        <Dialog modal>
           <DialogTrigger asChild>
             <Button type="button" size="compact" variant="outline">
               {node.triggerLabel}
@@ -344,7 +357,7 @@ function SurfaceNode({
       const title = readA2uiString(surface, node.title) ?? "";
       const description = readA2uiString(surface, node.description);
       return (
-        <Sheet>
+        <Sheet modal>
           <SheetTrigger asChild>
             <Button type="button" size="compact" variant="outline">
               {node.triggerLabel}
@@ -543,6 +556,7 @@ export function A2uiSurfaceView({
   onSurfaceAction,
   onFollowUpPrompt,
   onBridgeReady,
+  hostOnly = false,
 }: {
   surfaceId?: string;
   surface: A2uiSurface;
@@ -553,6 +567,8 @@ export function A2uiSurfaceView({
   onSurfaceAction?: A2uiSurfaceActionHandler;
   onFollowUpPrompt?: (prompt: string) => void;
   onBridgeReady?: (bridge: A2uiAgentBridgeInstance) => void;
+  /** Keep host-owned review controls out of the agent's action bridge. */
+  hostOnly?: boolean;
 }) {
   const [fieldValues, setFieldValues] = useState<A2uiSurfaceFieldValues>(() =>
     defaultFieldValuesForSurface(surface),
@@ -610,6 +626,7 @@ export function A2uiSurfaceView({
   );
 
   useEffect(() => {
+    if (hostOnly) return;
     const bridge = createA2uiAgentBridge({
       getSurfaces: () => new Map([[surfaceId, surfaceRef.current]]),
       getFieldValues: () => fieldValuesRef.current,
@@ -621,7 +638,7 @@ export function A2uiSurfaceView({
     const unregister = registerActiveA2uiBridge(surfaceId, bridge);
     onBridgeReadyRef.current?.(bridge);
     return unregister;
-  }, [hasSecretRefValue, setFieldValue, surfaceId]);
+  }, [hasSecretRefValue, hostOnly, setFieldValue, surfaceId]);
 
   const inputCtx = useMemo<A2uiInputContext>(
     () => ({

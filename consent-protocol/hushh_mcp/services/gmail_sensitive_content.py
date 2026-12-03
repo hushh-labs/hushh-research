@@ -567,7 +567,7 @@ def _redact_text(
 
     current = _OTP_BEFORE_CUE_RE.sub(_capture_before, current)
 
-    if mode == "otp" and allow_standalone_otp:
+    if mode == "otp" and allow_standalone_otp and re.search(_OTP_CUE_WORDS, current, re.IGNORECASE):
 
         def _capture_standalone(match: re.Match[str]) -> str:
             code = _normalize_otp_value(match.group("code"))

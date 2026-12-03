@@ -15,7 +15,7 @@ export const PROFILE_MENU_GROUPS = [
     { id: "account", label: PROFILE_LABELS.account, icon: PROFILE_ICONS.account, symbol: "person" },
     { id: "connectors", label: "Connectors", icon: PROFILE_ICONS.connectors, symbol: "powerplug" },
     { id: "preferences", label: PROFILE_LABELS.preferences, icon: PROFILE_ICONS.preferences, symbol: "slider.horizontal.3" },
-    { id: "hosting", label: "Hosting", icon: PROFILE_ICONS.connectors, symbol: "cloud" },
+    { id: "hosting", label: "Hosting", icon: PROFILE_ICONS.hosting, symbol: "cloud" },
     { id: "security", label: PROFILE_LABELS.security, icon: PROFILE_ICONS.security, symbol: "checkmark.shield" },
     { id: "devices", label: "Trusted devices", icon: PROFILE_ICONS.devices, symbol: "laptopcomputer" },
     { id: "world-model", label: "Personal World Model", icon: PROFILE_ICONS.worldModel, symbol: "globe", voiceControlId: "profile_world_model", voiceActionId: "route.profile_world_model", voicePurpose: "Opens your Personal World Model." },

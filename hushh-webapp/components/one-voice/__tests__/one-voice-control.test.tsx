@@ -175,6 +175,8 @@ describe("OneVoiceControl", () => {
     expect(view.container.querySelectorAll("[data-agent-bar-shell]")).toHaveLength(1);
     expect(measuredFrame).toBe(frame);
     fireEvent.click(screen.getByRole("button", { name: "Type instead" }));
+    // Single-div morphing: typing stays inside the exact same single Agent Bar pill.
+    expect(view.container.querySelectorAll(".bottom-chrome-surface")).toHaveLength(1);
     fireEvent.change(screen.getByRole("textbox", { name: "Type to One" }), { target: { value: "Voice-owned synthetic draft" } });
     view.rerender(<Dock chat />);
     expect(screen.queryByRole("textbox", { name: "Type to One" })).toBeNull();
@@ -186,6 +188,7 @@ describe("OneVoiceControl", () => {
     expect(measuredFrame).toBe(frame); // The hidden form is never the occlusion frame.
     expect(screen.getByRole("textbox", { name: "Type to One" })).toHaveValue("Voice-owned synthetic draft");
     expect(screen.queryByRole("textbox", { name: "Message One" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close typing" }));
     expect(screen.getByRole("button", { name: "Talk to One" })).toBeVisible();
     view.rerender(<Dock chat />);
     expect(screen.getByRole("textbox", { name: "Message One" })).toBe(input);
@@ -405,13 +408,14 @@ describe("OneVoiceControl", () => {
     }
   });
 
-  it("offers a hidden Type instead affordance that sends through session.sendText", () => {
-    render(<OneVoiceControl layout="slot" />);
+  it("offers an inline Type instead toggle inside the same pill that sends through session.sendText", () => {
+    const view = render(<OneVoiceControl layout="slot" />);
     connect();
     const toggle = screen.getByTestId("one-voice-type-instead");
-    expect(toggle.className).toContain("sr-only");
+    expect(toggle.className).not.toContain("sr-only");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(toggle);
+    expect(view.container.querySelectorAll(".bottom-chrome-surface")).toHaveLength(1);
     const input = screen.getByTestId("one-voice-type-input");
     fireEvent.change(input, {
       target: { value: "share my location with Priya" },
@@ -431,10 +435,36 @@ describe("OneVoiceControl", () => {
     });
     fireEvent.submit(screen.getByTestId("one-voice-type-form"));
     expect(harness.session!.start).toHaveBeenCalledWith({ source: "typed" });
+    // Optimistic panel opens immediately with the typed prompt and panel close/minimize controls.
+    expect(screen.getByTestId("one-voice-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("one-voice-transcript-pending")).toHaveTextContent("who can see me");
+    expect(screen.getByTestId("one-voice-panel-minimize")).toBeInTheDocument();
+    expect(screen.getByTestId("one-voice-panel-close")).toBeInTheDocument();
     await act(async () => {
       await Promise.resolve();
     });
     expect(harness.session!.sendText).toHaveBeenCalledWith("who can see me");
+  });
+
+  it("keeps explicit close and minimize controls available in Type mode after sending", () => {
+    render(<OneVoiceControl layout="slot" />);
+    connect();
+    fireEvent.click(screen.getByTestId("one-voice-type-instead"));
+    act(() => {
+      dispatchServerFrame({
+        type: "transcript.input",
+        text: "what agents do I have here?",
+        final: true,
+        turn_id: "t1",
+      });
+    });
+    expect(screen.getByTestId("one-voice-panel")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("one-voice-panel-minimize"));
+    expect(screen.queryByTestId("one-voice-panel")).toBeNull();
+    fireEvent.click(screen.getByTestId("one-voice-type-expand"));
+    expect(screen.getByTestId("one-voice-panel")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("one-voice-type-close"));
+    expect(harness.session!.stop).toHaveBeenCalledWith("tap");
   });
 
   it("keeps a failed start visible with retry, and opens OS settings only on native", async () => {

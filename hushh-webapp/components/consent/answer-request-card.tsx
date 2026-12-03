@@ -56,6 +56,8 @@ import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import {
+  isInlinePreviewableVaultBlob,
+  isPdfVaultBlob,
   verifyDecryptedVaultBlobPayload,
   type DecryptedVaultBlobDocument,
 } from "@/lib/vault/vault-blob-fulfillment";
@@ -255,8 +257,11 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
     setPrepareOutcome(result.delivered ? "delivered" : "empty");
   });
 
+  const [vaultFileMode, setVaultFileMode] = useState(false);
+
   useEffect(() => {
     setAnswer(null);
+    setVaultFileMode(false);
   }, [userId, isVaultUnlocked, vaultOwnerToken, requestId]);
 
   const activeBlobUrl = answer?.kind === "vault_blob" ? answer.blobUrl : null;
@@ -291,7 +296,9 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
         const blobUrl =
           typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
             ? URL.createObjectURL(
-                new Blob([verifiedDoc.pdfBytes], { type: "application/pdf" }),
+                new Blob([verifiedDoc.blobBytes], {
+                  type: verifiedDoc.mimeType || "application/octet-stream",
+                }),
               )
             : "";
         setAnswer({
@@ -338,29 +345,59 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
 
   // ---- owner -------------------------------------------------------------
   if (pending) {
-    if (pending.status === "awaiting_owner_engagement") {
+    const isOpenEndedVaultLane =
+      pending.status === "awaiting_owner_engagement" ||
+      pending.engagementMode === "owner_deferred" ||
+      Boolean(pending.vaultBlobRef) ||
+      vaultFileMode;
+    if (isOpenEndedVaultLane) {
       return (
-        <OpenEndedOwnerFulfillmentCard
-          key={pending.requestId}
-          request={pending}
-          onCompleted={() => {
-            dispatchConsentStateChanged({ userId, requestId: `answer_request:${requestId}` });
-            void load();
-          }}
-        />
+        <div className="space-y-3">
+          <OpenEndedOwnerFulfillmentCard
+            key={pending.requestId}
+            request={pending}
+            onCompleted={() => {
+              dispatchConsentStateChanged({ userId, requestId: `answer_request:${requestId}` });
+              void load();
+            }}
+          />
+          {vaultFileMode && pending.engagementMode !== "owner_deferred" ? (
+            <Button
+              data-consent-role="compact-action"
+              type="button"
+              size="standard"
+              variant="none"
+              onClick={() => setVaultFileMode(false)}
+            >
+              Use memory matching instead
+            </Button>
+          ) : null}
+        </div>
       );
     }
     return (
-      <AnswerRequestReview
-        key={pending.requestId}
-        request={pending}
-        requesterLabel="The requester"
-        onResolved={() => {
-          dispatchConsentStateChanged({ userId, requestId: `answer_request:${requestId}` });
-          void load();
-        }}
-        onApproved={() => void prepare()}
-      />
+      <div className="space-y-3">
+        <AnswerRequestReview
+          key={pending.requestId}
+          request={pending}
+          requesterLabel="The requester"
+          onResolved={() => {
+            dispatchConsentStateChanged({ userId, requestId: `answer_request:${requestId}` });
+            void load();
+          }}
+          onApproved={() => void prepare()}
+        />
+        <Button
+          data-consent-role="compact-action"
+          type="button"
+          size="standard"
+          variant="none"
+          data-testid="switch-to-vault-blob-fulfillment-btn"
+          onClick={() => setVaultFileMode(true)}
+        >
+          Share a file from Private Files instead
+        </Button>
+      </div>
     );
   }
 
@@ -510,17 +547,24 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                   <div className="flex flex-wrap items-center gap-2">
                     {answer.blobUrl ? (
                       <>
-                        <Button
-                          data-consent-role="compact-action"
-                          type="button"
-                          size="standard"
-                          variant="none"
-                          onClick={() => {
-                            window.open(answer.blobUrl, "_blank", "noopener,noreferrer");
-                          }}
-                        >
-                          Preview PDF
-                        </Button>
+                        {isInlinePreviewableVaultBlob(
+                          answer.document.mimeType,
+                          answer.document.fileName,
+                        ) ? (
+                          <Button
+                            data-consent-role="compact-action"
+                            type="button"
+                            size="standard"
+                            variant="none"
+                            onClick={() => {
+                              window.open(answer.blobUrl, "_blank", "noopener,noreferrer");
+                            }}
+                          >
+                            {isPdfVaultBlob(answer.document.fileName, answer.document.mimeType)
+                              ? "Preview PDF"
+                              : "Preview file"}
+                          </Button>
+                        ) : null}
                         <Button
                           asChild
                           data-consent-role="primary-action"
@@ -531,7 +575,9 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                             download={answer.document.fileName}
                             data-testid="download-decrypted-vault-pdf"
                           >
-                            Download PDF
+                            {isPdfVaultBlob(answer.document.fileName, answer.document.mimeType)
+                              ? "Download PDF"
+                              : "Download file"}
                           </a>
                         </Button>
                       </>

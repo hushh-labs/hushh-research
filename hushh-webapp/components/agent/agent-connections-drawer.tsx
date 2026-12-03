@@ -1,6 +1,6 @@
 "use client";
 
-import { displayConversationLabel, resolveConversationCategory } from "./agent-history-sidebar";
+import { displayConversationLabel } from "./agent-history-sidebar";
 import { useChatHistorySearch, type ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
 import { useNativeHistoryPresentation, type HistoryPort } from "./native-history-presentation";
 
@@ -24,6 +24,11 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { AppChatHistoryEdgeGesture } from "@/components/app-ui/app-chat-history-edge-gesture";
+import {
+  SIDE_PANE_SCRIM_EXIT_MOTION_CLASSNAME,
+  SIDE_PANE_SCRIM_MOTION_CLASSNAME,
+  sidePaneRetainedClassName,
+} from "@/components/app-ui/side-pane-surface";
 import { useNativePanelPresentation } from "@/lib/capacitor/native-panel-presentation";
 
 const selector =
@@ -313,9 +318,12 @@ export function AgentConnectionsDrawer({
               "z-(--z-sheet-overlay) touch-none bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)] [-webkit-backdrop-filter:var(--app-scrim-filter)]",
               "transition-[opacity,visibility] motion-reduce:transition-none",
               historyDisplayed
-                ? "pointer-events-auto visible opacity-100 duration-(--motion-sheet-enter-duration) ease-(--motion-sheet-enter-ease)"
-                : "pointer-events-none invisible opacity-0 duration-(--motion-sheet-exit-duration) ease-(--motion-sheet-exit-ease)",
+                ? cn("pointer-events-auto visible opacity-100", SIDE_PANE_SCRIM_MOTION_CLASSNAME)
+                : cn("pointer-events-none invisible opacity-0", SIDE_PANE_SCRIM_EXIT_MOTION_CLASSNAME),
             )}
+            onPointerDown={(event) => {
+              if (event.button === 0 && !externalModalOpen) onOpenChange(false);
+            }}
             onClick={() => {
               if (!externalModalOpen) onOpenChange(false);
             }}
@@ -327,18 +335,17 @@ export function AgentConnectionsDrawer({
             data-native-panel-group="history"
             data-state={historyDisplayed ? "open" : "closed"}
             data-app-side-pane
+            data-side-pane-side="left"
             aria-modal={externalModalOpen ? undefined : true}
             aria-label="Agent chat history"
             aria-hidden={!historyDisplayed || externalModalOpen}
             inert={!historyDisplayed || externalModalOpen}
             onKeyDown={keyDown}
             className={cn(
-              // Match Profile's bounded inset card at the leading edge. The
-              // shared CSS owns geometry; this owner retains focus and motion.
-              "pointer-events-none fixed z-(--z-sheet) touch-pan-y transform transition-[transform,translate,visibility] motion-reduce:transition-none",
-              historyDisplayed
-                ? "visible translate-x-0 duration-(--motion-sheet-enter-duration) ease-(--motion-sheet-enter-ease)"
-                : "invisible translate-x-[calc(-100%_-_var(--agent-history-shadow-clearance)_-_var(--app-side-pane-left-inset))] duration-(--motion-sheet-exit-duration) ease-(--motion-sheet-exit-ease)",
+              // Shares the exact mirrored Left/Right side-pane geometry and GPU
+              // compositor curve with ProfilePane via side-pane-surface.ts.
+              "fixed z-(--z-sheet)",
+              sidePaneRetainedClassName("left", historyDisplayed),
             )}
           >
             <div
@@ -364,8 +371,7 @@ export function AgentChatHistoryDrawer({ history, searchAccess, chats, ...props 
   chats: (search: ChatHistorySearch | undefined) => React.ReactNode;
 } & Omit<React.ComponentProps<typeof AgentConnectionsDrawer>, "historyRenderer" | "chats">) {
   const search = useChatHistorySearch({ ...searchAccess, titleMatches: query => history.conversations
-    .filter(conversation => [displayConversationLabel(conversation), resolveConversationCategory(conversation)]
-      .some(label => label.toLocaleLowerCase().includes(query.toLocaleLowerCase())))
+    .filter(conversation => displayConversationLabel(conversation).toLocaleLowerCase().includes(query.toLocaleLowerCase()))
     .map(conversation => ({ conversation, messageId: null, excerpt: "", createdAt: null })) });
   const renderer = useNativeHistoryPresentation({ ...history,
     search: history.surface === "one" ? search : undefined });

@@ -290,25 +290,27 @@ describe("a settled answer in the chat column", () => {
     timestamp: "10:00", status: "done" as const,
   };
 
-  it("sits in the answer bubble with its controls beside it and a touch row below", () => {
+  it("sits on the unboxed answer canvas with its controls beside it and a touch row below", () => {
     render(<AgentBubble message={answer} onRate={() => undefined} />);
     const bubble = screen.getByText("Your week has two free evenings.").closest("[data-message-role]")!;
     const hover = bubble.querySelector('[data-agent-response-actions="hover"]');
     const inline = screen.getByTestId("agent-message-response-actions");
-    // The hover copy lives inside the bubble frame so it can sit at its edge;
+    // The hover copy lives inside the unboxed prose frame so it can sit at its edge;
     // the always-on row is marked as its touch twin (CSS shows exactly one).
-    expect(hover?.parentElement?.className).toContain("bg-[color:var(--one-chat-bubble)]");
+    expect(hover?.parentElement?.className).toContain("leading-[1.65]");
+    expect(hover?.parentElement?.className).not.toContain("bg-[color:var(--one-chat-bubble)]");
     expect(inline).toHaveAttribute("data-hover-twin", "true");
     expect(hover?.querySelector('[aria-label="Copy response"]')).not.toBeNull();
     expect(inline.querySelector('[aria-label="Copy response"]')).not.toBeNull();
   });
 
-  it("gives a tool-using answer the same bubble, not bare text", () => {
+  it("gives a tool-using answer the same unboxed canvas typography at full width", () => {
     const [restored] = storedMessagesToAgentMessages([{ ...connectAnswer, content: "Nothing new today." }]);
     render(<AgentBubble message={restored!} />);
     const bubble = screen.getByText("Nothing new today.").closest("[data-agent-response-bubble]");
     expect(bubble).not.toBeNull();
-    expect(bubble?.className).toContain("bg-[color:var(--one-chat-bubble)]");
+    expect(bubble?.className).toContain("leading-[1.65]");
+    expect(bubble?.className).not.toContain("bg-[color:var(--one-chat-bubble)]");
     expect(bubble?.className).toContain("w-full");
     expect(bubble?.className).not.toContain("w-fit");
   });

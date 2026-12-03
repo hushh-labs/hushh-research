@@ -82,7 +82,7 @@ export function ScheduledRunApprovalDialog({ task, client, vaultOwnerToken, onEx
   }
 
   return (
-    <Dialog open onOpenChange={open => { if (!open) close(); }}>
+    <Dialog modal open onOpenChange={open => { if (!open) close(); }}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Review scheduled action</DialogTitle>

@@ -64,23 +64,16 @@ def voice_hosting_allowed() -> bool:
 
 def voice_capability() -> dict[str, Any]:
     from api.routes.one.relay_auth import one_voice_enabled  # noqa: PLC0415
-    from hushh_mcp.runtime_providers.live_compatibility import (  # noqa: PLC0415
-        configured_one_live_model,
-        private_live_model_supported,
-    )
+    from hushh_mcp.operons.voice.live_placement import evaluate_voice_placement  # noqa: PLC0415
     from hushh_mcp.services.pod_ai_selection import owner_ai_in_force  # noqa: PLC0415
 
-    if not voice_hosting_allowed() or not one_voice_enabled():
-        return _capability("voice_disabled")
-    if owner_ai_in_force():  # Live runs on managed Gemini: it never stands in for the owner's AI
-        return _capability("owner_ai_selected")
-    if not vertex_model_configured():
-        return _capability("no_vertex_model")
-    return _capability(
-        ""
-        if private_live_model_supported(configured_one_live_model())
-        else "native_live_model_unavailable"
+    decision = evaluate_voice_placement(
+        platform=workload_platform(),
+        voice_enabled=voice_hosting_allowed() and one_voice_enabled(),
+        owner_ai_in_force=owner_ai_in_force(),
+        vertex_configured=vertex_model_configured(),
     )
+    return dict(decision.to_capability_dict())
 
 
 def voice_available() -> bool:

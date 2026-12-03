@@ -26,7 +26,7 @@ import logging
 import os
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -235,6 +235,9 @@ from hushh_mcp.one_adk.workspace_mcp_tools import (
     discover_workspace_tools,
     read_selected_drive_search_result,
 )
+from hushh_mcp.operons.voice.live_plugins import (
+    LiveConsentBoundaryPlugin as _PrivateLiveAccessPlugin,
+)
 from hushh_mcp.runtime_providers import (
     bind_managed_vertex_project,
     build_managed_gemini_adk_model,
@@ -396,9 +399,30 @@ STATE_PENDING_TOOL_TRACE = "hussh:tool_trace"
 # the existing infrastructure runtime.  The ordinary text head below uses the
 # specialist model; Live still resolves its separately authored native-audio
 # model and transport matrix.
-_ONE_MODEL = live_compatibility.configured_one_live_model()
+_IMPORTED_ONE_LIVE_MODEL = live_compatibility.configured_one_live_model()
+_ONE_MODEL = _IMPORTED_ONE_LIVE_MODEL
 ONE_LIVE_MODEL = _ONE_MODEL
-_ONE_LIVE_LOCATION = (os.getenv("AGENT_ONE_ADK_LOCATION") or "us-central1").strip()
+
+
+def _configured_one_live_location() -> str:
+    try:
+        from hushh_mcp.runtime_settings import managed_ai_settings
+
+        return (managed_ai_settings().live_location or "us-central1").strip()
+    except Exception:
+        return (os.getenv("AGENT_ONE_ADK_LOCATION") or "us-central1").strip()
+
+
+_ONE_LIVE_LOCATION = _configured_one_live_location()
+
+
+def resolve_active_live_model() -> str:
+    """Resolve the active Live model honoring runtime overrides and test monkeypatches."""
+    if _ONE_MODEL != _IMPORTED_ONE_LIVE_MODEL:
+        return str(_ONE_MODEL).strip()
+    return live_compatibility.configured_one_live_model()
+
+
 ONE_LIVE_VOICE_NAME = (os.getenv("AGENT_ONE_ADK_VOICE_NAME") or "Leda").strip()
 ONE_LIVE_VOICE_OPTIONS: dict[str, str] = {
     "Leda": "Youthful",
@@ -420,21 +444,35 @@ _ONE_CHAT_DEFAULT_THINKING_LEVEL = "low"
 
 def _one_chat_thinking_config(
     model: Any | None = None, *, include_summaries: bool = False
-) -> genai_types.ThinkingConfig:
+) -> genai_types.ThinkingConfig | None:
     """Keep One's model thinking policy; opt in to summaries only for Chat.
 
-    An unset value applies the chat default (LOW). The environment value still
-    names a different level, and ``default`` / ``provider`` restores the
-    provider's own thinking budget. Specialist and native-voice policies are
-    unchanged. The authenticated Chat head may request provider summaries; the
-    intro and other text heads keep their existing private default.
+    An unset value applies the chat default (LOW) for text heads. Native Live
+    audio models omit ``thinking_config`` unless both the model contract
+    supports custom Live thinking and ``ONE_LIVE_THINKING_LEVEL`` is explicitly
+    opted in, preventing Vertex AI 1007 handshake refusals on unallowlisted
+    Live models (verified live 2026-12-02 on ``gemini-3.8-live``).
     """
+    selected_model = model if isinstance(model, str) else getattr(model, "model", None)
+    live_caps = live_compatibility.live_model_capabilities(str(selected_model or ""))
+    if live_caps is not None:
+        if not live_caps.supports_custom_thinking_config:
+            return None
+        live_thinking = (os.getenv("ONE_LIVE_THINKING_LEVEL") or "").strip()
+        if not live_thinking:
+            return None
+        resolved_live = thinking_config_for(str(selected_model), live_thinking, genai_types)
+        if resolved_live is None:
+            return None
+        return genai_types.ThinkingConfig(
+            include_thoughts=False,
+            thinking_level=resolved_live.thinking_level,
+        )
     configured = (
         os.getenv(_ONE_CHAT_THINKING_LEVEL_ENV, "").strip() or _ONE_CHAT_DEFAULT_THINKING_LEVEL
     )
     if configured.lower() in {"default", "provider"}:
         return genai_types.ThinkingConfig(include_thoughts=include_summaries)
-    selected_model = model if isinstance(model, str) else getattr(model, "model", None)
     resolved = thinking_config_for(
         str(selected_model or _SPECIALIST_MODEL), configured, genai_types
     )
@@ -469,17 +507,18 @@ def _managed_live_api_key() -> str:
 
 def _build_one_live_model() -> Any:
     """Build the native-audio model using its declared transport contract."""
-    if pod_mode() and not live_compatibility.private_live_model_supported(_ONE_MODEL):
+    active_model = resolve_active_live_model()
+    if pod_mode() and not live_compatibility.private_live_model_supported(active_model):
         raise RuntimeError("private_live_requires_vertex")
-    compatibility = live_compatibility.GEMINI_LIVE_COMPATIBILITY.get(_ONE_MODEL)
+    compatibility = live_compatibility.live_model_capabilities(active_model)
     if compatibility is not None and compatibility.transport == "developer_api":
         key = _managed_live_api_key()
         if not key:
             raise RuntimeError("managed_live_key_missing")
         from hushh_mcp.runtime_providers import build_gemini_byok_adk_model
 
-        return build_gemini_byok_adk_model(_ONE_MODEL, key)
-    return build_managed_gemini_adk_model(_ONE_MODEL, vertex_location=_ONE_LIVE_LOCATION)
+        return build_gemini_byok_adk_model(active_model, key)
+    return build_managed_gemini_adk_model(active_model, vertex_location=_ONE_LIVE_LOCATION)
 
 
 # Durable persona + north-star + roster grounding, composed from the canonical
@@ -2936,14 +2975,17 @@ def build_one_intro_text_agent(
     a consent token, and has no specialist, persistence, or mutation tool.
     """
     manifest = next(child for child in _ONE_MANIFEST.subagents if child.id == "one_intro")
+    intro_thinking = _one_chat_thinking_config(model, include_summaries=False)
     return managed_text_agent(
         name=manifest.name,
         model=_resolve_text_model(model, vertex_project=vertex_project),
         description=manifest.description,
         instruction=manifest.system_instruction,
         tools=[run_intro_navigation_action, list_intro_navigation_actions],
-        generate_content_config=genai_types.GenerateContentConfig(
-            thinking_config=_one_chat_thinking_config(model, include_summaries=False),
+        generate_content_config=(
+            genai_types.GenerateContentConfig(thinking_config=intro_thinking)
+            if intro_thinking is not None
+            else None
         ),
     )
 
@@ -3571,11 +3613,17 @@ def build_one_text_agent(
             plaid_after_model,
             chat_memory_after_model,
         ],
-        # Preserve the configured Chat thinking level for measured comparison.
-        generate_content_config=genai_types.GenerateContentConfig(
-            thinking_config=_one_chat_thinking_config(
-                model, include_summaries=include_thought_summaries
-            ),
+        # Preserve the configured Chat thinking level for text heads while
+        # omitting unsupported thinking_config on Live audio heads.
+        generate_content_config=(
+            genai_types.GenerateContentConfig(thinking_config=chat_thinking)
+            if (
+                chat_thinking := _one_chat_thinking_config(
+                    model, include_summaries=include_thought_summaries
+                )
+            )
+            is not None
+            else None
         ),
     )
 
@@ -3612,21 +3660,6 @@ def _build_one_session_service() -> BaseSessionService:
         return InMemorySessionService()
 
 
-class _PrivateLiveAccessPlugin(BasePlugin):
-    """Recheck the owner binding before every ADK tool call in a private pod."""
-
-    def __init__(self, require_access: Callable[[], Awaitable[None]]) -> None:
-        super().__init__(name="private_live_access")
-        self._require_access = require_access
-
-    async def before_tool_callback(self, *, tool, tool_args, tool_context) -> dict | None:
-        try:
-            await self._require_access()
-        except Exception:  # noqa: BLE001 - fail closed without exposing credentials
-            return {"error": "private_voice_access_unavailable"}
-        return None
-
-
 def build_one_live_runner(
     *,
     runtime_mode: Literal["hushh_managed_vertex", "byok"],
@@ -3636,8 +3669,9 @@ def build_one_live_runner(
     runtime_vertex_location: str | None = None,
     public_intro_only: bool = False,
     require_access: Callable[[], Awaitable[None]] | None = None,
+    extra_plugins: Sequence[BasePlugin] | None = None,
 ) -> Runner:
-    """Build the infrastructure Live runner with owner-scoped pod isolation."""
+    """Build the infrastructure Live runner with owner-scoped pod isolation and ADK plugins."""
     del runtime_vertex_project, runtime_vertex_location
     plugins: list[BasePlugin] = (
         [_PrivateLiveAccessPlugin(require_access)] if require_access is not None else []
@@ -3645,6 +3679,8 @@ def build_one_live_runner(
     from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
 
     plugins.extend(product_activity_plugins("agent_one"))
+    if extra_plugins:
+        plugins.extend(extra_plugins)
     if require_access is not None and not pod_mode():
         raise ValueError("private_live_access_required")
     if pod_mode() and not public_intro_only and require_access is None:
@@ -3652,9 +3688,16 @@ def build_one_live_runner(
     if public_intro_only:
         if runtime_mode != "hushh_managed_vertex" or runtime_credential:
             raise ValueError("runtime_bootstrap_invalid")
+        intro_agent = build_one_intro_text_agent(model=_build_one_live_model())
+        if plugins:
+            return Runner(
+                app=App(name=ONE_APP_NAME, root_agent=intro_agent, plugins=plugins),
+                session_service=InMemorySessionService(),
+                auto_create_session=True,
+            )
         return Runner(
             app_name=ONE_APP_NAME,
-            agent=build_one_intro_text_agent(model=_build_one_live_model()),
+            agent=intro_agent,
             session_service=InMemorySessionService(),
             auto_create_session=True,
         )

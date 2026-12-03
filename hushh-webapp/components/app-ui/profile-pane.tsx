@@ -1,13 +1,20 @@
 "use client";
 
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
-import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { memo, startTransition, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ProfilePaneDrag } from "@/components/app-ui/profile-pane-drag";
+import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { useNativePanelPresentation } from "@/lib/capacitor/native-panel-presentation";
 import { NativeChatChrome } from "@/components/app-ui/native-chat-chrome";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import {
+  SIDE_PANE_SHEET_OVERLAY_CLASSNAME,
+  SIDE_PANE_SHEET_SURFACE_CLASSNAME,
+  isDuplicateSidePaneClick,
+  isPrimarySidePanePointerDown,
+  nowSidePaneTimestamp,
+} from "@/components/app-ui/side-pane-surface";
 import headerStyles from "./profile-pane-header-controls.module.css";
 import { presentationMotionDuration, renderedDrawerOffset } from "@/components/app-ui/drawer-motion";
 import { nativeShellOverlayBlocked, useNativeNavigationBlocked } from "@/lib/capacitor/native-navigation";
@@ -23,6 +30,7 @@ import { ProfilePage } from "@/components/profile/profile-workspace-page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useVault } from "@/lib/vault/vault-context";
 import {
+  PROFILE_PANE_PREWARM_EVENT,
   PROFILE_PANE_SHOWN_EVENT,
   PROFILE_PANE_PREVIEW_EVENT,
   type ProfilePanePreview,
@@ -34,14 +42,6 @@ import {
 import { connectorDetailTitle } from "@/lib/navigation/profile-routes";
 import { backProfilePane } from "@/lib/navigation/profile-pane-back";
 import { useProfilePanePresentation } from "@/lib/navigation/use-profile-pane-presentation";
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 
 const PROFILE_DETAIL_TITLES: Record<string, string> = {
   phone: "Phone number",
@@ -165,49 +165,53 @@ function ProfilePaneShell() {
   );
 }
 
-const PROFILE_IDLE_PREWARM_DELAY_MS = 3200;
+const PROFILE_IDLE_PREWARM_DELAY_MS = 150;
 
 /**
- * Attaches the retained Profile DOM container into the open Sheet's scroll box
- * after the Sheet's first slide frame has painted (so Sheet + Overlay + FocusScope
- * never collide with attaching 280+ Profile DOM nodes on Frame 0).
+ * Mounts the retained Profile surface directly inside the GPU-retained side
+ * pane's scroll container (zero `appendChild` DOM reparenting). Once prewarmed
+ * at idle or opened once, toggling the pane strictly flips `translate3d` and
+ * `<VoiceSurfaceActivityBoundary>` activity with zero skeleton flash. On a cold
+ * open before idle prewarm finishes, it paints the static shell for two frames
+ * so the entrance slide stays on the compositor.
  */
-function ProfilePaneBodySeat({
+function ProfilePaneBody({
   active,
-  retainedHost,
+  warm,
+  location,
   onAdmitted,
 }: {
   active: boolean;
-  retainedHost: HTMLDivElement | null;
+  warm: boolean;
+  location: ProfilePaneLocation;
   onAdmitted: () => void;
 }) {
-  const firstFramePainted = useProfilePaneFirstFramePainted(active, false);
-  const seatRef = useRef<HTMLDivElement | null>(null);
-  const showRetained = firstFramePainted;
+  const firstFramePainted = useProfilePaneFirstFramePainted(active, warm);
+  const wasActiveRef = useRef(false);
+  const showRetained = warm || (active && firstFramePainted);
 
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent(PROFILE_PANE_SHOWN_EVENT));
-  }, []);
+    if (active && !wasActiveRef.current) {
+      window.dispatchEvent(new CustomEvent(PROFILE_PANE_SHOWN_EVENT));
+    }
+    wasActiveRef.current = active;
+  }, [active]);
 
   useLayoutEffect(() => {
-    if (!firstFramePainted) return;
+    if (!active || !firstFramePainted) return;
     onAdmitted();
     markProfilePane("hushh:profile-pane-content");
-  }, [firstFramePainted, onAdmitted]);
+  }, [active, firstFramePainted, onAdmitted]);
 
-  useLayoutEffect(() => {
-    const seat = seatRef.current;
-    if (!showRetained || !seat || !retainedHost) return;
-    seat.appendChild(retainedHost);
-    return () => {
-      if (retainedHost.parentNode === seat) {
-        seat.removeChild(retainedHost);
-      }
-    };
-  }, [retainedHost, showRetained]);
-
-  if (!showRetained) return <ProfilePaneShell />;
-  return <div ref={seatRef} className="contents" />;
+  if (showRetained) {
+    return (
+      <VoiceSurfaceActivityBoundary active={active}>
+        <RetainedProfilePaneSurface location={location} />
+      </VoiceSurfaceActivityBoundary>
+    );
+  }
+  if (!active) return null;
+  return <ProfilePaneShell />;
 }
 
 const RetainedProfilePaneSurface = memo(function RetainedProfilePaneSurface({
@@ -223,42 +227,6 @@ const RetainedProfilePaneSurface = memo(function RetainedProfilePaneSurface({
     />
   );
 });
-
-function RetainedProfileActivityPortal({
-  active,
-  admitted,
-  location,
-  onHostChange,
-}: {
-  active: boolean;
-  admitted: boolean;
-  location: ProfilePaneLocation;
-  onHostChange: (host: HTMLDivElement | null) => void;
-}) {
-  const [host] = useState<HTMLDivElement | null>(() => {
-    if (typeof document === "undefined") return null;
-    const node = document.createElement("div");
-    node.className = "contents";
-    return node;
-  });
-
-  useLayoutEffect(() => {
-    onHostChange(host);
-    return () => {
-      host?.remove();
-      onHostChange(null);
-    };
-  }, [host, onHostChange]);
-
-  if (!admitted || !host) return null;
-
-  return createPortal(
-    <VoiceSurfaceActivityBoundary active={active}>
-      <RetainedProfilePaneSurface location={location} />
-    </VoiceSurfaceActivityBoundary>,
-    host,
-  );
-}
 
 type ProfilePaneProps = {
   open: boolean;
@@ -311,12 +279,13 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
   const previewScrimRef = useRef<HTMLDivElement>(null);
   const previewOffset = useRef<number | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const closePointerActivationRef = useRef(0);
   const backRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const descriptionId = useId();
   const { isVaultUnlocked } = useVault();
   const ownerScopeKey = owner ?? "__default__";
   const [admittedOwnerKey, setAdmittedOwnerKey] = useState<string | null>(null);
-  const [retainedHost, setRetainedHost] = useState<HTMLDivElement | null>(null);
   if (!isVaultUnlocked && admittedOwnerKey !== null) {
     setAdmittedOwnerKey(null);
   }
@@ -325,6 +294,18 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
   }, [ownerScopeKey]);
   const isRetainedDomWarm = admittedOwnerKey === ownerScopeKey;
   const [previewing, setPreviewing] = useState(false);
+  useEffect(() => {
+    if (!isVaultUnlocked || isRetainedDomWarm || typeof window === "undefined") {
+      return;
+    }
+    const onPrewarm = () => {
+      markPaneAdmitted();
+    };
+    window.addEventListener(PROFILE_PANE_PREWARM_EVENT, onPrewarm);
+    return () => {
+      window.removeEventListener(PROFILE_PANE_PREWARM_EVENT, onPrewarm);
+    };
+  }, [isRetainedDomWarm, isVaultUnlocked, markPaneAdmitted]);
   useEffect(() => {
     if (!isVaultUnlocked || isRetainedDomWarm || previewing || typeof window === "undefined") {
       return;
@@ -503,15 +484,10 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
   // loads and manual relocks), so no sheet or focus trap covers unlock.
   if (!isVaultUnlocked) return null;
 
+  const isPanePresented = open && presentationReady;
+
   return (
     <>
-    <RetainedProfileActivityPortal
-      key={ownerScopeKey}
-      active={open && presentationReady}
-      admitted={isRetainedDomWarm || (open && presentationReady && prefersReducedMotion())}
-      location={location}
-      onHostChange={setRetainedHost}
-    />
     {!open ? <>
       <div ref={previewScrimRef} data-profile-preview-scrim hidden aria-hidden inert className="pointer-events-none fixed inset-0 z-(--z-sheet-overlay) bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)]" />
       <div ref={attachPreview} hidden aria-hidden inert data-profile-preview
@@ -520,120 +496,142 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, onOpenChange,
         <ProfilePaneShell />
       </div>
     </> : null}
-    <Sheet open={open && presentationReady} onOpenChange={onOpenChange} modal>
-      <SheetContent
-        nativeLayer="profile-pane"
-        side="right"
-        showCloseButton={false}
-        contentDragDismiss={false}
-        contentRef={attachPanel}
-        overlayRef={scrimRef}
-        overlayClassName="data-[state=open]:duration-(--motion-sheet-enter-duration) data-[state=closed]:duration-(--motion-sheet-exit-duration) data-[state=open]:ease-(--motion-sheet-enter-ease) data-[state=closed]:ease-(--motion-sheet-exit-ease)"
-        className="profile-pane-sheet w-full max-w-none transform-gpu gap-0 overflow-hidden p-0 data-[state=open]:will-change-transform data-[state=closed]:will-change-transform sm:w-[min(92vw,430px)] sm:max-w-[430px]"
-        aria-label="Profile"
-        data-testid="profile-pane"
-        data-app-side-pane
-        data-native-panel-group="profile"
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          // Name the modal before its content is ready; Close must not become
-          // a permanently focused web fallback merely because it is first.
-          if (focusOwner.current.isVaultUnlocked && !nativeShellOverlayBlocked("profile-pane")) {
-            titleRef.current?.focus({ preventScroll: true });
-          }
-        }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          const target = returnFocusRef?.current;
-          const current = focusOwner.current;
-          if (target && !current.open && current.isVaultUnlocked && target.owner === current.owner &&
-              target.target.isConnected && !target.target.closest("[inert], [hidden]") &&
-              !nativeShellOverlayBlocked("profile-pane")) target.target.focus({ preventScroll: true });
-        }}
+    <RetainedSidePane
+      open={isPanePresented}
+      onOpenChange={onOpenChange}
+      side="right"
+      keepMounted
+      nativeLayer="profile-pane"
+      testId="profile-pane"
+      panelGroup="profile"
+      ariaLabel="Profile"
+      ariaDescribedBy={descriptionId}
+      contentRef={attachPanel}
+      overlayRef={scrimRef}
+      overlayClassName={SIDE_PANE_SHEET_OVERLAY_CLASSNAME}
+      className={SIDE_PANE_SHEET_SURFACE_CLASSNAME}
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        // Name the modal before its content is ready; Close must not become
+        // a permanently focused web fallback merely because it is first.
+        if (focusOwner.current.isVaultUnlocked && !nativeShellOverlayBlocked("profile-pane")) {
+          titleRef.current?.focus({ preventScroll: true });
+        }
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        const target = returnFocusRef?.current;
+        const current = focusOwner.current;
+        if (target && !current.open && current.isVaultUnlocked && target.owner === current.owner &&
+            target.target.isConnected && !target.target.closest("[inert], [hidden]") &&
+            !nativeShellOverlayBlocked("profile-pane")) target.target.focus({ preventScroll: true });
+      }}
+    >
+      <ProfilePaneDrag open={open} presentationKey={JSON.stringify([owner, pathname, profilePaneLocationKey(location), isVaultUnlocked])} panelRef={panelRef} semanticRef={semanticRef} scrimRef={scrimRef} onClose={() => onOpenChange(false)} />
+      <div
+        data-slot="sheet-header"
+        className={`profile-pane-header ${canGoBack ? "profile-pane-header--inner " : ""}flex shrink-0 flex-col gap-1.5 border-b border-border/60 pb-4 pl-[max(var(--page-inline-gutter-standard),calc(1rem+env(safe-area-inset-left)))] pr-[max(5rem,calc(var(--page-inline-gutter-standard)+4rem))] pt-[calc(1rem+env(safe-area-inset-top))] text-left`}
       >
-        <ProfilePaneDrag open={open} presentationKey={JSON.stringify([owner, pathname, profilePaneLocationKey(location), isVaultUnlocked])} panelRef={panelRef} semanticRef={semanticRef} scrimRef={scrimRef} onClose={() => onOpenChange(false)} />
-        <SheetHeader className={`profile-pane-header ${canGoBack ? "profile-pane-header--inner " : ""}shrink-0 border-b border-border/60 pb-4 pl-[max(var(--page-inline-gutter-standard),calc(1rem+env(safe-area-inset-left)))] pr-[max(5rem,calc(var(--page-inline-gutter-standard)+4rem))] pt-[calc(1rem+env(safe-area-inset-top))] text-left`}>
-          <div className="flex min-w-0 items-center gap-2">
-            {canGoBack ? (
-              <NativeChatChrome
-                kind="profile-back"
-                owner={owner ?? null}
-                label="Back in Profile"
-                focusRef={backRef}
-                context={`${pathname}:${profilePaneLocationKey(location)}`}
-                eligible={false}
-                onActivate={() => {
+        <div className="flex min-w-0 items-center gap-2">
+          {canGoBack ? (
+            <NativeChatChrome
+              kind="profile-back"
+              owner={owner ?? null}
+              label="Back in Profile"
+              focusRef={backRef}
+              context={`${pathname}:${profilePaneLocationKey(location)}`}
+              eligible={false}
+              onActivate={() => {
+                backProfilePane(pathname, searchParams);
+              }}
+              className="-ml-4 flex size-11 shrink-0 items-center justify-center"
+            >
+              <ShellActionSurface
+                ref={backRef}
+                type="button"
+                aria-label="Back in Profile"
+                onClick={() => {
+                  appHaptic("light");
                   backProfilePane(pathname, searchParams);
                 }}
-                className="-ml-4 flex size-11 shrink-0 items-center justify-center"
+                className={headerStyles.action}
+                contentClassName={headerStyles.glyph}
+                rippleClassName={headerStyles.ripple}
               >
-                <ShellActionSurface
-                  ref={backRef}
-                  type="button"
-                  aria-label="Back in Profile"
-                  onClick={() => {
-                    appHaptic("light");
-                    backProfilePane(pathname, searchParams);
-                  }}
-                  className={headerStyles.action}
-                  contentClassName={headerStyles.glyph}
-                  rippleClassName={headerStyles.ripple}
-                >
-                  <ArrowLeft className="size-[22px]" />
-                </ShellActionSurface>
-              </NativeChatChrome>
-            ) : null}
-            <SheetTitle ref={titleRef} tabIndex={-1} className={`${canGoBack ? "whitespace-normal text-center" : "truncate"} outline-none font-[family-name:var(--font-app-display)] text-[22px] font-bold leading-[27px] tracking-normal`}>
-              {title}
-            </SheetTitle>
-          </div>
-          {/* On a panel the page opens with its own description, so the
-           * generic line stays for assistive tech only (two subtitles, one
-           * line apart, read as clutter). The arrow's glyph sits on the
-           * content column, as the close button's edge does on the right. */}
-          <SheetDescription
-            className={
-              canGoBack
-                ? "sr-only"
-                : "font-[family-name:var(--font-app-body)] text-[15px] leading-5 tracking-normal"
-            }
+                <ArrowLeft className="size-[22px]" />
+              </ShellActionSurface>
+            </NativeChatChrome>
+          ) : null}
+          <h2
+            ref={titleRef}
+            data-slot="sheet-title"
+            tabIndex={-1}
+            className={`${canGoBack ? "whitespace-normal text-center" : "truncate"} text-foreground outline-none font-[family-name:var(--font-app-display)] text-[22px] font-bold leading-[27px] tracking-normal`}
           >
-            {canGoBack
-              ? "Profile settings"
-              : "Your account, preferences, and privacy controls."}
-          </SheetDescription>
-        </SheetHeader>
-        <NativeChatChrome kind="close" owner={owner ?? null} label="Close Profile" focusRef={closeRef}
-          context={panePresentationKey} eligible={false}
-          onActivate={() => onOpenChange(false)}
-          style={{ right: "max(1rem, env(safe-area-inset-right, 0px))" }}
-          className={`profile-pane-close ${headerStyles.closeSlot} absolute top-[calc(1rem+env(safe-area-inset-top))] z-10 flex size-11 items-center justify-center`}>
-        <SheetClose asChild>
-          <ShellActionSurface
-            ref={closeRef}
-            type="button"
-            aria-label="Close Profile"
-            onClick={() => appHaptic("light")}
-            className={headerStyles.action}
-            contentClassName={headerStyles.glyph}
-            rippleClassName={headerStyles.ripple}
-          >
-            <X className="size-[22px]" />
-          </ShellActionSurface>
-        </SheetClose>
-        </NativeChatChrome>
-        <div
-          className="profile-pane-scroll-root min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))] [-webkit-overflow-scrolling:touch]"
-          data-profile-pane-scroll-root="true"
-        >
-          <ProfilePaneBodySeat
-            active={open}
-            retainedHost={retainedHost}
-            onAdmitted={markPaneAdmitted}
-          />
+            {title}
+          </h2>
         </div>
-      </SheetContent>
-    </Sheet>
+        {/* On a panel the page opens with its own description, so the
+         * generic line stays for assistive tech only (two subtitles, one
+         * line apart, read as clutter). The arrow's glyph sits on the
+         * content column, as the close button's edge does on the right. */}
+        <p
+          id={descriptionId}
+          data-slot="sheet-description"
+          className={
+            canGoBack
+              ? "sr-only"
+              : "text-muted-foreground font-[family-name:var(--font-app-body)] text-[15px] leading-5 tracking-normal"
+          }
+        >
+          {canGoBack
+            ? "Profile settings"
+            : "Your account, preferences, and privacy controls."}
+        </p>
+      </div>
+      <NativeChatChrome kind="close" owner={owner ?? null} label="Close Profile" focusRef={closeRef}
+        context={panePresentationKey} eligible={false}
+        onActivate={() => onOpenChange(false)}
+        style={{ right: "max(1rem, env(safe-area-inset-right, 0px))" }}
+        className={`profile-pane-close ${headerStyles.closeSlot} absolute z-10 flex size-11 items-center justify-center`}>
+        <ShellActionSurface
+          ref={closeRef}
+          type="button"
+          aria-label="Close Profile"
+          onPointerDown={(event) => {
+            if (!isPrimarySidePanePointerDown(event)) return;
+            closePointerActivationRef.current = nowSidePaneTimestamp();
+            appHaptic("light");
+            onOpenChange(false);
+          }}
+          onClick={(event) => {
+            if (isDuplicateSidePaneClick(event, closePointerActivationRef.current)) {
+              event.preventDefault();
+              return;
+            }
+            appHaptic("light");
+            onOpenChange(false);
+          }}
+          className={headerStyles.action}
+          contentClassName={headerStyles.glyph}
+          rippleClassName={headerStyles.ripple}
+        >
+          <X className="size-[22px]" />
+        </ShellActionSurface>
+      </NativeChatChrome>
+      <div
+        className="profile-pane-scroll-root min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))] [-webkit-overflow-scrolling:touch]"
+        data-profile-pane-scroll-root="true"
+      >
+        <ProfilePaneBody
+          key={ownerScopeKey}
+          active={isPanePresented}
+          warm={isRetainedDomWarm}
+          location={location}
+          onAdmitted={markPaneAdmitted}
+        />
+      </div>
+    </RetainedSidePane>
     </>
   );
 });

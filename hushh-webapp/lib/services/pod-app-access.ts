@@ -99,6 +99,8 @@ const OWNER_POD_ROUTES = new Set([
   "files/workspaces/forget",
   "commands/transcriptions",
   "commands/assess",
+  "live/readiness",
+  "live/session",
   "memory/proposals",
   "memory/rewrite",
   "answers/compose",

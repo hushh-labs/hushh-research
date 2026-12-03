@@ -524,3 +524,60 @@ existing typography.
 
 Verify with the Connect grid, Circle invitation picker, and SMS browser suites;
 the picker checks the 620/621 breakpoint and selected state in a real portal.
+
+## Core Color Tokens, Interactive Event States, and A2UI Governance
+
+Every interactive primitive across Core UI (`components/ui/*`), Morphy UX (`lib/morphy-ux/*`), Shell surfaces (`components/app-ui/*`), and Agent UI (`components/a2ui/*`) shares one token and event state contract anchored in `hushh-webapp/app/globals.css`.
+
+### 1. Core Accent and Surface Token Matrix
+
+| Role | Light Blue (default) | Dark Blue | Light Molten Gold | Dark Molten Gold | Intended surface |
+| --- | --- | --- | --- | --- | --- |
+| `--app-accent` | `#007aff` (`#0071e3` chat) | `#007aff` (`#0a84ff` chat) | `#d4a574` | `#d4a574` | Solid primary CTAs, Send/Stop pills, active badges |
+| `--app-accent-hover` | `#0070ea` (`#0066d6` chat) | `#0070ea` (`#409cff` chat) | `#c79a5e` | `#e0b382` | Fine-pointer hover state on solid accent controls |
+| `--app-accent-fg` | `#ffffff` | `#ffffff` | `#ffffff` | `#1d1d1f` | Text and icons rendered on solid `--app-accent` fills |
+| `--app-accent-tint` | `rgba(0, 122, 255, 0.10)` | `rgba(0, 122, 255, 0.15)` | `rgba(212, 165, 116, 0.10)` | `rgba(212, 165, 116, 0.15)` | Ghost hover washes and subtle tinted accent fills |
+| `--app-accent-surface-strong` | `#d4e5ff` (`#d7ebff` chat) | `rgba(0, 122, 255, 0.24)` | `#efe4d2` | `rgba(212, 165, 116, 0.20)` | Fine-pointer hover on tinted/fade accent pills |
+| `--app-neutral-fill` / `-strong` | Neutral glass step 1 / 2 | Dark neutral step 1 / 2 | Neutral glass step 1 / 2 | Dark neutral step 1 / 2 | Secondary, outline hover, and subdued utility buttons |
+| `--app-focus-ring` | `--app-accent-ring` | `--app-accent-ring` | `--app-accent-ring` | `--app-accent-ring` | Keyboard `focus-visible` ring (never removed) |
+
+### 2. Interactive Event State Contract
+
+All interactive controls MUST honor the following six event states without stacking duplicate layers:
+
+1. **Rest:** Crisp geometry (`rounded-full` for pills/buttons, `rounded-[8px]` for compact row action pills, `--app-card-radius-*` for cards) with zero decorative drop shadows on flat chrome.
+2. **Hover (fine-pointer only):** Gate hover backgrounds behind `[@media(hover:hover)_and_(pointer:fine)]:hover:*` so touch devices never suffer sticky hover artifacts. Solid accent buttons darken to `--app-accent-hover` while preserving `--app-accent-fg` contrast; never let a base `ghost` or neutral glass rule override a solid accent fill.
+3. **Active (Frame-1 `0ms` press):** Apply `active:enabled:duration-0` with crisp opacity feedback (`0.84` to `0.86`) plus a single clipped press ripple when enabled. No spring bounce or scale jitter on navigation or repeated row controls.
+4. **Focus-visible:** Paint a clear `focus-visible` ring using `--app-focus-ring` (or `--app-accent`) with inset containment inside clipped rows.
+5. **Disabled:** `pointer-events-none` and calibrated muted contrast (`opacity-50` or neutral disabled fill) with zero hover reaction.
+6. **Open / Selected:** Menu triggers and segmented options hold a steady elevated neutral or accent surface (`data-[state=open]` / `aria-selected`) without adding a second outer halo.
+
+> [!IMPORTANT]
+> **Zero Double-Halo and Hover-Specificity Invariant:** Never compose a button variant that emits a `[@media(hover:hover)_and_(pointer:fine)]:hover:bg-*` rule underneath a caller that tries to override it with plain `hover:bg-*` or wraps a second inner hover pill. Use `Button variant="bare"` for composite icon wrappers (such as chat history row action menus) and Morphy custom fills, and use `ShellActionSurface variant="accent"` for solid accent shell triggers (such as Chat Send/Stop and Conversation Send).
+
+### 3. Product Typography and Font Licensing
+
+- **Product UI typeface:** Self-hosted `Google Sans Flex` variable font (`public/fonts/GoogleSansFlex/google-sans-flex-latin-variable.woff2` and `google-sans-flex-latin-ext-variable.woff2`) licensed under **SIL Open Font License 1.1** (`public/fonts/GoogleSansFlex/OFL.txt`, zero Reserved Font Names), exposed through `--font-family-product: "Google Sans Flex", "Google Sans Flex Fallback", system-ui, sans-serif` with `<link rel="preload">` and metric-matched fallback metrics for zero layout shift. Continuous variable weights (`100` to `1000`) and optical sizing (`opsz 6..144`) keep UI headings, navigation chrome, and dense metadata sharp.
+- **Monospace metadata and code:** System monospace stack via `--font-app-mono`.
+- **Brand wordmark:** `Plus Jakarta Sans` remains self-hosted solely for the `HushhWordmark` vector SVG and legacy canvas export parity. Closed-license proprietary fonts (such as Product Sans) are strictly excluded from redistribution.
+
+### 4. Overlay Scrims, Side-Pane Rails, and Tactile Ripples
+
+- **Two-tier scrim contract:** Modal sheets (`Attach to One`, document sheets), modal dialogs, and modal popovers render the canonical scrim (`--app-scrim-color: rgb(0 0 0 / 0.24)` + `--app-scrim-filter: blur(4px)`) with zero scroll-lock horizontal shift (`body[data-scroll-locked]` locks `padding-right: 0` and `margin-right: 0`). Edge-anchored side panes (`ProfilePane`, `AgentConnectionsDrawer`, `OneAgentProfileSheet`) override locally to a clean dim-only scrim (`--app-scrim-color: rgb(0 0 0 / 0.22); --app-scrim-filter: none`) so sliding panels never pay full-screen blur wash overhead.
+- **Unified `20px` side-pane rail:** Flush edge-anchored `430px` drawers (`12px` inner edge radius, zero floating outer gap) share one `20px` internal rail (`--app-side-pane-rail: 20px`) aligning Header Title, Identity Hero, Net Worth Score Card, Section Headings, Row Icons (`20px`), Row Titles (`52px`), and Hairline Dividers (`left: 52px` to `right: 20px`).
+- **Tactile press ripples:** Core interactive controls (primary/accent buttons, `ShellActionSurface`, `SettingsRow`, `AttachSourceRow`, interactive model triggers, and composer controls) provide GPU-composited `<MaterialRipple>` with Frame-1 `0ms` active states and zero main-thread spring loops.
+
+### 5. Frame-1 `0ms` Drawer and Sheet Responsiveness
+
+- **Profile Pane:** Opening from any top-bar or chat trigger flips presentation synchronously on Frame 0 (never blocking on Next.js concurrent `useSearchParams` transitions), prewarms the retained DOM after short idle (`750ms`) or on trigger `pointerenter`/`pointerdown`/`focus`, and seats warm retained DOM immediately on Frame 0 with zero skeleton flash. Cold first opens preserve the 2-frame admission guard so FocusScope and slide frames stay smooth.
+- **Chat History Sidebar:** Opens on a GPU-composited layer (`transform-gpu`, CSS layout/style/paint containment, zero permanent idle `will-change`) using shared sheet timings (`210ms` enter with `cubic-bezier(0.22, 1, 0.36, 1)`, `150ms` exit), deferring background list revalidation until after the opening glide settles when cached rows are already present. History lists stay chronological (`One` main stream, time buckets, and search) without smart auto-category pill strips.
+
+### 6. Unified A2UI Component Governance
+
+A2UI surfaces (`hushh-webapp/components/a2ui/*` and `hushh-webapp/lib/a2ui/*`) are a strict composition layer above Core UI, Morphy UX, and `app-ui`:
+
+1. **Zero primitive forks:** A2UI action rows, form fields, selects, popovers, dialogs, charts, and tables render exclusively through `components/ui/*`, `lib/morphy-ux/*`, and `components/app-ui/*`.
+2. **Primary and semantic actions:** Primary actions resolve through solid `--app-accent` / `--app-accent-hover` / `--app-accent-fg` surfaces; destructive, secondary, outline, and ghost actions map 1:1 to `buttonVariants`. Inline interactive pills (`CitationList`, `TooltipHint`) inherit fine-pointer hover, `0ms` active feedback, and `--app-focus-ring`.
+3. **Capability accents and semantic roles:** Surface cards map capability accents (`finance`, `ria`, `consent`, `mail`, `calendar`, `wallet`, `location`, `pkm`, `marketplace`, `browser`) and semantic tones (`action`, `success`, `warning`, `danger`, `people`, `neutral`) strictly through `lib/a2ui/theme.ts` and `SEMANTIC_ROLE_CLASSES` with zero ad hoc accent hexes.
+4. **Device-only secret isolation:** `OtpField` and `PasswordField` stay strictly device-local via `secretRef` bindings and never serialize values into agent prompts or action logs.
+5. **Turn-local lifecycle:** Ephemeral A2UI surfaces stay scoped to admitted turns and never leak private payloads into persistent history or unencrypted storage.

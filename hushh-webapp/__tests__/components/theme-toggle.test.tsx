@@ -61,17 +61,23 @@ describe("ThemeToggleLean", () => {
     expect(nextThemePreference(undefined)).toBe("light");
   });
 
-  it("uses the shared radio keyboard contract without repeating an unchanged preference", async () => {
+  it("orders theme options Light, System (centered), Dark and respects keyboard navigation", async () => {
     render(<ThemeToggleLean size="compact" />);
-    const light = await screen.findByRole("radio", { name: "Light", checked: true });
-    expect(screen.getAllByRole("radio").filter(node => node.tabIndex === 0)).toHaveLength(1);
+    const radios = await screen.findAllByRole("radio");
+    expect(radios.map((node) => node.getAttribute("aria-label") ?? node.textContent?.trim())).toEqual([
+      "Light",
+      "System",
+      "Dark",
+    ]);
+    const light = screen.getByRole("radio", { name: "Light", checked: true });
+    expect(radios.filter(node => node.tabIndex === 0)).toHaveLength(1);
     fireEvent.click(light);
     expect(themeState.setTheme).not.toHaveBeenCalled();
     fireEvent.keyDown(light, { key: "End" });
-    const system = screen.getByRole("radio", { name: "System", checked: true });
-    expect(system).toHaveFocus();
-    expect(themeState.setTheme).toHaveBeenCalledExactlyOnceWith("system");
-    fireEvent.keyDown(system, { key: "ArrowLeft", metaKey: true });
+    const dark = screen.getByRole("radio", { name: "Dark", checked: true });
+    expect(dark).toHaveFocus();
+    expect(themeState.setTheme).toHaveBeenCalledExactlyOnceWith("dark");
+    fireEvent.keyDown(dark, { key: "ArrowLeft", metaKey: true });
     expect(themeState.setTheme).toHaveBeenCalledTimes(1);
   });
 

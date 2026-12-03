@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { format, parseISO } from "date-fns";
 
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
 import { FilterChip, FilterChipRow } from "@/lib/morphy-ux/ui/filter-chip";
 import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { Button } from "@/components/ui/button";
@@ -71,27 +70,31 @@ function renderActionButton(
   const size = resolveStockButtonSize(action.density);
   if (action.variant === "primary" || (!action.variant && action.semanticRole === "action")) {
     return (
-      <MorphyButton
+      <Button
         key={key}
         type="button"
         size={size}
-        variant="blue-gradient"
+        variant="default"
         disabled={action.disabled}
         data-a2ui-intent={action.intent}
         onClick={() => onTrigger(action.intent)}
       >
         {action.label}
-      </MorphyButton>
+      </Button>
     );
   }
   const stockVariant =
-    action.variant === "destructive" || action.semanticRole === "danger"
+    action.variant === "destructive"
       ? "destructive"
-      : action.variant === "secondary"
-        ? "secondary"
-        : action.variant === "ghost"
-          ? "ghost"
-          : "outline";
+      : action.semanticRole === "danger"
+        ? "danger"
+        : action.semanticRole === "success"
+          ? "success"
+          : action.variant === "secondary"
+            ? "secondary"
+            : action.variant === "ghost"
+              ? "ghost"
+              : "outline";
   return (
     <Button
       key={key}
@@ -351,11 +354,12 @@ export function renderA2uiInputPrimitive(
       );
     case "FollowUpChips":
       return (
-        <FilterChipRow data-slot="a2ui-follow-up-chips">
+        <FilterChipRow data-slot="a2ui-follow-up-chips" className="gap-1.5 pt-0.5">
           {node.chips.map((chip) => (
             <FilterChip
               key={chip.label}
               active={false}
+              className="border-[color:var(--app-accent-border)]/55 bg-[color:var(--app-accent-tint)]/45 text-foreground transition-[background-color,border-color,color] duration-[140ms] hover:border-[color:var(--app-accent)] hover:bg-[color:var(--app-accent-tint)]"
               onClick={() => ctx.triggerFollowUp?.(chip.prompt)}
             >
               {chip.label}

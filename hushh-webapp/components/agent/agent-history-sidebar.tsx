@@ -29,19 +29,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -279,7 +269,6 @@ export function AgentHistorySidebar({
   onCreateNew,
   onSelectConversation,
   onRenameConversation,
-  onCategorizeConversation,
   onDeleteConversation,
 }: AgentHistorySidebarProps) {
   const shortcutInteraction = useShortcutIconMotion();
@@ -300,10 +289,6 @@ export function AgentHistorySidebar({
   const searchQuery = search?.query ?? localSearchQuery;
   const setSearchQuery = search?.setQuery ?? setLocalSearchQuery;
   const searchingMessages = !!search && !!searchQuery.trim();
-  const [activeCategory, setActiveCategory] = useState<string>("All");
-  const [customCategoryTarget, setCustomCategoryTarget] =
-    useState<AgentChatConversation | null>(null);
-  const [customCategoryDraft, setCustomCategoryDraft] = useState("");
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
@@ -311,31 +296,13 @@ export function AgentHistorySidebar({
     () => focusedHistory(conversations, pinnedOneConversationId, showPinnedOneStream),
     [conversations, pinnedOneConversationId, showPinnedOneStream],
   );
-  const categorySummary = useMemo(() => historyCategories(chatConversations), [chatConversations]);
-
-  const effectiveActiveCategory =
-    activeCategory === "All" || categorySummary.counts.has(activeCategory)
-      ? activeCategory
-      : "All";
 
   const filteredConversations = useMemo(() => {
-    return chatConversations.filter((conversation) => {
-      const category = resolveConversationCategory(conversation);
-      if (
-        effectiveActiveCategory !== "All" &&
-        category !== effectiveActiveCategory
-      ) {
-        return false;
-      }
-      if (!trimmedQuery) return true;
-      return (
-        displayConversationLabel(conversation)
-          .toLowerCase()
-          .includes(trimmedQuery) ||
-        category.toLowerCase().includes(trimmedQuery)
-      );
-    });
-  }, [chatConversations, effectiveActiveCategory, trimmedQuery]);
+    if (!trimmedQuery) return chatConversations;
+    return chatConversations.filter((conversation) =>
+      displayConversationLabel(conversation).toLowerCase().includes(trimmedQuery),
+    );
+  }, [chatConversations, trimmedQuery]);
 
   const groupedConversations = useMemo(() => {
     const now = Date.now();
@@ -390,49 +357,12 @@ export function AgentHistorySidebar({
     void Promise.resolve(onDeleteConversation(targetId)).catch(() => undefined);
   };
 
-  const assignCategory = (conversationId: string, category: string | null) => {
-    if (!onCategorizeConversation) return;
-    const normalized = category ? normalizeCategoryLabel(category) : null;
-    void Promise.resolve(onCategorizeConversation(conversationId, normalized)).catch(
-      () => undefined,
-    );
-  };
-
-  const openCustomCategoryModal = (conversation: AgentChatConversation) => {
-    setCustomCategoryTarget(conversation);
-    setCustomCategoryDraft(
-      conversation.category_source === "custom"
-        ? normalizeCategoryLabel(conversation.category) ?? ""
-        : "",
-    );
-  };
-
-  const submitCustomCategory = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!customCategoryTarget) return;
-    const nextCategory = normalizeCategoryLabel(customCategoryDraft);
-    if (!nextCategory) return;
-    const targetId = customCategoryTarget.id;
-    setCustomCategoryTarget(null);
-    setCustomCategoryDraft("");
-    assignCategory(targetId, nextCategory);
-  };
-
   const renderConversationItem = (conversation: AgentChatConversation) => {
     const title = displayConversationLabel(conversation);
     const active = conversation.id === activeConversationId;
     const pending = actionPendingId === conversation.id;
     const isRenaming = renamingId === conversation.id;
     const timeLabel = formatRelativeTime(conversationTimestamp(conversation));
-    const resolvedCategory = resolveConversationCategory(conversation);
-    const isCustomCategory = conversation.category_source === "custom";
-    const menuCategoryChoices = Array.from(
-      new Set([
-        ...STANDARD_CHAT_CATEGORIES,
-        ...categorySummary.customNames,
-        ...(isCustomCategory ? [resolvedCategory] : []),
-      ]),
-    );
 
     if (collapsed && !isMobileMode) {
       return (
@@ -534,9 +464,9 @@ export function AgentHistorySidebar({
               aria-current={active ? "page" : undefined}
               title={title}
             >
-              <span className="flex min-w-0 items-baseline gap-2">
+              <span className="flex min-w-0 items-center gap-2.5">
               <span data-agent-history-row-title
-                className={cn("min-w-0 flex-1 whitespace-normal wrap-break-word leading-tight", isMobileMode ? "text-[13px]" : "text-[14px]")}>
+                className={cn("min-w-0 flex-1 truncate leading-[1.35]", isMobileMode ? "text-[13.5px]" : "text-[13.5px]")}>
                 {title}
               </span>
 
@@ -551,7 +481,7 @@ export function AgentHistorySidebar({
                       : undefined;
                   })()}
                   className={cn(
-                    "shrink-0 whitespace-nowrap align-baseline text-[11px] tabular-nums font-normal text-[color:var(--one-chat-meta)]",
+                    "shrink-0 whitespace-nowrap text-[11px] tabular-nums font-normal text-[color:var(--one-chat-meta)]/85",
                     // Opacity preserves inline geometry on hover and focus.
                     !isMobileMode &&
                       "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 group-has-[[data-state=open]]:opacity-100",
@@ -561,20 +491,14 @@ export function AgentHistorySidebar({
                 </time>
               ) : null}
               </span>
-              {isCustomCategory ? (
-                <span
-                  data-testid="agent-history-row-category"
-                  className="mt-1 inline-flex max-w-full items-center truncate rounded-full bg-[color:var(--app-accent)]/[0.09] px-1.5 py-px text-[10px] font-medium leading-tight text-[color:var(--app-accent)] dark:bg-white/[0.09] dark:text-foreground/80"
-                >
-                  {resolvedCategory}
-                </span>
-              ) : null}
               {isMobileMode ? <MaterialRipple variant="none" effect="fade" disabled={disabled || pending} disableHover className="z-10" /> : null}
             </button>
 
             <div
               className={cn(
-                isMobileMode ? "w-11 shrink-0" : "w-8 shrink-0",
+                isMobileMode
+                  ? "w-9 shrink-0 transition-opacity duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-35 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-has-[[data-state=open]]:opacity-100"
+                  : "w-8 shrink-0",
                 // Touch keeps it visible; desktop reveals it with the time,
                 // on hover or keyboard focus (focusing the row shows it before
                 // Tab reaches it), and holds it while the menu is open.
@@ -590,11 +514,11 @@ export function AgentHistorySidebar({
                 <DropdownMenuTrigger asChild>
                   <Button
                     type="button"
-                    variant="plain"
+                    variant="bare"
                     size="icon-xs"
                     showRipple={false}
                     className={cn(
-                      "group/row-actions bg-transparent p-0 text-foreground/65 hover:bg-transparent hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:ring-0 data-[state=open]:bg-transparent",
+                      "group/row-actions rounded-[8px] bg-transparent p-0 text-foreground/65 shadow-none hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:ring-0 data-[state=open]:bg-transparent",
                       isMobileMode ? "flex h-11 w-11 items-center justify-end pr-1" : "grid h-8 w-8 place-items-center",
                     )}
                     disabled={disabled || pending}
@@ -604,7 +528,7 @@ export function AgentHistorySidebar({
                     <span
                       data-agent-history-row-action-pill
                       className={cn(
-                        "grid place-items-center rounded-[8px] transition-colors duration-150 motion-reduce:transition-none group-hover/row-actions:bg-foreground/[0.07] group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground",
+                        "grid place-items-center rounded-[8px] transition-colors duration-[120ms] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:bg-foreground/[0.08] [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground",
                         isMobileMode ? "size-8" : "size-7",
                       )}
                     >
@@ -633,45 +557,6 @@ export function AgentHistorySidebar({
                     <Pencil aria-hidden="true" />
                     Rename
                   </DropdownMenuItem>
-                  {onCategorizeConversation ? (
-                    <>
-                      <DropdownMenuSeparator className="my-1 bg-[color:var(--one-chat-divider)]" />
-                      <DropdownMenuLabel className="px-3 py-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[color:var(--one-chat-meta)]">
-                        Category
-                      </DropdownMenuLabel>
-                      {menuCategoryChoices.map((choice) => {
-                        const selected = resolvedCategory === choice;
-                        return (
-                          <DropdownMenuItem
-                            key={choice}
-                            className="h-9 cursor-pointer justify-between gap-3 rounded-[12px] px-3 text-[13.5px] focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground"
-                            onSelect={() => assignCategory(conversation.id, choice)}
-                          >
-                            <span className="truncate">{choice}</span>
-                            {selected ? (
-                              <Check className="size-3.5 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
-                            ) : null}
-                          </DropdownMenuItem>
-                        );
-                      })}
-                      <DropdownMenuItem
-                        className="h-9 cursor-pointer gap-2 rounded-[12px] px-3 text-[13.5px] text-[color:var(--app-accent)] focus:!bg-[color:var(--one-chat-row-active)] focus:!text-[color:var(--app-accent)]"
-                        onSelect={() => openCustomCategoryModal(conversation)}
-                      >
-                        <Plus className="size-3.5 shrink-0" aria-hidden="true" />
-                        <span>Custom topic…</span>
-                      </DropdownMenuItem>
-                      {isCustomCategory ? (
-                        <DropdownMenuItem
-                          className="h-9 cursor-pointer gap-2 rounded-[12px] px-3 text-[13px] text-muted-foreground focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground"
-                          onSelect={() => assignCategory(conversation.id, null)}
-                        >
-                          <span>Automatic category</span>
-                        </DropdownMenuItem>
-                      ) : null}
-                      <DropdownMenuSeparator className="my-1 bg-[color:var(--one-chat-divider)]" />
-                    </>
-                  ) : null}
                   <DropdownMenuItem
                     variant="destructive"
                     // Inherit the row color even when it transitions on focus.
@@ -723,57 +608,10 @@ export function AgentHistorySidebar({
       />
     </div>
   );
-  const categoryFilterBar =
-    chatConversations.length > 0 && categorySummary.ordered.length > 0 ? (
-      <div
-        data-testid="agent-history-category-bar"
-        role="tablist"
-        aria-label="Chat categories"
-        className={cn(
-          "flex min-w-0 w-full items-center gap-1.5 overflow-x-auto overscroll-x-contain py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-          isMobileMode ? "px-[var(--page-inline-gutter-standard)]" : "px-3",
-        )}
-      >
-        {["All", ...categorySummary.ordered].map((categoryName) => {
-          const selected = effectiveActiveCategory === categoryName;
-          const count =
-            categoryName === "All"
-              ? chatConversations.length
-              : (categorySummary.counts.get(categoryName) ?? 0);
-          return (
-            <button
-              key={categoryName}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              data-testid={`agent-history-category-${categoryName.toLowerCase().replace(/\s+/g, "-")}`}
-              onClick={() => setActiveCategory(categoryName)}
-              className={cn(
-                "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium leading-none outline-none transition-colors duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50",
-                selected
-                  ? "bg-foreground text-background shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:bg-white dark:text-zinc-950"
-                  : "border border-[color:var(--one-chat-divider)] bg-transparent text-[color:var(--one-chat-meta)] hover:bg-[color:var(--one-chat-row-hover)] hover:text-foreground",
-              )}
-            >
-              <span>{categoryName}</span>
-              <span
-                className={cn(
-                  "text-[10px] tabular-nums",
-                  selected ? "opacity-75" : "opacity-60",
-                )}
-              >
-                {count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    ) : null;
-
   // Quiet list rows, as in the reference: no pill outline or glass, only a
   // hover fill. The shared control keeps its focus ring and ripple.
   const footerButtonClassName = cn(
-    "h-11 min-h-11 w-full rounded-[12px] border-transparent bg-transparent text-[14px] font-medium text-foreground shadow-none hover:bg-[color:var(--one-chat-row-hover)] sm:text-[14px]",
+    "h-11 min-h-11 w-full rounded-[12px] border-transparent bg-transparent text-[14px] font-medium text-foreground shadow-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--one-chat-row-hover)] sm:text-[14px]",
     railMode ? "justify-center px-0 sm:px-0" : "justify-start gap-3 px-3 sm:gap-3 sm:px-3",
     isMobileMode && "text-[13px] sm:text-[13px]",
   );
@@ -820,7 +658,7 @@ export function AgentHistorySidebar({
         {isMobileMode ? (
           <>
             {showPinnedOneStream ? (
-              <div data-agent-history-controls className="px-4 pb-2.5 pt-1">
+              <div data-agent-history-controls className="relative z-10 shrink-0 border-b border-[color:var(--profile-pane-hair)] bg-[color:var(--background)] px-[var(--page-inline-gutter-standard)] pb-3 pt-1">
                 <button
                   type="button"
                   data-testid="agent-history-pinned-one"
@@ -860,7 +698,6 @@ export function AgentHistorySidebar({
               </div>
             ) : null}
             {puppyFootnote}
-            {!searchingMessages && categoryFilterBar}
 
           </>
         ) : railMode ? (
@@ -962,13 +799,12 @@ export function AgentHistorySidebar({
                 </div>
               </div>
             ) : null}
-            {!searchingMessages && categoryFilterBar}
           </>
         )}
 
         {!isMobileMode && !railMode && puppyFootnote ? <div className="px-4">{puppyFootnote}</div> : null}
 
-        <div className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 pt-0.5 scrollbar-thin scrollbar-thumb-black/10 dark:scrollbar-thumb-white/10 scrollbar-track-transparent", isMobileMode ? "px-[var(--page-inline-gutter-standard)]" : "px-2.5")}>
+        <div className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3 pt-2 scrollbar-thin scrollbar-thumb-black/10 dark:scrollbar-thumb-white/10 scrollbar-track-transparent", isMobileMode ? "px-[var(--page-inline-gutter-standard)]" : "px-2.5")}>
           {railMode ? <div className="h-2" aria-hidden="true" /> : null}
 
           {!railMode && surface === "one" ? driveActivity : null}
@@ -1014,9 +850,7 @@ export function AgentHistorySidebar({
               </div>
               <p className="text-[13px] font-semibold text-foreground/80">No matches found</p>
               <p className="mt-0.5 max-w-[210px] truncate text-[11.5px] text-muted-foreground">
-                {searchQuery.trim()
-                  ? `No chats match “${searchQuery.trim()}”`
-                  : `No chats in ${effectiveActiveCategory}`}
+                {`No chats match “${searchQuery.trim()}”`}
               </p>
               <Button
                 type="button"
@@ -1025,10 +859,9 @@ export function AgentHistorySidebar({
                 className="mt-2 h-8 text-xs text-muted-foreground hover:text-foreground"
                 onClick={() => {
                   setSearchQuery("");
-                  setActiveCategory("All");
                 }}
               >
-                {searchQuery.trim() ? "Clear search" : "Show all chats"}
+                Clear search
               </Button>
             </div>
           ) : null}
@@ -1179,54 +1012,6 @@ export function AgentHistorySidebar({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <Dialog
-        open={Boolean(customCategoryTarget)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setCustomCategoryTarget(null);
-            setCustomCategoryDraft("");
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-[360px]" srDescription="Assign a custom category topic to this chat.">
-          <DialogHeader>
-            <DialogTitle>Custom category</DialogTitle>
-            <DialogDescription>
-              Organize this conversation under your own topic.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={submitCustomCategory} className="space-y-4">
-            <Input
-              value={customCategoryDraft}
-              onChange={(event) => setCustomCategoryDraft(event.target.value)}
-              placeholder="e.g. Advisory, Travel, Family"
-              aria-label="Category name"
-              maxLength={32}
-              autoFocus
-              autoComplete="off"
-            />
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  setCustomCategoryTarget(null);
-                  setCustomCategoryDraft("");
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={!normalizeCategoryLabel(customCategoryDraft)}
-              >
-                Save
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

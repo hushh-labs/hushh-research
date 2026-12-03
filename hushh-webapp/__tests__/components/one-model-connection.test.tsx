@@ -60,8 +60,15 @@ describe("OneModelConnection", () => {
         }}
       />,
     );
-    expect(screen.getByText("Gemini 4")).toBeVisible();
-    expect(screen.queryByText(/hydrogen/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("agent-chat-model-label-full")).toHaveTextContent(
+      "Gemini 4 Hydrogen",
+    );
+    expect(screen.getByTestId("agent-chat-model-label-compact")).toHaveTextContent(
+      "Gemini 4 · H",
+    );
+    expect(
+      screen.getByRole("group", { name: "One's AI: Gemini 4 Hydrogen" }),
+    ).toBeVisible();
     expect(screen.queryByText(/Gemini · 4/)).not.toBeInTheDocument();
     const geminiMark = screen
       .getByTestId("agent-chat-model-connection")

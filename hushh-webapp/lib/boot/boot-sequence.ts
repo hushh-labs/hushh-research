@@ -33,10 +33,72 @@ export const BOOT_STAGES = [
 
 export type BootStage = (typeof BOOT_STAGES)[number];
 
-/** One stable message throughout the guard chain. */
-export const BOOT_TITLE = "One is getting ready";
+/** Primary waking title shared across the boot surface and Chat header capsule. */
+export const BOOT_TITLE = "Your agent is waking up";
 export const BOOT_STUCK_TEXT = "This is taking longer than usual.";
 export const BOOT_RETRY_LABEL = "Try again";
+
+/** Curated, witty, universally welcoming hussh lines shuffled randomly during
+ * longer cold wakes so no two sessions feel scripted or repetitive. Index 0
+ * stays BOOT_TITLE so static HTML and first client hydration always match. */
+export const AGENT_WAKE_MESSAGES = [
+  BOOT_TITLE,
+  "Pouring a quiet cup of espresso…",
+  "Teaching the cloud to whisper…",
+  "Closing the curtains on the noise…",
+  "Making sure nobody is peeking…",
+  "Asking the algorithms to step outside…",
+  "Better at secrets than your group chat…",
+  "Putting the internet on silent…",
+  "Opening the private entrance…",
+  "Straightening its collar for you…",
+  "Double checking the velvet rope…",
+  "Clearing the desk before you walk in…",
+  "Straightening the welcome mat…",
+  "Turning down the static…",
+  "Warming up your private concierge…",
+  "Tidying up your corner of the web…",
+  "Your keys, your rules, one moment…",
+  "Your thoughts only, nobody else's…",
+  "On the calm side of the cloud…",
+  "Checking who gets a seat at the table…",
+  "Slipping into something more private…",
+  "Brewing fresh context just for you…",
+  "Keeping it hussh, as promised…",
+  "Ready in a heartbeat…",
+] as const;
+
+/**
+ * Fisher-Yates shuffle over follow-up wake message indices (`1..total-1`).
+ * When `avoidFirst` is provided (from the previous exhausted deck), avoids
+ * placing it first so consecutive lines never repeat across deck boundaries.
+ */
+export function createShuffledWakeOrder(
+  total: number = AGENT_WAKE_MESSAGES.length,
+  avoidFirst?: number,
+  random: () => number = Math.random,
+): number[] {
+  const pool: number[] = [];
+  for (let idx = 1; idx < total; idx += 1) {
+    pool.push(idx);
+  }
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.max(0, Math.min(0.999999, random())) * (i + 1));
+    const tmp = pool[i]!;
+    pool[i] = pool[j]!;
+    pool[j] = tmp;
+  }
+  if (pool.length > 1 && avoidFirst !== undefined && pool[0] === avoidFirst) {
+    const swapIdx = 1 + Math.floor(Math.max(0, Math.min(0.999999, random())) * (pool.length - 1));
+    const tmp = pool[0]!;
+    pool[0] = pool[swapIdx]!;
+    pool[swapIdx] = tmp;
+  }
+  return pool;
+}
+
+export const BOOT_WAKE_ROTATE_START_MS = 1_600;
+export const BOOT_WAKE_ROTATE_INTERVAL_MS = 2_400;
 
 /**
  * Timing contract.
@@ -62,7 +124,7 @@ export const BOOT_RETRY_LABEL = "Try again";
 export const BOOT_TIMING = Object.freeze({
   showAfterMs: 200,
   minVisibleMs: 400,
-  exitMs: 150,
+  exitMs: 260,
   stuckAfterMs: 10_000,
 });
 

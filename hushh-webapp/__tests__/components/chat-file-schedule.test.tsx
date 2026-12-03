@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
+import { snapshotActiveA2uiBridges } from "@/lib/a2ui/active-bridge-registry";
 import { readFileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { FILE_ORGANIZATION_TEMPLATE, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
@@ -30,8 +31,12 @@ describe("private Files schedule review in Chat", () => {
   });
 
   async function openReview() {
-    render(<ChatFileScheduleCard proposal={{ runAt: scheduledAt }} credentials={credentials} onDismiss={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Choose file" }));
+    render(<ChatFileScheduleCard proposal={{ runAt: scheduledAt }} credentials={credentials} />);
+    const choose = screen.getByRole("button", { name: "Choose file" });
+    const surfaceId = choose.closest("[data-a2ui-surface]")?.getAttribute("data-a2ui-surface");
+    expect(surfaceId).toBeTruthy();
+    expect(snapshotActiveA2uiBridges().surfaces.some(surface => surface.surfaceId === surfaceId)).toBe(false);
+    fireEvent.click(choose);
     fireEvent.click(await screen.findByRole("button", { name: file.name }));
     const confirm = await screen.findByRole("button", { name: "Confirm schedule" });
     await waitFor(() => expect(confirm).toBeEnabled());
@@ -52,6 +57,7 @@ describe("private Files schedule review in Chat", () => {
     expect(screen.queryByText("File organization scheduled")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry same request" }));
     expect(await screen.findByRole("link", { name: "View in Tasks" })).toHaveAttribute("href", `/one/tasks?scheduled=${taskId}`);
+    expect(screen.queryByRole("button", { name: "Choose file" })).not.toBeInTheDocument();
     expect(organize.mock.calls[0]?.slice(0, 3)).toEqual(organize.mock.calls[1]?.slice(0, 3));
     expect(organize.mock.calls[0]?.[4]).toBe(organize.mock.calls[1]?.[4]);
     expect(organize.mock.calls[0]?.[0]).toMatchObject({ id: file.id, revision: 3, analysisRevision: 2 });
@@ -100,7 +106,7 @@ describe("private Files schedule review in Chat", () => {
     });
     expect(proposal).toEqual({ runAt: null, repeat: "weekdays" });
     const organize = vi.spyOn(PodScheduledTasksClient.prototype, "organizeFile");
-    render(<ChatFileScheduleCard proposal={proposal!} credentials={credentials} onDismiss={vi.fn()} />);
+    render(<ChatFileScheduleCard proposal={proposal!} credentials={credentials} />);
     fireEvent.click(screen.getByRole("button", { name: "Choose file" }));
     fireEvent.click(await screen.findByRole("button", { name: file.name }));
     expect(await screen.findByRole("checkbox", { name: "Monday" })).toBeChecked();
@@ -111,11 +117,24 @@ describe("private Files schedule review in Chat", () => {
 
   it("does not list Shared files or offer confirmation", async () => {
     mocks.hosting = "shared";
-    render(<ChatFileScheduleCard proposal={{ runAt: null }} credentials={credentials} onDismiss={vi.fn()} />);
+    render(<ChatFileScheduleCard proposal={{ runAt: null }} credentials={credentials} />);
     fireEvent.click(screen.getByRole("button", { name: "Choose file" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("qualified private Pod");
     expect(mocks.list).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Confirm schedule" })).not.toBeInTheDocument();
+  });
+
+  it("dismisses the proposal as a static Tasks receipt without opening or scheduling a file", () => {
+    const onSettled = vi.fn();
+    const organize = vi.spyOn(PodScheduledTasksClient.prototype, "organizeFile");
+    render(<ChatFileScheduleCard proposal={{ runAt: null }} credentials={credentials} onSettled={onSettled} />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.getByText("File schedule dismissed")).toBeVisible();
+    expect(screen.getByRole("link", { name: "View in Tasks" })).toHaveAttribute("href", "/one/tasks");
+    expect(screen.queryByRole("button", { name: "Choose file" })).not.toBeInTheDocument();
+    expect(mocks.list).not.toHaveBeenCalled();
+    expect(organize).not.toHaveBeenCalled();
+    expect(onSettled).toHaveBeenCalledOnce();
   });
 
   it("accepts only the typed tool result and never accepts a model-selected file", () => {

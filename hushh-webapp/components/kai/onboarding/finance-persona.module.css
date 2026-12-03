@@ -135,6 +135,7 @@
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 0.5rem;
+  padding-bottom: calc(var(--app-bottom-content-clearance, 132px) * 0.4 + 24px);
 }
 .onboarding .actions {
   justify-content: center;

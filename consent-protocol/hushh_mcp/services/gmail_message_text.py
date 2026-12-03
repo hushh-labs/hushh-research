@@ -254,7 +254,15 @@ def _message_text_projection(
                         links.append(link)
             else:
                 html.append(_html_to_text(decoded, preserve_tables=preserve_tables))
-    return _normalize("\n\n".join(plain if any(p.strip() for p in plain) else html)), links
+    plain_text = _normalize("\n\n".join(plain)) if any(p.strip() for p in plain) else ""
+    html_text = _normalize("\n\n".join(html)) if any(h.strip() for h in html) else ""
+    chosen = (
+        html_text
+        if html_text
+        and (not plain_text or (len(plain_text) < 200 and len(html_text) > len(plain_text) * 3))
+        else plain_text or html_text
+    )
+    return chosen, links
 
 
 def message_text(payload: Any, *, preserve_tables: bool = False) -> str:

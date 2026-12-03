@@ -24,12 +24,12 @@ function classNameConstant(source: string, name: string): string {
 describe("connect sticky header contract", () => {
   const source = read("app/connect/page-client.tsx");
 
-  it("pins tabs to the solid chrome edge and search beneath them", () => {
+  it("pins only the unified top switcher to the solid chrome edge and keeps search in-flow", () => {
     expect(source).toContain(
       "sticky top-[var(--top-shell-mask-solid-height,0px)] z-20",
     );
-    expect(source).toContain(
-      "sticky top-[calc(var(--top-shell-mask-solid-height,0px)+var(--connect-sticky-header-height,0px))]",
+    expect(classNameConstant(source, "CONNECT_STICKY_SEARCH_CLASSNAME")).not.toContain(
+      "sticky ",
     );
   });
 
