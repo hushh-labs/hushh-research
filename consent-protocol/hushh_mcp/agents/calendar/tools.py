@@ -154,19 +154,34 @@ async def _read_accounts(service: Any, user_id: str) -> list[dict[str, Any]]:
     ]
 
 
-async def _resolve_read_account(user_id: str, email: str) -> str:
-    """Resolve a full email via the owner's Calendar inventory before calling the provider."""
-    _require_shared_calendar_accounts()
-    matches = [
-        account
-        for account in await _read_accounts(_calendar_service("default"), user_id)
-        if isinstance(account["account_email"], str)
-        and account["account_email"].casefold() == email
-    ]
-    if len(matches) == 1:
-        return matches[0]["account_id"]
-    if matches:
-        raise _AccountSelectionRequired(matches)
+async def _resolve_read_account(user_id: str, reference: str) -> tuple[str, str | None]:
+    """Resolve an email, domain, label, or default alias via the owner's Calendar inventory."""
+    from hushh_mcp.services.connector_account_resolver import (
+        looks_like_account_hint,
+        resolve_connector_account,
+    )
+
+    cleaned = reference.strip()
+    if not looks_like_account_hint(cleaned):
+        # Preserve direct opaque account_id handles without extra inventory lookups.
+        return cleaned, None
+
+    if cleaned.casefold() in {"default", "primary", "main"}:
+        accounts = await _read_accounts(_calendar_service("default"), user_id)
+        if not accounts:
+            return "default", None
+    else:
+        _require_shared_calendar_accounts()
+        accounts = await _read_accounts(_calendar_service("default"), user_id)
+
+    resolved = resolve_connector_account(accounts, cleaned)
+    if resolved.status == "matched" and resolved.account is not None:
+        matched_email = str(resolved.account.get("account_email") or "").strip().casefold() or None
+        return str(resolved.account["account_id"]), (
+            cleaned.casefold() if "@" in cleaned else matched_email
+        )
+    if resolved.status == "ambiguous":
+        raise _AccountSelectionRequired(list(resolved.candidates))
     raise GoogleConnectionError(
         _ACCOUNT_UNAVAILABLE_MESSAGE,
         status_code=422,
@@ -469,9 +484,8 @@ async def _run_calendar_read(
             expected_email = None
             if account_id is not None:
                 _validate_account_reference(account_id)
-                if required_action is None and "@" in account_id:
-                    expected_email = account_id.strip().casefold()
-                    account_id = await _resolve_read_account(user_id, expected_email)
+                if required_action is None and account_id != "default":
+                    account_id, expected_email = await _resolve_read_account(user_id, account_id)
             if source is not None:
                 account_id = _source_account(
                     tool_context,
@@ -1828,6 +1842,10 @@ async def _propose(
                 payload.get("end_at", ""), tool_context, payload.get("time_zone")
             )
         account_id = payload.get("account_id")
+        if action == "create" and account_id is not None and account_id != "default":
+            _validate_account_reference(account_id)
+            account_id, _ = await _resolve_read_account(user_id, account_id)
+            payload["account_id"] = account_id
         recent = None
         if action != "create" and payload.pop("recent_booking", False):
             local = get_google_calendar_service()
