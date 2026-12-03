@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { eventInterval } from "@/lib/calendar/calendar-schedule-model";
 import { readPrivateMeetingLibrary, type PrivateMeetingLibrary } from "@/lib/calendar/calendar-schedule-reads";
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
+import { subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { MeetingLibrary } from "@/lib/services/calendar-insights-service";
 import type { CalendarBoardAccount, CalendarBoardDay, CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import { meetingFor, readLibrary } from "./calendar-meeting-files";
@@ -15,6 +18,23 @@ type Held = { key: string; shared: Record<string, MeetingLibrary>; private: Priv
 const RECHECK_MS = [30_000, 60_000, 120_000, 240_000];
 /** Meetings that ended longer ago than this are not expected to still be processing. */
 const PROCESSING_WINDOW_MS = 6 * 3_600_000;
+
+/**
+ * Owners whose private agent has said these doors are not switched on. Asking again every refresh
+ * only repeats the same refusal, so it is remembered until the session or the vault changes.
+ */
+const NOT_ENABLED = "calendar_meeting_files_not_enabled";
+const refused = new Set<string>();
+let watching = false;
+function refuse(userId: string) {
+  if (!watching && typeof window !== "undefined") {
+    watching = true;
+    const forget = () => refused.clear();
+    subscribeVaultSessionEpoch(forget); subscribeAuthSessionGeneration(forget);
+  }
+  refused.add(userId);
+}
+export function clearRefusedMeetingFiles() { refused.clear(); }
 
 /**
  * Which completed meetings of the day have a recording or notes the owner can actually open, for
@@ -44,13 +64,17 @@ export function useScheduleFiles({ enabled, userId, board, accounts, date, zone,
     void (async () => {
       let shared: Record<string, MeetingLibrary> = {}, priv: PrivateMeetingLibrary | null = null;
       try {
-        if (privateOwner) priv = await readPrivateMeetingLibrary({ firebaseIdToken: await token.current(), date, timeZone: zone, signal: controller.signal, isEffectCurrent: current });
-        else {
+        if (privateOwner) {
+          if (!refused.has(userId)) priv = await readPrivateMeetingLibrary({ firebaseIdToken: await token.current(), date, timeZone: zone, signal: controller.signal, isEffectCurrent: current });
+        } else {
           const rows = await Promise.all(accounts.filter(account => account.status === "complete" && account.events.length).map(account =>
             readLibrary(userId, account.account_id, date, zone, () => token.current(), controller.signal).then(library => [account.account_id, library] as const).catch(() => null)));
           shared = Object.fromEntries(rows.filter((row): row is readonly [string, MeetingLibrary] => row !== null));
         }
-      } catch { /* No file actions are offered for a day that could not be checked. */ }
+      } catch (failure) {
+        // No file actions are offered for a day that could not be checked, and a door that is off stays unasked.
+        if (privateOwner && failure instanceof GoogleCalendarError && failure.reasonCode === NOT_ENABLED) refuse(userId);
+      }
       if (!current()) return;
       const recentlyEnded = (event: CalendarEventSummary) => { const end = eventInterval(event)?.end; return end !== undefined && end <= now && now - end < PROCESSING_WINDOW_MS; };
       const processing = accounts.flatMap(account => account.events).some(event => {
