@@ -469,11 +469,17 @@ export function useKaiBottomChromeProgressCssVar(enabled: boolean): void {
     // most every COMPOSER_LOOKUP_MS on a write; a hit recollects the set.
     const COMPOSER_SELECTOR = '[data-agent-chat-composer-form="root"]';
     const COMPOSER_LOOKUP_MS = 250;
+    const SETTLE_IDLE_MS = 140;
+    const SETTLE_TRANSITION_MS = 240;
     let consumers: HTMLElement[] = [];
     let composer: HTMLElement | null = null;
     let composerLookedUpAt = Number.NEGATIVE_INFINITY;
     let rootWriteTimer = 0;
+    let settleTimer = 0;
+    let settleClearTimer = 0;
+    let pendingWriteRaf = 0;
     let lastWritten = "";
+    let lastHiddenAttr: boolean | null = null;
     const collectConsumers = () => {
       consumers = Array.from(
         document.querySelectorAll<HTMLElement>(
@@ -489,19 +495,59 @@ export function useKaiBottomChromeProgressCssVar(enabled: boolean): void {
       composerLookedUpAt = now;
       return document.querySelector(COMPOSER_SELECTOR) !== null;
     };
-    const writeVar = () => {
-      const next = String(getSnapshot());
+    const setSettlingAttr = (settling: boolean) => {
+      for (const element of consumers) {
+        if (!element.isConnected) continue;
+        if (settling) {
+          element.setAttribute("data-bottom-chrome-settling", "true");
+        } else {
+          element.removeAttribute("data-bottom-chrome-settling");
+        }
+      }
+    };
+    const flushVar = (settling = false) => {
+      pendingWriteRaf = 0;
+      const raw = getSnapshot();
+      const next = raw <= 0.0005 ? "0" : raw >= 0.9995 ? "1" : raw.toFixed(4);
+      const isHidden = raw >= 0.98;
       const consumersStale =
         consumers.length === 0 ||
         consumers.some((element) => !element.isConnected) ||
         composerJoined();
-      if (next === lastWritten && !consumersStale) return;
+      if (next === lastWritten && isHidden === lastHiddenAttr && !consumersStale && !settling) return;
       lastWritten = next;
+      lastHiddenAttr = isHidden;
       if (consumersStale) {
         collectConsumers();
       }
+      setSettlingAttr(settling);
       for (const element of consumers) {
         element.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, next);
+        if (isHidden) {
+          element.setAttribute("data-bottom-chrome-hidden", "true");
+        } else {
+          element.removeAttribute("data-bottom-chrome-hidden");
+        }
+      }
+      window.clearTimeout(settleClearTimer);
+      if (settling) {
+        settleClearTimer = window.setTimeout(() => {
+          settleClearTimer = 0;
+          setSettlingAttr(false);
+        }, SETTLE_TRANSITION_MS);
+      }
+      window.clearTimeout(settleTimer);
+      if (!settling && !pointerPressLocked && raw > 0.02 && raw < 0.98) {
+        settleTimer = window.setTimeout(() => {
+          settleTimer = 0;
+          if (pointerPressLocked) return;
+          const current = getSnapshot();
+          if (current <= 0.02 || current >= 0.98) return;
+          const snapTo = state.direction > 0 ? (current >= 0.25 ? 1 : 0) : (current <= 0.75 ? 0 : 1);
+          state.targetProgress = snapTo;
+          state.progress = snapTo;
+          flushVar(true);
+        }, SETTLE_IDLE_MS);
       }
       window.clearTimeout(rootWriteTimer);
       if (!consumers.some((element) => element.isConnected)) {
@@ -513,24 +559,50 @@ export function useKaiBottomChromeProgressCssVar(enabled: boolean): void {
         }, ROOT_SETTLE_MS);
       }
     };
+    let dirtyDuringFrame = false;
+    const writeVar = () => {
+      if (pendingWriteRaf !== 0) {
+        dirtyDuringFrame = true;
+        return;
+      }
+      flushVar(false);
+      dirtyDuringFrame = false;
+      pendingWriteRaf = window.requestAnimationFrame(() => {
+        pendingWriteRaf = 0;
+        if (dirtyDuringFrame) {
+          dirtyDuringFrame = false;
+          flushVar(false);
+        }
+      });
+    };
 
     listenerRefCount += 1;
     attachScrollListener();
     observeScrollRoot();
     syncKaiBottomChromeVisibilityToScroll();
-    writeVar();
+    flushVar(false);
     const unsubscribe = subscribe(writeVar);
 
     return () => {
       unsubscribe();
+      if (pendingWriteRaf !== 0) {
+        window.cancelAnimationFrame(pendingWriteRaf);
+        pendingWriteRaf = 0;
+      }
       window.clearTimeout(rootWriteTimer);
+      window.clearTimeout(settleTimer);
+      window.clearTimeout(settleClearTimer);
       listenerRefCount = Math.max(0, listenerRefCount - 1);
       if (listenerRefCount === 0) {
         resetKaiBottomChromeVisibility();
         detachScrollListener();
       }
       for (const element of consumers) {
-        if (element.isConnected) element.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, "0");
+        if (element.isConnected) {
+          element.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, "0");
+          element.removeAttribute("data-bottom-chrome-hidden");
+          element.removeAttribute("data-bottom-chrome-settling");
+        }
       }
       root.style.setProperty(BOTTOM_CHROME_PROGRESS_VAR, "0");
     };

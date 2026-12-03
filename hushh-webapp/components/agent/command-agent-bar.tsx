@@ -3,7 +3,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { usePathname } from "next/navigation";
 import { AudioLines, Send, X, ChevronUp } from "@/components/icons";
-import { AgentBarSurface, useRetainedAgentBarFrame } from "./agent-bar-surface";
+import {
+  AGENT_DOCK_ROW_CLASSNAME,
+  AgentBarSurface,
+  useRetainedAgentBarFrame,
+} from "./agent-bar-surface";
 import { useAgentDockSurface } from "./agent-dock";
 import { useNativeDockPort } from "./native-dock-port";
 import { AgentVoiceWaveform } from "@/components/agent/agent-voice-waveform";
@@ -158,7 +162,7 @@ export function CommandAgentBar({
           if (!control && active && event.button === 0 && (event.isPrimary || !event.pointerType)) cancelTask();
         }}
       >
-        <div className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center gap-1.5 px-[7px]">
+        <div className={AGENT_DOCK_ROW_CLASSNAME} data-agent-dock-slots="left-voice">
         <button
           type="button"
           data-native-voice-control-id="one_voice_agent_bar_start"
@@ -249,7 +253,7 @@ export function CommandAgentBar({
             >
               <span
                 className={cn(
-                  "flex size-[42px] items-center justify-center rounded-full",
+                  "flex size-9 items-center justify-center rounded-full",
                   unavailableLabel
                     ? "border border-foreground/[0.06] bg-foreground/[0.055] text-[color:var(--app-secondary-label)] dark:border-white/[0.08] dark:bg-white/[0.08]"
                     : "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]",

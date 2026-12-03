@@ -7,7 +7,11 @@ import { ConnectorVectorGlyph } from '@/components/agent/connector-brand-mark';
 import { useAuth } from '@/hooks/use-auth';
 import { useVault } from '@/lib/vault/vault-context';
 import { ApiService } from '@/lib/services/api-service';
-import { privateGoogleStatus } from '@/lib/services/private-google-connections';
+import {
+  fetchPrivateGoogleConnectorStatuses,
+  peekPrivateGoogleConnectorStatuses,
+  type PrivateGoogleConnectorStatusValue,
+} from '@/lib/cache/connector-status-cache';
 import { GOOGLE_CONNECTORS, type GoogleConnector } from '@/lib/one/connector-credential-seal';
 import { connectGoogleConnector, connectRefusalMessage, type PhoneHandoff } from '@/lib/one/google-native-connect';
 import { GoogleConnectorPhoneHandoff } from './google-connector-phone-handoff';
@@ -28,53 +32,106 @@ import {
 } from '@/lib/services/pod-background-config';
 
 const LABELS: Record<GoogleConnector, string> = { gmail: 'Gmail', calendar: 'Google Calendar', drive: 'Google Drive', contacts: 'Google Contacts' };
-type Status = 'connected' | 'needs_reauth' | 'absent' | 'unavailable';
+type Status = PrivateGoogleConnectorStatusValue;
 
 export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: boolean; visitKey?: string | null }) {
   const { userId } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();
   const vaultEpoch = snapshotVaultSessionEpoch();
   const transition = useGoogleConnectorTransitionReview(userId ?? undefined, vaultEpoch);
-  const { confirmTransition, cancelTransition } = transition;
+  const { cancelTransition } = transition;
   const auth = snapshotValidatedAuthSessionOwner();
   const authUserId = auth?.userId, authGeneration = auth?.generation;
-  const visit = useMemo(() => ({ open, uid: userId, vaultEpoch, visitKey,
+  const enabled = Boolean(open && userId && vaultKey && vaultOwnerToken);
+  // Separate owner/vault scope from row selection (`visitKey`) so clicking into
+  // a connector row or pressing Back never wipes warm connector statuses or
+  // triggers 4 redundant status probes per navigation. When `enabled` drops
+  // false (vault locked or token cleared), hide statuses immediately.
+  const ownerScope = useMemo(() => ({ open, enabled, uid: userId, vaultEpoch,
     auth: authUserId && authGeneration !== undefined ? { userId: authUserId, generation: authGeneration } : null,
-  }), [open, userId, vaultEpoch, authUserId, authGeneration, visitKey]);
+  }), [open, enabled, userId, vaultEpoch, authUserId, authGeneration]);
+  const visit = useMemo(() => ({ ...ownerScope, visitKey }), [ownerScope, visitKey]);
+  const liveOwner = useRef<typeof ownerScope | null>(null);
   const live = useRef<typeof visit | null>(null);
   const pending = useRef<object | null>(null);
   const reads = useRef(0);
-  useLayoutEffect(() => { live.current = visit; pending.current = null; return () => { if (live.current === visit) live.current = null; }; }, [visit]);
-  const isCurrent = useCallback(() => live.current === visit && visit.open && !!visit.auth && isValidatedAuthSessionOwnerCurrent(visit.auth) && isVaultSessionEpochCurrent(visit.vaultEpoch), [visit]);
-  const [statuses, setStatuses] = useState<Partial<Record<GoogleConnector, Status>>>({});
-  const [readable, setReadable] = useState<Partial<Record<GoogleConnector, boolean>>>({});
-  const [managed, setManaged] = useState<Partial<Record<GoogleConnector, boolean>>>({});
+  useLayoutEffect(() => {
+    liveOwner.current = ownerScope;
+    return () => { if (liveOwner.current === ownerScope) liveOwner.current = null; };
+  }, [ownerScope]);
+  useLayoutEffect(() => {
+    live.current = visit;
+    pending.current = null;
+    return () => { if (live.current === visit) live.current = null; };
+  }, [visit]);
+  const isOwnerCurrent = useCallback(
+    () =>
+      liveOwner.current === ownerScope &&
+      ownerScope.open &&
+      !!ownerScope.auth &&
+      isValidatedAuthSessionOwnerCurrent(ownerScope.auth) &&
+      isVaultSessionEpochCurrent(ownerScope.vaultEpoch),
+    [ownerScope],
+  );
+  const isCurrent = useCallback(
+    () => live.current === visit && isOwnerCurrent(),
+    [visit, isOwnerCurrent],
+  );
+  const initialWarm = enabled ? peekPrivateGoogleConnectorStatuses(userId, vaultEpoch)?.data : undefined;
+  const [statuses, setStatuses] = useState<Partial<Record<GoogleConnector, Status>>>(() => initialWarm?.statuses ?? {});
+  const [readable, setReadable] = useState<Partial<Record<GoogleConnector, boolean>>>(() => initialWarm?.readable ?? {});
+  const [managed, setManaged] = useState<Partial<Record<GoogleConnector, boolean>>>(() => initialWarm?.managed ?? {});
   const [busy, setBusy] = useState<GoogleConnector | null>(null);
   const [message, setMessage] = useState('');
   const [handoff, setHandoff] = useState<PhoneHandoff | null>(null);
   const [backgroundConfig, setBackgroundConfig] = useState<PodBackgroundConfig>(DEFAULT_POD_BACKGROUND_CONFIG);
   const [backgroundBusy, setBackgroundBusy] = useState<GoogleConnector | null>(null);
-  const enabled = Boolean(open && userId && vaultKey && vaultOwnerToken);
   const activeDetailConnector = GOOGLE_CONNECTORS.find(item => item === visitKey) ?? null;
-  const refresh = useCallback(async () => {
-    if (!enabled || !isCurrent()) return;
+  const refresh = useCallback(async (options?: { force?: boolean }) => {
+    if (!enabled || !userId || !isOwnerCurrent()) return;
     const sequence = ++reads.current;
-    const rows = await Promise.all(GOOGLE_CONNECTORS.map(async (connector) => {
-      try {
-        const result = await privateGoogleStatus(connector);
-        return [connector, result.status, result.capabilities.manage, result.capabilities.read] as const;
-      } catch { return [connector, 'unavailable', false, false] as const; }
-    }));
-    if (isCurrent() && reads.current === sequence) {
-      setStatuses(Object.fromEntries(rows.map(([connector, status]) => [connector, status])));
-      setManaged(Object.fromEntries(rows.map(([connector, , manage]) => [connector, manage])));
-      setReadable(Object.fromEntries(rows.map(([connector, , , read]) => [connector, read])));
+    const snapshot = await fetchPrivateGoogleConnectorStatuses(userId, vaultEpoch, {
+      force: options?.force === true,
+      isCurrent: isOwnerCurrent,
+    });
+    if (snapshot && isOwnerCurrent() && reads.current === sequence) {
+      setStatuses(snapshot.statuses);
+      setManaged(snapshot.managed);
+      setReadable(snapshot.readable);
     }
-  }, [enabled, isCurrent]);
-  useLayoutEffect(() => { setStatuses({}); setManaged({}); setReadable({}); setBusy(null); setMessage(''); setHandoff(null); setBackgroundBusy(null); }, [visit]);
+  }, [enabled, userId, vaultEpoch, isOwnerCurrent]);
+  // Re-hydrate synchronously from bounded L1 SWR strictly on owner/vault/enabled changes.
+  useLayoutEffect(() => {
+    const warm = ownerScope.enabled
+      ? peekPrivateGoogleConnectorStatuses(ownerScope.uid, ownerScope.vaultEpoch)?.data
+      : undefined;
+    setStatuses(warm?.statuses ?? {});
+    setManaged(warm?.managed ?? {});
+    setReadable(warm?.readable ?? {});
+    setBusy(null);
+  }, [ownerScope]);
+  // Row switches only clear transient per-row feedback (never cached status state).
+  useLayoutEffect(() => {
+    setBusy(null);
+    setMessage('');
+    setHandoff(null);
+    setBackgroundBusy(null);
+  }, [visit]);
   useEffect(() => { if (!open) cancelTransition(); }, [open, cancelTransition]);
   useEffect(() => () => cancelTransition(), [visit, cancelTransition]);
-  useEffect(() => { if (open) void refresh(); }, [open, refresh]);
+  useEffect(() => {
+    if (!enabled || !userId) return;
+    const warm = peekPrivateGoogleConnectorStatuses(userId, vaultEpoch);
+    if (warm?.isFresh) {
+      setStatuses(warm.data.statuses);
+      setManaged(warm.data.managed);
+      setReadable(warm.data.readable);
+      return;
+    }
+    // Cold or stale: render any stale warm snapshot already hydrated above and
+    // quietly revalidate in the background with single-flight dedupe.
+    void refresh({ force: Boolean(warm?.isStale) });
+  }, [enabled, userId, vaultEpoch, refresh]);
   useEffect(() => {
     if (!enabled || !activeDetailConnector || !isCurrent()) return;
     const controller = new AbortController();
@@ -107,8 +164,10 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         const response = await ApiService.ownerPodRequest(`connectors/${connector}`, { method: 'DELETE' });
         if (!response.ok) throw new Error('AGENT_UNREACHABLE');
       } else {
-        const outcome = await connectGoogleConnector(connector, { vaultOwnerCapability: vaultOwnerToken,
-          confirmLegacyTransition: terms => current() ? confirmTransition(terms, connector === 'calendar' ? 'calendar' : undefined) : Promise.resolve(false), isCurrent: current });
+        const outcome = await connectGoogleConnector(connector, {
+          vaultOwnerCapability: vaultOwnerToken,
+          isCurrent: current,
+        });
         if (!current()) return;
         if (!outcome.ok) {
           if ('handoff' in outcome) setHandoff(outcome.handoff);
@@ -117,7 +176,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         }
         if (outcome.legacyCleanup === 'unconfirmed') setMessage('Google connected. The previous connection still needs verification.');
       }
-      if (current()) await refresh();
+      if (current()) await refresh({ force: true });
     } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
     finally { if (pending.current === operation) { pending.current = null; if (current()) setBusy(null); } }
   };
@@ -207,7 +266,7 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
     </SettingsGroup>
     {handoff && <GoogleConnectorPhoneHandoff handoff={handoff} />}
     {message && <p role="status" className="px-1 text-xs text-muted-foreground">{message}</p>}
-    {handoff && <Button variant="outline" size="compact" onClick={() => void refresh()}>Check connection</Button>}
+    {handoff && <Button variant="outline" size="compact" onClick={() => void refresh({ force: true })}>Check connection</Button>}
     {transitionDialog}
   </section>;
 }

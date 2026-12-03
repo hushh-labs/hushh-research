@@ -6,7 +6,8 @@ import { SettingsPresentationProvider } from "@/components/app-ui/settings-ui";
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { cn } from "@/lib/utils";
 
-const STACK_TRANSITION_MS = 150;
+// Synced with `--motion-stack-duration` in app/globals.css (unified physics).
+const STACK_TRANSITION_MS = 220;
 
 export type ProfileStackEntry = {
   key: string;
@@ -218,7 +219,7 @@ export function ProfileStackNavigator({
       className="relative w-full overflow-x-clip"
       data-profile-stack="true"
     >
-      <div className="grid w-full grid-cols-1 [grid-template-areas:'stack']">
+      <div className="relative grid w-full grid-cols-1 [grid-template-areas:'stack']">
         {screens.map((entry, index) => {
           const offset = index - Math.max(activeIndex, 0);
           const isActive = offset === 0;
@@ -226,10 +227,10 @@ export function ProfileStackNavigator({
             <section
               key={entry.key}
               className={cn(
-                "w-full min-w-0 [grid-area:stack] transition-[transform,opacity] duration-[150ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                "w-full min-w-0 [grid-area:stack] transform-gpu [backface-visibility:hidden] transition-[transform,opacity] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
                 isActive
                   ? "relative z-10 opacity-100"
-                  : "pointer-events-none absolute inset-x-0 top-0 opacity-0",
+                  : "pointer-events-none absolute inset-0 overflow-hidden opacity-0",
               )}
               style={{ transform: `translateX(${offset * 100}%)` }}
               aria-hidden={isActive ? undefined : true}

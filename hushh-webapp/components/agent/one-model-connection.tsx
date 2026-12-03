@@ -74,10 +74,10 @@ export function OneModelProviderIcon({
   );
 
   if (provider === "gemini" || /^gemini(?:[-_ ]|$)/.test(model)) {
-    return <GeminiLogo tone="monochrome" decorative className={markClass} />;
+    return <GeminiLogo tone="brand" decorative className={markClass} />;
   }
   if (provider === "azure_openai" || provider === "azure") {
-    return <MicrosoftAzureLogo tone="monochrome" decorative className={markClass} />;
+    return <MicrosoftAzureLogo tone="brand" decorative className={markClass} />;
   }
   if (provider === "openai" || /^(?:gpt|o1|o3|o4)(?:[-_ ]|$)/.test(model)) {
     return <OpenAiLogo decorative className={markClass} />;
@@ -102,6 +102,10 @@ export function formatOwnerModelCompactLabel(
   const hydrogenMatch = /^Gemini\s+(\d+(?:\.\d+)?)\s+Hydrogen$/i.exec(full);
   if (hydrogenMatch) {
     return `Gemini ${hydrogenMatch[1]} · H`;
+  }
+  const geminiTierMatch = /^Gemini\s*·\s*(\d+(?:\.\d+)?)\s+(Pro|Flash(?:\s+Lite)?|Ultra|Nano)$/i.exec(full);
+  if (geminiTierMatch) {
+    return `Gemini ${geminiTierMatch[2]}`;
   }
   return full;
 }
@@ -129,7 +133,7 @@ export function OneModelConnection({
       role="group"
       aria-label={`One's AI: ${displayLabel}`}
       title={displayLabel}
-      className={`flex items-center gap-1.5 rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-[12px] font-medium tracking-[-0.01em] text-foreground/90 shadow-[var(--app-glass-shadow)] backdrop-blur-xl transition-[background-color,border-color,color] duration-[140ms] dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:text-foreground/90 ${fullWidth ? "min-h-10 w-full py-2" : "agent-chat-model-connection h-10 max-w-[9rem] shrink-0 xl:max-w-[13.5rem]"}`}
+      className={`flex items-center gap-1.5 rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-[12px] font-medium tracking-[-0.01em] text-foreground/90 shadow-[var(--app-glass-shadow)] backdrop-blur-xl transition-[background-color,border-color,color] duration-[140ms] dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:text-foreground/90 ${fullWidth ? "min-h-11 w-full py-2" : "agent-chat-model-connection h-11 max-w-[9.5rem] shrink-0 xl:max-w-[13.5rem]"}`}
     >
       <OneModelProviderIcon
         providerKey={connection.effective_provider}

@@ -85,12 +85,14 @@ const ICON_SIZE_CLASS = {
     image: "h-full w-full object-contain",
     pixels: 56,
   },
-  // Larger rounded-square tile for the dashboard grid card (reference design).
+  // Compact native tile on narrow phones so all 4 rows (10 agents) fit cleanly
+  // on a single screen above AgentBar + Navbar with zero scroll; restores full
+  // 68px reference tile from sm (640px) upward.
   "roster-lg": {
-    surface: "h-[68px] w-[68px]",
-    glyphSurface: "h-[68px] w-[68px] rounded-[18px]",
-    imageSurface: "rounded-[18px]",
-    glyph: "h-12 w-12 sm:h-[50px] sm:w-[50px]",
+    surface: "h-11 w-11 sm:h-[68px] sm:w-[68px]",
+    glyphSurface: "h-11 w-11 rounded-[14px] sm:h-[68px] sm:w-[68px] sm:rounded-[18px]",
+    imageSurface: "rounded-[14px] sm:rounded-[18px]",
+    glyph: "h-8 w-8 sm:h-12 sm:w-12 md:h-[50px] md:w-[50px]",
     image: "h-full w-full object-contain",
     pixels: 72,
   },

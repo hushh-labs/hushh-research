@@ -14,6 +14,7 @@ interface CacheEntry<T> {
   data: T;
   timestamp: number;
   ttl: number;
+  fingerprint?: string;
   lastSnapshot?: CacheSnapshot<T>;
 }
 
@@ -37,10 +38,14 @@ type CacheListener = (event: CacheEvent) => void;
 
 // Default TTL: 5 minutes
 const DEFAULT_TTL = 5 * 60 * 1000;
+// Bounded L1 memory ceiling (O(1) LRU eviction via Map insertion order)
+const DEFAULT_MAX_ENTRIES = 512;
 
 class CacheService {
   private cache = new Map<string, CacheEntry<unknown>>();
+  private inflight = new Map<string, Promise<unknown>>();
   private listeners = new Set<CacheListener>();
+  private maxEntries = DEFAULT_MAX_ENTRIES;
   private static instance: CacheService | null = null;
 
   private constructor() {
@@ -58,9 +63,45 @@ class CacheService {
   }
 
   /**
-   * Get cached data if not expired
+   * Configure the bounded L1 LRU entry ceiling (primarily for tests/tuning).
+   */
+  setMaxEntries(limit: number): void {
+    const normalized = Math.max(1, Math.floor(limit));
+    this.maxEntries = normalized;
+    this.enforceBounds();
+  }
+
+  getMaxEntries(): number {
+    return this.maxEntries;
+  }
+
+  private promoteLru(key: string, entry: CacheEntry<unknown>): void {
+    this.cache.delete(key);
+    this.cache.set(key, entry);
+  }
+
+  private enforceBounds(): void {
+    while (this.cache.size > this.maxEntries) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.cache.delete(oldestKey);
+    }
+  }
+
+  private writeEntry<T>(key: string, entry: CacheEntry<T>): void {
+    this.cache.delete(key);
+    this.cache.set(key, entry);
+    this.enforceBounds();
+  }
+
+  /**
+   * Get cached data if not expired, promoting key to MRU in O(1).
    */
   get<T>(key: string): T | null {
+    const entry = this.cache.get(key) as CacheEntry<T> | undefined;
+    if (!entry) {
+      return null;
+    }
     const snapshot = this.peek<T>(key);
     if (!snapshot) {
       return null;
@@ -69,11 +110,12 @@ class CacheService {
       this.cache.delete(key);
       return null;
     }
+    this.promoteLru(key, entry);
     return snapshot.data;
   }
 
   /**
-   * Inspect a cache entry without invalidating it.
+   * Inspect a cache entry without invalidating it or mutating order (render-safe).
    */
   peek<T>(key: string): CacheSnapshot<T> | null {
     const entry = this.cache.get(key) as CacheEntry<T> | undefined;
@@ -110,15 +152,89 @@ class CacheService {
   }
 
   /**
-   * Set cached data with optional TTL
+   * Set cached data with optional TTL (bounded O(1) LRU insert/evict).
    */
-  set<T>(key: string, data: T, ttlMs: number = DEFAULT_TTL): void {
-    this.cache.set(key, {
+  set<T>(key: string, data: T, ttlMs: number = DEFAULT_TTL, fingerprint?: string): void {
+    this.writeEntry(key, {
       data,
       timestamp: Date.now(),
       ttl: ttlMs,
+      fingerprint,
     });
     this.emit({ type: "set", key });
+  }
+
+  /**
+   * Write only when the payload fingerprint (or Object.is identity) changed.
+   * Refreshes TTL and LRU recency without emitting spurious subscriber updates
+   * when background revalidation returns an unchanged snapshot.
+   */
+  setIfChanged<T>(
+    key: string,
+    data: T,
+    ttlMs: number = DEFAULT_TTL,
+    fingerprint?: string,
+  ): boolean {
+    const existing = this.cache.get(key) as CacheEntry<T> | undefined;
+    const now = Date.now();
+    if (
+      existing &&
+      ((fingerprint !== undefined && existing.fingerprint === fingerprint) ||
+        (fingerprint === undefined && Object.is(existing.data, data)))
+    ) {
+      this.writeEntry(key, {
+        ...existing,
+        timestamp: now,
+        ttl: ttlMs,
+        lastSnapshot: undefined,
+      });
+      return false;
+    }
+    this.writeEntry(key, {
+      data,
+      timestamp: now,
+      ttl: ttlMs,
+      fingerprint,
+    });
+    this.emit({ type: "set", key });
+    return true;
+  }
+
+  /**
+   * Coalesce N concurrent async reads for the same key into 1 in-flight request (O(1)).
+   */
+  dedupe<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
+    const existing = this.inflight.get(key) as Promise<T> | undefined;
+    if (existing) {
+      return existing;
+    }
+    let started: Promise<T>;
+    try {
+      started = Promise.resolve(fetcher());
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const task = started.finally(() => {
+      if (this.inflight.get(key) === task) {
+        this.inflight.delete(key);
+      }
+    });
+    this.inflight.set(key, task);
+    return task;
+  }
+
+  /**
+   * Sweep expired entries on demand and return the count removed.
+   */
+  evictExpired(now: number = Date.now()): number {
+    let evicted = 0;
+    for (const [key, entry] of this.cache.entries()) {
+      if (now - entry.timestamp > entry.ttl) {
+        this.cache.delete(key);
+        evicted += 1;
+      }
+    }
+    return evicted;
   }
 
   /**
@@ -132,6 +248,7 @@ class CacheService {
    * Invalidate a specific key
    */
   invalidate(key: string): void {
+    this.inflight.delete(key);
     const deleted = this.cache.delete(key);
     if (deleted) {
       this.emit({ type: "invalidate", keys: [key] });
@@ -149,6 +266,11 @@ class CacheService {
         keysToDelete.push(key);
       }
     });
+    for (const key of this.inflight.keys()) {
+      if (key.startsWith(pattern)) {
+        this.inflight.delete(key);
+      }
+    }
 
     if (keysToDelete.length === 0) return;
     keysToDelete.forEach((key) => this.cache.delete(key));
@@ -162,6 +284,7 @@ class CacheService {
     if (!keys.length) return;
     const deletedKeys: string[] = [];
     for (const key of keys) {
+      this.inflight.delete(key);
       if (this.cache.delete(key)) {
         deletedKeys.push(key);
       }
@@ -242,6 +365,8 @@ class CacheService {
         key.startsWith(`connections_first_page_${userId}_`) ||
         key.startsWith(`connect_directory_first_page_${userId}_`) ||
         key.startsWith(`google_connection_${userId}_`) ||
+        key.startsWith(`private_google_connectors_${userId}_`) ||
+        key.startsWith(`stripe_connector_status_${userId}_`) ||
         key.startsWith(`calendar_invitations_${userId}_`) ||
         key.startsWith(`calendar_insights_${userId}_`) ||
         key.startsWith(`drive_packet_${userId}_`)
@@ -253,8 +378,18 @@ class CacheService {
 
     const deletedKeys: string[] = [];
     for (const key of keysToDelete) {
+      this.inflight.delete(key);
       if (this.cache.delete(key)) {
         deletedKeys.push(key);
+      }
+    }
+    for (const key of this.inflight.keys()) {
+      if (
+        key.startsWith(`private_google_connectors_${userId}_`) ||
+        key.startsWith(`stripe_connector_status_${userId}_`) ||
+        key.startsWith(`google_connection_${userId}_`)
+      ) {
+        this.inflight.delete(key);
       }
     }
 
@@ -266,6 +401,7 @@ class CacheService {
    * Clear all cached data
    */
   clear(): void {
+    this.inflight.clear();
     this.cache.clear();
     this.emit({ type: "clear" });
   }
@@ -273,9 +409,11 @@ class CacheService {
   /**
    * Get cache statistics (for debugging)
    */
-  getStats(): { size: number; keys: string[] } {
+  getStats(): { size: number; maxEntries: number; inflight: number; keys: string[] } {
     return {
       size: this.cache.size,
+      maxEntries: this.maxEntries,
+      inflight: this.inflight.size,
       keys: Array.from(this.cache.keys()),
     };
   }
@@ -305,6 +443,10 @@ class CacheService {
 // Cache key constants for consistency
 export const CACHE_KEYS = {
   CONNECTOR_FEATURES: (userId: string) => `connector_features_${userId}`,
+  PRIVATE_GOOGLE_CONNECTOR_STATUSES: (userId: string, vaultEpoch: number) =>
+    `private_google_connectors_${userId}_e${vaultEpoch}`,
+  STRIPE_CONNECTOR_STATUS: (userId: string, vaultEpoch: number) =>
+    `stripe_connector_status_${userId}_e${vaultEpoch}`,
   WALLET_PRESENTATIONS: (userId: string) => `wallet_presentations_${userId}`,
   DIRECT_MESSAGE_THREADS: (userId: string) => `direct_message_threads_${userId}`,
   DIRECT_MESSAGE_ROUTES: (userId: string) => `direct_message_routes_${userId}`,
