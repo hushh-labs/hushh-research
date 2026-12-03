@@ -4,9 +4,65 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const viewport = vi.hoisted(() => ({ mobile: false }));
+const runtime = vi.hoisted(() => ({
+  mobile: false,
+  native: false,
+  platform: "web" as "web" | "ios" | "android",
+  filesList: vi.fn(async () => ({
+    entries: [
+      {
+        id: "f".repeat(32),
+        name: "roadmap.pdf",
+        originalName: "roadmap.pdf",
+        parent: "root",
+        kind: "file" as const,
+        size: 12000,
+        received: 12000,
+        receivedHash: "abc",
+        state: "ready" as const,
+        revision: 1,
+      },
+    ],
+    cursor: "",
+    chunkBytes: 1024,
+  })),
+  withUnlockedFilesConnection: vi.fn(
+    async (_params: unknown, run: (hosting: "shared" | "pod") => Promise<unknown>) => run("pod"),
+  ),
+  activeFilesAccess: vi.fn(() => null),
+}));
+
 vi.mock("@/hooks/use-mobile", () => ({
-  useIsMobile: () => viewport.mobile,
+  useIsMobile: () => runtime.mobile,
+}));
+
+vi.mock("@capacitor/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@capacitor/core")>();
+  return {
+    ...actual,
+    Capacitor: {
+      ...actual.Capacitor,
+      isNativePlatform: () => runtime.native,
+      getPlatform: () => runtime.platform,
+    },
+  };
+});
+
+vi.mock("@/lib/files/connection", () => ({
+  activeFilesAccess: () => runtime.activeFilesAccess(),
+}));
+
+vi.mock("@/lib/files/service", () => ({
+  FilesService: {
+    list: (...args: unknown[]) => runtime.filesList(...args),
+  },
+}));
+
+vi.mock("@/lib/files/use-files-connection", () => ({
+  withUnlockedFilesConnection: (
+    params: unknown,
+    run: (hosting: "shared" | "pod") => Promise<unknown>,
+  ) => runtime.withUnlockedFilesConnection(params, run),
 }));
 
 import * as AttachmentComposerModule from "@/components/agent/agent-attachment-composer";
@@ -18,13 +74,22 @@ import { validDockEvent, type DockAction } from "@/lib/capacitor/native-dock";
 
 describe("Modular uniform + add menu, floating horizontal tray, and native tri-flow contracts", () => {
   beforeEach(() => {
-    viewport.mobile = false;
+    runtime.mobile = false;
+    runtime.native = false;
+    runtime.platform = "web";
+    runtime.filesList.mockClear();
+    runtime.withUnlockedFilesConnection.mockClear();
+    runtime.activeFilesAccess.mockReset();
+    runtime.activeFilesAccess.mockReturnValue(null);
   });
 
-  it("renders a symmetric 44x44 circle + trigger without harsh border and hides Camera/Browser/Drive on desktop web", async () => {
+  it("renders frosted blur backdrop on desktop web and hides native-only Camera/Photos sources", async () => {
     render(
       <AgentAttachmentLeadingControls
         vaultUnlocked={true}
+        ownerId="owner-1"
+        vaultKey="vk-1"
+        vaultOwnerToken="vot-1"
         attachmentCount={0}
         onSelectLocalFiles={vi.fn()}
         onSelectOneFile={vi.fn()}
@@ -41,19 +106,32 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
 
     const popover = await screen.findByTestId("agent-chat-attach-popover");
     expect(popover).toHaveAttribute("data-slot", "popover-content");
+    expect(popover.className).toContain("backdrop-blur-xl");
+    expect(document.querySelector('[data-slot="popover-scrim"]')).not.toBeNull();
     expect(screen.queryByTestId("attach-source-camera")).not.toBeInTheDocument();
-    expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
-    expect(screen.getByTestId("attach-source-device")).toHaveTextContent("Files");
+    expect(screen.queryByTestId("attach-source-photos")).not.toBeInTheDocument();
+    expect(screen.getByTestId("attach-source-device")).toHaveTextContent("Photos & files");
     expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-browser")).not.toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();
+
+    // Opening One Files from Chat binds an unlocked Files session when none is mounted yet.
+    fireEvent.click(screen.getByTestId("attach-source-one-files"));
+    expect(await screen.findByText("roadmap.pdf")).toBeInTheDocument();
+    expect(runtime.withUnlockedFilesConnection).toHaveBeenCalledTimes(1);
+    expect(runtime.filesList).toHaveBeenCalledTimes(1);
   });
 
-  it("opens a bottom Sheet on mobile with strictly the 4 core sources (Camera, Photos, Files, One Files)", async () => {
-    viewport.mobile = true;
+  it("opens a bottom Sheet on native devices with strictly the 4 core native sources (Camera, Photos, Files, One Files)", async () => {
+    runtime.mobile = true;
+    runtime.native = true;
+    runtime.platform = "ios";
     render(
       <AgentAttachmentLeadingControls
         vaultUnlocked={true}
+        ownerId="owner-1"
+        vaultKey="vk-1"
+        vaultOwnerToken="vot-1"
         attachmentCount={0}
         onSelectLocalFiles={vi.fn()}
         onSelectOneFile={vi.fn()}
@@ -64,6 +142,7 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
     fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
 
     const sheet = await screen.findByTestId("agent-chat-attach-sheet");
+    expect(sheet.className).toContain("backdrop-blur-xl");
     expect(sheet.querySelector('[data-ui-role="grouped-card"]')).not.toBeNull();
     expect(screen.getByTestId("attach-source-camera")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
@@ -71,6 +150,28 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
     expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-browser")).not.toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-google-drive")).not.toBeInTheDocument();
+  });
+
+  it("hides native Camera/Photos on mobile web and keeps Photos & files + One Files", async () => {
+    runtime.mobile = true;
+    runtime.native = false;
+    runtime.platform = "web";
+    render(
+      <AgentAttachmentLeadingControls
+        vaultUnlocked={true}
+        attachmentCount={0}
+        onSelectLocalFiles={vi.fn()}
+        onSelectOneFile={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
+    const sheet = await screen.findByTestId("agent-chat-attach-sheet");
+    expect(sheet.className).toContain("backdrop-blur-xl");
+    expect(screen.queryByTestId("attach-source-camera")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("attach-source-photos")).not.toBeInTheDocument();
+    expect(screen.getByTestId("attach-source-device")).toHaveTextContent("Photos & files");
+    expect(screen.getByTestId("attach-source-one-files")).toBeInTheDocument();
   });
 
   it("renders a floating horizontal non-wrapping attachment strip with waking, progress, and Save-to-Files states", async () => {
@@ -166,7 +267,9 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
   });
 
   it("wires native dock attach UIMenu actions without rendering a duplicate trigger", async () => {
-    viewport.mobile = true;
+    runtime.mobile = true;
+    runtime.native = true;
+    runtime.platform = "ios";
     const { rerender } = render(
       <AgentAttachmentLeadingControls
         hideTrigger

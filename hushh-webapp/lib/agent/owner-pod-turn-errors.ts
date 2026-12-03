@@ -36,7 +36,7 @@ const FIXED_MESSAGES: Readonly<Record<string, string>> = {
   POD_CHAT_RECOVERY_FAILED: "This answer could not be saved safely. Reconnect to Agent One before continuing.",
   POD_CHAT_AUTHORITY_UNAVAILABLE: "This action is not available through Agent One yet.",
   POD_RECEIPT_UPDATE_REQUIRED: "Update Agent One in Settings before resuming this receipt request.",
-  POD_CHAT_CAPABILITIES_INVALID: "Agent One's supported features could not be verified. Reconnect and try again.",
+  POD_CHAT_CAPABILITIES_INVALID: "Agent One's supported features could not be verified. Refresh or update One and try again.",
   POD_CHAT_CAPABILITIES_UNAVAILABLE: "Agent One's supported features could not be reached. Reconnect and try again.",
   POD_CHAT_RECEIPT_DECLARATION_INVALID: "This receipt request could not be verified. Open chat again to continue.",
   POD_APP_ROUTE_REFUSED: "This action is not available through Agent One yet.",
@@ -114,6 +114,10 @@ function chatGrantsRefusalMessage(code: string, message: string): string | null 
   return NOT_CONFIRMED;
 }
 
+const CLIENT_UPDATE_RECOVERY_MESSAGES = new Set<string>([
+  FIXED_MESSAGES.POD_CHAT_CAPABILITIES_INVALID!,
+]);
+
 const SOFTWARE_UPDATE_RECOVERY_MESSAGES = new Set<string>([
   FIXED_MESSAGES.POD_CHAT_UPDATING!,
   FIXED_MESSAGES.POD_RECEIPT_UPDATE_REQUIRED!,
@@ -127,7 +131,6 @@ const HOSTING_RECOVERY_MESSAGES = new Set<string>([
   FIXED_MESSAGES[POD_WAKE_TIMEOUT]!,
   FIXED_MESSAGES[POD_NOT_REACHED]!,
   FIXED_MESSAGES.POD_CHAT_RECOVERY_FAILED!,
-  FIXED_MESSAGES.POD_CHAT_CAPABILITIES_INVALID!,
   FIXED_MESSAGES.POD_CHAT_CAPABILITIES_UNAVAILABLE!,
   PLACEMENT_MESSAGES.byoc!,
   PLACEMENT_MESSAGES.hussh_pods!,
@@ -148,6 +151,23 @@ export function ownerPodTurnRecoveryPanel(
   if (SOFTWARE_UPDATE_RECOVERY_MESSAGES.has(normalized)) return "software-updates";
   if (HOSTING_RECOVERY_MESSAGES.has(normalized)) return "hosting";
   return null;
+}
+
+/**
+ * Truthful recovery action for a direct-path turn failure: web client-skew
+ * errors offer a 1-tap Refresh (or Update One guidance on native mobile),
+ * keeping Open Hosting strictly for real pod/hosting issues.
+ */
+export function ownerPodTurnRecoveryAction(
+  message: string | null | undefined,
+  options?: { isNative?: boolean },
+): "hosting" | "software-updates" | "refresh" | "update-app" | null {
+  const normalized = typeof message === "string" ? message.trim() : "";
+  if (!normalized) return null;
+  if (CLIENT_UPDATE_RECOVERY_MESSAGES.has(normalized)) {
+    return options?.isNative ? "update-app" : "refresh";
+  }
+  return ownerPodTurnRecoveryPanel(normalized);
 }
 
 /**

@@ -81,6 +81,10 @@ import {
 } from "@/components/agent/agent-attachment-composer";
 import { type AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 import { useChatAttachments } from "@/lib/agent/use-chat-attachments";
+import {
+  consumeRefreshComposerDraft,
+  useWebReleaseUpdate,
+} from "@/lib/agent/use-web-release-update";
 import { beginChatPreferredNameTurn } from "@/lib/agent/chat-preferred-name-turn";
 import { saveChatPreferredName } from "@/lib/agent/owner-style-settings-writer";
 import { reconcileChatOnboardingNameChoice } from "@/lib/agent/chat-onboarding/chat-onboarding-session";
@@ -1503,6 +1507,24 @@ export function AgentChatWorkspace({
   >(null);
   const [isVoiceConnecting, setIsVoiceConnecting] = useState(false);
   const [isStreaming, setIsStreaming] = useState(() => Boolean(initialActiveSession?.isStreaming));
+  const { updateAvailable: webUpdateAvailable, refreshWithDraft } = useWebReleaseUpdate({
+    ownerId: applicationOwnerId,
+    busy: isStreaming || isChatLoading,
+  });
+  const latestComposerInputRef = useRef(input);
+  useEffect(() => {
+    latestComposerInputRef.current = input;
+  }, [input]);
+  const handleRefreshClient = useCallback(() => {
+    refreshWithDraft(latestComposerInputRef.current);
+  }, [refreshWithDraft]);
+  useEffect(() => {
+    if (!applicationOwnerId) return;
+    const restored = consumeRefreshComposerDraft(applicationOwnerId);
+    if (restored) {
+      setInput((current) => (current.trim().length > 0 ? current : restored));
+    }
+  }, [applicationOwnerId, setInput]);
   const [hasResponseOutput, setHasResponseOutput] = useState(() =>
     Boolean(
       initialActiveSession?.messages.some(
@@ -12443,6 +12465,7 @@ export function AgentChatWorkspace({
                       onOpenConnections={(provider, trigger) => {
                         if (latestResponseScope.current === responseScope) openConnectorSurface(provider, trigger);
                       }}
+                      onRefreshClient={handleRefreshClient}
                       activeConnectorActionId={message.id === latestVisibleMessage?.id ? activeConnectorActionId : null}
                       onCompileDriveNotes={hasChatAccess && message.status === "done"
                         ? (query, window) => void compileOwnerDriveNotes(
@@ -13721,6 +13744,7 @@ export function AgentChatWorkspace({
                     message={message}
                     animateEntrance={!initialMessageIds.has(message.id)}
                     onOpenConnections={openConnectorSurface}
+                    onRefreshClient={handleRefreshClient}
                     activeConnectorActionId={null}
                     retryDisabled={isChatLoading || isStreaming}
                   />
@@ -13884,6 +13908,23 @@ export function AgentChatWorkspace({
                     </Button>
                   </div>
                 ) : null}
+                {webUpdateAvailable && !isStreaming && !isChatLoading && !nativeDockPorts?.owned ? (
+                  <div
+                    data-testid="agent-web-update-banner"
+                    role="status"
+                    aria-live="polite"
+                    className="mb-2 flex items-center justify-between gap-3 rounded-full border border-[color:var(--app-glass-border)] bg-background/85 px-3.5 py-1.5 text-xs text-foreground shadow-[0_12px_32px_-20px_rgba(15,23,42,0.35)] backdrop-blur-xl supports-[backdrop-filter]:bg-background/72"
+                  >
+                    <span className="truncate font-medium">New version of One ready</span>
+                    <button
+                      type="button"
+                      onClick={handleRefreshClient}
+                      className="shrink-0 rounded-full bg-foreground/[0.08] px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.14] dark:bg-white/[0.12] dark:hover:bg-white/[0.18]"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                ) : null}
                 {activeDriveSearchSelection && !nativeDockPorts?.owned ? (
                   <div className="mb-2 px-0.5">
                     <ComposerAttachmentChip
@@ -13929,6 +13970,9 @@ export function AgentChatWorkspace({
                       nativeAttachRequest={nativeAttachRequest}
                       disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
                       vaultUnlocked={isVaultUnlocked}
+                      ownerId={applicationOwnerId}
+                      vaultKey={vaultKey}
+                      vaultOwnerToken={vaultOwnerToken}
                       attachmentCount={pendingMediaAttachments.length}
                       onSelectLocalFiles={handleSelectLocalFiles}
                       onSelectOneFile={handleSelectOneFile}
@@ -14002,6 +14046,9 @@ export function AgentChatWorkspace({
                           nativeAttachRequest={nativeAttachRequest}
                           disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
                           vaultUnlocked={isVaultUnlocked}
+                          ownerId={applicationOwnerId}
+                          vaultKey={vaultKey}
+                          vaultOwnerToken={vaultOwnerToken}
                           attachmentCount={pendingMediaAttachments.length}
                           onSelectLocalFiles={handleSelectLocalFiles}
                           onSelectOneFile={handleSelectOneFile}

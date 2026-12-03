@@ -68,11 +68,38 @@ it.each([3, 2, 1, 0] as const)("negotiates receipt tools with installed pod prot
   expect(fetch.mock.calls[0]![0]).toMatch(/\/capabilities$/);
 });
 
+it("negotiates higher additive receipt protocols forward-compatibly and isolates malformed optional tool families", async () => {
+  const higher = await receiptChatProbe({
+    ...legacyChatCapabilities,
+    receiptToolVersion: 1,
+    toolProtocols: { receipt: 5 },
+  });
+  expect((await higher.result).ok).toBe(true);
+  const higherPosts = higher.fetch.mock.calls.filter(([, init]) => init.method === "POST");
+  expect(higherPosts).toHaveLength(1);
+  expect(JSON.parse(String(higherPosts[0]![1].body)).tools).toEqual(JSON.parse(higher.body).tools);
+
+  const legacyBump = await receiptChatProbe({
+    ...legacyChatCapabilities,
+    receiptToolVersion: 4,
+  });
+  expect((await legacyBump.result).ok).toBe(true);
+
+  const malformedReceipt = await receiptChatProbe({
+    ...legacyChatCapabilities,
+    receiptToolVersion: "bad",
+    toolProtocols: { receipt: "bad" },
+  });
+  expect((await malformedReceipt.result).ok).toBe(true);
+  const isolatedPosts = malformedReceipt.fetch.mock.calls.filter(([, init]) => init.method === "POST");
+  expect(isolatedPosts).toHaveLength(1);
+  expect(JSON.parse(String(isolatedPosts[0]![1].body)).tools).toEqual([malformedReceipt.action]);
+});
+
 it.each([
-  { capabilities: { ...legacyChatCapabilities, receiptToolVersion: 4 }, status: 200 },
   { capabilities: {}, status: 200 },
   { capabilities: legacyChatCapabilities, status: 403 },
-])("refuses unverified receipt capability before POST: $status/$capabilities", async ({ capabilities, status }) => {
+])("refuses unverified core pod capability before POST: $status/$capabilities", async ({ capabilities, status }) => {
   const { result, fetch } = await receiptChatProbe(capabilities, { status });
   await expect(result).rejects.toThrow(/POD_CHAT_CAPABILITIES/);
   expect(fetch.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
