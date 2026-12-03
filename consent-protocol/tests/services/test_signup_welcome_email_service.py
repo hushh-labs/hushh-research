@@ -119,9 +119,39 @@ def test_welcome_email_message_renders_one_brand_mark_social_links_and_one_domai
     plain_body = parts["text/plain"]
     html_body = parts["text/html"]
 
-    assert "Welcome to Hussh One, Neelesh!" in plain_body
-    assert "Welcome to Hussh One, Neelesh." in html_body
-    assert "https://one.hussh.ai/brand/hushh-mark.png" in html_body
+    assert "Welcome to One, Neelesh." in plain_body
+    assert "Your private Agent, here for you." in plain_body
+    assert "One helps with your mail, money, and more." in plain_body
+    assert "Welcome to" in html_body
+    assert "Your private Agent, here for you." in html_body
+    assert "One helps with your mail, money, and more." in html_body
+    assert "Open One" in html_body
+    assert "A few things to try" in html_body
+    assert "Happy to have you with us," in html_body
+    assert "The One team" in html_body
+    assert "Join us on Discord" in html_body
+    assert "You&rsquo;re receiving this because you signed up for One." in html_body
+    for row_title, row_sub, row_path in (
+        ("Location", "Share with people you trust", "/one/location"),
+        ("Mail", "Read and reply", "/one/email"),
+        ("Finance", "Understand your money", "/one/kai"),
+    ):
+        assert row_title in html_body
+        assert row_sub in html_body
+        assert f"https://one.hussh.ai{row_path}" in html_body
+    for asset_path in (
+        "/brand/hushh-mark.png",
+        "/brand/welcome/hero.png",
+        "/brand/welcome/icon-location.png",
+        "/brand/welcome/icon-mail.png",
+        "/brand/welcome/icon-finance.png",
+        "/brand/welcome/icon-discord.png",
+        "/brand/welcome/icon-x.png",
+        "/brand/welcome/icon-linkedin.png",
+        "/brand/welcome/icon-instagram.png",
+    ):
+        assert f"https://one.hussh.ai{asset_path}" in html_body
+    assert "https://one.hussh.ai/privacy" in html_body
     assert "metrics.hussh" not in html_body
     assert "metrics.hussh" not in plain_body
     assert "https://one.hussh.ai/one/profile/account#email-updates" in html_body
