@@ -1,0 +1,165 @@
+import type { CalendarEventTime } from "@/lib/calendar/calendar-event-types";
+import { mergedMinutes, rangeLabel, type ScheduleInterval } from "./calendar-schedule-model";
+
+/**
+ * The Invitations decision, as plain facts. The server names what is true (the whole requested
+ * interval was read on every connected calendar, or it was not); this file only decides what to
+ * tell the owner about it. Nothing here is a default: an interval that could not be read is never
+ * called free.
+ */
+
+export type InvitationReply = "needsAction" | "accepted" | "declined" | "tentative";
+export type InvitationClash = { title: string; start: CalendarEventTime; end: CalendarEventTime; accountEmail?: string | null };
+export type InvitationOpening = { start_at: string; end_at: string };
+export type InvitationCalendar = { name: string; email: string | null };
+
+export type InvitationCheck = {
+  state: "free" | "busy" | "unknown";
+  /** True only when every connected calendar was read for the whole interval. */
+  complete: boolean;
+  clashes: InvitationClash[];
+  calendars: InvitationCalendar[];
+  unchecked: InvitationCalendar[];
+  /** Openings that fit the full requested duration, soonest first. */
+  openings: InvitationOpening[];
+};
+
+/** A private hold of an offered time, kept while the organizer decides. */
+export type InvitationHold = { holdId: string; startAt: string; endAt: string; expiresAt: string };
+
+export type InvitationStatus = "free" | "conflict" | "unchecked" | "expired" | "waiting" | "accepted" | "tentative" | "declined";
+
+export function intervalOf(start: CalendarEventTime | undefined, end: CalendarEventTime | undefined): ScheduleInterval | null {
+  const from = start?.dateTime ? Date.parse(start.dateTime) : NaN, to = end?.dateTime ? Date.parse(end.dateTime) : NaN;
+  return Number.isFinite(from) && Number.isFinite(to) && to > from ? { start: from, end: to } : null;
+}
+
+/** What to say about one invitation now. `null` while a needed check has not arrived. */
+export function invitationStatus(input: {
+  reply: InvitationReply; interval: ScheduleInterval | null; now: number; check: InvitationCheck | null; hold: InvitationHold | null;
+}): InvitationStatus | null {
+  const { reply, interval, now, check, hold } = input;
+  if (hold) return Date.parse(hold.startAt) <= now ? "expired" : "waiting";
+  if (reply === "accepted") return "accepted";
+  if (reply === "tentative") return "tentative";
+  if (reply === "declined") return "declined";
+  if (interval && interval.start <= now) return "expired";
+  if (!check) return null;
+  return check.state === "free" && check.complete ? "free" : check.state === "busy" ? "conflict" : "unchecked";
+}
+
+export function overlapMinutes(interval: ScheduleInterval, clashes: InvitationClash[]): number {
+  const spans = clashes.flatMap(clash => { const span = intervalOf(clash.start, clash.end); return span ? [span] : []; });
+  return mergedMinutes(spans, interval);
+}
+
+/** "A", "A and B", "A, B and C". */
+export function formatList(items: string[]): string {
+  if (items.length < 2) return items[0] ?? "";
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** The organizer as the owner would say it: a first name when there is one, else the address. */
+export function organizerName(organizer: { email?: string; displayName?: string } | null | undefined): string {
+  const name = organizer?.displayName?.trim();
+  if (name) return name;
+  return organizer?.email?.trim() || "the organizer";
+}
+export function organizerFirstName(organizer: { email?: string; displayName?: string } | null | undefined): string {
+  const name = organizer?.displayName?.trim();
+  if (name) return name.split(/\s+/)[0] || name;
+  const local = organizer?.email?.split("@")[0]?.trim();
+  return local || "the organizer";
+}
+
+/** The range as the artifact writes it: "10–10:30 am", or "11:45 am–12:15 pm" across noon. */
+export function compactRange(interval: ScheduleInterval, zone: string): string {
+  return rangeLabel(interval.start, interval.end, zone);
+}
+export function openingLabel(opening: InvitationOpening, zone: string): string | null {
+  const interval = intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at });
+  return interval ? compactRange(interval, zone) : null;
+}
+function civilDate(instant: number, zone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant));
+  return parts;
+}
+export function dayLabel(instant: number, zone: string, options: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" }): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: zone, ...options }).format(new Date(instant));
+}
+export function sameCivilDay(a: number, b: number, zone: string): boolean {
+  return civilDate(a, zone) === civilDate(b, zone);
+}
+
+export type InvitationGuidance = {
+  /** The one action One recommends, or none. It styles a button; it never presses one. */
+  favour: "accept" | "offer" | "";
+  title: string;
+  reason: string;
+};
+
+export function invitationGuidance(input: {
+  status: InvitationStatus; organizerFirst: string; interval: ScheduleInterval | null; zone: string; check: InvitationCheck | null;
+  hold: InvitationHold | null; canOffer: boolean;
+}): InvitationGuidance | null {
+  const { status, organizerFirst, interval, zone, check, hold, canOffer } = input;
+  const opening = check?.openings[0];
+  switch (status) {
+    case "free": {
+      const calendars = check?.calendars.length ?? 0;
+      const minutes = interval ? Math.round((interval.end - interval.start) / 60_000) : 0;
+      return { favour: "accept", title: "This time works for you",
+        reason: `You’re free for all ${minutes} minutes on ${calendars === 1 ? "your connected calendar" : `your ${calendars} connected calendars`}.` };
+    }
+    case "conflict": {
+      const clashes = check?.clashes ?? [];
+      const minutes = interval ? overlapMinutes(interval, clashes) : 0;
+      const total = interval ? Math.round((interval.end - interval.start) / 60_000) : 0;
+      const names = clashes.slice(0, 2).map(clash => clash.title);
+      if (clashes.length > names.length) names.push(`${clashes.length - names.length} more`);
+      const reason = `${formatList(names)} ${clashes.length === 1 ? "overlaps" : "overlap"} this request.`;
+      return { favour: canOffer && opening ? "offer" : "", title: `You’re booked for ${minutes === total ? "all " : ""}${minutes} minutes`,
+        reason: canOffer && !opening ? `${reason.replace(/\.$/, "")}. No other opening found.` : reason };
+    }
+    case "unchecked":
+      return { favour: "", title: "Some calendars couldn’t be checked",
+        reason: "One won’t call this time free until every connected calendar has been read." };
+    case "expired":
+      return { favour: "", title: hold ? "Your offer has expired" : "The requested time has passed",
+        reason: hold ? `${organizerFirst} didn’t confirm before the start time.` : `${organizerFirst} still needs a reply.` };
+    case "waiting": {
+      const interval = hold ? { start: Date.parse(hold.startAt), end: Date.parse(hold.endAt) } : null;
+      const label = interval && Number.isFinite(interval.start) && Number.isFinite(interval.end)
+        ? `${dayLabel(interval.start, zone, { weekday: "short", day: "numeric", month: "short" })} · ${compactRange(interval, zone)}` : "Your offered time";
+      return { favour: "", title: `${label} is on hold`, reason: `Kept free on your calendar until ${organizerFirst} replies.` };
+    }
+    default:
+      return null;
+  }
+}
+
+/** Compare times: the request, the meetings that overlap it, and the soonest opening, in time order. */
+export type CompareBlock = { key: string; tone: "request" | "busy" | "free"; label: string; range: string };
+export type CompareDay = { heading: string; blocks: CompareBlock[]; later: { label: string } | null; overlapCount: number };
+
+export function compareDay(input: { interval: ScheduleInterval; clashes: InvitationClash[]; opening: InvitationOpening | null; zone: string; pendingOffer?: boolean }): CompareDay {
+  const { interval, zone } = input;
+  const items: { key: string; slot: ScheduleInterval; label: string; tone: CompareBlock["tone"] }[] = [
+    { key: "request", slot: interval, label: input.pendingOffer ? "Offered time" : "Requested time", tone: "request" },
+  ];
+  input.clashes.slice(0, 2).forEach((clash, index) => {
+    const slot = intervalOf(clash.start, clash.end);
+    if (slot) items.push({ key: `busy-${index}`, slot, label: clash.title, tone: "busy" });
+  });
+  const open = input.opening ? intervalOf({ dateTime: input.opening.start_at }, { dateTime: input.opening.end_at }) : null;
+  const sameDay = open ? sameCivilDay(open.start, interval.start, zone) : false;
+  // A later-day opening is a dated line, outside today's list.
+  if (open && sameDay) items.push({ key: "free", slot: open, label: "Suggested opening", tone: "free" });
+  items.sort((a, b) => a.slot.start - b.slot.start);
+  return {
+    heading: dayLabel(interval.start, zone, { weekday: "long", day: "numeric", month: "short" }),
+    blocks: items.map(item => ({ key: item.key, tone: item.tone, label: item.label, range: compactRange(item.slot, zone) })),
+    later: open && !sameDay ? { label: `${dayLabel(open.start, zone, { weekday: "short", day: "numeric", month: "short" })} · ${compactRange(open, zone)}` } : null,
+    overlapCount: input.clashes.length,
+  };
+}
