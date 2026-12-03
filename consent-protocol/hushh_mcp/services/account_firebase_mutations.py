@@ -12,6 +12,7 @@ import logging
 import os
 import re
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Generic, Literal, TypeVar
 from uuid import uuid4
@@ -30,6 +31,17 @@ from hushh_mcp.services.account_generation_service import (
     AccountGenerationRefused,
     AccountGenerationService,
 )
+
+WelcomeVariant = Literal["welcome_option_a", "welcome_option_b"]
+_CURRENT_WELCOME_VARIANT: ContextVar[WelcomeVariant | None] = ContextVar(
+    "current_welcome_variant", default=None
+)
+
+
+def current_welcome_variant() -> WelcomeVariant | None:
+    """Return the DB-assigned alternating welcome variant inside `run(...)`."""
+    return _CURRENT_WELCOME_VARIANT.get()
+
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -137,6 +149,7 @@ class FirebaseMutationPermit:
     identity_hash: str
     settlement_nonce: str
     firebase_uid: str
+    welcome_variant: WelcomeVariant | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,9 +260,10 @@ def begin(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:identity,199))"),
             {"identity": identity_hash},
         )
-        if (
-            purpose == "welcome_marker"
-            and conn.execute(
+        welcome_variant: WelcomeVariant | None = None
+        if purpose == "welcome_marker":
+            conn.execute(text("SELECT pg_advisory_xact_lock(719, 1)"))
+            if conn.execute(
                 text(
                     """SELECT EXISTS(
                         SELECT 1 FROM account_firebase_mutations
@@ -260,11 +274,28 @@ def begin(
                     )"""
                 ),
                 {"owner": owner_hash, "project": authority_project},
-            ).scalar_one()
-        ):
-            raise FirebaseMutationRejected("welcome_already_claimed")
+            ).scalar_one():
+                raise FirebaseMutationRejected("welcome_already_claimed")
+            prior_count = int(
+                conn.execute(
+                    text(
+                        """SELECT COUNT(*) FROM account_firebase_mutations
+                           WHERE authority_project=:project
+                             AND purpose='welcome_marker'
+                             AND state IN ('dispatched','succeeded','uncertain')"""
+                    ),
+                    {"project": authority_project},
+                ).scalar_one()
+                or 0
+            )
+            welcome_variant = "welcome_option_a" if (prior_count % 2 == 0) else "welcome_option_b"
         permit = FirebaseMutationPermit(
-            str(uuid4()), owner_hash, identity_hash, str(uuid4()), firebase_uid
+            str(uuid4()),
+            owner_hash,
+            identity_hash,
+            str(uuid4()),
+            firebase_uid,
+            welcome_variant=welcome_variant,
         )
         conn.execute(
             text("""INSERT INTO account_firebase_mutations
@@ -316,6 +347,7 @@ def _run(
     owner_id: str, purpose: Purpose, authority_project: str, operation: Callable[[str], T]
 ) -> FirebaseMutationResult[T]:
     permit = begin(owner_id, purpose=purpose, authority_project=authority_project)
+    token = _CURRENT_WELCOME_VARIANT.set(permit.welcome_variant if permit else None)
     try:
         value = operation(permit.firebase_uid if permit else owner_id)
     except FirebaseMutationRejected:
@@ -331,6 +363,8 @@ def _run(
         # Transport exceptions may follow acceptance. Never assert rejection
         # or retry merely from a generic exception or an HTTP status.
         raise FirebaseMutationTransportError("identity mutation outcome unconfirmed") from None
+    finally:
+        _CURRENT_WELCOME_VARIANT.reset(token)
     if permit:
         try:
             settle(permit, "succeeded")

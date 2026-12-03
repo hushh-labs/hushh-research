@@ -26,7 +26,7 @@
   ],
   "required_commands": [
     "./bin/hushh agents release-parity --text",
-    "./bin/hushh agents release-parity --require-clean-upstream --text",
+    "./bin/hushh release verify-versions",
     "python3 scripts/ops/release_train_parity.py --text",
     "python3 .agents/skills/skill-authoring/scripts/skill_lint.py"
   ],
@@ -35,6 +35,7 @@
       "id": "release-train-parity",
       "commands": [
         "./bin/hushh agents release-parity --text",
+        "./bin/hushh release verify-versions",
         "python3 scripts/ops/release_train_parity.py --text",
         "python3 .agents/skills/skill-authoring/scripts/skill_lint.py"
       ],

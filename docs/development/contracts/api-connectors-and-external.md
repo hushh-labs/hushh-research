@@ -51,7 +51,7 @@ consent tokens, device sessions and status-only sessions do not authorize conten
 | `POST /api/one/pod/calendar/meetings/library` | A civil `date` and `time_zone`. Runs the hub's meeting library scan on the agent's own login and returns, per meeting, its keyed ids, which of recording and notes are available, the per-kind availability state and the discovery state. No titles, provider ids or links. Gated by `ONE_PRIVATE_MEETING_FILES_ENABLED`. |
 | `POST /api/one/pod/calendar/meetings/files` | One meeting by keyed digest plus `date` and `time_zone`. The hub's `CalendarMeetingArtifacts` resolver runs on the agent's login: it matches the Meet conference record to the exact occurrence (never the title) and lists the generated recording and notes with their Drive state. Returns per file: kind, state, title, MIME type, whether download is allowed and why not, a Google open link and a keyed `artifact_ref`. Gated by `ONE_PRIVATE_MEETING_FILES_ENABLED`. |
 | `POST /api/one/pod/calendar/meetings/file-link` | Meeting digest, `date`, `time_zone`, `artifact_ref` and `download`. Re-checks that file live and returns only its Google open or download link, and only while it is available to the account. Gated by `ONE_PRIVATE_MEETING_FILES_ENABLED`. |
-| `POST /api/one/pod/calendar/meetings/workspace` | Meeting digest, `date`, `time_zone`, at most two earlier occurrences (digest and date) and at most 20 known obligations (`ref`, `text`). Reads the exact occurrence's notes (transcript if there are no notes), runs `agent_calendar_meeting_developments` and returns the original notes text and the verified findings: a lead decision, changes cited on both occurrences, and follow-ups for the signed-in viewer only. Every finding carries its occurrence, file revision, passage id and offsets. Gated by `ONE_PRIVATE_MEETING_FILES_ENABLED`. |
+| `POST /api/one/pod/calendar/meetings/workspace` | Meeting digest, `date`, `time_zone`, at most two earlier occurrences (digest and date) and at most 20 known obligations (`ref`, `text`). Reads the exact occurrence's notes (transcript if there are no notes), runs `agent_calendar_meeting_developments` and returns the verified findings only (the notes text is read inside the agent and not returned; the file itself is opened from Google through `file-link`): a lead decision, changes cited on both occurrences, and follow-ups for the signed-in viewer only. Every finding carries its occurrence, file revision, passage id and offsets. Gated by `ONE_PRIVATE_MEETING_FILES_ENABLED`. |
 | `POST /api/one/pod/calendar/schedule/availability` | Same window rules plus `duration_minutes` of 15, 30 or 60 and optional per-calendar overrides. Returns at most three free windows (every window when `all_windows` is true, which the Schedule sets), the full count and the calendars that were checked; no event content. An unreadable calendar fails the call instead of counting as free. |
 | `POST /api/one/pod/calendar/sync` | `since_seq` (a position the caller remembers; a very large one reads the feed head) and `run` (default true). Runs the hub's `CalendarSyncService` on the agent's own Google login and a pod-local SQLite index that is derived and disposable (a restart costs one full resync). Returns `sync`, the head `change_seq`, `complete` and changes after `since_seq`: status, times, all-day and series flags and owner/account-bound hashes for the event and series ids. No titles, descriptions, attendees, organizers, locations, links or provider ids. |
 | `POST /api/one/pod/calendar/invitations` | `time_zone` and optionally both `start_at` and `end_at` (offset-aware, at most 93 days; neither means the next 60 days). The hub's `CalendarScheduleService.invitations` runs on the agent's own login. Returns the invitations as an allowlist: a keyed digest instead of the provider id, title, times, status, calendar name, the organizer's address and name, the owner's own reply as a status word, whether the owner can reply, description (4,000 characters), location (500), the conference name, and up to 20 same-time meetings as `title` and times only. Also the account address, `pending_count` and the calendars that could not be read (`id`, `name`, `reason`). No guest list, guest addresses or provider ids. Owner app session only. |
@@ -86,15 +86,13 @@ in the owner's encrypted `one_todos` domain.
 | Google Calendar link, conference URL and name | `schedule/event` | Join and open actions | Event `htmlLink`, `hangoutLink`, `conferenceData` | Agent to owner session | No | Allowlisted by `_https`: https only, no credentials, no port, `google.com` hosts for the calendar link |
 | Recording and notes: kind, state, title, MIME type, download allowed and why not, `artifact_ref`, open link | `meetings/files`, `meetings/library` | Showing a file action only when it is generated, available and readable, and saying why otherwise | Meet `conferenceRecords` matched to the exact occurrence, then Drive file facts under the account's live scopes | Agent to owner session | No | Flag, app session, live grant binding re-checked before and after provider work, per-file Drive capability check, `account_mismatch` and `permission_required` states instead of guesses |
 | Google open or download link for one file | `meetings/file-link` | The Open and Download buttons | Drive view and export links | Agent to owner session | No | Re-checks the file live at click time, https links on `drive.google.com` or `docs.google.com` only, download only when the provider and the grant both allow it |
-| Original notes text (first 40,000 chars of the readable notes, transcript if none) | `meetings/workspace` | The Original notes section | Drive file content read with the account's own grant | Agent to owner session | No | Flag, app session, only files the selected account can already read; untrusted content, never an instruction |
-| Lead decision, changes, follow-ups with quote, owner words, due wording, occurrence ref, file revision, passage id and offsets | `meetings/workspace` | Since Monday, How this changed, Your follow-up | The `agent_calendar_meeting_developments` gene over the passages, then deterministic checks (verbatim quote in the cited passage, owner and deadline wording and every number in the passage, the viewer named by a provider-verified name) | Agent to owner session | Browser: the follow-up and its evidence in the owner's sealed To-do domain, only after the check | Same as notes; a finding that fails a check is dropped, never repaired |
+| Lead decision and changes (each a short sentence), follow-ups with quote, owner words, due wording, occurrence ref, file revision, passage id and offsets | `meetings/workspace` | The line or two under Since or Meeting notes, and Your follow-up | The `agent_calendar_meeting_developments` gene over the passages, then deterministic checks (verbatim quote in the cited passage, owner and deadline wording and every number in the passage, the viewer named by a provider-verified name) | Agent to owner session | Browser: the follow-up and its evidence in the owner's sealed To-do domain, only after the check | Same as notes; a finding that fails a check is dropped, never repaired |
 | One's suggestions (headline, detail, refs, slot, quote) | `schedule/brief` | The From One panel | The `agent_calendar_schedule_brief` gene over this day's facts, then deterministic checks | Agent to owner session | No | Same; deadline, availability, overlap and slot arithmetic are code, not model output |
 
 Requirements for the security review before the flag is turned on in any environment:
 
 1. **Egress.** `meetings/files`, `meetings/library` and `meetings/file-link` add file states and
-   Google links to what a private agent sends its owner. `meetings/workspace` adds note text and
-   findings from it. Approve each as owner-session-only content, or narrow it.
+   Google links to what a private agent sends its owner. `meetings/workspace` adds findings read from the notes (the notes text itself is not returned). Approve each as owner-session-only content, or narrow it.
 2. **Authority.** Confirm the agent's Google login carries the Meet and Drive read scopes the
    resolver requires (`meetings.space.readonly`, `drive.meet.readonly`, and
    `drive.metadata.readonly` for organizer-shared files). A missing scope is reported as
@@ -106,13 +104,63 @@ Requirements for the security review before the flag is turned on in any environ
    that the managed model profile applies the same no-training and retention terms.
 4. **Caching.** Only the static instruction and output schema are context-cached. Each call has its
    own session, deleted when the call ends. Confirm cached prefixes may be shared across owners
-   because they hold no owner content.
+   because they hold no owner content. Separately, an answer to an unchanged question is kept in the
+   serving process's memory for 30 minutes, keyed by the owner and the exact prompt, never on disk and
+   never reused for another owner, so an unchanged occurrence is not read by the model again.
 5. **Logging.** No door logs titles, guests, note text, quotes or links; failures log a code only.
 6. **Stale and cross-owner access.** Every door admits the owner session first and again after
    provider work, refuses another owner or a fenced incarnation, and opens only a meeting that the
    same agent's day read named by digest.
 7. **Prompt injection.** Notes, titles and descriptions are untrusted. The genes have no tools, their
    output is re-verified in code, and nothing they return can cause a write.
+
+### Private meeting files: approval checklist and record
+
+`ONE_PRIVATE_MEETING_FILES_ENABLED` stays `false` in every environment until every row below has a
+recorded decision. A reviewer approves, narrows (names what to remove) or rejects each row. Record the
+decision in the table, with the reviewer, the date and a link to the PR or review comment. Evidence is
+what to inspect; all test names are under `consent-protocol/tests`.
+
+| # | Requirement | Reviewer | Inspect | Approve when |
+| --- | --- | --- | --- | --- |
+| 1 | Egress | Security | The field allowlist above, rows for `meetings/files`, `meetings/library`, `meetings/file-link`, `meetings/workspace`; `test_pod_calendar_meetings.py::test_files_name_a_meeting_by_digest_and_return_states_and_links_without_provider_ids`, `::test_a_link_is_only_given_for_a_file_that_is_available_right_now`, `::test_the_workspace_returns_notes_and_findings_from_the_shared_workspace_builder` | Every returned field is acceptable as owner-session-only content, or the rows to narrow are named (for example drop `Original notes text`). |
+| 2 | Authority | Kushal (Google sign-in and connector routing) | `google_calendar_authorization.py` (Meet files need `meetings.space.readonly` and `drive.meet.readonly`), `google_calendar_meeting_grant.py`; `test_the_shared_resolver_accepts_the_agents_own_login_as_its_calendar_grant` | The OAuth client in the target environment is approved for `meetings.space.readonly`, `drive.meet.readonly` and `drive.metadata.readonly`, a login without them shows `permission_required` and goes through the existing private connection flow, and no scope is requested by this change. |
+| 3 | Model input | Security | `agents/calendar/agent.yaml` genes `agent_calendar_schedule_brief` and `agent_calendar_meeting_developments` (no tools, structured output); `calendar_meeting_workspace.py` for what the notes passage carries | Meeting titles, task titles and note passages going to the managed model inside the owner's agent match the boundary approved for the agent's chat, under the same no-training and retention terms. |
+| 4 | Caching | Security | `hushh_adk/cached_single_turn.py`: `ContextCacheConfig` covers the static instruction and output schema only, each call has its own session and deletes it | A cached prefix may be shared across owners because it holds no owner content. |
+| 5 | Logging | Security | `rg "logger\.|print\(" api/routes/one/pod_calendar_meetings.py hushh_mcp/services/calendar_schedule_brief.py hushh_mcp/services/calendar_meeting_developments.py hushh_mcp/services/calendar_meeting_workspace.py hushh_mcp/hushh_adk/cached_single_turn.py` returns nothing; `hushh_adk/telemetry.py::private_telemetry` refuses content capture; `hushh_adk/product_activity.py` is payload blind | No door or gene writes a title, guest, note text, quote or link to a log, a span or a product activity record; a failure carries a code only. |
+| 6 | Stale and cross-owner access | Security | `test_every_door_refuses_a_non_owner_before_reading_the_body_or_google`, `::test_every_door_refuses_wrong_role_scope_owner_or_a_stale_session`, `::test_nothing_is_read_until_the_rollout_gate_is_on` | Each door admits the owner session before and after provider work, refuses another owner and a fenced incarnation, and opens only a meeting the same agent's day read named by digest. |
+| 7 | Prompt injection | Security | `test_calendar_meeting_developments.py::test_nothing_invented_survives_a_made_up_quote_owner_deadline_or_number`, `test_calendar_schedule_brief.py::test_only_grounded_suggestions_survive_and_unknown_names_are_dropped` | Notes, titles and descriptions are treated as untrusted, the genes have no tools, output is re-verified in code and nothing a gene returns can cause a write. |
+| 8 | `schedule/event` | Security | The `schedule/event` rows of the allowlist above (shipped in #10375, not gated by this flag) | Reviewed on its own; it is not a precondition for this flag but is recorded here so it is not forgotten. |
+
+Approval record (filled in by the reviewer, never by the author of the change):
+
+| # | Decision | Reviewer | Date | Link |
+| --- | --- | --- | --- | --- |
+| 1 | Pending | | | |
+| 2 | Pending | | | |
+| 3 | Pending | | | |
+| 4 | Pending | | | |
+| 5 | Pending | | | |
+| 6 | Pending | | | |
+| 7 | Pending | | | |
+| 8 | Pending | | | |
+
+To enable, in order, after rows 1 to 7 are approved: (1) the main-owned deploy tooling renders
+`ONE_PRIVATE_MEETING_FILES_ENABLED` into the UAT sandbox edge gateway environment from the repository
+variable `ONE_PRIVATE_MEETING_FILES_ENABLED_UAT`, which defaults to `false` (`reconcile-sandbox-cluster.sh`
+and the UAT workflow step that calls it; both are protected pipeline files, and the UAT deploy runs the
+tooling from the dispatch ref, so the change lands on `main` through the pipeline-editors review); (2) set
+that variable to `true` and deploy; (3) verify with one owner whose agent holds the three scopes that
+Notes and Recording appear only for an ended meeting with an available file.
+
+The flag is enforced twice. The sandbox edge gateway answers `404 calendar_meeting_files_not_enabled` to
+every `calendar/meetings/*` door itself, per request and before any pod is leased, whenever its own copy is
+not `true`; and a warm-pool pod receives the flag at activation (`edge_gateway_app.py`,
+`virgin_standby.py`) and refuses the same doors when its copy is not `true`. To withdraw, set the variable
+to `false` and deploy: the gateway stops reaching those doors for every pod at once, including pods that
+were activated while it was on, and new pods are activated with it off. No data is stored by this feature,
+so nothing else needs undoing. The per-pod Cloud Run render in `gcp_backend.py` does not carry the flag, so
+a pod hosted there keeps the doors refused.
 
 ## Personal Mail / Drive connector lifecycle (UAT gated)
 

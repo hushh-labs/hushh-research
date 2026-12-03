@@ -6,6 +6,7 @@ import {
   type ProductActivityScope,
 } from "./product-activity-scope";
 import { ApiService } from "@/lib/services/api-service";
+import { touchSubagentFromAction } from "./subagent-email-touch-client";
 
 type Phase = "started" | "returned" | "failed" | "cancelled" | "blocked";
 type EventResult = "success" | "error" | "expected_error";
@@ -17,7 +18,7 @@ type DispatchObservation = { actionId: string; id: string; captured: Observation
 const dispatches = new WeakMap<object, DispatchObservation>();
 let admission: { scope: ProductActivityScope; capturedAt: number; value: Promise<Admission> } | null = null;
 let pending = 0;
-type QueuedObservation = { actionId: string; phase: Phase; operationId: string; captured: Observation; result?: EventResult; queuedAt: number };
+type QueuedObservation = { actionId: string; phase: Phase; operationId: string; captured: Observation; queuedAt: number; result?: EventResult };
 let queued: QueuedObservation[] = [];
 const current = (item: QueuedObservation) => item.captured.scope !== null &&
   isProductActivityScopeCurrent(item.captured.scope) && Date.now() - item.queuedAt < 60_000;
@@ -38,7 +39,7 @@ function enqueue(actionId: string, phase: Phase, operationId: string, captured: 
   // In-flight reports retain their original admission. Never rebind old events
   // to a new owner/reset/epoch, and never let an old owner's queue block a new one.
   queued = queued.filter(current);
-  const item = { actionId, phase, operationId, captured, result, queuedAt: Date.now() };
+  const item = { actionId, phase, operationId, captured, queuedAt: Date.now(), result };
   if (!current(item) || queued.length >= 64) return;
   queued.push(item);
   drain();
@@ -84,6 +85,7 @@ async function send(actionId: string, phase: Phase, operationId: string, capture
 
 export function observeProductAction(actionId: string, phase: Phase, operationId?: string): void {
   if (typeof window === "undefined") return;
+  touchSubagentFromAction(actionId);
   const id = operationId ?? globalThis.crypto?.randomUUID?.();
   if (id) enqueue(actionId, phase, id, observation(snapshotProductActivityScope()));
 }
@@ -106,11 +108,13 @@ export function captureProductAttempt(actionId: string, ownerId: string, operati
     started() {
       if (started || settled) return;
       started = true;
+      touchSubagentFromAction(actionId, ownerId);
       enqueue(actionId, "started", id, captured);
     },
     settled(phase) {
       if (!started || settled) return;
       settled = true;
+      touchSubagentFromAction(actionId, ownerId);
       enqueue(actionId, phase, id, captured);
     },
   };
@@ -122,6 +126,7 @@ export function observeProductEvent(event: string, action: unknown, result: unkn
   if (!values) return;
   if (values.length && (typeof action !== "string" || !values.includes(action))) return;
   const key = `observation:${event}${values.length ? `:${action}` : ""}`;
+  if (typeof window !== "undefined") touchSubagentFromAction(key, scope?.owner.userId);
   // Generic phases record observations, not paired/verified business outcomes.
   const phase = result === "expected_error" ? "blocked" : result === "error" ? "failed"
     : event.endsWith("_started") ? "started" : "returned";
@@ -152,6 +157,7 @@ export function settleProductDispatch<T extends { status: string }>(previous: ob
 export function observeDispatch<T extends { status: string }>(
   actionId: string, operation: Promise<T>,
 ): Promise<T> {
+  if (typeof window !== "undefined") touchSubagentFromAction(actionId);
   const id = globalThis.crypto?.randomUUID?.();
   if (!id) return operation;
   const captured = observation(snapshotProductActivityScope());

@@ -186,7 +186,7 @@ def test_the_workspace_returns_notes_and_findings_from_the_shared_workspace_buil
     )
     assert response.status_code == 200, response.text
     assert response.json()["original"] == {"text": "notes"}
-    assert seen["owner_id"] == h.OWNER_UID and seen["include_text"] is True
+    assert seen["owner_id"] == h.OWNER_UID and seen["include_text"] is False
     assert seen["current"].event_id == "event-1" and seen["known"] == [
         {"ref": "r1", "text": "Send invites"}
     ]

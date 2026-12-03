@@ -1812,3 +1812,7 @@ tests/test_mail_overview_routes.py
 tests/services/test_mail_overview_brief.py
 tests/test_mail_overview_brief_routes.py
 tests/test_gmail_private_custody_routes.py
+
+# One Email Collection (alternating Welcome A/B + 1-minute default-ON Subagent Discovery guides).
+tests/services/test_one_email_collection_templates.py
+tests/services/test_subagent_discovery_email_service.py

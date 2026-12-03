@@ -6,7 +6,9 @@ from hushh_mcp.services.calendar_meeting_developments import (
     DevelopmentsUnavailable,
     Occurrence,
     compose_developments,
+    concise,
     names_viewer,
+    reset_developments_answers,
     viewer_names,
 )
 from hushh_mcp.services.calendar_meeting_evidence import passages_from_text
@@ -36,6 +38,13 @@ MONDAY = _occurrence("2026-11-23", MONDAY_NOTES, "art0")
 NAMES = viewer_names("sharuk@example.com", "Sharuk Khan", ["Priya Rao"])
 
 
+@pytest.fixture(autouse=True)
+def _fresh_answers():
+    reset_developments_answers()
+    yield
+    reset_developments_answers()
+
+
 def _runner(payload):
     async def run(_prompt):
         return payload
@@ -44,6 +53,8 @@ def _runner(payload):
 
 
 async def _compose(payload, *, known=(), names=NAMES, earlier=(MONDAY,)):
+    # Each call here asks the model afresh with its own canned answer; remembering is tested on its own.
+    reset_developments_answers()
     return await compose_developments(
         owner_id="owner-1",
         operation_id="op",
@@ -192,3 +203,59 @@ async def test_no_notes_means_no_call_and_a_model_failure_is_explicit():
             known=[],
             runner=broken,
         )
+
+
+def test_a_summary_is_whole_sentences_that_fit_and_never_a_cut_word():
+    assert concise("The pilot can start.") == "The pilot can start."
+    long_tail = "The sign-in test passed. " + "Then a very long account follows. " * 12
+    assert concise(long_tail) == "The sign-in test passed. Then a very long account follows."[
+        :60
+    ] or concise(long_tail).startswith("The sign-in test passed.")
+    assert len(concise(long_tail) or "") <= 180
+    assert concise("x" * 400) is None  # no sentence fits, so nothing is shown rather than a cut one
+
+
+async def test_a_long_lead_is_shown_as_its_leading_sentences_and_stays_grounded():
+    long_lead = {
+        "text": "The sign-in test passed. " + "The pilot can start once everyone is ready. " * 10,
+        "passage_id": CURRENT.passages[0]["passage_id"],
+        "quote": "The sign-in test passed.",
+    }
+    result = await _compose({"lead": long_lead})
+    assert result["lead"] is not None and len(result["lead"]["text"]) <= 180
+    assert result["lead"]["text"].startswith("The sign-in test passed.")
+
+
+async def test_an_unchanged_occurrence_is_not_read_by_the_model_again():
+    calls = []
+
+    async def counting(_prompt):
+        calls.append(1)
+        return {
+            "lead": {
+                "text": "The pilot can start.",
+                "passage_id": CURRENT.passages[0]["passage_id"],
+                "quote": "The pilot can start",
+            }
+        }
+
+    async def ask(owner="owner-1", earlier=(MONDAY,)):
+        return await compose_developments(
+            owner_id=owner,
+            operation_id="op",
+            series_ref="series-1",
+            names=list(NAMES),
+            current=CURRENT,
+            earlier=list(earlier),
+            known=[],
+            runner=counting,
+        )
+
+    first = await ask()
+    again = await ask()
+    assert len(calls) == 1 and first["model_ran"] is True and again["model_ran"] is False
+    assert again["lead"] == first["lead"]  # checked again from the same notes, not trusted blindly
+    # A different owner, or different notes to compare with, is a different question.
+    await ask(owner="owner-2")
+    await ask(earlier=())
+    assert len(calls) == 3

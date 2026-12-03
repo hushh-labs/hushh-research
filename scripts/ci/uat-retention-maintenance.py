@@ -1568,6 +1568,24 @@ class DriveWorkerCleanupDeferred(Exception):
     """The accepted worker is serving while a newer worker candidate failed."""
 
 
+class DriveWorkerRetired(Exception):
+    """The standalone UAT Drive worker service has been retired (absent)."""
+
+
+def _is_cloud_run_service_not_found(stderr: str | bytes | None) -> bool:
+    text = (
+        stderr.decode("utf-8", errors="replace")
+        if isinstance(stderr, bytes)
+        else (stderr or "")
+    )
+    lower = text.lower()
+    return (
+        "not_found" in lower
+        or "could not be found" in lower
+        or "cannot find service" in lower
+    )
+
+
 def live_release_matches(
     release: dict,
     *,
@@ -1666,7 +1684,21 @@ def live_release_matches(
                 )
             ):
                 return False
-    state = retention.service_state(retention_admission.UAT_DRIVE_WORKER, project, REGION)
+    try:
+        state = retention.service_state(
+            retention_admission.UAT_DRIVE_WORKER, project, REGION
+        )
+    except subprocess.CalledProcessError as exc:
+        if not _is_cloud_run_service_not_found(exc.stderr):
+            raise
+        if (release.get("verification") or {}).get("drive_worker") == "success":
+            raise retention.UnsafeState("Drive worker is not ready") from exc
+        if cleanup_worker:
+            raise DriveWorkerRetired(
+                f"Skipping retired standalone Drive worker service "
+                f"{retention_admission.UAT_DRIVE_WORKER} in {project}."
+            ) from exc
+        return True
     traffic = retention.traffic_state(state)
     serving = [name for name, percent, _ in traffic if percent]
     if len(serving) != 1:
@@ -1995,36 +2027,6 @@ def maintenance_pass() -> int:
             return 0
     for service, keep in service_settings.items():
         pass_diagnostics.CURRENT_STAGE.set("revision_cleanup")
-        if service == retention_admission.UAT_DRIVE_WORKER:
-            try:
-                probe = subprocess.run(
-                    [
-                        "gcloud",
-                        "run",
-                        "services",
-                        "describe",
-                        service,
-                        f"--project={lane_config['project']}",
-                        f"--region={REGION}",
-                        "--format=value(metadata.name)",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-            except FileNotFoundError:
-                probe = None
-            if probe is not None and probe.returncode != 0:
-                probe_err = (probe.stderr or "").lower()
-                if (
-                    "not_found" in probe_err
-                    or "could not be found" in probe_err
-                    or "cannot find service" in probe_err
-                ):
-                    print(
-                        f"Skipping retired standalone Drive worker service {service} in {lane_config['project']}."
-                    )
-                    continue
         try:
             # The workflow holds the environment's deployment lock for this short pass.
             # Recheck the release before each service as defense against external changes.
@@ -2072,6 +2074,8 @@ def maintenance_pass() -> int:
                     lane_config["project"],
                 ],
             )
+        except DriveWorkerRetired as exc:
+            print(str(exc))
         except DriveWorkerCleanupDeferred as exc:
             print(str(exc))
             continue

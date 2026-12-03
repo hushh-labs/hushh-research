@@ -509,7 +509,7 @@ async def meeting_workspace(
                 ],
                 known=[item.model_dump() for item in payload.known],
                 operation_id=payload.occurrence_id[:24],
-                include_text=True,
+                include_text=False,
             )
         await admit_hub_content(firebase_uid, "one_calendar_meeting_workspace")
         return result

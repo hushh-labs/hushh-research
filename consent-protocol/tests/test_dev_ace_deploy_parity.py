@@ -399,3 +399,17 @@ def test_uat_sandbox_edge_reconciler_skips_non_uat_and_rejects_hardcoded_hashes(
     )
     assert proc.returncode == 0
     assert "skipping non-UAT project" in proc.stderr
+
+
+def test_uat_sandbox_edge_gateway_reconciles_strictly_after_traffic_promotion() -> None:
+    workflow = (REPO_ROOT / ".github" / "workflows" / "deploy-uat-implementation.yml").read_text(
+        encoding="utf-8"
+    )
+    promote_idx = workflow.index("- name: Promote deployed revisions to UAT traffic")
+    reconcile_idx = workflow.index("- name: Reconcile UAT Sandbox Edge Gateway")
+    assert reconcile_idx > promote_idx, (
+        "Reconcile UAT Sandbox Edge Gateway must run strictly after UAT traffic promotion "
+        "to avoid cutting live Sandbox Edge Gateway pods over before the matching frontend/backend."
+    )
+    reconcile_block = workflow[reconcile_idx : reconcile_idx + 400]
+    assert "steps.promote-uat-traffic.outputs.promoted == 'true'" in reconcile_block

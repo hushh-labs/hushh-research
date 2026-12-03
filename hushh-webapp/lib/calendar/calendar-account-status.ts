@@ -11,6 +11,17 @@ export function calendarAccountLimit(status: Pick<GoogleCalendarStatus, "account
     : CALENDAR_ACCOUNT_LIMIT;
 }
 
+/**
+ * The account menu beside the profile, like Mail's mailbox menu, offers Add account only while fewer than
+ * three accounts are connected and the runtime really admits another. This is a menu rule, not a capacity:
+ * the backend keeps its ceiling of five, and an account connected beyond three stays listed and usable.
+ * A private agent that holds one Calendar login advertises one, so it is never offered a second.
+ */
+export const CALENDAR_MENU_ACCOUNT_CAP = 3;
+export function calendarMenuAccountLimit(status: Pick<GoogleCalendarStatus, "account_limit">): number {
+  return Math.min(calendarAccountLimit(status), CALENDAR_MENU_ACCOUNT_CAP);
+}
+
 /** An account inventory is authoritative; its absence supports legacy default only. */
 export function calendarAccountStatus(status: GoogleCalendarStatus, accountId = "default") {
   if (Array.isArray(status.accounts)) {
