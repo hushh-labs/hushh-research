@@ -30,9 +30,9 @@ Non-owned surfaces:
 
 ## Do Use
 
-1. Auditing code, schema, runtime capability flag, and cloud provenance parity across Dev, UAT, and Production.
+1. Auditing code, schema, uniform `YY.M.N` version parity, runtime capability flag, and cloud provenance parity across Dev, UAT, and Production.
 2. Enforcing upstream-first back-sync (`Main -> UAT -> Dev`) and resolving code or migration collisions on Dev before promoting Dev to UAT.
-3. Computing the next sequential Calendar Release Train (`YYYY.MM.N`) and verifying post-merge parity with zero cherry-pick drift.
+3. Computing the next sequential `YY.M.N` release train in **`UTC`**, bumping `config/release-version.json` atomically via `./bin/hushh release bump`, and verifying post-merge parity with zero cherry-pick drift.
 
 ## Do Not Use
 
@@ -50,13 +50,13 @@ Non-owned surfaces:
 
 ## Workflow
 
-1. Fetch fresh `origin/main`, `origin/uat`, and `origin/dev` and run `./bin/hushh agents release-parity --require-clean-upstream --live-cloud --text`.
-2. Inspect the 5-dimension report: code ancestry, symmetric two-parent merge fidelity, database schema watermarks, live cloud capability closure plus branch-versus-serving SHA drift, and the per-feature/per-author Candidate Release Train Manifest.
+1. Fetch fresh `origin/main`, `origin/uat`, and `origin/dev` and run `./bin/hushh agents release-parity --require-clean-upstream --live-cloud --text` plus `./bin/hushh release verify-versions`.
+2. Inspect all parity dimensions on the **`UTC`** release clock: code ancestry, symmetric two-parent merge fidelity, database schema watermarks, uniform `YY.M.N` version parity (`config/release-version.json`), live cloud capability closure plus branch-versus-serving SHA drift, and the per-feature/per-author Candidate Release Train Manifest.
 3. If upstream `uat` or `main` has commits missing from `dev`, or any migration sequence collision exists, stop upward promotion and back-sync upstream into an isolated `dev` task worktree first.
 4. Resolve every merge conflict symmetrically on `dev` (never use `-s ours` or `-X ours` against `uat` or `main`, which `compute_merge_fidelity` blocks automatically), regenerate contracts, and re-sequence any colliding Dev-only migrations above the shared watermark without altering accepted UAT/Main SQL.
 5. Prove `dev` green through CI, land the back-sync PR into `dev` under `admin-release-sop.md`, and deploy `dev` so live Dev serves the exact candidate commit.
-6. Re-run `./bin/hushh agents release-parity --require-clean-upstream --text`, verify `status=ready` (zero upstream delta, zero asymmetric merge violations, zero schema collisions), and review the Candidate Release Train Manifest to confirm every Dev-only experimental surface (such as BYOC or Puppy One) is cleanly build-gated outside Dev.
-7. Promote converged `dev` into `uat` in a single unified Release Train wave (`train/YYYY.MM.N`) via true merge (never cherry-pick), qualify exact UAT source (`scope=all`, `uat_base_sha=<SERVING_UAT_SHA>`), deploy via `uat-scoped-deploy`, back-sync the tagged `uat` ref downstream to `dev`, and run `./bin/hushh agents release-parity --live-cloud --require-clean-upstream --require-serving-parity --text` to prove zero branch-to-cloud drift.
+6. Re-run `./bin/hushh agents release-parity --require-clean-upstream --text`, verify `status=ready`, and confirm every incomplete multi-step Project 79 initiative is switched OFF outside `dev`.
+7. Promote converged `dev` into `uat` in a single unified Release Train wave (`train/YY.M.N`, permitted by `verify-pr-base-policy.py`, which blocks direct feature PRs into `uat`) via true merge (never cherry-pick), bump `config/release-version.json` cleanly when cutting a new train (`./bin/hushh release bump --next`), qualify exact UAT source (`scope=all`, `uat_base_sha=<SERVING_UAT_SHA>`), deploy via `uat-scoped-deploy`, back-sync `uat -> dev`, and re-verify `--live-cloud --require-clean-upstream --require-serving-parity`.
 
 ## Handoff Rules
 
@@ -68,7 +68,7 @@ Non-owned surfaces:
 
 ```bash
 ./bin/hushh agents release-parity --text
-./bin/hushh agents release-parity --require-clean-upstream --text
+./bin/hushh release verify-versions
 python3 scripts/ops/release_train_parity.py --text
 python3 .agents/skills/skill-authoring/scripts/skill_lint.py
 ```

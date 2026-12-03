@@ -302,9 +302,16 @@ jobs:
           # Credentials are passed through a protected runner-local file; only
           # the public marketing version is a job output.
           git show "$RELEASE_SHA:$PBXPROJ" > "$RUNNER_TEMP/release.pbxproj"
+          RELEASE_VERSION_ARGS=()
+          if git show "$RELEASE_SHA:config/release-version.json" > "$RUNNER_TEMP/release-version.json" 2>/dev/null; then
+            RELEASE_VERSION_ARGS+=(--release-version-file "$RUNNER_TEMP/release-version.json")
+          else
+            rm -f "$RUNNER_TEMP/release-version.json"
+          fi
           version="$(python3 scripts/ci/submit-appstore-version.py --resolve-marketing-version --testflight \
             --p8-path "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer-id "$ASC_ISSUER_ID" \
-            --bundle-id "$IOS_BUNDLE_ID" --pbxproj "$RUNNER_TEMP/release.pbxproj")"
+            --bundle-id "$IOS_BUNDLE_ID" --pbxproj "$RUNNER_TEMP/release.pbxproj" \
+            "${RELEASE_VERSION_ARGS[@]}")"
           echo "marketing_version=$version" >> "$GITHUB_OUTPUT"
       - name: Remove preflight signing key
         if: always()

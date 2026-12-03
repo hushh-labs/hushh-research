@@ -70,15 +70,43 @@ def test_clean_ancestry_and_next_calendar_train(tmp_path: Path) -> None:
         uat_ref="uat",
         main_ref="main",
         require_clean_upstream=True,
-        now_utc=dt.datetime(2026, 11, 24, tzinfo=dt.timezone.utc),
+        now_utc=dt.datetime(2026, 12, 2, tzinfo=dt.timezone.utc),
     )
     assert report["status"] == "ready"
     assert report["blockers"] == []
     assert report["code_parity"]["uat_ahead_of_dev"]["count"] == 0
     assert report["code_parity"]["dev_ahead_of_uat"]["count"] == 1
     assert report["schema_parity"]["collision_count"] == 0
-    assert report["calendar_trains"]["recommended_next_train"] == "2026.11.40"
-    assert report["calendar_trains"]["recommended_tag"] == "train/2026.11.40"
+    assert report["calendar_trains"]["release_timezone"] == "UTC"
+    assert report["calendar_trains"]["recommended_next_train"] == "26.12.1"
+    assert report["calendar_trains"]["recommended_tag"] == "train/26.12.1"
+    assert report["calendar_trains"]["recommended_git_tag"] == "v26.12.1"
+    assert report["calendar_trains"]["recommended_android_version_code"] == 261200010
+
+
+def test_version_parity_blocks_when_canonical_manifest_drifts(tmp_path: Path) -> None:
+    mod = _load_module()
+    repo = _init_three_lane_repo(tmp_path)
+    _git(repo, "checkout", "dev")
+    (repo / "config").mkdir(parents=True, exist_ok=True)
+    (repo / "config" / "release-version.json").write_text(
+        '{"schema":"hussh-release-version-v1","version":"26.12.1","timezone":"UTC","android_resubmit_slot":0}\n',
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "chore: add canonical release version without syncing surfaces")
+
+    report = mod.build_parity_report(
+        repo,
+        dev_ref="dev",
+        uat_ref="uat",
+        main_ref="main",
+        now_utc=dt.datetime(2026, 12, 2, tzinfo=dt.timezone.utc),
+    )
+    assert report["status"] == "blocked"
+    assert report["version_parity"]["lanes"]["dev"]["canonical_present"] is True
+    assert report["version_parity"]["lanes"]["dev"]["ok"] is False
+    assert any("Version parity on dev:" in b for b in report["blockers"])
 
 
 def test_blocks_on_unsynced_uat_commits_and_migration_collision(tmp_path: Path) -> None:

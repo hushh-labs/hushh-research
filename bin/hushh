@@ -49,12 +49,14 @@ Operational commands:
   protocol <subcommand>
   sync <main|verify-merge|check-main>
   rollback <uat|production> [backend|frontend|all] --reason "<reason>"
+  release <verify-versions|sync-versions|bump|next-version|resolve-version|android-code|render-control-center>
 
 Run:
   ./bin/hushh compose --help
   ./bin/hushh protocol --help
   ./bin/hushh sync --help
   ./bin/hushh rollback --help
+  ./bin/hushh release --help
   ./bin/hushh agents --help
 EOF
 }
