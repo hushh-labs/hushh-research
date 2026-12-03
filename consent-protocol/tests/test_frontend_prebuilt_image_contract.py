@@ -162,6 +162,24 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
         build_step["args"][1] = body.replace(
             check_in_arg + line_end, check_in_arg + line_end + location_arg + line_end
         )
+        if path == FRONTEND_BUILD:
+            deploy_step = next(
+                step for step in historical["steps"] if step["id"] == "deploy-frontend"
+            )
+            vpc_block = (
+                'if [[ -n "${_VPC_CONNECTOR}" ]]; then\n'
+                '  cmd+=("--vpc-connector=${_VPC_CONNECTOR}" "--vpc-egress=private-ranges-only")\n'
+                "fi"
+            )
+            vpc_block_with_clear = (
+                'if [[ -n "${_VPC_CONNECTOR}" ]]; then\n'
+                '  cmd+=("--vpc-connector=${_VPC_CONNECTOR}" "--vpc-egress=private-ranges-only")\n'
+                "else\n"
+                '  cmd+=("--clear-vpc-connector")\n'
+                "fi"
+            )
+            assert deploy_step["args"][1].count(vpc_block) == 1
+            deploy_step["args"][1] = deploy_step["args"][1].replace(vpc_block, vpc_block_with_clear)
         assert historical == reviewed
     assert changed == 3
 
