@@ -266,12 +266,11 @@ def render_welcome_email_text(
     unsubscribe_url: str,
 ) -> str:
     first_name = _extract_first_name(display_name)
-    greeting = f"We're glad you're here, {first_name}." if first_name else "We're glad you're here."
+    greeting = f"Welcome to One, {first_name}." if first_name else "Welcome to One."
     open_url = f"{one_origin}/one"
-    mail_url = f"{one_origin}/one/email"
-    calendar_url = f"{one_origin}/one/calendar"
-    finance_url = f"{one_origin}/one/kai"
     location_url = f"{one_origin}/one/location"
+    mail_url = f"{one_origin}/one/email"
+    finance_url = f"{one_origin}/one/kai"
     privacy_url = f"{one_origin}/privacy"
     manage_url = f"{one_origin}/one/profile/account#email-updates"
 
@@ -279,27 +278,29 @@ def render_welcome_email_text(
 
     return "\n".join(
         [
-            "Hussh",
-            "",
             greeting,
-            "Welcome to One, your private Agent for everyday life.",
+            "Your private Agent, here for you.",
             "",
+            "One helps with your mail, money, and more.",
             f"Open One: {open_url}",
             "",
-            "A GOOD PLACE TO START",
-            f"- Mail (Draft a reply): {mail_url}",
-            f"- Calendar (Plan your week): {calendar_url}",
-            f"- Finance (Review spending): {finance_url}",
-            f"- Location (Share safely): {location_url}",
+            "A few things to try:",
+            f"- Location — Share with people you trust: {location_url}",
+            f"- Mail — Read and reply: {mail_url}",
+            f"- Finance — Understand your money: {finance_url}",
             "",
-            "Join our Discord community & follow Hussh:",
+            "Happy to have you with us,",
+            "The One team",
+            "",
+            "Join us on Discord & follow Hussh:",
             *social_lines,
             "",
             "---",
             f"Privacy: {privacy_url}",
             f"Manage emails: {manage_url}",
             f"Unsubscribe: {unsubscribe_url}",
-            "Hussh One · Hushh Technologies Inc. · Reply to one@hushh.ai",
+            "You're receiving this because you signed up for One.",
+            "Hussh · one@hushh.ai",
         ]
     )
 
@@ -310,24 +311,21 @@ def render_welcome_email_html(
     one_origin: str,
     unsubscribe_url: str,
 ) -> str:
-    del display_name  # Visual layout intentionally keeps the crisp brand hero verbatim.
+    del display_name  # Visual layout intentionally preserves the exact minimalist brand hero.
     mark_url = html.escape(f"{one_origin}/brand/hushh-mark.png", quote=True)
-    spark_url = html.escape(f"{one_origin}/brand/welcome/spark.png", quote=True)
     hero_url = html.escape(f"{one_origin}/brand/welcome/hero.png", quote=True)
-    icon_mail_url = html.escape(f"{one_origin}/brand/welcome/icon-mail.png", quote=True)
-    icon_calendar_url = html.escape(f"{one_origin}/brand/welcome/icon-calendar.png", quote=True)
-    icon_finance_url = html.escape(f"{one_origin}/brand/welcome/icon-finance.png", quote=True)
     icon_location_url = html.escape(f"{one_origin}/brand/welcome/icon-location.png", quote=True)
+    icon_mail_url = html.escape(f"{one_origin}/brand/welcome/icon-mail.png", quote=True)
+    icon_finance_url = html.escape(f"{one_origin}/brand/welcome/icon-finance.png", quote=True)
     icon_discord_url = html.escape(f"{one_origin}/brand/welcome/icon-discord.png", quote=True)
     icon_x_url = html.escape(f"{one_origin}/brand/welcome/icon-x.png", quote=True)
     icon_linkedin_url = html.escape(f"{one_origin}/brand/welcome/icon-linkedin.png", quote=True)
     icon_instagram_url = html.escape(f"{one_origin}/brand/welcome/icon-instagram.png", quote=True)
 
     open_url = html.escape(f"{one_origin}/one", quote=True)
-    mail_url = html.escape(f"{one_origin}/one/email", quote=True)
-    calendar_url = html.escape(f"{one_origin}/one/calendar", quote=True)
-    finance_url = html.escape(f"{one_origin}/one/kai", quote=True)
     location_url = html.escape(f"{one_origin}/one/location", quote=True)
+    mail_url = html.escape(f"{one_origin}/one/email", quote=True)
+    finance_url = html.escape(f"{one_origin}/one/kai", quote=True)
     privacy_url = html.escape(f"{one_origin}/privacy", quote=True)
     manage_url = html.escape(f"{one_origin}/one/profile/account#email-updates", quote=True)
     safe_unsub_url = html.escape(unsubscribe_url, quote=True)
@@ -338,28 +336,36 @@ def render_welcome_email_html(
     linkedin_url = html.escape(social_map["LinkedIn"], quote=True)
     instagram_url = html.escape(social_map["Instagram"], quote=True)
 
-    feature_cards: tuple[tuple[str, str, str, str], ...] = (
-        ("Mail", "Draft a reply", mail_url, icon_mail_url),
-        ("Calendar", "Plan your week", calendar_url, icon_calendar_url),
-        ("Finance", "Review spending", finance_url, icon_finance_url),
-        ("Location", "Share safely", location_url, icon_location_url),
+    starter_rows: tuple[tuple[str, str, str, str, bool], ...] = (
+        ("Location", "Share with people you trust", location_url, icon_location_url, True),
+        ("Mail", "Read and reply", mail_url, icon_mail_url, True),
+        ("Finance", "Understand your money", finance_url, icon_finance_url, False),
     )
 
-    feature_cells_html = "".join(
-        f'<td class="feature-col" width="25%" valign="top" style="padding:0 5px;">'
-        f'<a href="{url}" style="display:block;text-decoration:none;background-color:#ffffff;'
-        f"background-image:linear-gradient(180deg,#ffffff 0%,#f8faff 100%);"
-        f"border:1px solid #e7eef9;border-radius:16px;padding:13px 6px 12px;text-align:center;"
-        f'box-shadow:0 8px 20px rgba(30,64,175,0.06);">'
-        f'<img src="{icon_url}" alt="{html.escape(title)}" width="32" height="32" '
-        f'style="display:block;margin:0 auto 8px;border:0;" />'
-        f'<div style="font-size:13.5px;font-weight:700;line-height:1.25;letter-spacing:-0.01em;'
-        f'color:#16181f;margin:0 0 2px;">{html.escape(title)}</div>'
-        f'<div style="font-size:11.5px;font-weight:500;line-height:1.3;color:#667085;margin:0;">'
-        f"{html.escape(subtitle)}</div>"
+    starter_rows_html = "".join(
+        f"<tr>"
+        f'<td style="padding:13px 0;{("border-bottom:1px solid #ededf0;" if has_divider else "")}">'
+        f'<a href="{url}" style="text-decoration:none;display:block;color:#1d1d1f;">'
+        f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">'
+        f"<tr>"
+        f'<td width="38" valign="middle" style="padding-right:4px;">'
+        f'<img src="{icon_url}" alt="{html.escape(title)}" width="24" height="24" '
+        f'style="display:block;border:0;" />'
+        f"</td>"
+        f'<td width="94" valign="middle" style="font-size:15px;font-weight:700;'
+        f'letter-spacing:-0.01em;color:#1d1d1f;white-space:nowrap;">'
+        f"{html.escape(title)}"
+        f"</td>"
+        f'<td valign="middle" style="font-size:14.5px;font-weight:400;line-height:1.4;'
+        f'color:#6e6e73;">'
+        f"{html.escape(subtitle)}"
+        f"</td>"
+        f"</tr>"
+        f"</table>"
         f"</a>"
         f"</td>"
-        for title, subtitle, url, icon_url in feature_cards
+        f"</tr>"
+        for title, subtitle, url, icon_url, has_divider in starter_rows
     )
 
     return f"""<!DOCTYPE html>
@@ -368,75 +374,61 @@ def render_welcome_email_html(
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="x-apple-disable-message-reformatting" />
-  <title>Welcome to Hussh One</title>
+  <title>Welcome to One</title>
   <style>
     @media only screen and (max-width: 560px) {{
-      .card-shell {{ border-radius: 22px !important; }}
-      .hero-heading {{ font-size: 36px !important; line-height: 1.08 !important; }}
-      .feature-grid {{ display: block !important; width: 100% !important; }}
-      .feature-grid tr {{ display: block !important; font-size: 0 !important; }}
-      .feature-col {{ display: inline-block !important; width: 50% !important; box-sizing: border-box !important; padding: 5px !important; vertical-align: top !important; }}
+      .outer-pad {{ padding: 0 !important; }}
+      .card-shell {{ border: 0 !important; border-radius: 0 !important; }}
+      .content-pad {{ padding-left: 24px !important; padding-right: 24px !important; }}
+      .one-wordmark {{ font-size: 50px !important; }}
     }}
   </style>
 </head>
-<body style="margin:0;padding:0;background-color:#eaf1fe;background-image:linear-gradient(180deg,#e7effe 0%,#edf3fe 100%);color:#16181f;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+<body style="margin:0;padding:0;background-color:#f5f5f7;color:#1d1d1f;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">
-    We're glad you're here. Welcome to One, your private Agent for everyday life.
+    A little help for everyday life.
   </div>
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#eaf1fe;background-image:linear-gradient(180deg,#e7effe 0%,#edf3fe 100%);">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#f5f5f7;">
     <tr>
-      <td align="center" style="padding:28px 14px 36px;">
-        <table role="presentation" class="card-shell" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:600px;background-color:#eff3fe;background-image:linear-gradient(180deg,#eef2fe 0%,#eff4fe 32%,#f8faff 64%,#f2f5fc 100%);border:1px solid #ffffff;border-radius:28px;box-shadow:0 22px 58px rgba(37,99,235,0.16),0 4px 18px rgba(15,23,42,0.04);overflow:hidden;">
-          <!-- Top-Left Brand Lockup -->
+      <td align="center" class="outer-pad" style="padding:24px 16px 20px;">
+        <table role="presentation" class="card-shell" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background-color:#ffffff;border:1px solid #e8e8ed;border-radius:16px;overflow:hidden;">
+          <!-- Centered Hero Header -->
           <tr>
-            <td align="left" style="padding:26px 32px 2px;">
-              <a href="{open_url}" style="text-decoration:none;color:#14171f;">
-                <img src="{mark_url}" alt="Hussh" width="38" height="38" style="display:inline-block;vertical-align:middle;border:0;" />
-                <span style="display:inline-block;vertical-align:middle;margin-left:9px;font-size:23px;font-weight:800;letter-spacing:-0.03em;line-height:1;color:#14171f;">Hussh</span>
+            <td align="center" class="content-pad" style="padding:32px 36px 0;">
+              <a href="{open_url}" style="text-decoration:none;display:inline-block;">
+                <img src="{mark_url}" alt="Hussh" width="38" height="38" style="display:block;margin:0 auto;border:0;" />
               </a>
-            </td>
-          </tr>
-
-          <!-- Centered Hero Headline + Spark Rays + Subtitle -->
-          <tr>
-            <td align="center" style="padding:2px 24px 0;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto;">
-                <tr>
-                  <td align="center" valign="bottom" style="padding-left:34px;">
-                    <h1 class="hero-heading" style="margin:0;font-size:46px;line-height:1.06;font-weight:800;letter-spacing:-0.038em;color:#16181f;">
-                      We&rsquo;re glad
-                    </h1>
-                  </td>
-                  <td align="left" valign="top" style="padding:0 0 18px 4px;width:34px;">
-                    <img src="{spark_url}" alt="" width="30" height="30" style="display:block;border:0;margin-top:-10px;" />
-                  </td>
-                </tr>
-              </table>
-              <div class="hero-heading" style="margin:0;font-size:46px;line-height:1.06;font-weight:800;letter-spacing:-0.038em;color:#116af5;">
-                you&rsquo;re here.
-              </div>
-              <p style="margin:14px auto 0;max-width:340px;font-size:16px;line-height:1.42;font-weight:500;color:#545d70;">
-                Welcome to One, your private Agent<br />for everyday life.
+              <p style="margin:10px 0 4px;font-size:14.5px;font-weight:400;line-height:1.35;color:#6e6e73;">
+                Welcome to
+              </p>
+              <h1 class="one-wordmark" style="margin:0;font-size:58px;line-height:1.02;font-weight:800;letter-spacing:-0.04em;color:#1d1d1f;">
+                One
+              </h1>
+              <p style="margin:12px 0 0;font-size:16.5px;font-weight:400;line-height:1.45;color:#626269;">
+                Your private Agent, here for you.
               </p>
             </td>
           </tr>
 
-          <!-- 3D Companion Hero Illustration -->
+          <!-- Centered Companion Illustration -->
           <tr>
-            <td align="center" style="padding:8px 0 4px;">
-              <a href="{open_url}" style="text-decoration:none;display:block;">
-                <img src="{hero_url}" alt="Hussh One private AI agent surrounded by Mail, Calendar, Finance, Location, and Wallet" width="600" style="display:block;width:100%;max-width:600px;height:auto;margin:0 auto;border:0;" />
+            <td align="center" class="content-pad" style="padding:18px 24px 14px;">
+              <a href="{open_url}" style="text-decoration:none;display:inline-block;">
+                <img src="{hero_url}" alt="One sitting with a silver laptop and blue-silver headphones." width="184" style="display:block;width:184px;max-width:100%;height:auto;margin:0 auto;border:0;" />
               </a>
             </td>
           </tr>
 
-          <!-- Primary Pill CTA -->
+          <!-- Value Line + Primary Pill CTA -->
           <tr>
-            <td align="center" style="padding:2px 24px 22px;">
+            <td align="center" class="content-pad" style="padding:0 36px 34px;">
+              <p style="margin:0 0 20px;font-size:15.5px;font-weight:400;line-height:1.45;color:#626269;">
+                One helps with your mail, money, and more.
+              </p>
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
                 <tr>
-                  <td align="center" bgcolor="#116af5" style="border-radius:999px;background-color:#116af5;background-image:linear-gradient(180deg,#1f86ff 0%,#085ce8 100%);box-shadow:0 10px 24px rgba(14,104,245,0.34);">
-                    <a href="{open_url}" style="display:inline-block;padding:14px 62px;font-size:18px;font-weight:700;letter-spacing:-0.01em;line-height:1.2;color:#ffffff;text-decoration:none;border-radius:999px;">
+                  <td align="center" bgcolor="#0071e3" style="border-radius:999px;background-color:#0071e3;">
+                    <a href="{open_url}" style="display:inline-block;padding:14px 60px;font-size:16px;font-weight:700;letter-spacing:-0.01em;line-height:1.2;color:#ffffff;text-decoration:none;border-radius:999px;">
                       Open One &nbsp;&rarr;
                     </a>
                   </td>
@@ -445,80 +437,88 @@ def render_welcome_email_html(
             </td>
           </tr>
 
-          <!-- Hairline Section Divider -->
+          <!-- A Few Things To Try -->
           <tr>
-            <td align="center" style="padding:0 29px 15px;">
+            <td align="left" class="content-pad" style="padding:0 36px 6px;">
+              <p style="margin:0 0 8px;font-size:13.5px;font-weight:400;line-height:1.4;color:#6e6e73;">
+                A few things to try
+              </p>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                {starter_rows_html}
+              </table>
+            </td>
+          </tr>
+
+          <!-- Warm Sign-off -->
+          <tr>
+            <td align="center" class="content-pad" style="padding:26px 36px 24px;">
+              <p style="margin:0 0 3px;font-size:14.5px;font-weight:400;line-height:1.5;color:#6e6e73;">
+                Happy to have you with us,
+              </p>
+              <p style="margin:0;font-size:14.5px;font-weight:700;line-height:1.5;color:#38383e;">
+                The One team
+              </p>
+            </td>
+          </tr>
+
+          <!-- Subtle Divider + Join Discord -->
+          <tr>
+            <td align="center" class="content-pad" style="padding:0 36px;">
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
                 <tr>
-                  <td width="28%" style="border-top:1px solid #d9e2f2;font-size:1px;line-height:1px;">&nbsp;</td>
-                  <td align="center" style="white-space:nowrap;padding:0 14px;font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#667085;">
-                    A GOOD PLACE TO START
-                  </td>
-                  <td width="28%" style="border-top:1px solid #d9e2f2;font-size:1px;line-height:1px;">&nbsp;</td>
+                  <td style="border-top:1px solid #ededf0;font-size:1px;line-height:1px;">&nbsp;</td>
                 </tr>
               </table>
             </td>
           </tr>
-
-          <!-- 4 Feature Starter Cards -->
           <tr>
-            <td align="center" style="padding:0 24px 22px;">
-              <table role="presentation" class="feature-grid" cellpadding="0" cellspacing="0" border="0" width="100%">
-                <tr>
-                  {feature_cells_html}
-                </tr>
-              </table>
-            </td>
-          </tr>
-
-          <!-- Discord Community Pill -->
-          <tr>
-            <td align="center" style="padding:0 24px 20px;">
-              <a href="{discord_url}" style="display:inline-block;padding:11px 28px;border-radius:999px;background-color:#e7eefc;border:1px solid #dce6fa;text-decoration:none;">
-                <img src="{icon_discord_url}" alt="Discord" width="24" height="24" style="display:inline-block;vertical-align:middle;border:0;margin-right:10px;" />
-                <span style="display:inline-block;vertical-align:middle;font-size:15px;font-weight:700;letter-spacing:-0.01em;color:#16181f;">Join our Discord community</span>
-                <span style="display:inline-block;vertical-align:middle;margin-left:12px;font-size:17px;font-weight:500;color:#475467;">&rsaquo;</span>
+            <td align="center" class="content-pad" style="padding:22px 36px 28px;">
+              <a href="{discord_url}" style="display:inline-block;text-decoration:none;color:#38383e;">
+                <img src="{icon_discord_url}" alt="Discord" width="22" height="22" style="display:inline-block;vertical-align:middle;border:0;margin-right:8px;" />
+                <span style="display:inline-block;vertical-align:middle;font-size:14.5px;font-weight:700;letter-spacing:-0.01em;color:#38383e;">Join us on Discord</span>
+                <span style="display:inline-block;vertical-align:middle;margin-left:6px;font-size:14.5px;font-weight:700;color:#38383e;">&rarr;</span>
               </a>
             </td>
           </tr>
+        </table>
 
-          <!-- Social Icon Row -->
+        <!-- Soft Gray Footer Band -->
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background-color:#f5f5f7;">
           <tr>
-            <td align="center" style="padding:0 24px 16px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
+            <td align="center" class="content-pad" style="padding:24px 32px 28px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto 16px;">
                 <tr>
                   <td style="padding:0 15px;">
                     <a href="{x_url}" style="text-decoration:none;display:inline-block;">
-                      <img src="{icon_x_url}" alt="X" width="22" height="22" style="display:block;border:0;" />
+                      <img src="{icon_x_url}" alt="X" width="20" height="20" style="display:block;border:0;" />
                     </a>
                   </td>
                   <td style="padding:0 15px;">
                     <a href="{linkedin_url}" style="text-decoration:none;display:inline-block;">
-                      <img src="{icon_linkedin_url}" alt="LinkedIn" width="22" height="22" style="display:block;border:0;" />
+                      <img src="{icon_linkedin_url}" alt="LinkedIn" width="20" height="20" style="display:block;border:0;" />
                     </a>
                   </td>
                   <td style="padding:0 15px;">
                     <a href="{instagram_url}" style="text-decoration:none;display:inline-block;">
-                      <img src="{icon_instagram_url}" alt="Instagram" width="22" height="22" style="display:block;border:0;" />
+                      <img src="{icon_instagram_url}" alt="Instagram" width="20" height="20" style="display:block;border:0;" />
                     </a>
                   </td>
                 </tr>
               </table>
-            </td>
-          </tr>
 
-          <!-- Clean Company & Preferences Footer -->
-          <tr>
-            <td align="center" style="padding:0 24px 28px;">
-              <p style="margin:0;font-size:13px;line-height:1.5;color:#667085;">
-                <a href="{privacy_url}" style="color:#667085;text-decoration:none;font-weight:500;">Privacy</a>
-                &nbsp;&nbsp;&bull;&nbsp;&nbsp;
-                <a href="{manage_url}" style="color:#667085;text-decoration:none;font-weight:500;">Manage emails</a>
-                &nbsp;&nbsp;&bull;&nbsp;&nbsp;
-                <a href="{safe_unsub_url}" style="color:#667085;text-decoration:none;font-weight:500;">Unsubscribe</a>
+              <p style="margin:0 0 10px;font-size:12.5px;line-height:1.5;color:#6e6e73;">
+                <a href="{privacy_url}" style="color:#6e6e73;text-decoration:underline;">Privacy</a>
+                &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+                <a href="{manage_url}" style="color:#6e6e73;text-decoration:underline;">Manage emails</a>
+                &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+                <a href="{safe_unsub_url}" style="color:#6e6e73;text-decoration:underline;">Unsubscribe</a>
               </p>
-              <p style="margin:9px 0 0;font-size:11px;line-height:1.5;color:#98a2b3;">
-                Hussh One &middot; Hushh Technologies Inc. &middot; Reply to <a href="mailto:one@hushh.ai" style="color:#667085;text-decoration:none;">one@hushh.ai</a>
+
+              <p style="margin:0 0 3px;font-size:12px;line-height:1.5;color:#6e6e73;">
+                You&rsquo;re receiving this because you signed up for One.
+              </p>
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#6e6e73;">
+                Hussh
               </p>
             </td>
           </tr>
