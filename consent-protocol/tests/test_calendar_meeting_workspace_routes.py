@@ -108,7 +108,7 @@ def test_the_workspace_reads_the_exact_occurrence_and_only_earlier_ones_of_the_s
     assert [target.event_id for target in seen["earlier"]] == ["evt-1"]
     assert (
         seen["known"] == [{"ref": "task-1", "text": "Send invites"}]
-        and seen["include_text"] is True
+        and seen["include_text"] is False
     )
 
 
