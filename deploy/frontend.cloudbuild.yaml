@@ -436,6 +436,8 @@ steps:
         fi
         if [[ -n "${_VPC_CONNECTOR}" ]]; then
           cmd+=("--vpc-connector=${_VPC_CONNECTOR}" "--vpc-egress=private-ranges-only")
+        else
+          cmd+=("--clear-vpc-connector")
         fi
         if [[ -n "${_FRONTEND_RUNTIME_SERVICE_ACCOUNT}" ]]; then
           cmd+=("--service-account=${_FRONTEND_RUNTIME_SERVICE_ACCOUNT}")
