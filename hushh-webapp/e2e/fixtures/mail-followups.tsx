@@ -19,10 +19,6 @@ createRoot(document.getElementById("root")!).render(
     }}
   >
     <MailFollowupsSessionWatch session={session} />
-    <MailFollowupsWorkspace
-      session={session}
-      onBack={() => {}}
-      confirmTransition={async () => false}
-    />
+    <MailFollowupsWorkspace session={session} />
   </div>,
 );
