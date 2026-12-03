@@ -182,6 +182,103 @@ class ReleaseVersionControlTests(unittest.TestCase):
             content = (template_dir / filename).read_text(encoding="utf-8")
             self.assertIn('projects: ["hushh-labs/79"]', content)
 
+    def test_repo_canonical_version_parity_and_utc_timezone_are_clean(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        report = rvc.verify_version_parity(repo_root)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(report["release_timezone"], "UTC")
+        self.assertTrue(bool(rvc.STRICT_YYMN_RE.fullmatch(report["canonical_version"])))
+        runtime_dev = rvc.resolve_runtime_version(
+            repo_root, channel="dev", build_seq=4, short_sha="103c31b1"
+        )
+        self.assertEqual(runtime_dev["release_timezone"], "UTC")
+        self.assertEqual(
+            runtime_dev["runtime_version"],
+            f"{report['canonical_version']}-dev.4+103c31b1",
+        )
+
+    def test_version_parity_rejects_surface_drift_and_non_utc_timezone(self) -> None:
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "config").mkdir(parents=True)
+            (root / "hushh-webapp" / "ios" / "App" / "App.xcodeproj").mkdir(parents=True)
+            (root / "hushh-webapp" / "android" / "app").mkdir(parents=True)
+            (root / "consent-protocol").mkdir(parents=True)
+            (root / "deploy").mkdir(parents=True)
+
+            (root / "config" / "release-version.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "hussh-release-version-v1",
+                        "version": "26.12.1",
+                        "timezone": "UTC",
+                        "android_resubmit_slot": 0,
+                        "previous_android_version_code": 2,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (root / "hushh-webapp" / "package.json").write_text(
+                '{\n  "name": "hushh-webapp",\n  "version": "1.1.0"\n}\n',
+                encoding="utf-8",
+            )
+            (root / "hushh-webapp" / "package-lock.json").write_text(
+                '{\n  "name": "hushh-webapp",\n  "version": "1.1.0",\n  "packages": {\n    "": {\n      "name": "hushh-webapp",\n      "version": "1.1.0"\n    }\n  }\n}\n',
+                encoding="utf-8",
+            )
+            (root / "consent-protocol" / "pyproject.toml").write_text(
+                '[project]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\n',
+                encoding="utf-8",
+            )
+            (root / "consent-protocol" / "uv.lock").write_text(
+                '[[package]]\nname = "hushh-consent-protocol"\nversion = "1.0.0"\n',
+                encoding="utf-8",
+            )
+            (root / "deploy" / "pod-release.json").write_text(
+                '{\n  "version": "2026.11-dev.39"\n}\n',
+                encoding="utf-8",
+            )
+            (root / "hushh-webapp" / "ios" / "App" / "App.xcodeproj" / "project.pbxproj").write_text(
+                "buildSettings = { MARKETING_VERSION = 1.4.1; PRODUCT_BUNDLE_IDENTIFIER = com.hushh.app; };\n"
+                "buildSettings = { MARKETING_VERSION = 1.4.1; PRODUCT_BUNDLE_IDENTIFIER = com.hushh.app.ChatNotificationService; };\n"
+                "buildSettings = { MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.hushh.app.tests; };\n",
+                encoding="utf-8",
+            )
+            (root / "hushh-webapp" / "android" / "app" / "build.gradle").write_text(
+                '    defaultConfig {\n        versionCode 2\n        versionName "1.3.9"\n    }\n',
+                encoding="utf-8",
+            )
+
+            # Negative control: drifted surfaces must fail closed.
+            drifted = rvc.verify_version_parity(root)
+            self.assertFalse(drifted["ok"])
+            self.assertGreaterEqual(len(drifted["errors"]), 7)
+
+            # Atomic sync brings every shipping surface to 26.12.1 without touching test targets.
+            synced = rvc.sync_versions(root)
+            self.assertTrue(synced["ok"], synced["errors"])
+            self.assertEqual(synced["expected_android_version_code"], 261200010)
+            pbx_after = (root / rvc.IOS_PBXPROJ_REL).read_text(encoding="utf-8")
+            self.assertIn("MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.hushh.app.tests;", pbx_after)
+
+            # Bump advances monotonically across all surfaces.
+            bumped = rvc.sync_versions(root, target_version="26.12.2")
+            self.assertTrue(bumped["ok"], bumped["errors"])
+            self.assertEqual(bumped["canonical_version"], "26.12.2")
+            self.assertEqual(bumped["expected_android_version_code"], 261200020)
+
+            # Negative control: non-UTC timezone must fail closed.
+            bad_tz = json.loads((root / rvc.CANONICAL_VERSION_REL).read_text(encoding="utf-8"))
+            bad_tz["timezone"] = "America/Los_Angeles"
+            (root / rvc.CANONICAL_VERSION_REL).write_text(json.dumps(bad_tz), encoding="utf-8")
+            tz_report = rvc.verify_version_parity(root)
+            self.assertFalse(tz_report["ok"])
+            self.assertTrue(any("timezone" in err.lower() for err in tz_report["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()
