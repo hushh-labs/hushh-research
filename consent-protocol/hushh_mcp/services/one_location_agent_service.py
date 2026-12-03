@@ -6449,11 +6449,18 @@ class OneLocationAgentService:
             )
         if not _key_writer_guarded:
             self._assert_location_accounts_active(owner_user_id, recipient_user_id)
+            resolved_kind = share_kind or _classify_share_kind(reason)
             _assert_sharing_not_off(
                 self._execute_one,
                 owner_user_id=owner_user_id,
-                share_kind=share_kind or _classify_share_kind(reason),
+                share_kind=resolved_kind,
             )
+            from hushh_mcp.services.product_value_receipts import (
+                capture_value_epoch_sync,
+                record_location_effect_sync,
+            )
+
+            value_epoch = capture_value_epoch_sync(owner_user_id)
             with self._key_bound_writer_guard(
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
@@ -6473,7 +6480,15 @@ class OneLocationAgentService:
                     source=source,
                     _key_writer_guarded=True,
                 )
-            resolved_kind = share_kind or _classify_share_kind(reason)
+            if grant.get("id") and resolved_kind in {"share", "check_in", "pin", "sos"}:
+                self._after_location_commit(
+                    lambda: record_location_effect_sync(
+                        user_id=owner_user_id,
+                        kind=("sos_alert" if resolved_kind == "sos" else "private_share"),
+                        source_id=str(grant["id"]),
+                        generation=value_epoch,
+                    )
+                )
 
             if reason != "request_approved" and resolved_kind != "sos":
                 self._send_location_share_created_notification(
@@ -7259,12 +7274,12 @@ class OneLocationAgentService:
             not idempotent_replay
             and not command_operation_id
             and not row.get("_command_owned")
-            and resolved_kind in {"share", "check_in", "pin"}
+            and resolved_kind in {"share", "check_in", "pin", "sos"}
         ):
             self._after_location_commit(
                 lambda: record_location_effect_sync(
                     user_id=owner_user_id,
-                    kind="private_share",
+                    kind=("sos_alert" if resolved_kind == "sos" else "private_share"),
                     source_id=str(grant["id"]),
                     generation=value_epoch,
                 )
@@ -8340,8 +8355,14 @@ class OneLocationAgentService:
         _assert_sharing_not_off(
             self._execute_one, owner_user_id=owner_user_id, share_kind="public_link"
         )
+        from hushh_mcp.services.product_value_receipts import (
+            capture_value_epoch_sync,
+            record_location_effect_sync,
+        )
+
+        value_epoch = capture_value_epoch_sync(owner_user_id) if not command_operation_id else None
         try:
-            return write_public_link(
+            result = write_public_link(
                 self,
                 owner=owner_user_id,
                 action=action,
@@ -8367,6 +8388,17 @@ class OneLocationAgentService:
                     "LOCATION_PUBLIC_LINK_REVIEW_REQUIRED", str(exc), status_code=409
                 ) from None
             raise
+        invite_id = str((result.get("invite") or {}).get("id") or "")
+        if not command_operation_id and not result.get("reused") and invite_id:
+            self._after_location_commit(
+                lambda: record_location_effect_sync(
+                    user_id=owner_user_id,
+                    kind="public_link_created",
+                    source_id=invite_id,
+                    generation=value_epoch,
+                )
+            )
+        return result
 
     def _create_public_invite(
         self,
@@ -10834,6 +10866,14 @@ class OneLocationAgentService:
         requester_label = ""
         owner_label_for_feed = ""
         ask_summary = ""
+        from hushh_mcp.services.product_value_receipts import (
+            capture_value_epoch_sync,
+            record_location_effect_sync,
+        )
+
+        value_epoch = (
+            capture_value_epoch_sync(requester_user_id) if not command_operation_id else None
+        )
         with self._event_bound_writer():
             command = None
             command_prior = None
@@ -11174,6 +11214,15 @@ class OneLocationAgentService:
             if command:
                 command.save(str(request["id"]))
 
+        if transitioned and not command_operation_id and not command and request.get("id"):
+            self._after_location_commit(
+                lambda: record_location_effect_sync(
+                    user_id=requester_user_id,
+                    kind="location_request",
+                    source_id=f"{request['id']}:{request.get('requestRevision', 1)}",
+                    generation=value_epoch,
+                )
+            )
         if transitioned and notify_owner:
             notification: _MetadataNotification = {
                 "user_id": owner_user_id,
