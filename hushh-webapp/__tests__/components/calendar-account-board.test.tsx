@@ -141,27 +141,37 @@ describe("three-account Calendar board", () => {
 
   afterEach(() => vi.useRealTimers());
 
-  it("offers Add account in the top-right account menu only while another of at most three accounts fits", async () => {
-    // Like Mail's mailbox menu: one or two accounts can add another, three cannot, and a runtime that
-    // admits fewer (a private agent holds one Calendar login) is never offered a second.
+  it("offers Add account in the top-right account menu only while another account fits under what the runtime admits", async () => {
+    // Like Mail's mailbox menu: the limit is the runtime's own (shared ceiling five), not a menu rule.
+    // Three connected accounts can add a fourth; a runtime that admits fewer (a private agent holds one
+    // Calendar login) is never offered one beyond it.
     const openAccounts = async () => { openMenu(/Show schedule for/); await screen.findByRole("menuitem", { name: "Manage calendars" }); };
     const close = async () => { fireEvent.keyDown(document.activeElement || document.body, { key: "Escape" }); await waitFor(() => expect(screen.queryByRole("menu")).toBeNull()); };
-    const view = render(page({ ...status, accounts: status.accounts.slice(0, 1) }));
+    const withAccounts = (count: number, limit?: number): GoogleCalendarStatus => ({
+      ...status, ...(limit === undefined ? {} : { account_limit: limit }),
+      accounts: Array.from({ length: count }, (_, index) => status.accounts[index] ?? { account_id: `extra${index}`, google_email: `extra${index}@example.com`, google_email_verified: false, status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true }),
+    });
+    const view = render(page(withAccounts(1)));
     await screen.findByRole("heading", { level: 2 });
     await openAccounts();
     expect(screen.getByRole("menuitemradio", { name: /default@example\.com/ })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("menuitem", { name: "Add account" })).toBeInTheDocument();
     await close();
-    view.rerender(page({ ...status, accounts: status.accounts.slice(0, 2) }));
-    await openAccounts();
-    expect(screen.getByRole("menuitem", { name: "Add account" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitemradio", { name: /All connected calendars/ })).toBeInTheDocument();
-    await close();
-    view.rerender(page(status));
+    for (const connected of [2, 3, 4]) {
+      view.rerender(page(withAccounts(connected)));
+      await openAccounts();
+      expect(screen.getByRole("menuitem", { name: "Add account" })).toBeInTheDocument();
+      await close();
+    }
+    view.rerender(page(withAccounts(5)));
     await openAccounts();
     expect(screen.queryByRole("menuitem", { name: "Add account" })).toBeNull();
     await close();
-    view.rerender(page({ ...status, accounts: status.accounts.slice(0, 1), account_limit: 1 }));
+    view.rerender(page(withAccounts(3, 3)));
+    await openAccounts();
+    expect(screen.queryByRole("menuitem", { name: "Add account" })).toBeNull();
+    await close();
+    view.rerender(page(withAccounts(1, 1)));
     await openAccounts();
     expect(screen.queryByRole("menuitem", { name: "Add account" })).toBeNull();
     expect(screen.getByRole("menuitemradio", { name: /default@example\.com/ })).toBeInTheDocument();
