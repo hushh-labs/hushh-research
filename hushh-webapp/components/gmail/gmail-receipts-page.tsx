@@ -2407,19 +2407,12 @@ function MailPageContent({
   }] });
   const briefProps = {
     brief: mailBrief.brief,
-    completed: mailBrief.completed,
     ownerInitial: (gmail.status?.google_email ?? "").trim().charAt(0).toUpperCase() || "Y",
     draftBusy,
     draftFailure,
     onWhy: setWhyTarget,
     onDraft: (request: DraftRequest) => void startDraft(request),
     onOpenReceipt: openReceiptFinding,
-    onViewSent: (item: { title: string; sourceId: string; sentAt: string }) =>
-      setWhyTarget({
-        title: item.title,
-        evidence: [{ sourceId: item.sourceId, from: "You", on: item.sentAt.slice(0, 10), direction: "sent", quote: "" }],
-        openFirst: true,
-      }),
     onOpenFollowups: () => setWorkspace("followups"),
     onRetry: mailBrief.refresh,
     onReconnect: () => void handleConnectGmail(),
@@ -2621,7 +2614,7 @@ function MailPageContent({
               value={workspace}
               onValueChange={setWorkspace}
               panels={{
-                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} userId={userId ?? undefined} savedTasks={mailSession?.savedTasks}
+                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox}
                     onDraft={requestPrivateDraft} onOpenFollowups={() => setWorkspace("followups")} onOpenReceipt={openReceiptFinding}
                     onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState) : (
                   <>

@@ -63,7 +63,6 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           await expect(overviewPanel.getByTestId("attention-card")).toHaveCount(3);
           await expect(page.getByRole("button", { name: "All 4 in Follow-ups" })).toBeVisible();
           await expect(page.getByRole("heading", { name: "Recent updates" })).toBeVisible();
-          await expect(page.getByRole("heading", { name: "Recently completed" })).toBeVisible();
           // Every control in the brief is a touch target that sits fully inside the frame.
           const frameBox = (await frame.boundingBox())!;
           const controls = await page.getByRole("tabpanel", { name: "Overview" }).getByRole("button").evaluateAll(elements =>
@@ -316,74 +315,8 @@ async function openBrief(page: import("@playwright/test").Page, input: { width: 
   const overview = page.getByRole("tabpanel", { name: "Overview" });
   await expect(overview.getByTestId("attention-card")).toHaveCount(3);
   await expect(overview.getByTestId("receipt-update-row")).toHaveCount(1);
-  await expect(overview.getByTestId("completed-row")).toHaveCount(1);
   return overview;
 }
-
-for (const width of [1440, 1024, 768, 430, 393, 360]) {
-  test(`Recently completed is one stack that opens into every item at ${width}px`, async ({ page }, testInfo) => {
-    const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
-    await page.route("**/api/kai/gmail/receipts/notice*", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: { code: "GMAIL_RECEIPT_NOTICE_UNAVAILABLE" } }) }));
-    await openOverview(page, { width, height: width >= 768 ? 1000 : 852, tools: false, shell: true, attrs: 'data-brief="stack"' });
-    const overview = page.getByRole("tabpanel", { name: "Overview" });
-    const stack = overview.getByTestId("completed-stack");
-    await expect(stack).toBeVisible();
-    // The section no longer grows with the list: one card with a thin edge, never five.
-    await expect(overview.getByTestId("completed-row")).toHaveCount(0);
-    await expect(stack).toContainText("Pricing sheet sent to Priya");
-    await expect(stack).toContainText("5 completed");
-    const box = (await stack.boundingBox())!;
-    expect(box.height).toBeLessThan(width >= 768 ? 190 : 230);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await stack.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath(`completed-stack-${width}.png`) });
-
-    await stack.click();
-    const dialog = page.getByRole("dialog", { name: "Recently completed" });
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText("5 completed in the last 30 days.");
-    const entries = dialog.getByTestId("completed-entry");
-    await expect(entries).toHaveCount(5);
-    // The sheet slides in; measure it once it has stopped.
-    await dialog.evaluate(element => Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => undefined))));
-    const dialogBox = (await dialog.boundingBox())!;
-    expect(dialogBox.x).toBeGreaterThanOrEqual(-1);
-    expect(dialogBox.x + dialogBox.width).toBeLessThanOrEqual(width + 1);
-    expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual((width >= 768 ? 1000 : 852) + 1);
-    for (let index = 0; index < 5; index += 1) {
-      const entry = (await entries.nth(index).boundingBox())!;
-      expect(entry.x + entry.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width + 1);
-    }
-    await expect(entries.nth(2)).toContainText("Receive signed lease copy from Maya");
-    await page.screenshot({ path: testInfo.outputPath(`completed-dialog-${width}.png`) });
-
-    // Each card opens its own email, on top, and closing it returns to the cards.
-    await entries.nth(0).getByTestId("view-sent-email").click();
-    await expect(page.getByTestId("brief-message-body")).toContainText("Attached is the approved pricing sheet.");
-    await page.keyboard.press("Escape");
-    await expect(page.getByTestId("brief-message-body")).toHaveCount(0);
-    await expect(dialog).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-    await expect(stack).toBeFocused();
-    expect(errors).toEqual([]);
-  });
-}
-
-test("Recently completed stack shakes when the pointer rests on it, and stays still when motion is reduced", async ({ page }) => {
-  await page.route("**/api/kai/gmail/receipts/notice*", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: { code: "GMAIL_RECEIPT_NOTICE_UNAVAILABLE" } }) }));
-  await openOverview(page, { width: 1280, height: 900, tools: false, shell: true, attrs: 'data-brief="stack"' });
-  const stack = page.getByRole("tabpanel", { name: "Overview" }).getByTestId("completed-stack");
-  await expect(stack).toBeVisible();
-  const moving = () => stack.evaluate(element => element.querySelectorAll("span").length > 0 && element.getAnimations({ subtree: true }).some(animation => (animation as CSSAnimation).animationName?.includes("completedGiggle")));
-  await stack.hover();
-  await expect.poll(moving).toBe(false);
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.mouse.move(5, 5);
-  await stack.hover();
-  await expect.poll(moving).toBe(true);
-});
 
 for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
   test(`Mail Overview lays out the approved brief at ${width}px`, async ({ page }, testInfo) => {
@@ -411,17 +344,11 @@ for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
         if (index) expect(card.top).toBeGreaterThan(cards[index - 1]!.top + cards[index - 1]!.height - 1);
       }
     }
-    // The lower sections: side by side on a wide screen, the updates wider; stacked otherwise.
+    // Recent updates is the one lower section, as wide as the cards above it.
     const updates = (await overview.getByTestId("updates-list").boundingBox())!;
-    const completed = (await overview.getByTestId("completed-list").boundingBox())!;
-    if (width > 900) {
-      expect(Math.abs(updates.y - completed.y)).toBeLessThanOrEqual(2);
-      expect(completed.x).toBeGreaterThan(updates.x + updates.width - 1);
-      expect(updates.width).toBeGreaterThan(completed.width);
-    } else {
-      expect(completed.y).toBeGreaterThan(updates.y + updates.height - 1);
-      expect(Math.abs(updates.x - completed.x)).toBeLessThanOrEqual(1);
-    }
+    expect(updates.x).toBeGreaterThanOrEqual(frame.x - 1);
+    expect(updates.x + updates.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
+    await expect(overview.getByRole("heading", { name: "Recently completed" })).toHaveCount(0);
     // Nothing is clipped or pushed off the side: every control sits inside the frame, and the page does not scroll sideways.
     const controls = await overview.getByRole("button").evaluateAll(elements => elements.filter(element => (element as HTMLElement).offsetParent !== null).map(element => { const box = element.getBoundingClientRect(); return { name: element.textContent?.trim() ?? "", left: box.left, right: box.right, width: box.width }; }));
     for (const control of controls) {
@@ -460,7 +387,7 @@ for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
 for (const width of [1440, 393]) {
   test(`Mail Overview in dark mode at ${width}px keeps every section readable`, async ({ page }, testInfo) => {
     const overview = await openBrief(page, { width, theme: "dark" });
-    for (const name of ["Needs your attention", "Recent updates", "Recently completed"]) await expect(overview.getByRole("heading", { name })).toBeVisible();
+    for (const name of ["Needs your attention", "Recent updates"]) await expect(overview.getByRole("heading", { name })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath(`reference-compare-${width}-dark.png`) });
   });
@@ -543,15 +470,6 @@ test("Mail Overview: 'All 4 in Follow-ups' opens those four, and Thank, sent ema
   await expect(rise).toContainText("Renewal increases by ₹600");
   await expect(rise).toContainText("You paid ₹1,200. The 26 Nov renewal is ₹1,800.");
 
-  // Recently completed: a confirmed send, with its attachment, and the exact sent message behind it.
-  const done = overview.getByTestId("completed-row");
-  await expect(done).toContainText("Pricing sheet sent to Priya");
-  await expect(done).toContainText("Attached: pricing-sheet.pdf");
-  await expect(done).toContainText("22 Nov 2026 · 9:38 AM");
-  await done.getByTestId("view-sent-email").click();
-  await expect(page.getByTestId("brief-message-body")).toContainText("Attached is the approved pricing sheet.");
-  await page.keyboard.press("Escape");
-
   await rise.getByTestId("open-in-receipts").click();
   // That exact finding's review opens over the Receipts tab.
   const review = page.getByTestId("insight-review");
@@ -577,7 +495,7 @@ test("Mail Overview: 'All N in Follow-ups' shows the real count and opens those 
 });
 
 for (const [scenario, expectations] of [
-  ["empty", ["No action found.", "No changes to report.", "Nothing sent through One in the last 30 days."]],
+  ["empty", ["No action found.", "No changes to report."]],
   ["failed", ["One couldn't check your mail just now. Try again."]],
 ] as const) {
   test(`Mail Overview says "${scenario}" truthfully, section by section`, async ({ page }) => {
@@ -586,9 +504,8 @@ for (const [scenario, expectations] of [
     for (const text of expectations) await expect(overview.getByText(text).first()).toBeVisible();
     await expect(overview.getByTestId("attention-card")).toHaveCount(0);
     if (scenario === "failed") {
-      // A failed check is never worded as "nothing needs you", and the confirmed sends are unaffected.
+      // A failed check is never worded as "nothing needs you", and nothing is claimed about the mail that was not read.
       await expect(overview.getByText(/nothing needs/i)).toHaveCount(0);
-      await expect(overview.getByTestId("completed-row")).toHaveCount(1);
       await expect(overview.getByRole("button", { name: "Try again" }).first()).toBeVisible();
     }
   });

@@ -61,41 +61,117 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* To Do is blue, In Progress amber, Done green: the state is in the words as well as the colour. */
+.todo { --status-ink: #006cde; --status-fill: #e7f1ff; }
+.progress { --status-ink: #7b450b; --status-fill: #fff1db; }
+.done { --status-ink: #136039; --status-fill: #e5f5eb; }
+:global(.dark) .todo { --status-ink: #7db7ff; --status-fill: rgb(0 108 222 / 0.22); }
+:global(.dark) .progress { --status-ink: #ffcc85; --status-fill: rgb(255 159 10 / 0.2); }
+:global(.dark) .done { --status-ink: #7fdba5; --status-fill: rgb(48 209 88 / 0.18); }
+.columnHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  margin: 0 0 8px;
+}
 .columnHead {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 10px;
-  font-size: 15px;
-  line-height: 20px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
   font-weight: 600;
 }
 .count {
   min-width: 22px;
-  padding: 1px 7px;
+  padding: 1px 8px;
   border-radius: 999px;
-  background: var(--app-neutral-fill);
-  color: var(--app-secondary-label);
+  background: var(--status-fill);
+  color: var(--status-ink);
   font-size: 12px;
   line-height: 18px;
   font-weight: 600;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
+.columnActions { display: flex; align-items: center; gap: 6px; margin-right: -2px; }
+.columnIcon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 999px;
+  background: var(--app-card-surface-default-solid);
+  color: var(--app-accent);
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+.columnIcon:hover { background: var(--app-accent-tint); }
+.columnIcon:active { opacity: 0.7; }
+.columnIcon:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.countButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-secondary-label);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.countButton:hover { color: var(--app-accent); }
+.countButton:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: 8px; }
+.listRows { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.listRows > li + li { border-top: 1px solid var(--app-card-border-standard); }
+.listRow {
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.listRow:hover .listTitle { color: var(--app-accent); }
+.listRow:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; border-radius: 12px; }
+.listTitle { font-size: 16px; line-height: 21px; font-weight: 600; letter-spacing: -0.01em; }
+.listLine { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
+/* All the conversations in a column share one surface, with a hairline between them. */
 .stack {
   display: grid;
-  gap: 10px;
+  gap: 0;
   min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 20px;
+  background: var(--app-card-surface-default-solid);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -22px rgb(16 24 40 / 0.24);
 }
 .card {
   display: grid;
   gap: 2px;
   min-width: 0;
   padding: 14px 16px 6px;
-  border: 1px solid var(--app-card-border-standard);
-  border-radius: 16px;
-  background: var(--app-card-surface-default-solid);
+  background: transparent;
   overflow-wrap: anywhere;
 }
+.card + .card { border-top: 1px solid var(--app-card-border-standard); }
 .eyebrow {
   color: var(--app-secondary-label);
   font-size: 12px;
@@ -145,7 +221,7 @@
 .action {
   padding-inline: 16px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--app-accent) 10%, transparent);
+  background: var(--app-accent-tint);
   font-weight: 600;
 }
 .quiet {
@@ -164,9 +240,7 @@
 }
 .empty {
   margin: 0;
-  padding: 14px 16px;
-  border: 1px dashed var(--app-card-border-standard);
-  border-radius: 16px;
+  padding: 18px 16px;
   color: var(--app-secondary-label);
   font-size: 14px;
   line-height: 19px;
