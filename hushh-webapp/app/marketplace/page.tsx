@@ -1200,7 +1200,7 @@ export default function MarketplacePage() {
         />
       </AppPageHeaderRegion>
 
-      <AppPageContentRegion className="space-y-4 pb-24 pt-0">
+      <AppPageContentRegion className="space-y-4 pt-0">
         <div className="rounded-[24px] border border-border/45 bg-card/88 p-1.5 shadow-[var(--app-card-shadow-standard)] backdrop-blur-[var(--blur-standard)]">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">

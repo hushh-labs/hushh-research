@@ -27,7 +27,7 @@ export function KaiPortfolioDetailPage({
     <NativeFinanceRoute frame={nativeFrame} path={buildKaiPortfolioSectionRoute(section)} model={{ owner: userId, view: "portfolio" }}><AppPageShell ref={nativeFrame}
       as="div"
       width="agent"
-      className={`relative pb-32 ${financeStyles.workspace}`}
+      className={`relative ${financeStyles.workspace}`}
       nativeTest={{
         routeId: buildKaiPortfolioSectionRoute(section),
         marker: `native-route-kai-portfolio-${section}`,

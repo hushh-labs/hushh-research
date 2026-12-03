@@ -27,6 +27,11 @@ import { AppChatHistoryEdgeGesture } from "@/components/app-ui/app-chat-history-
 import {
   SIDE_PANE_SCRIM_EXIT_MOTION_CLASSNAME,
   SIDE_PANE_SCRIM_MOTION_CLASSNAME,
+  isDuplicateSidePaneClick,
+  isOpeningScrimGhostClick,
+  isOpeningScrimSameGesture,
+  isPrimarySidePanePointerDown,
+  nowSidePaneTimestamp,
   sidePaneRetainedClassName,
 } from "@/components/app-ui/side-pane-surface";
 import { useNativePanelPresentation } from "@/lib/capacitor/native-panel-presentation";
@@ -135,6 +140,16 @@ export function AgentConnectionsDrawer({
   // Read at open time only: switching views while open must not move focus.
   const modeAtOpen = useRef(mode);
   const wasHistoryOpen = useRef(false);
+  const historyScrimPointerActivationRef = useRef(0);
+  const historyOpenedAtRef = useRef(0);
+  const previousHistoryDisplayedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (historyDisplayed && !previousHistoryDisplayedRef.current) {
+      historyOpenedAtRef.current = nowSidePaneTimestamp();
+      historyScrimPointerActivationRef.current = 0;
+    }
+    previousHistoryDisplayedRef.current = historyDisplayed;
+  }, [historyDisplayed]);
   useLayoutEffect(() => {
     modeAtOpen.current = mode;
   }, [mode]);
@@ -322,10 +337,34 @@ export function AgentConnectionsDrawer({
                 : cn("pointer-events-none invisible opacity-0", SIDE_PANE_SCRIM_EXIT_MOTION_CLASSNAME),
             )}
             onPointerDown={(event) => {
-              if (event.button === 0 && !externalModalOpen) onOpenChange(false);
+              if (
+                !historyDisplayed ||
+                externalModalOpen ||
+                !isPrimarySidePanePointerDown(event) ||
+                isOpeningScrimSameGesture(historyOpenedAtRef.current)
+              ) {
+                return;
+              }
+              historyScrimPointerActivationRef.current = nowSidePaneTimestamp();
+              onOpenChange(false);
             }}
-            onClick={() => {
-              if (!externalModalOpen) onOpenChange(false);
+            onClick={(event) => {
+              if (!historyDisplayed || externalModalOpen) return;
+              if (
+                isDuplicateSidePaneClick(
+                  event,
+                  historyScrimPointerActivationRef.current,
+                ) ||
+                isOpeningScrimGhostClick(
+                  event,
+                  historyOpenedAtRef.current,
+                  historyScrimPointerActivationRef.current,
+                )
+              ) {
+                event.preventDefault();
+                return;
+              }
+              onOpenChange(false);
             }}
           />
           <div

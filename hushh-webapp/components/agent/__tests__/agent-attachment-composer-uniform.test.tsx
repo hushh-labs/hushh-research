@@ -106,8 +106,9 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
 
     const popover = await screen.findByTestId("agent-chat-attach-popover");
     expect(popover).toHaveAttribute("data-slot", "popover-content");
-    expect(popover.className).toContain("backdrop-blur-xl");
-    expect(document.querySelector('[data-slot="popover-scrim"]')).not.toBeNull();
+    expect(popover.className).not.toContain("backdrop-blur-xl");
+    expect(popover.className).toContain("[contain:layout_style_paint]");
+    expect(document.querySelector('[data-slot="popover-scrim"]')).toBeNull();
     expect(screen.queryByTestId("attach-source-camera")).not.toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-photos")).not.toBeInTheDocument();
     expect(screen.getByTestId("attach-source-device")).toHaveTextContent("Photos & files");
@@ -142,7 +143,8 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
     fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
 
     const sheet = await screen.findByTestId("agent-chat-attach-sheet");
-    expect(sheet.className).toContain("backdrop-blur-xl");
+    expect(sheet.className).not.toContain("backdrop-blur-xl");
+    expect(sheet.className).toContain("[contain:layout_style_paint]");
     expect(sheet.querySelector('[data-ui-role="grouped-card"]')).not.toBeNull();
     expect(screen.getByTestId("attach-source-camera")).toBeInTheDocument();
     expect(screen.getByTestId("attach-source-photos")).toBeInTheDocument();
@@ -167,7 +169,8 @@ describe("Modular uniform + add menu, floating horizontal tray, and native tri-f
 
     fireEvent.click(screen.getByTestId("agent-chat-attach-trigger"));
     const sheet = await screen.findByTestId("agent-chat-attach-sheet");
-    expect(sheet.className).toContain("backdrop-blur-xl");
+    expect(sheet.className).not.toContain("backdrop-blur-xl");
+    expect(sheet.className).toContain("[contain:layout_style_paint]");
     expect(screen.queryByTestId("attach-source-camera")).not.toBeInTheDocument();
     expect(screen.queryByTestId("attach-source-photos")).not.toBeInTheDocument();
     expect(screen.getByTestId("attach-source-device")).toHaveTextContent("Photos & files");

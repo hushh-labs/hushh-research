@@ -547,24 +547,24 @@ export function AgentHistorySidebar({
                   alignOffset={isMobileMode ? 0 : -6}
                   collisionPadding={12}
                   // Drawer menus share Profile's material even through a portal.
-                  className="w-max min-w-0 max-w-[calc(100vw-24px)] rounded-[17px] border-0 bg-[color:var(--one-chat-menu,var(--popover))] p-1 text-foreground shadow-[0_12px_32px_-10px_rgba(0,0,0,0.22),0_2px_8px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.4)]"
+                  className="flex w-max min-w-[9.5rem] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[17px] border border-[color:var(--app-glass-border)] bg-[color:var(--one-chat-menu,var(--popover))] p-1.5 text-foreground shadow-[0_12px_32px_-10px_rgba(0,0,0,0.22),0_2px_8px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.4)]"
                 >
-                  {/* Bring the labels closer while keeping both 44px tap targets. */}
+                  {/* Concentric 11px inner radius inside 17px card with 6px padding; symmetric vertical centering keeps icon and text centered inside the hover pill. */}
                   <DropdownMenuItem
-                    className="h-11 cursor-pointer gap-3 rounded-[14px] px-3 pt-2.5 pb-0.5 text-[15px] focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground [&_svg]:!size-[18px]"
+                    className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-[15px] leading-none focus:!bg-[color:var(--one-chat-row-active)] focus:!text-foreground [&_svg]:!size-[18px] [&_svg]:shrink-0"
                     onSelect={() => startRename(conversation)}
                   >
                     <Pencil aria-hidden="true" />
-                    Rename
+                    <span>Rename</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant="destructive"
                     // Inherit the row color even when it transitions on focus.
-                    className="h-11 cursor-pointer gap-3 rounded-[14px] px-3 pt-0.5 pb-2.5 text-[15px] data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px]"
+                    className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-[15px] leading-none data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px] [&_svg]:shrink-0"
                     onSelect={() => setDeleteTarget(conversation)}
                   >
                     <Trash2 inheritColor aria-hidden="true" />
-                    Delete
+                    <span>Delete</span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>}

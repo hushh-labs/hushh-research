@@ -41,7 +41,11 @@ vi.mock("@/lib/services/pre-vault-user-state-service", () => ({ PreVaultUserStat
 } }));
 vi.mock("@/lib/profile/gmail-connector-store", () => ({ useGmailConnectorStatus: () => fixture.gmail }));
 vi.mock("@/lib/navigation/use-root-chat-deferred-ready", () => ({ useRootChatDeferredReady: () => true }));
-vi.mock("@/lib/one-voice/readiness", () => ({ useOneVoiceLiveEnabled: () => false }));
+vi.mock("@/lib/one-voice/readiness", () => ({
+  useOneVoiceLiveEnabled: () => false,
+  useOneVoiceCommandsEnabled: () => false,
+  useOneVoiceReadiness: () => ({ status: "unavailable", deploymentTarget: null, microphoneOwner: "none" }),
+}));
 vi.mock("@/hooks/use-effective-avatar-url", () => ({ useEffectiveAvatarUrl: () => null }));
 vi.mock("@/lib/agent/use-one-display-name", () => ({ useOneDisplayName: () => "One" }));
 vi.mock("@/lib/services/model-preference-service", () => ({ ModelPreferenceService: { get: async () => ({ choices: [], effective_model: "test" }) } }));

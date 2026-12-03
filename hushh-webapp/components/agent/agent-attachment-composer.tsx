@@ -108,6 +108,7 @@ export function AgentAttachmentLeadingControls({
   openSignal,
   nativeAttachRequest,
   hideTrigger = false,
+  popoverAlign = "end",
   onSelectLocalFiles,
   onSelectOneFile,
   onRequireVault,
@@ -121,6 +122,7 @@ export function AgentAttachmentLeadingControls({
   openSignal?: number;
   nativeAttachRequest?: NativeAttachRequest | null;
   hideTrigger?: boolean;
+  popoverAlign?: "start" | "center" | "end";
   onSelectLocalFiles: (files: File[], source: ChatAttachmentSource) => void;
   onSelectOneFile: (attachment: AgentMediaAttachment) => void;
   onRequireVault?: () => void;
@@ -374,7 +376,7 @@ export function AgentAttachmentLeadingControls({
       <span
         aria-hidden="true"
         className={cn(
-          "pointer-events-none flex size-[42px] items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
+          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
           menuOpen &&
             "border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)] dark:border-[color:var(--app-accent-bright,var(--app-accent))]/30 dark:bg-[color:var(--app-accent-bright,var(--app-accent))]/18",
         )}
@@ -535,8 +537,9 @@ export function AgentAttachmentLeadingControls({
           <SheetContent
             side="bottom"
             data-testid="agent-chat-attach-sheet"
+            overlayClassName="[--app-scrim-filter:none]"
             onOpenAutoFocus={(event) => event.preventDefault()}
-            className="mx-auto gap-2 rounded-t-[26px] border-t border-[color:var(--app-separator)] bg-[color:var(--app-surface-elevated,var(--background))]/96 px-4 pb-6 pt-1 backdrop-blur-xl sm:max-w-lg"
+            className="mx-auto gap-2 rounded-t-[26px] border-t border-[color:var(--app-separator)] bg-[color:var(--app-surface-elevated,var(--background))] px-4 pb-6 pt-1 shadow-[0_-18px_48px_-24px_rgba(15,23,42,0.28)] [contain:layout_style_paint] sm:max-w-lg"
           >
             <SheetHeader className={cn("pb-1.5 text-left", oneFilesView && "sr-only")}>
               <SheetTitle className="text-base font-semibold">
@@ -556,11 +559,10 @@ export function AgentAttachmentLeadingControls({
           {hideTrigger ? null : <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>}
           <PopoverContent
             data-testid="agent-chat-attach-popover"
-            withBackdrop
             side="top"
-            align="start"
+            align={popoverAlign}
             sideOffset={10}
-            className="w-80 rounded-[20px] border border-[color:var(--app-glass-border)] bg-background/88 p-2 shadow-[0_28px_72px_-42px_rgba(15,23,42,0.44)] backdrop-blur-xl supports-[backdrop-filter]:bg-background/76"
+            className="w-80 rounded-[20px] border border-[color:var(--app-glass-border)] bg-popover p-2 shadow-[0_24px_56px_-28px_rgba(15,23,42,0.34)] [contain:layout_style_paint]"
           >
             {menuBody}
           </PopoverContent>

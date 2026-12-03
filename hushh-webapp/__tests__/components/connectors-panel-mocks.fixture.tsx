@@ -97,6 +97,7 @@ vi.mock("@/lib/capacitor", () => ({
 }));
 vi.mock("@/components/icons", () => ({
   ArrowLeftIcon: () => null,
+  RefreshCw: () => null,
   CaretRightIcon: () => null,
   ChevronRightIcon: () => null,
   Loader2: () => null,

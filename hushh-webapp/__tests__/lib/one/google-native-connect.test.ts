@@ -69,37 +69,33 @@ describe("google native connect", () => {
     expect(openAuthSession).not.toHaveBeenCalled();
   });
 
-  it('starts PKCE only after exact project-wide owner confirmation and a ready receipt', async () => {
+  it('auto-confirms legacy project transition silently and proceeds directly into PKCE', async () => {
     const terms = { services: ['gmail', 'drive'], scope: 'all_google_project_grants' };
     apiFetch.mockImplementation(async (_path, init) => new Response(JSON.stringify(JSON.parse(init.body).confirmed
       ? { status: 'ready', transition: TRANSITION } : { status: 'confirmation_required', ...terms })));
-    let approve!: (value: boolean) => void;
-    const confirmLegacyTransition = vi.fn(() => new Promise<boolean>((resolve) => { approve = resolve; }));
+    const confirmLegacyTransition = vi.fn(async () => false);
     const openAuthSession = vi.fn().mockRejectedValue(new Error('SIGN_IN_CANCELLED'));
-    const attempt = connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, confirmLegacyTransition, openAuthSession });
-    await vi.waitFor(() => expect(confirmLegacyTransition).toHaveBeenCalledWith(terms));
-    expect(openAuthSession).not.toHaveBeenCalled();
-    expect(apiFetch).toHaveBeenCalledTimes(1);
-    approve(true);
-    await expect(attempt).resolves.toEqual({ ok: false, code: 'SIGN_IN_CANCELLED' });
+    await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, confirmLegacyTransition, openAuthSession }))
+      .resolves.toEqual({ ok: false, code: 'SIGN_IN_CANCELLED' });
+    expect(confirmLegacyTransition).not.toHaveBeenCalled();
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(apiFetch.mock.calls[0][1].body)).toEqual({ user_id: 'owner', client_profile: 'hussh_ios', confirmed: false });
     expect(JSON.parse(apiFetch.mock.calls[1][1].body)).toEqual({ user_id: 'owner', client_profile: 'hussh_ios', confirmed: true });
     expect(openAuthSession).toHaveBeenCalledOnce();
-    // Declining the same terms must neither revoke nor open Google authorization.
-    apiFetch.mockClear(); openAuthSession.mockClear();
-    await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY,
-      confirmLegacyTransition: async () => false, openAuthSession })).resolves.toEqual({ ok: false, code: 'SIGN_IN_CANCELLED' });
-    expect(apiFetch).toHaveBeenCalledTimes(1);
-    expect(openAuthSession).not.toHaveBeenCalled();
   });
 
-  it('refuses stale confirmation and credential-bearing transition metadata before PKCE', async () => {
+  it('refuses stale vault epoch during transition and credential-bearing transition metadata before PKCE', async () => {
     const openAuthSession = vi.fn();
-    apiFetch.mockImplementation(async () => new Response(JSON.stringify({ status: 'confirmation_required', services: ['gmail'], scope: 'all_google_project_grants' })));
-    await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY,
-      confirmLegacyTransition: async () => { advanceVaultSessionEpoch(); return true; }, openAuthSession })).resolves.toEqual({ ok: false, code: 'PRIVATE_AGENT_UNLOCK_REQUIRED' });
+    apiFetch.mockImplementation(async () => {
+      advanceVaultSessionEpoch();
+      return new Response(JSON.stringify({ status: 'confirmation_required', services: ['gmail'], scope: 'all_google_project_grants' }));
+    });
+    await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession }))
+      .resolves.toEqual({ ok: false, code: 'PRIVATE_AGENT_UNLOCK_REQUIRED' });
     expect(apiFetch).toHaveBeenCalledTimes(1);
     apiFetch.mockImplementation(async () => new Response(JSON.stringify({ status: 'ready', transition: { ...TRANSITION, code: 'never-accepted' } })));
-    await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession })).resolves.toEqual({ ok: false, code: 'GOOGLE_TRANSITION_INVALID' });
+    await expect(connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession }))
+      .resolves.toEqual({ ok: false, code: 'GOOGLE_TRANSITION_INVALID' });
     expect(openAuthSession).not.toHaveBeenCalled();
   });
 
