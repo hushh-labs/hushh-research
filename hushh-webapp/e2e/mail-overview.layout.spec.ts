@@ -73,9 +73,8 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
             expect(control.left, control.name).toBeGreaterThanOrEqual(frameBox.x - 1);
             expect(control.height, control.name).toBeGreaterThanOrEqual(36);
           }
-          // Search, Recent mail and Write stay reachable as secondary tools.
-          await expect(overviewPanel.getByTestId("mail-write")).toBeVisible();
-          await overviewPanel.getByTestId("mail-tools-toggle").click();
+          // Search and Recent mail are on the screen without a tap; there is no Write control.
+          await expect(overviewPanel.getByTestId("mail-write")).toHaveCount(0);
           await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeVisible();
           await expect(page.getByRole("heading", { name: "Recent mail" })).toBeVisible();
           await expect(page.getByTestId("mail-row")).toHaveCount(5);
@@ -91,8 +90,8 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           await expect(chip).toBeFocused();
         }
         if (workspace === "followups") {
-          // The tab opens the tracked board inside the same reading frame; the attention list is one tap away.
-          await page.getByRole("button", { name: "View Overview follow-ups" }).click();
+          // The tab opens the Follow-ups inside the same reading frame, with no buttons around them.
+          await expect(page.getByRole("button", { name: "View Overview follow-ups" })).toHaveCount(0);
           await expect(page.getByRole("heading", { name: "Follow-ups", level: 2 })).toBeVisible();
           const followupsPanel = page.getByRole("tabpanel", { name: "Follow-ups" });
           await expect(followupsPanel.getByTestId("attention-card")).toHaveCount(4);
@@ -173,7 +172,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
   }
 }
 
-/** `tools: true` (the default) opens "Browse mail", where Recent mail, Search and Open live. */
+/** `tools: true` (the default) waits for Recent mail and Search, which are on the screen without a tap. */
 async function openOverview(page: import("@playwright/test").Page, input: { width: number; height: number; scenario?: string; zoom?: number; tools?: boolean; attrs?: string; theme?: "light" | "dark"; shell?: boolean }) {
   await page.setViewportSize({ width: input.width, height: input.height });
   await page.emulateMedia({ colorScheme: input.theme ?? "light", reducedMotion: "reduce" });
@@ -187,7 +186,6 @@ async function openOverview(page: import("@playwright/test").Page, input: { widt
   await awaitProductFont(page);
   if (input.zoom) await page.evaluate(value => { (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(value); }, input.zoom);
   if (input.tools ?? true) {
-    await page.getByRole("tabpanel", { name: "Overview" }).getByTestId("mail-tools-toggle").click();
     await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeVisible();
   }
 }
