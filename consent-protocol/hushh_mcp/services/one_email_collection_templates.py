@@ -1,0 +1,914 @@
+"""One Email Collection (3 December 2026) HTML & plain-text template renderer.
+
+Implements the shared 600px design system across:
+- 01 / Welcome · Option A ("A warm welcome")
+- 02 / Welcome · Option B ("A note from the team")
+- 03 / Gentle reminder ("Whenever you’re ready")
+- 04 / Feature · Mail ("Find the right words")
+- 05 / Feature · Finance ("Make sense of your money")
+- 06 / Product highlights ("More ways One can help")
+- Specialist subagent feature guides: Location, Calendar, Memory, Wallet,
+  Advisor, Privacy & Access, Career, and Documents.
+
+Brand rule: Never expose retired internal agent names ("Kai" / "Nav") in any
+subject, preheader, eyebrow, heading, body, or plain-text copy — use only
+human product names ("Finance", "Advisor", "One", etc.).
+"""
+
+from __future__ import annotations
+
+import html
+from dataclasses import dataclass
+from typing import Literal
+
+TemplateKey = Literal[
+    "welcome_option_a",
+    "welcome_option_b",
+    "gentle_reminder",
+    "feature_mail",
+    "feature_finance",
+    "feature_location",
+    "feature_calendar",
+    "feature_memory",
+    "feature_wallet",
+    "feature_advisor",
+    "feature_consent",
+    "feature_career",
+    "feature_files",
+    "product_highlights",
+]
+
+DISCORD_URL = "https://discord.gg/B2aV9jazWq"
+X_URL = "https://x.com/husshOne"
+LINKEDIN_URL = "https://www.linkedin.com/company/hussh-si/"
+INSTAGRAM_URL = "https://www.instagram.com/hussh.ai/"
+
+_FONT_STACK = (
+    "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', "
+    "'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedCollectionEmail:
+    template_key: TemplateKey
+    subject: str
+    preheader: str
+    html_body: str
+    text_body: str
+    cta_url: str
+
+
+@dataclass(frozen=True, slots=True)
+class _SpecialistSpec:
+    eyebrow: str
+    eyebrow_color: str
+    icon_file: str
+    pose_file: str
+    pose_alt: str
+    subject: str
+    preheader: str
+    headline: str
+    body: str
+    prompt: str
+    cta_path: str
+    navy_header: bool = False
+
+
+_SPECIALIST_SPECS: dict[str, _SpecialistSpec] = {
+    "feature_finance": _SpecialistSpec(
+        eyebrow="Finance",
+        eyebrow_color="#9cc3e6",
+        icon_file="icon-finance.png",
+        pose_file="pose-05-tablet.png",
+        pose_alt="One reviewing your portfolio",
+        subject="Your money, a little clearer.",
+        preheader="Ask One to explain your portfolio in plain English.",
+        headline="Make sense of<br>your money.",
+        body="Ask One to explain your portfolio in plain English.",
+        prompt="“Help me understand my portfolio.”",
+        cta_path="/one",
+        navy_header=True,
+    ),
+    "feature_location": _SpecialistSpec(
+        eyebrow="Location",
+        eyebrow_color="#1e73e8",
+        icon_file="icon-location.png",
+        pose_file="pose-06-open.png",
+        pose_alt="One helping you share location safely",
+        subject="Share where you are, on your terms.",
+        preheader="Check in or share live location with people you trust.",
+        headline="Share with people<br>you trust.",
+        body="Send a quick check-in or share your live arrival window, and turn it off whenever you want.",
+        prompt="“Share my live location for 30 minutes.”",
+        cta_path="/one/location",
+    ),
+    "feature_calendar": _SpecialistSpec(
+        eyebrow="Calendar",
+        eyebrow_color="#1e73e8",
+        icon_file="icon-calendar.png",
+        pose_file="pose-04-typing.png",
+        pose_alt="One helping you plan your week",
+        subject="A calmer view of your week.",
+        preheader="Ask One what is coming up or find time that works.",
+        headline="Make room in<br>your week.",
+        body="See what is ahead, spot conflicts early, and plan around what matters in plain English.",
+        prompt="“What does my schedule look like tomorrow?”",
+        cta_path="/one/calendar",
+    ),
+    "feature_memory": _SpecialistSpec(
+        eyebrow="Memory",
+        eyebrow_color="#d96b27",
+        icon_file="icon-memory.png",
+        pose_file="pose-03-listening.png",
+        pose_alt="One listening attentively",
+        subject="Keep important details close at hand.",
+        preheader="Save personal notes and preferences in your private Memory.",
+        headline="Remember what<br>matters to you.",
+        body="Keep everyday notes, preferences, and personal details organized privately, ready whenever you ask.",
+        prompt="“Remember my frequent-flyer number and seat preference.”",
+        cta_path="/one/pkm",
+    ),
+    "feature_wallet": _SpecialistSpec(
+        eyebrow="Wallet",
+        eyebrow_color="#c88214",
+        icon_file="icon-wallet.png",
+        pose_file="pose-05-tablet.png",
+        pose_alt="One organizing your cards",
+        subject="Your cards and passes, neatly organized.",
+        preheader="Keep everyday cards ready whenever you need them.",
+        headline="Keep your cards<br>in one place.",
+        body="Organize your cards and passes privately so they are easy to reach whenever you need them.",
+        prompt="“Show the cards saved in my wallet.”",
+        cta_path="/one/wallet",
+    ),
+    "feature_advisor": _SpecialistSpec(
+        eyebrow="Advisor",
+        eyebrow_color="#7c4dff",
+        icon_file="icon-connect.png",
+        pose_file="pose-01-wave.png",
+        pose_alt="One connecting you with trusted advisors",
+        subject="Connect with people and advisors you trust.",
+        preheader="Find verified advisors and manage every connection on your terms.",
+        headline="Guidance from<br>people you trust.",
+        body="Connect with verified advisors and trusted people while keeping every shared detail under your control.",
+        prompt="“Show verified advisors I can connect with.”",
+        cta_path="/one/connect",
+    ),
+    "feature_consent": _SpecialistSpec(
+        eyebrow="Privacy & Access",
+        eyebrow_color="#3f51b5",
+        icon_file="icon-consent.png",
+        pose_file="pose-02-sincere.png",
+        pose_alt="One keeping your permissions clear",
+        subject="Every permission, clear at a glance.",
+        preheader="Review who can see what and adjust access anytime.",
+        headline="Your privacy,<br>always in view.",
+        body="Review active approvals in plain English and pause or revoke access in a single tap.",
+        prompt="“Show which permissions are active right now.”",
+        cta_path="/one/consent",
+    ),
+    "feature_career": _SpecialistSpec(
+        eyebrow="Career",
+        eyebrow_color="#334155",
+        icon_file="icon-career.png",
+        pose_file="pose-04-typing.png",
+        pose_alt="One helping with your career notes",
+        subject="Clearer next steps for your work.",
+        preheader="Organize experience, goals, and preparation in one place.",
+        headline="Shape your next<br>career move.",
+        body="Summarize your experience, prepare for conversations, and keep your career notes clear.",
+        prompt="“Help me tighten my role summary in plain English.”",
+        cta_path="/one/career",
+    ),
+    "feature_files": _SpecialistSpec(
+        eyebrow="Documents",
+        eyebrow_color="#2563eb",
+        icon_file="icon-files.png",
+        pose_file="pose-05-tablet.png",
+        pose_alt="One reviewing your documents",
+        subject="Find what matters in your documents.",
+        preheader="Ask One to summarize a file or pull out key details.",
+        headline="Clear answers<br>from your files.",
+        body="Open a document and ask One to explain the important dates and details in plain English.",
+        prompt="“Summarize the key points in this document.”",
+        cta_path="/one/files",
+    ),
+}
+
+
+def _wordmark_left_html(origin: str, *, dark: bool = False) -> str:
+    text_color = "#ffffff" if dark else "#1d1d1f"
+    mark_url = html.escape(f"{origin}/brand/hushh-mark.png", quote=True)
+    home_url = html.escape(f"{origin}/one", quote=True)
+    return (
+        f'<a href="{home_url}" style="text-decoration:none;display:inline-block;">'
+        '<table role="presentation" cellpadding="0" cellspacing="0" border="0">'
+        "<tr>"
+        '<td valign="middle" style="padding-right:10px;">'
+        f'<img src="{mark_url}" width="32" height="32" alt="One" '
+        'style="display:block;width:32px;height:32px;border:0;border-radius:16px;" />'
+        "</td>"
+        f'<td valign="middle" style="font-family:{_FONT_STACK};font-size:32px;'
+        f'line-height:34px;font-weight:700;letter-spacing:-0.03em;color:{text_color};">'
+        "One"
+        "</td>"
+        "</tr>"
+        "</table>"
+        "</a>"
+    )
+
+
+def _pill_cta_html(href: str, *, align: str = "left") -> str:
+    esc_href = html.escape(href, quote=True)
+    td_align = "center" if align == "center" else "left"
+    margin_css = "0 auto" if align == "center" else "0"
+    return (
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">'
+        f'<tr><td align="{td_align}">'
+        f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:{margin_css};">'
+        "<tr>"
+        '<td align="center" bgcolor="#0070e2" style="background-color:#0070e2;border-radius:999px;">'
+        f'<a href="{esc_href}" style="display:inline-block;padding:13px 28px;'
+        f"font-family:{_FONT_STACK};font-size:15px;line-height:20px;font-weight:600;"
+        'color:#ffffff;text-decoration:none;border-radius:999px;">'
+        'Open One&nbsp;&nbsp;<span style="font-weight:400;">&rarr;</span>'
+        "</a>"
+        "</td>"
+        "</tr>"
+        "</table>"
+        "</td></tr></table>"
+    )
+
+
+def _footer_html(*, origin: str, manage_url: str, unsubscribe_url: str) -> str:
+    esc_discord = html.escape(DISCORD_URL, quote=True)
+    esc_x = html.escape(X_URL, quote=True)
+    esc_linkedin = html.escape(LINKEDIN_URL, quote=True)
+    esc_instagram = html.escape(INSTAGRAM_URL, quote=True)
+    esc_privacy = html.escape(f"{origin}/privacy", quote=True)
+    esc_manage = html.escape(manage_url, quote=True)
+    esc_unsub = html.escape(unsubscribe_url, quote=True)
+
+    icon_discord = html.escape(f"{origin}/brand/welcome/icon-discord.png", quote=True)
+    icon_x = html.escape(f"{origin}/brand/welcome/icon-x.png", quote=True)
+    icon_li = html.escape(f"{origin}/brand/welcome/icon-linkedin.png", quote=True)
+    icon_ig = html.escape(f"{origin}/brand/welcome/icon-instagram.png", quote=True)
+
+    return f"""
+          <tr>
+            <td style="padding:0 16px 16px 16px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f5f5f7;border-radius:12px;">
+                <tr>
+                  <td align="center" style="padding:22px 20px 14px 20px;">
+                    <a href="{esc_discord}" style="text-decoration:none;display:inline-block;">
+                      <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
+                        <tr>
+                          <td valign="middle" style="padding-right:8px;">
+                            <img src="{icon_discord}" width="20" height="20" alt="Discord" style="display:block;width:20px;height:20px;border:0;" />
+                          </td>
+                          <td valign="middle" style="font-family:{_FONT_STACK};font-size:14px;line-height:20px;font-weight:600;color:#1d1d1f;">
+                            Join us on Discord&nbsp;<span style="font-weight:400;color:#6e6e73;">&rarr;</span>
+                          </td>
+                        </tr>
+                      </table>
+                    </a>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding:2px 20px 16px 20px;">
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
+                      <tr>
+                        <td style="padding:0 11px;">
+                          <a href="{esc_x}" style="text-decoration:none;">
+                            <img src="{icon_x}" width="20" height="20" alt="X" style="display:block;width:20px;height:20px;border:0;" />
+                          </a>
+                        </td>
+                        <td style="padding:0 11px;">
+                          <a href="{esc_linkedin}" style="text-decoration:none;">
+                            <img src="{icon_li}" width="20" height="20" alt="LinkedIn" style="display:block;width:20px;height:20px;border:0;" />
+                          </a>
+                        </td>
+                        <td style="padding:0 11px;">
+                          <a href="{esc_instagram}" style="text-decoration:none;">
+                            <img src="{icon_ig}" width="20" height="20" alt="Instagram" style="display:block;width:20px;height:20px;border:0;" />
+                          </a>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding:0 20px 10px 20px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;color:#6e6e73;">
+                    <a href="{esc_privacy}" style="color:#6e6e73;text-decoration:underline;">Privacy</a>
+                    &nbsp;&middot;&nbsp;
+                    <a href="{esc_manage}" style="color:#6e6e73;text-decoration:underline;">Manage emails</a>
+                    &nbsp;&middot;&nbsp;
+                    <a href="{esc_unsub}" style="color:#6e6e73;text-decoration:underline;">Unsubscribe</a>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding:0 20px 22px 20px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;color:#86868b;">
+                    You&rsquo;re receiving this because you signed up for One.<br />
+                    Hussh
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>"""
+
+
+def _shell_html(*, title: str, preheader: str, inner_rows_html: str) -> str:
+    esc_title = html.escape(title)
+    esc_preheader = html.escape(preheader)
+    return f"""<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="color-scheme" content="light only" />
+  <meta name="supported-color-schemes" content="light only" />
+  <title>{esc_title}</title>
+  <style type="text/css">
+    body, table, td, p, a {{ -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }}
+    table, td {{ mso-table-lspace: 0pt; mso-table-rspace: 0pt; }}
+    img {{ -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }}
+    @media only screen and (max-width: 620px) {{
+      .one-outer-pad {{ padding: 0 !important; background-color: #ffffff !important; }}
+      .one-shell {{ width: 100% !important; max-width: 100% !important; border-radius: 0 !important; border: none !important; }}
+      .one-gutter {{ padding-left: 24px !important; padding-right: 24px !important; }}
+      .one-headline {{ font-size: 28px !important; line-height: 33px !important; }}
+      .one-welcome-wordmark {{ font-size: 52px !important; line-height: 56px !important; }}
+    }}
+  </style>
+</head>
+<body style="margin:0;padding:0;background-color:#f5f5f7;color:#1d1d1f;font-family:{_FONT_STACK};-webkit-font-smoothing:antialiased;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">
+    {esc_preheader}&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;
+  </div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f5f5f7;">
+    <tr>
+      <td align="center" class="one-outer-pad" style="padding:28px 12px;">
+        <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td><![endif]-->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-shell" style="max-width:600px;background-color:#ffffff;border:1px solid #e8e8ed;border-radius:16px;overflow:hidden;">
+{inner_rows_html}
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+
+def _plain_footer(*, origin: str, manage_url: str, unsubscribe_url: str) -> str:
+    return (
+        f"Join us on Discord: {DISCORD_URL}\n"
+        f"X: {X_URL} | LinkedIn: {LINKEDIN_URL} | Instagram: {INSTAGRAM_URL}\n\n"
+        f"Privacy: {origin}/privacy\n"
+        f"Manage emails: {manage_url}\n"
+        f"Unsubscribe: {unsubscribe_url}\n\n"
+        "You’re receiving this because you signed up for One.\n"
+        "Hussh\n"
+    )
+
+
+def render_collection_email(
+    template_key: TemplateKey,
+    *,
+    one_origin: str,
+    manage_url: str,
+    unsubscribe_url: str,
+) -> RenderedCollectionEmail:
+    """Render HTML and plain-text email for any template in the One Email Collection."""
+    origin = one_origin.rstrip("/")
+    footer = _footer_html(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
+
+    if template_key == "welcome_option_a":
+        subject = "Welcome to One. We’re glad you’re here."
+        preheader = "A little help for everyday life."
+        cta_url = f"{origin}/one"
+        mark_url = html.escape(f"{origin}/brand/hushh-mark.png", quote=True)
+        orbit_url = html.escape(f"{origin}/brand/welcome/pose-01-orbit-welcome.png", quote=True)
+        rows = f"""
+          <tr>
+            <td style="padding:16px 16px 0 16px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#eff6ff;border-radius:14px;">
+                <tr>
+                  <td align="center" class="one-gutter" style="padding:36px 40px 10px 40px;">
+                    <img src="{mark_url}" width="36" height="36" alt="One" style="display:block;width:36px;height:36px;border:0;border-radius:18px;" />
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" class="one-gutter" style="padding:0 40px 2px 40px;font-family:{_FONT_STACK};font-size:14px;line-height:20px;color:#6e6e73;">
+                    Welcome to
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" class="one-gutter one-welcome-wordmark" style="padding:0 40px 18px 40px;font-family:{_FONT_STACK};font-size:56px;line-height:60px;font-weight:700;letter-spacing:-0.04em;color:#1d1d1f;">
+                    One
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" class="one-gutter" style="padding:0 40px 14px 40px;font-family:{_FONT_STACK};font-size:26px;line-height:32px;font-weight:700;letter-spacing:-0.02em;color:#1d1d1f;">
+                    A little help for<br />everyday life.
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding:4px 20px 16px 20px;">
+                    <img src="{orbit_url}" width="310" alt="One waving hello" style="display:block;width:310px;max-width:100%;height:auto;border:0;" />
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" class="one-gutter" style="padding:0 40px 6px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;font-weight:500;color:#1d1d1f;">
+                    Your private Agent, here for you.
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" class="one-gutter" style="padding:0 40px 24px 40px;font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#6e6e73;">
+                    One helps with your mail, money, and more.
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" class="one-gutter" style="padding:0 40px 34px 40px;">
+                    {_pill_cta_html(cta_url, align="center")}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" class="one-gutter" style="padding:26px 40px 6px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;">
+              Start with a question.
+            </td>
+          </tr>
+          <tr>
+            <td align="center" class="one-gutter" style="padding:0 40px 26px 40px;font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#6e6e73;">
+              &ldquo;Help me reply to an email.&rdquo;
+            </td>
+          </tr>
+{footer}"""
+        text = (
+            "Welcome to One\n"
+            "A little help for everyday life.\n\n"
+            "Your private Agent, here for you.\n"
+            "One helps with your mail, money, and more.\n\n"
+            f"Open One -> {cta_url}\n\n"
+            "Start with a question:\n"
+            "“Help me reply to an email.”\n\n"
+            + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
+        )
+        return RenderedCollectionEmail(
+            template_key=template_key,
+            subject=subject,
+            preheader=preheader,
+            html_body=_shell_html(title=subject, preheader=preheader, inner_rows_html=rows),
+            text_body=text,
+            cta_url=cta_url,
+        )
+
+    if template_key == "welcome_option_b":
+        subject = "Good to have you here."
+        preheader = "Meet One, your private Agent for everyday life."
+        cta_url = f"{origin}/one"
+        pose_url = html.escape(f"{origin}/brand/welcome/pose-02-sincere.png", quote=True)
+        rows = f"""
+          <tr>
+            <td align="left" class="one-gutter" style="padding:36px 40px 26px 40px;">
+              {_wordmark_left_html(origin)}
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter one-headline" style="padding:0 40px 16px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+              Good to have you here.
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 12px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#1d1d1f;">
+              Meet One, your private Agent for everyday life.
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 24px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#6e6e73;">
+              Ask for help with an email or a money question.
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 28px 40px;">
+              {_pill_cta_html(cta_url, align="left")}
+            </td>
+          </tr>
+          <tr>
+            <td class="one-gutter" style="padding:0 40px 28px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="middle" align="left" style="font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#6e6e73;">
+                    Happy to have you with us,<br />
+                    <strong style="color:#1d1d1f;font-weight:700;">The One team</strong>
+                  </td>
+                  <td valign="middle" align="right" width="104" style="padding-left:16px;">
+                    <img src="{pose_url}" width="92" alt="One greeting you warmly" style="display:block;width:92px;height:auto;border:0;" />
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+{footer}"""
+        text = (
+            "One\n\n"
+            "Good to have you here.\n\n"
+            "Meet One, your private Agent for everyday life.\n"
+            "Ask for help with an email or a money question.\n\n"
+            f"Open One -> {cta_url}\n\n"
+            "Happy to have you with us,\n"
+            "The One team\n\n"
+            + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
+        )
+        return RenderedCollectionEmail(
+            template_key=template_key,
+            subject=subject,
+            preheader=preheader,
+            html_body=_shell_html(title=subject, preheader=preheader, inner_rows_html=rows),
+            text_body=text,
+            cta_url=cta_url,
+        )
+
+    if template_key == "gentle_reminder":
+        subject = "A little help, whenever you need it."
+        preheader = "Start with one thing you’d like a hand with."
+        cta_url = f"{origin}/one"
+        mark_url = html.escape(f"{origin}/brand/hushh-mark.png", quote=True)
+        pose_url = html.escape(f"{origin}/brand/welcome/pose-03-listening.png", quote=True)
+        rows = f"""
+          <tr>
+            <td align="center" class="one-gutter" style="padding:36px 40px 20px 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
+                <tr>
+                  <td valign="middle" style="padding-right:10px;">
+                    <img src="{mark_url}" width="32" height="32" alt="One" style="display:block;width:32px;height:32px;border:0;border-radius:16px;" />
+                  </td>
+                  <td valign="middle" style="font-family:{_FONT_STACK};font-size:32px;line-height:34px;font-weight:700;letter-spacing:-0.03em;color:#1d1d1f;">
+                    One
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" class="one-gutter" style="padding:0 40px 20px 40px;">
+              <img src="{pose_url}" width="98" alt="One listening attentively" style="display:block;width:98px;height:auto;border:0;" />
+            </td>
+          </tr>
+          <tr>
+            <td align="center" class="one-gutter one-headline" style="padding:0 40px 14px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+              Whenever you&rsquo;re ready.
+            </td>
+          </tr>
+          <tr>
+            <td align="center" class="one-gutter" style="padding:0 40px 24px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#6e6e73;max-width:360px;">
+              One can help you draft a reply when you need&nbsp;the&nbsp;words.
+            </td>
+          </tr>
+          <tr>
+            <td align="center" class="one-gutter" style="padding:0 40px 28px 40px;">
+              {_pill_cta_html(cta_url, align="center")}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 16px 12px 16px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f7f9fc;border-radius:12px;">
+                <tr>
+                  <td align="center" style="padding:18px 20px 4px 20px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;color:#6e6e73;">
+                    Try asking
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding:0 20px 18px 20px;font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:600;color:#1d1d1f;">
+                    &ldquo;Help me reply to this email.&rdquo;
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+{footer}"""
+        text = (
+            "One\n\n"
+            "Whenever you’re ready.\n"
+            "One can help you draft a reply when you need the words.\n\n"
+            f"Open One -> {cta_url}\n\n"
+            "Try asking:\n"
+            "“Help me reply to this email.”\n\n"
+            + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
+        )
+        return RenderedCollectionEmail(
+            template_key=template_key,
+            subject=subject,
+            preheader=preheader,
+            html_body=_shell_html(title=subject, preheader=preheader, inner_rows_html=rows),
+            text_body=text,
+            cta_url=cta_url,
+        )
+
+    if template_key == "feature_mail":
+        subject = "A little help with your next reply."
+        preheader = "Tell One what to say. Get a draft to review."
+        cta_url = f"{origin}/one/email"
+        icon_mail = html.escape(f"{origin}/brand/welcome/icon-mail.png", quote=True)
+        pose_url = html.escape(f"{origin}/brand/welcome/pose-04-typing.png", quote=True)
+        rows = f"""
+          <tr>
+            <td align="left" class="one-gutter" style="padding:36px 40px 22px 40px;">
+              {_wordmark_left_html(origin)}
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 10px 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="middle" style="padding-right:8px;">
+                    <img src="{icon_mail}" width="18" height="18" alt="Mail" style="display:block;width:18px;height:18px;border:0;" />
+                  </td>
+                  <td valign="middle" style="font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:#c83b5e;">
+                    Mail
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter one-headline" style="padding:0 40px 16px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+              Find the right words.
+            </td>
+          </tr>
+          <tr>
+            <td class="one-gutter" style="padding:0 40px 20px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="middle" align="left" style="font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#51545b;padding-right:16px;">
+                    Tell One what you want to say, and get a draft to&nbsp;review.
+                  </td>
+                  <td valign="middle" align="right" width="104">
+                    <img src="{pose_url}" width="96" alt="One typing a reply" style="display:block;width:96px;height:auto;border:0;" />
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 8px 40px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:#51545b;">
+              For example
+            </td>
+          </tr>
+          <tr>
+            <td align="right" class="one-gutter" style="padding:0 40px 12px 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="right" style="width:82%;max-width:360px;background-color:#e9f2ff;border-radius:14px;">
+                <tr>
+                  <td align="left" style="padding:14px 18px;font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#1d1d1f;">
+                    &ldquo;Ask for more time.&rdquo;
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 24px 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left" style="width:92%;max-width:420px;background-color:#f4f4f6;border-radius:14px;">
+                <tr>
+                  <td align="left" style="padding:14px 18px 4px 18px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:#6e6e73;">
+                    One&rsquo;s draft
+                  </td>
+                </tr>
+                <tr>
+                  <td align="left" style="padding:0 18px 16px 18px;font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#1d1d1f;">
+                    Could I send this tomorrow? Thanks for your&nbsp;patience.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 28px 40px;">
+              {_pill_cta_html(cta_url, align="left")}
+            </td>
+          </tr>
+{footer}"""
+        text = (
+            "One · Mail\n\n"
+            "Find the right words.\n"
+            "Tell One what you want to say, and get a draft to review.\n\n"
+            "For example:\n"
+            "“Ask for more time.”\n\n"
+            "One’s draft:\n"
+            "Could I send this tomorrow? Thanks for your patience.\n\n"
+            f"Open One -> {cta_url}\n\n"
+            + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
+        )
+        return RenderedCollectionEmail(
+            template_key=template_key,
+            subject=subject,
+            preheader=preheader,
+            html_body=_shell_html(title=subject, preheader=preheader, inner_rows_html=rows),
+            text_body=text,
+            cta_url=cta_url,
+        )
+
+    if template_key == "product_highlights":
+        subject = "A few things to try with One."
+        preheader = "Mail, money, and more. Start with what matters to you."
+        cta_url = f"{origin}/one"
+        orbit_url = html.escape(f"{origin}/brand/welcome/pose-06-orbit-highlights.png", quote=True)
+        loc_url = html.escape(f"{origin}/one/location", quote=True)
+        mail_url = html.escape(f"{origin}/one/email", quote=True)
+        fin_url = html.escape(f"{origin}/one", quote=True)
+        rows = f"""
+          <tr>
+            <td align="left" class="one-gutter" style="padding:36px 40px 22px 40px;">
+              {_wordmark_left_html(origin)}
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter one-headline" style="padding:0 40px 10px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+              More ways One can help.
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 16px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#6e6e73;">
+              Start with what matters to you.
+            </td>
+          </tr>
+          <tr>
+            <td align="center" class="one-gutter" style="padding:4px 40px 20px 40px;">
+              <img src="{orbit_url}" width="290" alt="More ways One can help" style="display:block;width:290px;max-width:100%;height:auto;border:0;" />
+            </td>
+          </tr>
+          <tr>
+            <td class="one-gutter" style="padding:0 40px 24px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="padding:12px 0;border-bottom:1px solid #ededf0;">
+                    <a href="{loc_url}" style="text-decoration:none;display:block;">
+                      <div style="font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;margin-bottom:3px;">Location</div>
+                      <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#6e6e73;">Share where you are with people you trust.</div>
+                    </a>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:12px 0;border-bottom:1px solid #ededf0;">
+                    <a href="{mail_url}" style="text-decoration:none;display:block;">
+                      <div style="font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;margin-bottom:3px;">Mail</div>
+                      <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#6e6e73;">Find the words for your next reply.</div>
+                    </a>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:12px 0;">
+                    <a href="{fin_url}" style="text-decoration:none;display:block;">
+                      <div style="font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;margin-bottom:3px;">Finance</div>
+                      <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#6e6e73;">Understand your money in plain English.</div>
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 28px 40px;">
+              {_pill_cta_html(cta_url, align="left")}
+            </td>
+          </tr>
+{footer}"""
+        text = (
+            "One\n\n"
+            "More ways One can help.\n"
+            "Start with what matters to you.\n\n"
+            f"- Location — Share where you are with people you trust: {origin}/one/location\n"
+            f"- Mail — Find the words for your next reply: {origin}/one/email\n"
+            f"- Finance — Understand your money in plain English: {origin}/one\n\n"
+            f"Open One -> {cta_url}\n\n"
+            + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
+        )
+        return RenderedCollectionEmail(
+            template_key=template_key,
+            subject=subject,
+            preheader=preheader,
+            html_body=_shell_html(title=subject, preheader=preheader, inner_rows_html=rows),
+            text_body=text,
+            cta_url=cta_url,
+        )
+
+    spec = _SPECIALIST_SPECS.get(template_key)
+    if spec is None:
+        raise ValueError(f"Unsupported One Email Collection template: {template_key}")
+
+    cta_url = f"{origin}{spec.cta_path}"
+    icon_url = html.escape(f"{origin}/brand/welcome/{spec.icon_file}", quote=True)
+    pose_url = html.escape(f"{origin}/brand/welcome/{spec.pose_file}", quote=True)
+    esc_eyebrow = html.escape(spec.eyebrow)
+    esc_body = html.escape(spec.body)
+    esc_prompt = html.escape(spec.prompt)
+    esc_pose_alt = html.escape(spec.pose_alt, quote=True)
+    headline_plain = spec.headline.replace("<br>", " ").replace("<br />", " ")
+
+    if spec.navy_header:
+        header_rows = f"""
+          <tr>
+            <td style="padding:16px 16px 24px 16px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#0f2a42;border-radius:14px;">
+                <tr>
+                  <td align="left" class="one-gutter" style="padding:28px 28px 20px 28px;">
+                    {_wordmark_left_html(origin, dark=True)}
+                  </td>
+                </tr>
+                <tr>
+                  <td align="left" class="one-gutter" style="padding:0 28px 8px 28px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:{spec.eyebrow_color};">
+                    {esc_eyebrow}
+                  </td>
+                </tr>
+                <tr>
+                  <td align="left" class="one-gutter one-headline" style="padding:0 28px 30px 28px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#ffffff;">
+                    {spec.headline}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>"""
+    else:
+        header_rows = f"""
+          <tr>
+            <td align="left" class="one-gutter" style="padding:36px 40px 22px 40px;">
+              {_wordmark_left_html(origin)}
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 10px 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="middle" style="padding-right:8px;">
+                    <img src="{icon_url}" width="18" height="18" alt="{esc_eyebrow}" style="display:block;width:18px;height:18px;border:0;" />
+                  </td>
+                  <td valign="middle" style="font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:{spec.eyebrow_color};">
+                    {esc_eyebrow}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter one-headline" style="padding:0 40px 16px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+              {spec.headline}
+            </td>
+          </tr>"""
+
+    rows = f"""{header_rows}
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 22px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#1d1d1f;">
+              {esc_body}
+            </td>
+          </tr>
+          <tr>
+            <td class="one-gutter" style="padding:0 40px 26px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="top" width="34" style="padding-top:2px;padding-right:12px;">
+                    <img src="{icon_url}" width="24" height="24" alt="{esc_eyebrow}" style="display:block;width:24px;height:24px;border:0;" />
+                  </td>
+                  <td valign="middle" align="left" style="padding-right:16px;">
+                    <div style="font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:#6e6e73;margin-bottom:4px;">
+                      Try asking
+                    </div>
+                    <div style="font-family:{_FONT_STACK};font-size:18px;line-height:25px;font-weight:500;color:#1d1d1f;">
+                      {esc_prompt}
+                    </div>
+                  </td>
+                  <td valign="middle" align="right" width="104">
+                    <img src="{pose_url}" width="94" alt="{esc_pose_alt}" style="display:block;width:94px;height:auto;border:0;" />
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 28px 40px;">
+              {_pill_cta_html(cta_url, align="left")}
+            </td>
+          </tr>
+{footer}"""
+
+    text = (
+        f"One · {spec.eyebrow}\n\n"
+        f"{headline_plain}\n"
+        f"{spec.body}\n\n"
+        "Try asking:\n"
+        f"{spec.prompt}\n\n"
+        f"Open One -> {cta_url}\n\n"
+        + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
+    )
+    return RenderedCollectionEmail(
+        template_key=template_key,
+        subject=spec.subject,
+        preheader=spec.preheader,
+        html_body=_shell_html(title=spec.subject, preheader=spec.preheader, inner_rows_html=rows),
+        text_body=text,
+        cta_url=cta_url,
+    )
