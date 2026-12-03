@@ -1,0 +1,18 @@
+/* The compact detail for a one-time meeting, on the app's own tokens so light and dark follow the theme. */
+.info { display: grid; gap: .25rem; min-width: 0; padding: .35rem 1rem .1rem; border-radius: 16px; background: color-mix(in srgb, var(--app-accent) 11%, transparent); font-family: var(--font-app-body), Inter, system-ui, sans-serif; }
+.info dl { display: grid; margin: 0; }
+.row { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); align-items: center; gap: .85rem; min-height: 72px; padding: .55rem 0; border-top: 1px solid color-mix(in srgb, var(--app-secondary-label) 22%, transparent); }
+.row:first-child { border-top: 0; }
+.icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 10px; background: color-mix(in srgb, var(--app-accent) 14%, transparent); color: var(--app-accent); }
+.icon svg { width: 1.2rem; height: 1.2rem; }
+.row dt { color: var(--app-secondary-label); font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); }
+.row dd { display: grid; gap: .1rem; margin: 0; color: var(--app-label, inherit); font-size: 17px; font-weight: 500; line-height: 24px; overflow-wrap: anywhere; }
+.row dd small { color: var(--app-secondary-label); font-size: var(--profile-type-label-size, 14px); font-weight: 400; line-height: 21px; }
+.ended { margin-inline-start: .6rem; color: var(--app-secondary-label); font-size: var(--profile-type-label-size, 14px); font-weight: 500; }
+.agenda { border-top: 1px solid color-mix(in srgb, var(--app-secondary-label) 22%, transparent); }
+.agenda summary { display: flex; align-items: center; gap: .5rem; min-height: 56px; color: var(--app-accent); font-size: 18px; font-weight: 600; cursor: pointer; list-style: none; }
+.agenda summary::-webkit-details-marker { display: none; }
+.agenda summary::before { content: ""; flex: none; width: 0; height: 0; border-block: 5px solid transparent; border-inline-start: 8px solid currentColor; transition: transform 140ms ease; }
+.agenda[open] > summary::before { transform: rotate(90deg); }
+.agenda p { margin: 0; padding: 0 0 1rem; color: var(--app-label, inherit); font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .agenda summary::before { transition: none; } }

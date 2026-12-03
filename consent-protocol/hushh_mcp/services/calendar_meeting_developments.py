@@ -19,6 +19,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
 from pathlib import Path
@@ -32,6 +34,13 @@ from hushh_mcp.services.calendar_meeting_evidence import check_items, normalize_
 GENE_ID = "agent_calendar_meeting_developments"
 MAX_EARLIER = 2
 MAX_KNOWN = 20
+# The lead and each change are shown as a one or two line summary.
+SUMMARY_MAX_CHARS = 180
+# An unchanged occurrence is not read by the model again. Answers live in this process only, are keyed
+# by owner and by the exact prompt (names, note passages, tracked obligations), and expire.
+_ANSWER_TTL_SECONDS = 30 * 60
+_ANSWER_MAX_ENTRIES = 128
+_ANSWERS: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 
 
 class DevelopmentsUnavailable(RuntimeError):
@@ -40,7 +49,9 @@ class DevelopmentsUnavailable(RuntimeError):
 
 class Cited(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    text: str = Field(min_length=1, max_length=300)
+    # Parsed leniently: a wordy answer is shortened to its leading sentences by ``concise`` rather than
+    # rejected whole, so one long sentence cannot take the other findings with it.
+    text: str = Field(min_length=1, max_length=600)
     passage_id: str = Field(min_length=1, max_length=80)
     quote: str = Field(min_length=1, max_length=400)
 
@@ -81,6 +92,24 @@ Runner = Callable[[str], Awaitable[dict[str, Any]]]
 def _gene() -> Any:
     manifest = ManifestLoader.load(str(Path(__file__).parents[1] / "agents/calendar/agent.yaml"))
     return next(child for child in manifest.subagents if child.id == GENE_ID)
+
+
+def concise(text: str, limit: int = SUMMARY_MAX_CHARS) -> str | None:
+    """The text if it fits a short summary, else its leading whole sentences that do; never a cut word.
+
+    A sentence is never trimmed mid-way, so what is shown is still exactly what the model wrote and
+    what the evidence check saw. ``None`` when not even the first sentence fits.
+    """
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat or None
+    kept = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", flat):
+        candidate = f"{kept} {sentence}".strip()
+        if len(candidate) > limit:
+            break
+        kept = candidate
+    return kept or None
 
 
 def viewer_names(
@@ -190,17 +219,24 @@ def verify(
         )
         return result["accepted"][0] if result["accepted"] else None
 
+    def shortened(item: Cited) -> Cited | None:
+        """The finding with its text cut to leading whole sentences, checked as shown."""
+        short = concise(item.text)
+        return item.model_copy(update={"text": short}) if short else None
+
     lead = None
-    if out.lead and (found := checked("decision", out.lead)):
+    short_lead = shortened(out.lead) if out.lead else None
+    if short_lead and (found := checked("decision", short_lead)):
         lead = {
             "text": found["text"],
             "quote": found["quote"],
-            "source": _reference(current, here[out.lead.passage_id]),
+            "source": _reference(current, here[short_lead.passage_id]),
         }
 
     changes = []
     for change in out.changes:
-        found = checked("decision", change)
+        short_change = shortened(change)
+        found = checked("decision", short_change) if short_change else None
         prior = before.get(change.previous_passage_id or "")
         if (
             not found
@@ -263,6 +299,34 @@ async def _run_gene(prompt: str, *, owner_id: str, operation_id: str) -> dict[st
     return result.model_dump() if isinstance(result, BaseModel) else dict(result)
 
 
+def _answer_key(owner_id: str, prompt: str) -> str:
+    return hashlib.sha256(f"{owner_id}\x1f{prompt}".encode()).hexdigest()
+
+
+def _remembered(owner_id: str, prompt: str) -> DevelopmentsOut | None:
+    key = _answer_key(owner_id, prompt)
+    held = _ANSWERS.get(key)
+    if held is None:
+        return None
+    stored_at, payload = held
+    if time.monotonic() - stored_at > _ANSWER_TTL_SECONDS:
+        _ANSWERS.pop(key, None)
+        return None
+    _ANSWERS.move_to_end(key)
+    return DevelopmentsOut.model_validate(payload)
+
+
+def _remember(owner_id: str, prompt: str, out: DevelopmentsOut) -> None:
+    while len(_ANSWERS) >= _ANSWER_MAX_ENTRIES:
+        _ANSWERS.popitem(last=False)
+    _ANSWERS[_answer_key(owner_id, prompt)] = (time.monotonic(), out.model_dump())
+
+
+def reset_developments_answers() -> None:
+    """Forget every remembered answer, for tests and for a model or manifest change."""
+    _ANSWERS.clear()
+
+
 async def compose_developments(
     *,
     owner_id: str,
@@ -278,13 +342,18 @@ async def compose_developments(
     if not current.passages:
         return {"lead": None, "changes": [], "followups": [], "model_ran": False}
     prompt = prompt_for(names, current, earlier, known)
+    remembered = _remembered(owner_id, prompt)
     try:
-        raw = (
-            await runner(prompt)
-            if runner
-            else await _run_gene(prompt, owner_id=owner_id, operation_id=operation_id)
-        )
-        out = DevelopmentsOut.model_validate(raw)
+        if remembered is not None:
+            out = remembered
+        else:
+            raw = (
+                await runner(prompt)
+                if runner
+                else await _run_gene(prompt, owner_id=owner_id, operation_id=operation_id)
+            )
+            out = DevelopmentsOut.model_validate(raw)
+            _remember(owner_id, prompt, out)
     except Exception as exc:
         raise DevelopmentsUnavailable("The notes could not be read into findings") from exc
     return {
@@ -297,12 +366,14 @@ async def compose_developments(
             earlier=earlier[:MAX_EARLIER],
             known=known[:MAX_KNOWN],
         ),
-        "model_ran": True,
+        "model_ran": remembered is None,
     }
 
 
 __all__ = [
     "DevelopmentsUnavailable",
+    "concise",
+    "reset_developments_answers",
     "Occurrence",
     "compose_developments",
     "names_viewer",

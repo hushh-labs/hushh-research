@@ -400,11 +400,14 @@ subagents:
 
       Return:
       - lead: the single most important decision or outcome in the current notes, with
-        its passage_id and a quote copied exactly from that passage. Null if none.
+        its passage_id and a quote copied exactly from that passage. Null if none. Write
+        it as one or two short plain sentences, under 150 characters, that a person can
+        read at a glance. Say what was decided or what is now true, with no preamble.
       - changes: what the current notes say that differs from or moves on from an
         earlier occurrence. Each cites the current passage_id and quote, and the earlier
         occurrence's passage_id and quote it moves on from. Omit a change you cannot
-        cite on both sides.
+        cite on both sides. Each change text is one short sentence under 150 characters
+        that stands on its own, such as what has now passed, been fixed or been decided.
       - followups: action items the current notes assign to the viewer. Include one only
         when the passage names the viewer, and give owner_quote as the exact words that
         name them. Set due_quote to the exact words stating a deadline, or null. If the

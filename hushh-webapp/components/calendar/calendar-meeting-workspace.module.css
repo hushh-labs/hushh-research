@@ -1,4 +1,4 @@
-/* The meeting workspace inside the meeting detail: notes and recording for one exact occurrence.
+/* The meeting workspace of a recurring meeting: notes and recording for one exact occurrence.
    It follows the approved Schedule design on the app's own tokens, so light and dark come from the theme. */
 .workspace { display: grid; gap: .85rem; min-width: 0; font-family: var(--font-app-body), Inter, system-ui, sans-serif; }
 .when { margin: 0; padding: .85rem 1rem; border-radius: 14px; background: color-mix(in srgb, var(--app-accent) 11%, transparent); color: var(--app-label, inherit); font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); overflow-wrap: anywhere; }
@@ -6,13 +6,14 @@
 .switch button { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: 0 .1rem; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--app-secondary-label); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
 .switch button[aria-pressed="true"] { color: var(--app-accent); border-bottom-color: var(--app-accent); }
 .switch svg { width: 1rem; height: 1rem; flex: none; }
-.dates { display: flex; flex-wrap: wrap; gap: .4rem; }
-.dateChip { min-height: 44px; padding: 0 .85rem; border: 0; border-radius: 13px; background: transparent; color: var(--app-secondary-label); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 500; }
+.heading { --foundation-headline-size: 20px; --foundation-headline-line: 28px; --foundation-headline-weight: 600; margin: 0; color: var(--app-accent); font-size: 20px; font-weight: 600; line-height: 28px; }
+/* About three dates fit; the strip scrolls sideways inside itself, snapping, and never wraps. */
+.strip { position: relative; display: flex; gap: .5rem; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+.strip::-webkit-scrollbar { display: none; }
+.dateChip { flex: 0 0 max(96px, calc((100% - 1rem) / 3)); min-height: 44px; padding: 0 .5rem; border: 0; border-radius: 13px; background: transparent; color: var(--app-secondary-label); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; scroll-snap-align: center; }
 .dateChip[aria-pressed="true"] { background: color-mix(in srgb, var(--app-accent) 14%, transparent); color: var(--app-accent); }
-.older, .thread, .source { border: 0; }
-.older summary, .thread summary, .source summary { list-style: none; display: flex; align-items: center; gap: .4rem; min-height: 44px; color: var(--app-accent); font-size: var(--profile-type-label-size, 14px); font-weight: 600; cursor: pointer; }
-.older summary { color: var(--app-secondary-label); }
-.older[open] > .dates { padding-bottom: .4rem; }
+.source { border: 0; }
+.source summary { list-style: none; display: flex; align-items: center; gap: .4rem; min-height: 44px; color: var(--app-accent); font-size: var(--profile-type-label-size, 14px); font-weight: 600; cursor: pointer; }
 .panel { display: grid; gap: .8rem; min-width: 0; }
 .summary { display: grid; gap: .75rem; border-top: 1px solid color-mix(in srgb, var(--app-secondary-label) 28%, transparent); padding-top: .8rem; }
 .summaryLabel { display: flex; align-items: center; gap: .45rem; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
@@ -24,19 +25,31 @@
 .task p { margin: 0; font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); overflow-wrap: anywhere; }
 .task button { flex: none; min-height: 44px; padding: 0 .1rem; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
 .task button:disabled { opacity: .6; }
-.thread ol { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
-.thread li { display: grid; gap: .1rem; }
-.thread li button { justify-self: start; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-size: var(--profile-type-description-size, 12px); font-weight: 600; }
-.thread li p { margin: 0; font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); overflow-wrap: anywhere; }
-.document { display: grid; gap: .5rem; padding: .25rem 0 .5rem; }
-.document p { margin: 0; font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); overflow-wrap: anywhere; white-space: pre-wrap; }
 .empty { margin: 0; padding: .35rem 0; color: var(--app-secondary-label); font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); }
 .fileStack { display: grid; gap: .6rem; }
 .upcoming { display: grid; gap: .35rem; }
 .next { display: flex; align-items: center; justify-content: space-between; gap: .75rem; width: 100%; min-height: 48px; padding: 0 1rem; border: 0; border-radius: 14px; background: color-mix(in srgb, var(--app-accent) 11%, transparent); color: var(--app-accent); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
 .next span:last-child { display: inline-flex; align-items: center; gap: .25rem; font-weight: 600; }
 .next svg { width: 1rem; height: 1rem; }
-.older summary::-webkit-details-marker, .thread summary::-webkit-details-marker, .source summary::-webkit-details-marker { display: none; }
-.older summary::before, .thread summary::before, .source summary::before { content: ""; flex: none; width: 0; height: 0; border-block: 4.5px solid transparent; border-inline-start: 7px solid currentColor; transition: transform 140ms ease; }
-.older[open] > summary::before, .thread[open] > summary::before, .source[open] > summary::before { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .older summary::before, .thread summary::before, .source summary::before { transition: none; } }
+.source summary::-webkit-details-marker { display: none; }
+.source summary::before { content: ""; flex: none; width: 0; height: 0; border-block: 4.5px solid transparent; border-inline-start: 7px solid currentColor; transition: transform 140ms ease; }
+.source[open] > summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .source summary::before { transition: none; } }
+
+/* The original notes files: one tap downloads where Google allows it, otherwise opens. */
+.fileList { display: grid; gap: .4rem; margin: 0; padding: 0 0 .4rem; list-style: none; }
+.fileRow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .75rem; width: 100%; min-height: 56px; padding: .45rem .85rem; border: 0; border-radius: 14px; background: color-mix(in srgb, var(--app-accent) 8%, transparent); color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.fileIcon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: color-mix(in srgb, var(--app-accent) 16%, transparent); color: var(--app-accent); }
+.fileIcon svg { width: 1.1rem; height: 1.1rem; }
+.fileName { display: grid; min-width: 0; }
+.fileName strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--profile-type-label-size, 14px); font-weight: 600; }
+.fileName small { color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); }
+.fileAction { width: 1.2rem; height: 1.2rem; color: var(--app-accent); }
+/* The selected occurrence's recording, in Google's own player. */
+.player { display: grid; gap: .6rem; margin: 0; }
+.player figcaption { display: grid; gap: .1rem; }
+.player figcaption strong { font-size: 17px; font-weight: 600; line-height: 24px; }
+.player figcaption small { color: var(--app-secondary-label); font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); }
+.playerFrame { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 14px; background: #0b1a33; color: #cfd8e8; font-size: var(--profile-type-label-size, 14px); }
+.openRecording { display: inline-flex; align-items: center; gap: .35rem; justify-self: start; min-height: 44px; padding: 0 .1rem; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-size: var(--profile-type-label-size, 14px); font-weight: 600; cursor: pointer; }
+.openRecording svg { width: 1rem; height: 1rem; }
