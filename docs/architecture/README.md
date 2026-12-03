@@ -6,6 +6,14 @@ Start with [how the system works](system.md), then jump directly to the module t
 
 ## Visual Map
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/one-how-it-works-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="../assets/brand/one-how-it-works-light.png" />
+    <img alt="How hussh One protects your information across Your Device, Isolated Agent One, and Approved Services" src="../assets/brand/one-how-it-works-light.png" width="100%" />
+  </picture>
+</p>
+
 ```mermaid
 flowchart TB
   clients["Owner Devices<br/>Web · iOS · Android · Local Replica"]
