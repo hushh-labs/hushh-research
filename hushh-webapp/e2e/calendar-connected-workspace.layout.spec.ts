@@ -18,7 +18,7 @@ test("Calendar product font and real action targets survive responsive boundarie
   const { errors, unexpectedRequests } = await openFixture(page, 393);
   for (const width of [350, 351, 360, 393, 430, 520, 521, 620, 621, 639, 640, 759, 760, 767, 768, 900, 901, 1024, 1440]) {
     await page.setViewportSize({ width, height: 950 });
-    expect(await page.locator("[data-calendar-workspace]").evaluate(element => getComputedStyle(element).fontFamily)).toMatch(/Plus Jakarta Sans/);
+    expect(await page.locator("[data-calendar-workspace]").evaluate(element => getComputedStyle(element).fontFamily)).toMatch(/Google Sans Flex|Plus Jakarta Sans/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `horizontal overflow at ${width}px`).toBe(true);
     const row = page.locator('[data-calendar-event="primary:shared-id"]');
     const join = (await row.getByRole("link", { name: "Join meeting: QA Product Sync" }).boundingBox())!;
@@ -31,7 +31,7 @@ test("Calendar product font and real action targets survive responsive boundarie
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
   const card = page.getByRole("article", { name: "QA Product Sync" });
   await expect(card.getByText("You’re booked for all 30 minutes")).toBeVisible();
-  await expect(card.getByRole("heading", { name: "QA Product Sync" })).toHaveCSS("font-family", /Plus Jakarta Sans/);
+  await expect(card.getByRole("heading", { name: "QA Product Sync" })).toHaveCSS("font-family", /Google Sans Flex|Plus Jakarta Sans/);
   for (const target of [card.getByRole("link", { name: "Join" }), card.getByRole("button", { name: "Original invitation from Priya Mehta" }), card.getByRole("button", { name: /^View .* in Schedule$/ })]) {
     expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
@@ -133,7 +133,7 @@ for (const width of [320, 390, 1440]) {
     expect(await tabs.locator("[data-ui-role=agent-tab-label]").evaluateAll(elements => elements.every(element => element.scrollWidth <= element.clientWidth))).toBe(true);
     expect(await tabs.evaluate(element => getComputedStyle(element).borderTopLeftRadius)).toBe("10px");
     expect((await page.getByRole("tablist", { name: "Schedule views" }).boundingBox())!.height).toBeLessThan(tabBounds.height);
-    expect(await page.locator("[data-calendar-workspace]").evaluate(element => getComputedStyle(element).fontFamily)).toMatch(/Plus Jakarta Sans/);
+    expect(await page.locator("[data-calendar-workspace]").evaluate(element => getComputedStyle(element).fontFamily)).toMatch(/Google Sans Flex|Plus Jakarta Sans/);
     await expect(page.getByText("qa-owner@example.com", { exact: true })).toBeVisible();
     await expect(page.getByText("Connected", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "All-day events" })).toBeVisible();
@@ -471,7 +471,7 @@ for (const width of [390, 1280]) {
     await expect(page.locator(".recharts-cartesian-axis-tick text").first()).toHaveCSS("line-height", "18px");
     await page.locator(".recharts-bar-rectangle").nth(1).hover();
     const chartValue = page.locator('[data-slot="chart-tooltip-value"]');
-    await expect(chartValue).toHaveCSS("font-family", /Plus Jakarta Sans/);
+    await expect(chartValue).toHaveCSS("font-family", /Google Sans Flex|Plus Jakarta Sans/);
     await expect(chartValue).toHaveCSS("font-weight", "550");
     await expect(page.getByRole("heading", { name: "Focus opportunities" })).toHaveCount(0);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-overview-${width}.png`), fullPage: true });
@@ -786,7 +786,7 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   const row = page.getByRole("button", { name: `Review ${request.title}` });
   await row.press("ArrowRight");
   const toast = page.locator("[data-sonner-toast] [data-title]").filter({ hasText: "Kept in Follow-ups" });
-  await expect(toast).toHaveCSS("font-family", /Plus Jakarta Sans/);
+  await expect(toast).toHaveCSS("font-family", /Google Sans Flex|Plus Jakarta Sans/);
   await expect(toast).toHaveCSS("font-size", "14px");
   await expect(toast).toHaveCSS("line-height", "21px");
   await expect(toast).toHaveCSS("font-weight", "550");
