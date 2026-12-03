@@ -81,7 +81,6 @@
       "config/protected-behaviors.json",
       "config/runtime-capacity.json",
       "config/release-cadence.json",
-      "config/release-version.json",
       ".github/CODEOWNERS",
       "AGENTS.md",
       ".agents/instructions.md",
@@ -124,7 +123,8 @@
       "consent-protocol/db/firebase_erasure_adoption.py",
       "consent-protocol/db/legacy_cloud_removal_adoption.py",
       ".agents/skills/skill-authoring/",
-      ".agents/skills/"
+      ".agents/skills/",
+      "config/release-version.json"
     ],
     "require_code_owner_reviews": true,
     "restrict_writes_to_merge_users": false,
@@ -214,7 +214,6 @@
       "config/protected-behaviors.json",
       "config/runtime-capacity.json",
       "config/release-cadence.json",
-      "config/release-version.json",
       ".github/CODEOWNERS",
       "AGENTS.md",
       ".agents/instructions.md",
@@ -252,7 +251,8 @@
       "consent-protocol/db/firebase_erasure_adoption.py",
       "consent-protocol/db/legacy_cloud_removal_adoption.py",
       ".agents/skills/skill-authoring/",
-      ".agents/skills/"
+      ".agents/skills/",
+      "config/release-version.json"
     ],
     "require_code_owner_reviews": true
   },
