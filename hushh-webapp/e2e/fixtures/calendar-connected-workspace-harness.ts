@@ -191,6 +191,12 @@ export async function openFixture(page: Page, width: number, locked = false, var
         accounts: perDay[0]!.accounts.map((account, index) => ({ account_id: account.account_id, google_email: account.google_email, connection_status: "connected", status: "complete", unreadable_calendars: [],
           events: perDay.flatMap((day, offset) => day.accounts[index]!.events.map(event => ({ ...event, id: `${event.id}-${days[offset]}` }))) })) } });
     }
+    // One's brief and the notes workspace answer from the facts they are sent, the way the real routes check them.
+    if (boardMode && routePath.endsWith("/schedule/brief")) {
+      const overlaps = (body.overlaps as string[][] | undefined) ?? [];
+      return route.fulfill({ json: { model_ran: true, items: overlaps.length ? [{ kind: "overlap", headline: "Decide which meeting to keep", detail: "Both need you in the room.", meeting_refs: overlaps[0] }] : [] } });
+    }
+    if (boardMode && routePath.endsWith("/meetings/workspace")) return route.fulfill({ json: { event: {}, availability: null, discovery: "checked", complete: true, has_notes: false, occurrence_ref: null, earlier_dates: [], original: null, developments: null } });
     if (boardMode && routePath.endsWith("/meetings")) return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, date: body.date, time_zone: body.time_zone, account_id: body.account_id, limitations: [], checked_events: 0, meetings: [], meeting_file_access: "ready" } });
     if (boardMode && routePath.endsWith("/board/day")) {
       return route.fulfill({ json: { ...calendarBoardDayFixture({
@@ -297,9 +303,8 @@ export async function openFixture(page: Page, width: number, locked = false, var
   expect(page.url()).toBe(`https://calendar-fixture.test/calendar-connected-fixture${query}`);
   await expect(page).toHaveTitle("Connected Calendar QA");
   await awaitProductFont(page);
-  // The Schedule shows its own Calendar heading; the single-account fallback keeps the hidden one.
-  if (boardMode) await expect(page.getByRole("heading", { name: "Calendar", exact: true }), `Calendar fixture render errors: ${errors.join("; ")}`).toBeVisible();
-  else await expect(page.getByRole("heading", { name: "Calendar", exact: true, hidden: true }), `Calendar fixture render errors: ${errors.join("; ")}`).toHaveClass(/sr-only/);
+  // The app's top bar names the screen, so the page keeps one visually hidden Calendar heading.
+  await expect(page.getByRole("heading", { name: "Calendar", exact: true, hidden: true }), `Calendar fixture render errors: ${errors.join("; ")}`).toHaveClass(/sr-only/);
   if (!locked && variant !== "empty") await expect(page.getByRole("button", { name: boardMode ? /^QA Design Review/ : /^QA Product Sync/ }).first()).toBeVisible();
   return { errors, unexpectedRequests, calls, failMail: () => { mailFailure = true; }, failAvailability: (failed = true) => { failAvailability = failed; },
     holdSchedule: () => {

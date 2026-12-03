@@ -260,6 +260,23 @@ class PodGoogleConnections:
             *sorted(held.granted_scopes),
         )
 
+    async def read_calendar_grant_identity(
+        self, *, user_id: str, account_id: str = "default"
+    ) -> Any:
+        """The agent's own Calendar login as the one grant a meeting read is checked against."""
+        from hushh_mcp.services.google_calendar_meeting_grant import (  # noqa: PLC0415
+            CalendarGrantIdentity,
+        )
+
+        if account_id != self._account_id:
+            return None
+        binding = await self.read_grant_binding(user_id=user_id, service="calendar")
+        held = self._owner_credential(user_id, "calendar")
+        subject = held.account_subject if held else None
+        if not binding or not subject:
+            return None
+        return CalendarGrantIdentity(user_id, account_id, str(subject), binding)
+
     async def has_service_scope(self, *, user_id: str, service: str, scope: str) -> bool:
         held = self._owner_credential(user_id, service)
         return bool(

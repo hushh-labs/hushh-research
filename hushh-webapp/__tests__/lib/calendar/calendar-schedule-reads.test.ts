@@ -8,7 +8,7 @@ vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
   privateScheduleRead: mocks.private, GoogleCalendarService: { boardDay: mocks.boardDay },
 }));
 
-import { readPrivateEventDetail, readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
+import { privateMeetingFileLink, readMeetingWorkspace, readPrivateEventDetail, readPrivateMeetingFiles, readScheduleBrief, readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
 
 const auth = { firebaseIdToken: "token" };
 const day = { date: "2026-11-25", timeZone: "Asia/Kolkata", durationMinutes: 15 as const };
@@ -58,5 +58,51 @@ describe("one Schedule read for either hosting", () => {
   it("opens a private meeting only when the agent returns that exact meeting", async () => {
     mocks.private.mockResolvedValue({ event: { ...event, id: "b".repeat(64) }, detail: { attendees: [] } });
     await expect(readPrivateEventDetail({ ...auth, id: event.id, date: day.date, timeZone: day.timeZone })).rejects.toMatchObject({ reasonCode: "calendar_invalid_response" });
+  });
+
+  it("asks the same brief of the shared hub or the owner's own agent, and refuses an over-long or malformed answer", async () => {
+    const facts = { date: day.date, time_zone: day.timeZone, meetings: [], overlaps: [], tasks: [], prep_sources: [] };
+    mocks.custody.mockResolvedValue(false);
+    mocks.scheduleRead.mockResolvedValue({ model_ran: true, items: [] });
+    await readScheduleBrief({ ...auth, facts });
+    expect(mocks.scheduleRead).toHaveBeenCalledWith("schedule/brief", facts, expect.anything());
+    mocks.custody.mockResolvedValue(true);
+    mocks.private.mockResolvedValue({ model_ran: true, items: [] });
+    await readScheduleBrief({ ...auth, facts });
+    expect(mocks.private).toHaveBeenCalledWith("calendar/schedule/brief", facts, expect.anything());
+    const item = { kind: "overlap", headline: "x", detail: "" };
+    mocks.private.mockResolvedValue({ model_ran: true, items: [item, item, item, item] });
+    await expect(readScheduleBrief({ ...auth, facts })).rejects.toMatchObject({ reasonCode: "calendar_invalid_response" });
+    mocks.private.mockResolvedValue({ model_ran: true, items: [{ kind: "invented", headline: "x" }] });
+    await expect(readScheduleBrief({ ...auth, facts })).rejects.toMatchObject({ reasonCode: "calendar_invalid_response" });
+  });
+
+  it("names a meeting by its keyed id for a private agent and by its exact calendar and event for the shared hub", async () => {
+    const current = { event: { ...event, id: "a".repeat(64) }, date: day.date, timeZone: day.timeZone, accountId: "default" };
+    const earlier = { event: { ...event, id: "b".repeat(64) }, date: "2026-11-24", timeZone: day.timeZone, accountId: "default" };
+    const reply = { has_notes: true, earlier_dates: [], developments: null, original: null };
+    mocks.custody.mockResolvedValue(true);
+    mocks.private.mockResolvedValue(reply);
+    await readMeetingWorkspace({ ...auth, current, earlier: [earlier], known: [{ ref: "r", text: "Send invites" }] });
+    const [path, body] = mocks.private.mock.calls.at(-1)!;
+    expect(path).toBe("calendar/meetings/workspace");
+    expect(body).toEqual({ id: current.event.id, date: day.date, time_zone: day.timeZone, earlier: [{ id: earlier.event.id, date: "2026-11-24" }], known: [{ ref: "r", text: "Send invites" }] });
+    expect(JSON.stringify(body)).not.toContain("primary");
+
+    mocks.custody.mockResolvedValue(false);
+    mocks.scheduleRead.mockResolvedValue(reply);
+    await expect(readMeetingWorkspace({ ...auth, current, earlier: [], known: [] })).rejects.toMatchObject({ reasonCode: "calendar_invalid_response" });
+    await readMeetingWorkspace({ ...auth, current: { ...current, occurrenceId: "o".repeat(64), expectedGrant: "g".repeat(64) }, earlier: [earlier], known: [] });
+    expect(mocks.scheduleRead.mock.calls.at(-1)![1]).toMatchObject({ account_id: "default", calendar_id: "primary", event_id: current.event.id, occurrence_id: "o".repeat(64), earlier: [{ event_id: earlier.event.id }] });
+  });
+
+  it("opens a private file only through the exact meeting and file the agent just checked", async () => {
+    mocks.private.mockResolvedValue({ event: { id: "b".repeat(64) }, artifacts: [], availability: {}, discovery: null, complete: true });
+    await expect(readPrivateMeetingFiles({ ...auth, id: "a".repeat(64), date: day.date, timeZone: day.timeZone })).rejects.toMatchObject({ reasonCode: "calendar_invalid_response" });
+    mocks.private.mockResolvedValue({ url: "https://drive.google.com/file/d/x/view", format: "open" });
+    await expect(privateMeetingFileLink({ ...auth, id: "a".repeat(64), date: day.date, timeZone: day.timeZone, artifactRef: "c".repeat(16), download: false })).resolves.toBe("https://drive.google.com/file/d/x/view");
+    expect(mocks.private.mock.calls.at(-1)![1]).toEqual({ id: "a".repeat(64), date: day.date, time_zone: day.timeZone, artifact_ref: "c".repeat(16), download: false });
+    mocks.private.mockResolvedValue({});
+    await expect(privateMeetingFileLink({ ...auth, id: "a".repeat(64), date: day.date, timeZone: day.timeZone, artifactRef: "c".repeat(16), download: true })).rejects.toMatchObject({ reasonCode: "calendar_invalid_response" });
   });
 });

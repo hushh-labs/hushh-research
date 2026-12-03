@@ -111,6 +111,9 @@ def _event(item: dict[str, Any], owner: str, account: str) -> dict[str, Any]:
         raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
     shaped = _calendar_event(item, owner, account)
     shaped["id"] = _key(owner, account, f"{item['calendar_id']}:{item['id']}")
+    # Names the event itself, whichever alias of its calendar created or listed it, so an event the
+    # owner booked can be recognised on a later read without any provider identifier leaving the pod.
+    shaped["event_ref"] = _key(owner, account, f"event:{item['id']}")
     shaped.update({key: item[key] for key in _EVENT_KEYS if key in item})
     series = item.get("recurring_event_id")
     if isinstance(series, str) and series:
