@@ -270,6 +270,13 @@ for (const viewport of CASES) {
       height: viewport.height,
     });
     await mount(page, viewport.keyboard);
+    await expect(page.getByText("No match found", { exact: true })).toHaveCount(0);
+    const noMatchHelper = page.getByText(
+      "No match does not necessarily mean they are not on One.",
+      { exact: true },
+    );
+    await expect(noMatchHelper).toBeVisible();
+    expect(await noMatchHelper.evaluate((node) => parseFloat(getComputedStyle(node).fontSize))).toBeCloseTo(13, 0);
     const before = await measure(page);
     expect(
       await page

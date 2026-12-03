@@ -74,6 +74,12 @@ export interface LocationPickerMapProps {
   onLocateMe?: () => Promise<{ latitude: number; longitude: number } | null>;
   /** Restart the onboarding capture, including permission and map setup. */
   onRecapture?: () => void;
+  /** Increments when a new capture replaces the initial point so the map pans without recreating. */
+  captureRevision?: number;
+  /** Surface explicit retry copy on the map when location capture failed. */
+  hasLocationError?: boolean;
+  /** Pause native map touches while an overlay sheet sits above the map. */
+  interactionPaused?: boolean;
   /** Emitted when the owner confirms the pin position. */
   onConfirm: (picked: PickedLocation) => void;
   /**
@@ -151,6 +157,9 @@ export function LocationPickerMap({
   reverseGeocode,
   onLocateMe,
   onRecapture,
+  captureRevision = 0,
+  hasLocationError = false,
+  interactionPaused = false,
   onConfirm,
   onReadyChange,
   onSelectionChange,
@@ -175,7 +184,14 @@ export function LocationPickerMap({
   const status = native ? nativeStatus : webStatus === "ready" ? webMapStatus : webStatus;
   const { resolvedTheme } = useTheme();
 
-  const colorScheme = resolvedTheme === "dark" ? "DARK" : "LIGHT";
+  const colorScheme =
+    resolvedTheme === "dark" ||
+    (resolvedTheme === undefined &&
+      typeof document !== "undefined" &&
+      document.documentElement.classList.contains("dark"))
+      ? "DARK"
+      : "LIGHT";
+  const [mapRetryNonce, setMapRetryNonce] = useState(0);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const nativeMapElementRef = useRef<HTMLElement | null>(null);
@@ -209,13 +225,56 @@ export function LocationPickerMap({
   // "Loading map…". See the timeout effect below.
   const [timedOut, setTimedOut] = useState(false);
 
+  const lastCaptureRevisionRef = useRef(captureRevision);
   useEffect(() => {
-    if (hasInteractedRef.current) return;
+    const revisionChanged = captureRevision !== lastCaptureRevisionRef.current;
+    if (revisionChanged) {
+      lastCaptureRevisionRef.current = captureRevision;
+      hasInteractedRef.current = false;
+      setHasInteracted(false);
+      setLocationError(null);
+      setTimedOut(false);
+      if (native ? nativeStatus === "error" : webMapStatus === "error") {
+        setMapRetryNonce((count) => count + 1);
+      }
+    }
+    if (!revisionChanged && hasInteractedRef.current) return;
     const pin = initialPinRef.current;
-    if (pin.lat !== initialLatitude || pin.lng !== initialLongitude) return;
-    pin.address = initialAddress?.trim() || null;
-    setAddress(pin.address);
-  }, [initialAddress, initialLatitude, initialLongitude]);
+    const nextAddress = initialAddress?.trim() || null;
+    const moved = pin.lat !== initialLatitude || pin.lng !== initialLongitude;
+    initialPinRef.current = {
+      lat: initialLatitude,
+      lng: initialLongitude,
+      address: nextAddress,
+    };
+    setAddress(nextAddress);
+    if (!moved && !revisionChanged) return;
+    centerRef.current = { lat: initialLatitude, lng: initialLongitude };
+    if (native) {
+      if (nativeStatus !== "ready") return;
+      void withNativeMapLock(PICKER_NATIVE_MAP_ID, async () => {
+        const map = nativeMapRef.current;
+        if (map) {
+          await map.setCamera({
+            coordinate: { lat: initialLatitude, lng: initialLongitude },
+            zoom: 17,
+            animate: false,
+          });
+        }
+      }).catch(() => undefined);
+    } else if (mapRef.current) {
+      mapRef.current.setCenter({ lat: initialLatitude, lng: initialLongitude });
+      mapRef.current.setZoom(17);
+    }
+  }, [
+    captureRevision,
+    initialAddress,
+    initialLatitude,
+    initialLongitude,
+    native,
+    nativeStatus,
+    webMapStatus,
+  ]);
 
   useEffect(() => {
     reverseGeocodeRef.current = reverseGeocode;
@@ -413,7 +472,29 @@ export function LocationPickerMap({
       scheduleResolve(lat, lng);
     });
 
+    const container = containerRef.current;
+    const flushMapSize = () => {
+      if (!mapRef.current) return;
+      google.maps.event?.trigger?.(map, "resize");
+      if (!hasInteractedRef.current) {
+        map.setCenter(centerRef.current);
+      }
+    };
+    const frameId =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(flushMapSize)
+        : null;
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => flushMapSize())
+        : null;
+    resizeObserver?.observe(container);
+
     return () => {
+      if (frameId !== null && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(frameId);
+      }
+      resizeObserver?.disconnect();
       dragStart.remove();
       idle.remove();
       click.remove();
@@ -426,7 +507,7 @@ export function LocationPickerMap({
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [native, webStatus, colorScheme, compact]);
+  }, [native, webStatus, colorScheme, compact, mapRetryNonce]);
 
   // NATIVE: build the map with the SAME @capacitor/google-maps SDK as "Your
   // Map". This authenticates by app bundle id (native key), so it renders inside
@@ -518,7 +599,17 @@ export function LocationPickerMap({
       resolveIdRef.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [native, colorScheme]);
+  }, [native, colorScheme, mapRetryNonce]);
+
+  useEffect(() => {
+    if (!native || nativeStatus !== "ready") return;
+    void withNativeMapLock(PICKER_NATIVE_MAP_ID, async () => {
+      const map = nativeMapRef.current;
+      if (!map) return;
+      if (interactionPaused) await map.disableTouch?.();
+      else await map.enableTouch?.();
+    }).catch(() => undefined);
+  }, [interactionPaused, native, nativeStatus]);
 
   useEffect(() => {
     if (status !== "error") return;
@@ -789,12 +880,15 @@ export function LocationPickerMap({
                 </div>
               </div>
 
-              {onRecapture ? (
-                <button type="button" onClick={onRecapture} className="absolute bottom-3 right-3 min-h-11 rounded-full bg-white px-4 text-[color:var(--app-accent-deep,#0b62c4)] shadow-sm dark:bg-[#1c2430] dark:text-[#9bc7f5]">Retry location capture</button>
-              ) : onLocateMe ? (
+              {onRecapture && hasLocationError ? (
+                <button type="button" onClick={onRecapture} data-location-type-role="utility-action" className="absolute bottom-3 right-3 min-h-11 rounded-full bg-white px-4 text-[color:var(--app-accent-deep,#0b62c4)] shadow-sm dark:bg-[#1c2430] dark:text-[#9bc7f5]">Retry location capture</button>
+              ) : onLocateMe || onRecapture ? (
                 <button
                   type="button"
-                  onClick={() => void handleLocateMe()}
+                  onClick={() => {
+                    if (onLocateMe) void handleLocateMe();
+                    else onRecapture?.();
+                  }}
                   disabled={locating}
                   aria-label="Use my current location"
                   className="press-scale absolute bottom-3 right-3 flex h-11 w-11 items-center justify-center rounded-full bg-white text-[color:var(--app-accent-deep,#0b62c4)] shadow-[0_4px_14px_rgba(16,24,40,0.22)] disabled:opacity-60 dark:bg-[#1c2430] dark:text-[#9bc7f5]"
