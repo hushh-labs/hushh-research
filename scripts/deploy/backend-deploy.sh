@@ -1405,6 +1405,8 @@ fi
 
 if [[ -n "${_VPC_CONNECTOR}" ]]; then
   cmd+=("--vpc-connector=${_VPC_CONNECTOR}" "--vpc-egress=private-ranges-only")
+else
+  cmd+=("--clear-vpc-connector")
 fi
 
 deploy_phone_phase "${_PHONE_DEPLOY_PHASE}" "${_PHONE_ROLLBACK_SHA}" "${_PHONE_ROLLBACK_IMAGE_REFERENCE}" "${_DEPLOY_ENV}" "${PROJECT_ID}" "${_CLOUD_RUN_NO_TRAFFIC}" "${cmd[@]}"
