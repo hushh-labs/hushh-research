@@ -49,6 +49,7 @@ from api.middleware import (
     require_vault_owner_token,
 )
 from api.middlewares.observability import request_trace_span
+from api.middlewares.rate_limit import get_trusted_forwarded_client_ip, limiter
 from api.routes.account_cloud_cleanup import AccountCloudCleanupRequest, account_cloud_cleanup
 from api.routes.account_legal_acceptance import router as legal_acceptance_router
 from api.routes.account_lost_vault import router as lost_vault_router
@@ -212,14 +213,102 @@ async def continue_account_deletion_cleanup(
     }
 
 
+_WELCOME_NO_STORE_HEADERS = {
+    "Cache-Control": "private, no-store, max-age=0",
+    "Pragma": "no-cache",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
+}
+
+
+def _validate_welcome_unsubscribe_body(content_type: str, raw_body: bytes) -> tuple[bool, int]:
+    """Validate RFC 8058 or explicit JSON unsubscribe POST payload.
+
+    Returns `(is_valid, error_status)`.
+    """
+    import json
+    from urllib.parse import parse_qsl
+
+    if "\r" in content_type or "\n" in content_type:
+        return False, 400
+    normalized_type = content_type.split(";", 1)[0].strip().lower()
+    if not raw_body:
+        return False, 400
+
+    if normalized_type == "application/json":
+        try:
+            text = raw_body.decode("utf-8")
+            parsed = json.loads(text)
+        except (UnicodeDecodeError, ValueError):
+            return False, 400
+        if (
+            not isinstance(parsed, dict)
+            or set(parsed.keys()) != {"action"}
+            or parsed.get("action") != "unsubscribe"
+        ):
+            return False, 400
+        return True, 200
+
+    if normalized_type == "application/x-www-form-urlencoded":
+        try:
+            text = raw_body.decode("utf-8")
+        except UnicodeDecodeError:
+            return False, 400
+        pairs = parse_qsl(text, keep_blank_values=True)
+        if len(pairs) != 1:
+            return False, 400
+        key, val = pairs[0]
+        if (key == "List-Unsubscribe" and val == "One-Click") or (
+            key == "action" and val == "unsubscribe"
+        ):
+            return True, 200
+        return False, 400
+
+    if normalized_type == "multipart/form-data":
+        from email.parser import BytesParser
+        from email.policy import HTTP
+
+        try:
+            header_bytes = f"Content-Type: {content_type}\r\n\r\n".encode("latin-1")
+            msg = BytesParser(policy=HTTP).parsebytes(header_bytes + raw_body)
+            if not msg.is_multipart():
+                return False, 400
+            parts = list(msg.iter_parts())
+            if len(parts) != 1:
+                return False, 400
+            part = parts[0]
+            if part.is_multipart() or part.get_content_maintype() != "text":
+                return False, 400
+            if part.get_param("name", header="content-disposition") != "List-Unsubscribe":
+                return False, 400
+            raw_value = part.get_content()
+            if not isinstance(raw_value, str):
+                return False, 400
+            return (True, 200) if raw_value.strip() == "One-Click" else (False, 400)
+        except Exception:
+            return False, 400
+
+    return False, 415
+
+
 @router.post("/welcome")
+@limiter.limit("6/minute")
 async def send_first_account_welcome(
+    request: Request,
+    response: Response,
     firebase_uid: str = Depends(require_firebase_auth),
 ):
     """Best-effort first-account welcome from one@hushh.ai; routine sign-ins skip."""
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
     app = get_firebase_auth_app()
     if app is None:
-        raise HTTPException(status_code=503, detail={"code": "ACCOUNT_LOOKUP_UNAVAILABLE"})
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "ACCOUNT_LOOKUP_UNAVAILABLE"},
+            headers=_WELCOME_NO_STORE_HEADERS,
+        )
     legacy_sender = (
         get_support_email_service()
         if get_support_email_service is not _DEFAULT_GET_SUPPORT_EMAIL_SERVICE
@@ -230,34 +319,59 @@ async def send_first_account_welcome(
             firebase_uid,
             app=app,
             legacy_notice_sender=legacy_sender,
+            mutation_runner=account_firebase_mutations.run,
+            set_welcome_claims_fn=account_firebase_mutations.set_welcome_claims,
         )
     except Exception as exc:
         logger.warning("account_welcome.identity_unavailable")
-        raise HTTPException(status_code=503, detail={"code": "ACCOUNT_LOOKUP_UNAVAILABLE"}) from exc
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "ACCOUNT_LOOKUP_UNAVAILABLE"},
+            headers=_WELCOME_NO_STORE_HEADERS,
+        ) from exc
 
 
 @router.post("/welcome/unsubscribe", include_in_schema=False)
+@limiter.limit("20/minute", key_func=get_trusted_forwarded_client_ip)
 async def unsubscribe_welcome_email(request: Request, token: str = ""):
     """RFC 8058 & One-domain 1-click opt-out for welcome follow-up preferences."""
-    no_store = {"Cache-Control": "private, no-store", "Pragma": "no-cache"}
-    if len(token) > 220:
-        raise HTTPException(status_code=400, detail="Invalid unsubscribe link", headers=no_store)
-    size = 0
+    if not token or len(token) > 220:
+        raise HTTPException(
+            status_code=400, detail="Invalid unsubscribe link", headers=_WELCOME_NO_STORE_HEADERS
+        )
+    declared_len = request.headers.get("content-length")
+    if declared_len is not None:
+        if not declared_len.isdigit() or int(declared_len) > 512:
+            raise HTTPException(
+                status_code=413, detail="Request too large", headers=_WELCOME_NO_STORE_HEADERS
+            )
+    chunks = bytearray()
     async for chunk in request.stream():
-        size += len(chunk)
-        if size > 256:
-            raise HTTPException(status_code=413, detail="Request too large", headers=no_store)
+        chunks.extend(chunk)
+        if len(chunks) > 512:
+            raise HTTPException(
+                status_code=413, detail="Request too large", headers=_WELCOME_NO_STORE_HEADERS
+            )
+    valid_body, err_status = _validate_welcome_unsubscribe_body(
+        request.headers.get("content-type", ""), bytes(chunks)
+    )
+    if not valid_body:
+        raise HTTPException(
+            status_code=err_status,
+            detail="Unsupported media type" if err_status == 415 else "Invalid unsubscribe request",
+            headers=_WELCOME_NO_STORE_HEADERS,
+        )
     try:
         result = await asyncio.wait_for(unsubscribe_welcome_followups(token), timeout=10)
     except ValueError:
         raise HTTPException(
-            status_code=400, detail="Invalid unsubscribe link", headers=no_store
+            status_code=400, detail="Invalid unsubscribe link", headers=_WELCOME_NO_STORE_HEADERS
         ) from None
     except Exception:
         raise HTTPException(
-            status_code=503, detail="Unsubscribe not confirmed", headers=no_store
+            status_code=503, detail="Unsubscribe not confirmed", headers=_WELCOME_NO_STORE_HEADERS
         ) from None
-    return JSONResponse(result, headers={**no_store, "Referrer-Policy": "no-referrer"})
+    return JSONResponse(result, headers=_WELCOME_NO_STORE_HEADERS)
 
 
 _FIREBASE_PHONE_LOOKUP_TIMEOUT_SECONDS = 3.0
