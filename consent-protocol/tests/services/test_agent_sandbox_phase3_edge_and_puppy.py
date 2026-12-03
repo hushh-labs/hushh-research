@@ -78,6 +78,7 @@ def _clean_pod_env() -> Generator[None, None, None]:
         "HUSSH_POD_TURN_ENABLED",
         "HUSSH_POD_MIGRATION_ENABLED",
         "HUSSH_POD_TICK_AUDIENCE",
+        "ONE_PRIVATE_MEETING_FILES_ENABLED",
         "POD_AGENT_MEMORY_ENABLED",
         "POD_DIRECTIVE_TRANSPORT_ENABLED",
         "HUSSH_POD_BROWSER_ENABLED",
@@ -209,6 +210,7 @@ class _LocalStandbyClaimClient(SandboxClaimPort):
                     "sandbox": sandbox_name,
                     "hushh_id": os.environ.get("HUSSH_ID"),
                     "deploy_env": os.environ.get("HUSHH_DEPLOY_ENV"),
+                    "private_meeting_files": os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED"),
                     **pub_payload,
                 }
 
@@ -421,6 +423,54 @@ async def test_edge_gateway_propagates_deploy_env_to_virgin_standby(
             assert resp.status_code == 200
             assert resp.json()["deploy_env"] == "uat"
             assert os.environ.get("HUSHH_DEPLOY_ENV") == "uat"
+    finally:
+        gw_server.should_exit = True
+        gw_thread.join(timeout=3.0)
+        for cname in list(claim_client.runtimes):
+            claim_client.delete_claim(cname)
+
+
+@pytest.mark.parametrize(
+    ("granted", "reaches_pod"), [(False, None), (True, "true")], ids=["default_off", "enabled"]
+)
+async def test_private_meeting_files_flag_reaches_a_pod_only_when_the_edge_enables_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, granted: bool, reaches_pod: str | None
+) -> None:
+    """The Calendar private meeting-file doors read this flag inside the pod.
+
+    A pod gets it only from the edge gateway's own configuration at activation; absent or false
+    leaves the pod's copy unset, so every ``calendar/meetings/*`` door refuses.
+    """
+    monkeypatch.delenv("APP_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("POD_DURABLE_IDENTITY_ENABLED", raising=False)
+    monkeypatch.delenv("ONE_PRIVATE_MEETING_FILES_ENABLED", raising=False)
+
+    guard = "uat-activation-check-value-02"
+    claim_client = _LocalStandbyClaimClient(tmp_path, activation_guard=guard)
+    manager = SandboxEdgeGatewayManager(
+        claim_client=claim_client,
+        master_seed=b"V" * 32,
+        activation_header_value=guard,
+        admin_header_value="uat-admin-token",
+        deploy_env="uat",
+        private_meeting_files_enabled=granted,
+        claim_timeout_s=15.0,
+        health_poll_timeout_s=10.0,
+    )
+    gw_app = create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    gw_port = _free_port()
+    gw_server = uvicorn.Server(
+        uvicorn.Config(gw_app, host="127.0.0.1", port=gw_port, log_level="error")
+    )
+    gw_thread = threading.Thread(target=gw_server.run, daemon=True)
+    gw_thread.start()
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(f"http://127.0.0.1:{gw_port}/u/owner_flag/health")
+            assert resp.status_code == 200
+            assert resp.json()["private_meeting_files"] == reaches_pod
+            assert os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED") == reaches_pod
     finally:
         gw_server.should_exit = True
         gw_thread.join(timeout=3.0)

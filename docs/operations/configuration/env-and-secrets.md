@@ -285,8 +285,11 @@ private placement remains unavailable until its owner-direct transport qualifies
 `ONE_PRIVATE_MEETING_FILES_ENABLED` is a default-off pod feature flag. When it is not
 `true`, a private agent refuses the `calendar/meetings/*` doors and reads no earlier-occurrence
 notes for the Schedule brief. It exists because those doors add file states, Google links and
-note text to what a private agent sends its owner. Turn it on only after the Calendar private
-meeting-file security review in `docs/development/contracts/api-connectors-and-external.md`.
+note text to what a private agent sends its owner. Turn it on only after every row of the
+approval checklist in `docs/development/contracts/api-connectors-and-external.md` has a recorded
+decision. A warm-pool pod receives it at activation from the sandbox edge gateway's own
+`ONE_PRIVATE_MEETING_FILES_ENABLED` (only the value `true` is forwarded; anything else leaves the pod's
+copy unset). No deploy lane sets it today, so it is `false` everywhere.
 
 ### OAuth, Firebase Microsoft IdP, and outbound mail preflight
 

@@ -111,6 +111,48 @@ Requirements for the security review before the flag is turned on in any environ
 7. **Prompt injection.** Notes, titles and descriptions are untrusted. The genes have no tools, their
    output is re-verified in code, and nothing they return can cause a write.
 
+### Private meeting files: approval checklist and record
+
+`ONE_PRIVATE_MEETING_FILES_ENABLED` stays `false` in every environment until every row below has a
+recorded decision. A reviewer approves, narrows (names what to remove) or rejects each row. Record the
+decision in the table, with the reviewer, the date and a link to the PR or review comment. Evidence is
+what to inspect; all test names are under `consent-protocol/tests`.
+
+| # | Requirement | Reviewer | Inspect | Approve when |
+| --- | --- | --- | --- | --- |
+| 1 | Egress | Security | The field allowlist above, rows for `meetings/files`, `meetings/library`, `meetings/file-link`, `meetings/workspace`; `test_pod_calendar_meetings.py::test_files_name_a_meeting_by_digest_and_return_states_and_links_without_provider_ids`, `::test_a_link_is_only_given_for_a_file_that_is_available_right_now`, `::test_the_workspace_returns_notes_and_findings_from_the_shared_workspace_builder` | Every returned field is acceptable as owner-session-only content, or the rows to narrow are named (for example drop `Original notes text`). |
+| 2 | Authority | Kushal (Google sign-in and connector routing) | `google_calendar_authorization.py` (Meet files need `meetings.space.readonly` and `drive.meet.readonly`), `google_calendar_meeting_grant.py`; `test_the_shared_resolver_accepts_the_agents_own_login_as_its_calendar_grant` | The OAuth client in the target environment is approved for `meetings.space.readonly`, `drive.meet.readonly` and `drive.metadata.readonly`, a login without them shows `permission_required` and goes through the existing private connection flow, and no scope is requested by this change. |
+| 3 | Model input | Security | `agents/calendar/agent.yaml` genes `agent_calendar_schedule_brief` and `agent_calendar_meeting_developments` (no tools, structured output); `calendar_meeting_workspace.py` for what the notes passage carries | Meeting titles, task titles and note passages going to the managed model inside the owner's agent match the boundary approved for the agent's chat, under the same no-training and retention terms. |
+| 4 | Caching | Security | `hushh_adk/cached_single_turn.py`: `ContextCacheConfig` covers the static instruction and output schema only, each call has its own session and deletes it | A cached prefix may be shared across owners because it holds no owner content. |
+| 5 | Logging | Security | `rg "logger\.|print\(" api/routes/one/pod_calendar_meetings.py hushh_mcp/services/calendar_schedule_brief.py hushh_mcp/services/calendar_meeting_developments.py hushh_mcp/services/calendar_meeting_workspace.py hushh_mcp/hushh_adk/cached_single_turn.py` returns nothing; `hushh_adk/telemetry.py::private_telemetry` refuses content capture; `hushh_adk/product_activity.py` is payload blind | No door or gene writes a title, guest, note text, quote or link to a log, a span or a product activity record; a failure carries a code only. |
+| 6 | Stale and cross-owner access | Security | `test_every_door_refuses_a_non_owner_before_reading_the_body_or_google`, `::test_every_door_refuses_wrong_role_scope_owner_or_a_stale_session`, `::test_nothing_is_read_until_the_rollout_gate_is_on` | Each door admits the owner session before and after provider work, refuses another owner and a fenced incarnation, and opens only a meeting the same agent's day read named by digest. |
+| 7 | Prompt injection | Security | `test_calendar_meeting_developments.py::test_nothing_invented_survives_a_made_up_quote_owner_deadline_or_number`, `test_calendar_schedule_brief.py::test_only_grounded_suggestions_survive_and_unknown_names_are_dropped` | Notes, titles and descriptions are treated as untrusted, the genes have no tools, output is re-verified in code and nothing a gene returns can cause a write. |
+| 8 | `schedule/event` | Security | The `schedule/event` rows of the allowlist above (shipped in #10375, not gated by this flag) | Reviewed on its own; it is not a precondition for this flag but is recorded here so it is not forgotten. |
+
+Approval record (filled in by the reviewer, never by the author of the change):
+
+| # | Decision | Reviewer | Date | Link |
+| --- | --- | --- | --- | --- |
+| 1 | Pending | | | |
+| 2 | Pending | | | |
+| 3 | Pending | | | |
+| 4 | Pending | | | |
+| 5 | Pending | | | |
+| 6 | Pending | | | |
+| 7 | Pending | | | |
+| 8 | Pending | | | |
+
+To enable, in order, after rows 1 to 7 are approved: (1) the main-owned deploy tooling renders
+`ONE_PRIVATE_MEETING_FILES_ENABLED` into the UAT sandbox edge gateway environment from a repository
+variable that defaults to `false` (`reconcile-sandbox-cluster.sh` and the UAT workflow step that calls it;
+both are protected pipeline files, and the UAT deploy runs the tooling from the dispatch ref, so the change
+lands on `main`); (2) set that variable to `true` and deploy; (3) verify with one owner whose agent holds the
+three scopes that Notes and Recording appear only for an ended meeting with an available file. To withdraw,
+set the variable to `false` and deploy; no data is stored by this feature, so nothing else needs undoing.
+The sandbox edge gateway and warm-pool pods carry the flag to a pod (`edge_gateway_app.py`,
+`virgin_standby.py`); the per-pod Cloud Run render in `gcp_backend.py` does not, so a pod hosted there
+keeps the doors refused.
+
 ## Personal Mail / Drive connector lifecycle (UAT gated)
 
 ### Legacy owner-private MCP registration (compatibility only)
