@@ -39,6 +39,9 @@ from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
 
 logger = logging.getLogger(__name__)
 
+# Pod routes that read a private agent's Meet and Drive files (see ONE_PRIVATE_MEETING_FILES_ENABLED).
+_PRIVATE_MEETING_FILE_DOORS = "api/one/pod/calendar/meetings/"
+
 SANDBOX_INTERNAL_PATH_FORBIDDEN = "SANDBOX_INTERNAL_PATH_FORBIDDEN"
 SANDBOX_OWNER_ID_INVALID = "SANDBOX_OWNER_ID_INVALID"
 SANDBOX_WAKING_CODE = "SANDBOX_WAKING"
@@ -1132,6 +1135,24 @@ def create_sandbox_edge_gateway_app(
                 )
             except SchedulerIdentityError:
                 raise HTTPException(403, detail={"code": "SCHEDULE_WORKER_REFUSED"}) from None
+
+        # The private meeting-file doors answer only while this gateway has them switched on. Checked per
+        # request, before a pod is leased, so turning the flag off here withdraws access for pods that are
+        # already active as well as new ones, and an off feature never wakes a pod.
+        if (
+            clean_sub.startswith(_PRIVATE_MEETING_FILE_DOORS)
+            and not manager.private_meeting_files_enabled
+        ):
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "detail": {
+                        "code": "CALENDAR_MEETING_FILES_NOT_ENABLED",
+                        "reason_code": "calendar_meeting_files_not_enabled",
+                    }
+                },
+                headers={**_cors_headers(request), "Cache-Control": "private, no-store"},
+            )
 
         body = await request.body()
         req_headers = _filter_headers(request.headers)

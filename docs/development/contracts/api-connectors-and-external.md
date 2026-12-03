@@ -143,15 +143,21 @@ Approval record (filled in by the reviewer, never by the author of the change):
 | 8 | Pending | | | |
 
 To enable, in order, after rows 1 to 7 are approved: (1) the main-owned deploy tooling renders
-`ONE_PRIVATE_MEETING_FILES_ENABLED` into the UAT sandbox edge gateway environment from a repository
-variable that defaults to `false` (`reconcile-sandbox-cluster.sh` and the UAT workflow step that calls it;
-both are protected pipeline files, and the UAT deploy runs the tooling from the dispatch ref, so the change
-lands on `main`); (2) set that variable to `true` and deploy; (3) verify with one owner whose agent holds the
-three scopes that Notes and Recording appear only for an ended meeting with an available file. To withdraw,
-set the variable to `false` and deploy; no data is stored by this feature, so nothing else needs undoing.
-The sandbox edge gateway and warm-pool pods carry the flag to a pod (`edge_gateway_app.py`,
-`virgin_standby.py`); the per-pod Cloud Run render in `gcp_backend.py` does not, so a pod hosted there
-keeps the doors refused.
+`ONE_PRIVATE_MEETING_FILES_ENABLED` into the UAT sandbox edge gateway environment from the repository
+variable `ONE_PRIVATE_MEETING_FILES_ENABLED_UAT`, which defaults to `false` (`reconcile-sandbox-cluster.sh`
+and the UAT workflow step that calls it; both are protected pipeline files, and the UAT deploy runs the
+tooling from the dispatch ref, so the change lands on `main` through the pipeline-editors review); (2) set
+that variable to `true` and deploy; (3) verify with one owner whose agent holds the three scopes that
+Notes and Recording appear only for an ended meeting with an available file.
+
+The flag is enforced twice. The sandbox edge gateway answers `404 calendar_meeting_files_not_enabled` to
+every `calendar/meetings/*` door itself, per request and before any pod is leased, whenever its own copy is
+not `true`; and a warm-pool pod receives the flag at activation (`edge_gateway_app.py`,
+`virgin_standby.py`) and refuses the same doors when its copy is not `true`. To withdraw, set the variable
+to `false` and deploy: the gateway stops reaching those doors for every pod at once, including pods that
+were activated while it was on, and new pods are activated with it off. No data is stored by this feature,
+so nothing else needs undoing. The per-pod Cloud Run render in `gcp_backend.py` does not carry the flag, so
+a pod hosted there keeps the doors refused.
 
 ## Personal Mail / Drive connector lifecycle (UAT gated)
 
