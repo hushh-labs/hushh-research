@@ -243,6 +243,7 @@ async def pending():
         rows = await conn.fetch(
             """SELECT id,user_id FROM one_attempt_email_outbox
             WHERE status='pending' AND submission_attempts<3 AND expires_at>NOW()
+              AND action_id NOT LIKE 'subagent.first_touch:%'
               AND ($2::boolean OR user_id=ANY($1::text[]))
             ORDER BY created_at,id LIMIT 20""",
             sorted(accounts or []),

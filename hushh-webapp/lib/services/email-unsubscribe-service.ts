@@ -94,11 +94,9 @@ export function classifyEmailUnsubscribeToken(
 }
 
 export function manageHrefForCategory(
-  category: EmailUnsubscribeCategory,
+  _category: EmailUnsubscribeCategory,
 ): string {
-  return category === "activity"
-    ? "/one/profile/account#activity-emails"
-    : "/one/profile/account#email-updates";
+  return "/one/profile/account#email-updates";
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

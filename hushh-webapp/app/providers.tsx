@@ -106,6 +106,7 @@ import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { Capacitor } from "@capacitor/core";
 import { useNativeNavigationInstalled, useNativeNavigationScrollFollowing } from "@/lib/capacitor/native-navigation";
 import { ObservabilityRouteObserver } from "@/components/observability/route-observer";
+import { touchSubagentFromPathname } from "@/lib/observability/subagent-email-touch-client";
 import {
   resetKaiBottomChromeVisibility,
   useKaiBottomChromeProgressCssVar,
@@ -295,6 +296,10 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   // lib/navigation/android-back.ts) must resolve through the same shared
   // Back contract those two already use.
   useWebHistoryBack(pathname || "/", search);
+  useEffect(() => {
+    if (!isAuthenticated || authLoading || sessionVerificationRequired || !userId) return;
+    touchSubagentFromPathname(pathname, userId);
+  }, [authLoading, isAuthenticated, pathname, sessionVerificationRequired, userId]);
   const isPublicKnowledgeWorkspace =
     pathname === ROUTES.WELCOME &&
     ["research", "blog", "developers"].includes(searchParams?.get("tab") ?? "");
