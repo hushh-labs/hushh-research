@@ -1,0 +1,44 @@
+/**
+ * A send whose answer never arrived is remembered for this browser tab, so a refresh, a retry or a
+ * switch to another mailbox cannot send the same words twice before the outcome is known. It holds
+ * a short fingerprint and a time, never mail text, and it is cleared the moment the outcome is.
+ */
+
+const PREFIX = "mail_send_attempt:";
+const KEEP_MS = 24 * 3600 * 1000;
+
+export type SendAttempt = { since: number };
+
+/** A short, stable fingerprint of what was approved (not reversible, never the text itself). */
+export function fingerprintOf(...parts: string[]): string {
+  let hash = 0x811c9dc5;
+  for (const char of parts.join("\u0000")) {
+    hash ^= char.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+const keyOf = (owner: string, connection: string, source: string, body: string) =>
+  PREFIX + fingerprintOf(owner, connection, source, body.trim());
+
+export function rememberAttempt(owner: string, connection: string, source: string, body: string, since: number) {
+  try { sessionStorage.setItem(keyOf(owner, connection, source, body), JSON.stringify({ since, at: Date.now() })); } catch { /* In-memory guard still applies. */ }
+}
+
+export function recallAttempt(owner: string, connection: string, source: string, body: string): SendAttempt | null {
+  try {
+    const raw = sessionStorage.getItem(keyOf(owner, connection, source, body));
+    if (!raw) return null;
+    const value = JSON.parse(raw) as { since?: number; at?: number };
+    if (typeof value.since !== "number" || typeof value.at !== "number" || Date.now() - value.at > KEEP_MS) {
+      forgetAttempt(owner, connection, source, body);
+      return null;
+    }
+    return { since: value.since };
+  } catch { return null; }
+}
+
+export function forgetAttempt(owner: string, connection: string, source: string, body: string) {
+  try { sessionStorage.removeItem(keyOf(owner, connection, source, body)); } catch { /* Nothing to clear. */ }
+}

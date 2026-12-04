@@ -24,18 +24,18 @@ const emptyCopy = {
 /** One action per card: what the owner does next. The reason lives behind "Why this?". */
 function nextAction(task: TodoItem, item: MailFollowup, send?: FollowupSend) {
   // A file that arrived and could not be read is the owner's to check, even after the follow-up was sent.
-  if (task.status !== "done" && item.arrived) return { label: "Review document", kind: "plan" as const };
+  if (task.status !== "done" && item.arrived) return { label: "Review docs", kind: "plan" as const };
   // Once the owner approved a send, the card says where it is; a failed send goes back to the draft.
   if (task.status !== "done" && (send?.kind === "sending" || send?.kind === "sent"))
     return { label: send.kind === "sending" ? "View send" : "View sent", kind: "plan" as const };
   if (task.status === "done")
-    return item.received?.filename
-      ? { label: "Review document", kind: "plan" as const }
+    return item.received?.filename || (item.arrived && !item.reviewed)
+      ? { label: "Review docs", kind: "plan" as const }
       : item.received
         ? { label: "View reply", kind: "plan" as const }
         : { label: "View email", kind: "evidence" as const };
   // A file arrived that could not be read here: the promise is still open, and the owner checks it.
-  if (item.arrived) return { label: "Review document", kind: "plan" as const };
+  if (item.arrived) return { label: "Review docs", kind: "plan" as const };
   if (item.draft) return { label: "Review draft", kind: "draft" as const };
   if (item.waiting_on === "owner") return { label: "Draft reply", kind: "draft" as const };
   return { label: "Follow up", kind: "plan" as const };
@@ -55,17 +55,20 @@ const columnClass = { "To Do": "todo", "In Progress": "progress", Done: "done" }
 type Column = (typeof columns)[number];
 type Card = ReturnType<typeof mailboxTasks>[number];
 
-/** What a card says about where the conversation stands. */
-function reasonOf(item: MailFollowup) {
-  return item.received
-    ? item.received.filename
-      ? item.received.review
-        ? "A file arrived. Check it is the right one."
-        : "The requested document arrived."
-      : "The expected reply arrived."
-    : item.arrived
-      ? "A file arrived. Check it is the right one."
-      : item.reason || item.fulfilment;
+/**
+ * What a card says about where the conversation stands. A file the owner has confirmed says so, and a
+ * file that was never checked is never worded as settled: it is asked to be checked, wherever the
+ * card sits.
+ */
+function reasonOf(task: TodoItem, item: MailFollowup) {
+  if (item.received?.filename && item.received.review) return "You confirmed the file is the right one.";
+  if (item.received?.filename) return "The requested document arrived.";
+  if (item.received) return "The expected reply arrived.";
+  if (item.arrived) {
+    if (item.reviewed) return "You confirmed the file is the right one.";
+    return task.status === "done" ? "Marked done before the file was checked." : "A file arrived. Check it is the right one.";
+  }
+  return item.reason || item.fulfilment;
 }
 
 export function MailFollowupsBoard({
@@ -169,7 +172,7 @@ export function MailFollowupsBoard({
                         {column === "In Progress" ? `Waiting on ${item.participant}` : item.participant}
                       </small>
                       <h4 className={styles.cardTitle}>{task.title}</h4>
-                      <p className={styles.reason}>{reasonOf(item)}</p>
+                      <p className={styles.reason}>{reasonOf(task, item)}</p>
                       {when && <small className={styles.meta}>{when}</small>}
                       <footer className={styles.actions}>
                         <button

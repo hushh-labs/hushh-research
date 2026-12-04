@@ -684,3 +684,66 @@
     transition: background-color 160ms ease, border-color 160ms ease;
   }
 }
+
+/* One card, several requests: each keeps its own due date and state. Above the card's own open-mail
+   layer so every row can be tapped. */
+.obligations {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.obligation { display: flex; min-width: 0; align-items: flex-start; gap: 8px; }
+.obligationMark {
+  display: grid;
+  width: 20px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  color: var(--app-secondary-label);
+}
+.obligationDot {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--app-accent);
+  border-radius: 999px;
+}
+.obligation[data-status="resolved"] .obligationMark { color: var(--app-success, #2f9e5b); }
+.obligationText {
+  display: flex;
+  min-width: 0;
+  min-height: 28px;
+  flex: 1;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-label);
+  font: inherit;
+  font-size: 15px;
+  line-height: 22px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.obligationText:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: 6px; }
+.obligationTitle { min-width: 0; overflow-wrap: anywhere; }
+.obligation[data-status="resolved"] .obligationTitle {
+  color: var(--app-secondary-label);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.obligationNote {
+  flex: none;
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 22px;
+  white-space: nowrap;
+}

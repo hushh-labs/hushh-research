@@ -1,0 +1,25 @@
+/* Suggested replies sit above the message: a few short intents the owner can tap to fill the draft. */
+.wrap { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
+.label { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-weight: 550; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.chip {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0 16px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 999px;
+  background: var(--app-card-surface-default-solid);
+  color: var(--app-accent);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.chip:hover { background: var(--app-accent-tint); }
+.chip:active { opacity: 0.7; }
+.chip:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.chip[aria-pressed="true"] { background: var(--app-accent-tint); border-color: var(--app-accent); }
+.confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; color: var(--app-secondary-label); font-size: 14px; line-height: 20px; }
+.confirm button { min-height: 44px; padding: 0 12px; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-weight: 600; cursor: pointer; }

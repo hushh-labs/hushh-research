@@ -1,0 +1,45 @@
+/* Who a reply goes to, beside the draft: the person replied to is fixed, and everything else is the owner's choice. */
+.wrap { display: flex; min-width: 0; flex-direction: column; gap: 10px; }
+.toggle { display: flex; align-items: flex-start; gap: 10px; color: var(--app-label); font-size: 15px; line-height: 22px; }
+.toggle input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--app-accent); }
+.toggleNote { display: block; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.row { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
+.label { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-weight: 550; }
+.input {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--app-separator);
+  border-radius: 12px;
+  background: var(--app-card-surface-default-solid);
+  color: var(--app-label);
+  font: inherit;
+  font-size: 15px;
+}
+.input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.chip {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 12px;
+  border-radius: 999px;
+  background: var(--app-accent-tint);
+  color: var(--app-accent);
+  font-size: 14px;
+}
+.chip span { min-width: 0; overflow-wrap: anywhere; }
+.chip button {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 24px;
+  cursor: pointer;
+}
+.problem { margin: 0; color: var(--app-destructive, #c62828); font-size: 13px; line-height: 18px; }

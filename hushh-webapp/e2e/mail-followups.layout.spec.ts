@@ -6,16 +6,17 @@ test.beforeAll(async () => {
   fixture = await buildMailWorkspaceFixture(true);
 });
 test.afterAll(() => fixture?.dispose());
-async function open(page: Page, width: number, journey: string) {
+async function open(page: Page, width: number, journey: string, attrs = "", theme: "light" | "dark" = "light") {
   page.on("pageerror", (error) => {
     throw error;
   });
   await page.setViewportSize({ width, height: 900 });
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
   await page.clock.install({ time: new Date("2026-11-22T08:00:00Z") });
   await page.route("http://localhost/followups", (route) =>
     route.fulfill({
       contentType: "text/html; charset=utf-8",
-      body: `<html data-journey="${journey}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fixture.css}</style></head><body><main id="root"></main><script src="/fixture.js"></script></body></html>`,
+      body: `<html class="${theme}" data-journey="${journey}" ${attrs}><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fixture.css}</style></head><body><main id="root"></main><script src="/fixture.js"></script></body></html>`,
     }),
   );
   await page.route("http://localhost/fixture.js", (route) =>
@@ -60,12 +61,72 @@ for (const width of [393, 1280]) {
     const checks = await page.locator("html").getAttribute("data-checks");
     await page.clock.fastForward(121000);
     await expect(page.locator("html")).toHaveAttribute("data-checks", checks!);
-    await button("Review document").click();
+    await button("Review docs").click();
     await button("Open signed.pdf").click();
     await button("I’ve reviewed it").click();
     await button("Draft reply").click();
     await expect(page.getByLabel("Message")).toHaveValue(
       "Draft for a@example.test",
     );
+  });
+}
+
+// The Follow-ups board is independent floating cards: one size, rounded, softly lifted, never clipped.
+for (const width of [360, 393, 768, 1280]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Follow-ups cards are independent and the same size at ${width}px (${theme})`, async ({ page }, info) => {
+      await open(page, width, "board", "", theme);
+      await expect(page.getByRole("article").first()).toBeVisible();
+      const cards = await page.getByRole("article").evaluateAll((elements) =>
+        elements.map((element) => {
+          const box = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return { width: Math.round(box.width), height: Math.round(box.height), radius: style.borderTopLeftRadius, lifted: style.boxShadow !== "none", clipped: element.scrollWidth > element.clientWidth + 1 };
+        }),
+      );
+      expect(cards.length).toBeGreaterThan(1);
+      expect(new Set(cards.map((card) => card.height)).size).toBe(1);
+      expect(new Set(cards.map((card) => card.width)).size).toBe(1);
+      for (const card of cards) {
+        expect(card.radius).toBe("20px");
+        expect(card.lifted).toBe(true);
+        expect(card.clipped).toBe(false);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`board-${width}-${theme}.png`), fullPage: true });
+    });
+  }
+}
+
+// Send now is immediate: no scheduled delay, a visible "Sending…", and one send even when clicked twice.
+for (const width of [393, 1280]) {
+  test(`Smart Reply fills an editable draft and Send now sends once at ${width}px`, async ({ page }, info) => {
+    await open(page, width, "board", 'data-smart="1" data-send-ms="1500"');
+    await page.getByRole("button", { name: "Draft reply", exact: true }).first().click();
+    await page.getByRole("dialog").getByRole("button", { name: "Draft reply", exact: true }).click();
+    const message = page.getByLabel("Message");
+    await expect(message).toContainText("I will confirm shortly");
+    const chips = page.getByTestId("smart-replies");
+    await expect(chips.getByRole("button")).toHaveCount(2);
+    await chips.getByRole("button", { name: "Ask for another day" }).click();
+    await expect(message).toHaveValue(/Could we move it to Friday/);
+    // The owner edits; a later suggestion never overwrites that without asking.
+    await message.fill("Hi,\n\nFriday works, with one change.\n\nThanks,\nNeha");
+    await chips.getByRole("button", { name: "Confirm" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Replace your edits" })).toBeVisible();
+    await page.getByRole("button", { name: "Keep mine" }).click();
+    await expect(message).toHaveValue(/Friday works, with one change/);
+    await expect(page.getByText(/Sending in about/)).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(`draft-smart-${width}.png`), fullPage: true });
+    const send = page.getByRole("button", { name: "Send now", exact: true });
+    await expect(send).toBeVisible();
+    await send.dblclick();
+    await expect(page.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    await page.screenshot({ path: info.outputPath(`draft-sending-${width}.png`), fullPage: true });
+    await page.clock.fastForward(2000);
+    await expect(page.locator("html")).toHaveAttribute("data-sends", "1");
+    await page.clock.fastForward(3000);
+    expect(await page.locator("html").getAttribute("data-sends")).toBe("1");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }

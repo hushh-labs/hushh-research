@@ -107,7 +107,24 @@ it("retries a refused draft using the same mailbox and source, without a mailbox
     await vi.advanceTimersByTimeAsync(1200);
     await expect(result).resolves.toEqual(draft);
     expect(pod.mock.calls.map(([path, init]) => [path, init?.body])).toEqual(Array(2).fill([
-      "gmail/followups/draft", JSON.stringify({account: "c", connection: "slot-c", source: "ms1.synthetic-received-message", expectation: "Acknowledge the reply"}),
+      "gmail/followups/draft", JSON.stringify({account: "c", connection: "slot-c", source: "ms1.synthetic-received-message", expectation: "Acknowledge the reply", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone}),
     ]));
   } finally { vi.useRealTimers(); }
+});
+
+it("asks for a draft with the owner's time zone and what One already worked out, and hands back only the draft", async () => {
+  const notes = vi.fn();
+  pod.mockReset().mockResolvedValueOnce(Response.json({
+    to: "lab@example.test", from: "me@example.test", subject: "Re: Kit", body: "Thanks.", missing: ["Which date should we offer?"],
+  }));
+  const obligations = [{title: "Send the signed NDA", reason: "Maya asked.", due: "Needed by 24 November", status: "open" as const}];
+  const result = await MailFollowupsService.draft({account: "c", connection: "slot-c", address: "me@example.test"},
+    "ms1.synthetic-received-message", "Reply covering these open requests: Send the signed NDA", new AbortController().signal,
+    {obligations, onNotes: notes});
+  expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).toMatchObject({
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, obligations,
+  });
+  // The stored draft carries no notes: they are heard once, beside the draft, and never saved.
+  expect(result).toEqual({to: "lab@example.test", subject: "Re: Kit", body: "Thanks."});
+  expect(notes).toHaveBeenCalledWith({missing: ["Which date should we offer?"], replyAllCc: [], suggestions: []});
 });
