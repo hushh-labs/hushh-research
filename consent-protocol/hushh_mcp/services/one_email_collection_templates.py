@@ -1,6 +1,6 @@
 """One Email Collection (3 December 2026) HTML & plain-text template renderer.
 
-Implements the shared 600px design system across:
+Implements the shared 600px responsive design system across:
 - 01 / Welcome · Option A ("A warm welcome")
 - 02 / Welcome · Option B ("A note from the team")
 - 03 / Gentle reminder ("Whenever you’re ready")
@@ -10,9 +10,16 @@ Implements the shared 600px design system across:
 - Specialist subagent feature guides: Location, Calendar, Memory, Wallet,
   Advisor, Privacy & Access, Career, and Documents.
 
-Brand rule: Never expose retired internal agent names ("Kai" / "Nav") in any
-subject, preheader, eyebrow, heading, body, or plain-text copy — use only
-human product names ("Finance", "Advisor", "One", etc.).
+Design & brand invariants:
+- Never expose retired internal agent names ("Kai" / "Nav") in any subject,
+  preheader, eyebrow, heading, body, or plain-text copy — use only human
+  product names ("Finance", "Advisor", "One", etc.).
+- Never repeat a section icon inside the same email: each section icon appears
+  at most once in the eyebrow badge, never duplicated inside prompt cards.
+- Every template adheres to one consistent vertical alignment spine from top
+  to bottom (left-aligned 40px desktop / 24px mobile spine for editorial and
+  specialist emails; centered spine for Welcome Option A & Gentle Reminder)
+  and stacks cleanly on narrow mobile screens without horizontal overflow.
 """
 
 from __future__ import annotations
@@ -209,8 +216,8 @@ def _wordmark_left_html(origin: str, *, dark: bool = False) -> str:
         f'<img src="{mark_url}" width="32" height="32" alt="One" '
         'style="display:block;width:32px;height:32px;border:0;border-radius:16px;" />'
         "</td>"
-        f'<td valign="middle" style="font-family:{_FONT_STACK};font-size:32px;'
-        f'line-height:34px;font-weight:700;letter-spacing:-0.03em;color:{text_color};">'
+        f'<td valign="middle" style="font-family:{_FONT_STACK};font-size:30px;'
+        f'line-height:32px;font-weight:700;letter-spacing:-0.03em;color:{text_color};">'
         "One"
         "</td>"
         "</tr>"
@@ -219,19 +226,58 @@ def _wordmark_left_html(origin: str, *, dark: bool = False) -> str:
     )
 
 
-def _pill_cta_html(href: str, *, align: str = "left") -> str:
+def _eyebrow_badge_html(
+    *,
+    icon_url: str,
+    label: str,
+    color: str,
+    dark_surface: bool = False,
+) -> str:
+    esc_label = html.escape(label)
+    if dark_surface:
+        icon_cell = (
+            '<td valign="middle" style="padding-right:8px;">'
+            '<table role="presentation" cellpadding="0" cellspacing="0" border="0" '
+            'style="background-color:#ffffff;border-radius:6px;">'
+            '<tr><td style="padding:3px;">'
+            f'<img src="{icon_url}" width="14" height="14" alt="{esc_label}" '
+            'style="display:block;width:14px;height:14px;border:0;" />'
+            "</td></tr></table>"
+            "</td>"
+        )
+    else:
+        icon_cell = (
+            '<td valign="middle" style="padding-right:7px;">'
+            f'<img src="{icon_url}" width="16" height="16" alt="{esc_label}" '
+            'style="display:block;width:16px;height:16px;border:0;" />'
+            "</td>"
+        )
+    return (
+        '<table role="presentation" cellpadding="0" cellspacing="0" border="0">'
+        "<tr>"
+        f"{icon_cell}"
+        f'<td valign="middle" style="font-family:{_FONT_STACK};font-size:13px;'
+        f'line-height:18px;font-weight:600;letter-spacing:-0.01em;color:{color};">'
+        f"{esc_label}"
+        "</td>"
+        "</tr>"
+        "</table>"
+    )
+
+
+def _pill_cta_html(href: str, *, align: Literal["left", "center"] = "left") -> str:
     esc_href = html.escape(href, quote=True)
     td_align = "center" if align == "center" else "left"
     margin_css = "0 auto" if align == "center" else "0"
     return (
-        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">'
         f'<tr><td align="{td_align}">'
         f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:{margin_css};">'
         "<tr>"
         '<td align="center" bgcolor="#0070e2" style="background-color:#0070e2;border-radius:999px;">'
         f'<a href="{esc_href}" style="display:inline-block;padding:13px 28px;'
         f"font-family:{_FONT_STACK};font-size:15px;line-height:20px;font-weight:600;"
-        'color:#ffffff;text-decoration:none;border-radius:999px;">'
+        'color:#ffffff;text-decoration:none;border-radius:999px;white-space:nowrap;">'
         'Open One&nbsp;&nbsp;<span style="font-weight:400;">&rarr;</span>'
         "</a>"
         "</td>"
@@ -241,7 +287,13 @@ def _pill_cta_html(href: str, *, align: str = "left") -> str:
     )
 
 
-def _footer_html(*, origin: str, manage_url: str, unsubscribe_url: str) -> str:
+def _footer_html(
+    *,
+    origin: str,
+    manage_url: str,
+    unsubscribe_url: str,
+    align: Literal["left", "center"] = "left",
+) -> str:
     esc_discord = html.escape(DISCORD_URL, quote=True)
     esc_x = html.escape(X_URL, quote=True)
     esc_linkedin = html.escape(LINKEDIN_URL, quote=True)
@@ -255,14 +307,20 @@ def _footer_html(*, origin: str, manage_url: str, unsubscribe_url: str) -> str:
     icon_li = html.escape(f"{origin}/brand/welcome/icon-linkedin.png", quote=True)
     icon_ig = html.escape(f"{origin}/brand/welcome/icon-instagram.png", quote=True)
 
+    td_align = "center" if align == "center" else "left"
+    table_align = ' align="center"' if align == "center" else ""
+    social_first_pad = "0 11px" if align == "center" else "0 18px 0 0"
+    social_mid_pad = "0 11px" if align == "center" else "0 18px 0 0"
+    social_last_pad = "0 11px" if align == "center" else "0"
+
     return f"""
           <tr>
-            <td style="padding:0 16px 16px 16px;">
+            <td class="one-card-outer" style="padding:0 16px 16px 16px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f5f5f7;border-radius:12px;">
                 <tr>
-                  <td align="center" style="padding:22px 20px 14px 20px;">
+                  <td align="{td_align}" class="one-card-inner" style="padding:22px 24px 12px 24px;">
                     <a href="{esc_discord}" style="text-decoration:none;display:inline-block;">
-                      <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
+                      <table role="presentation" cellpadding="0" cellspacing="0" border="0"{table_align}>
                         <tr>
                           <td valign="middle" style="padding-right:8px;">
                             <img src="{icon_discord}" width="20" height="20" alt="Discord" style="display:block;width:20px;height:20px;border:0;" />
@@ -276,22 +334,22 @@ def _footer_html(*, origin: str, manage_url: str, unsubscribe_url: str) -> str:
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" style="padding:2px 20px 16px 20px;">
-                    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
+                  <td align="{td_align}" class="one-card-inner" style="padding:2px 24px 14px 24px;">
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0"{table_align}>
                       <tr>
-                        <td style="padding:0 11px;">
-                          <a href="{esc_x}" style="text-decoration:none;">
-                            <img src="{icon_x}" width="20" height="20" alt="X" style="display:block;width:20px;height:20px;border:0;" />
+                        <td style="padding:{social_first_pad};">
+                          <a href="{esc_x}" style="text-decoration:none;display:inline-block;">
+                            <img src="{icon_x}" width="18" height="18" alt="X" style="display:block;width:18px;height:18px;border:0;" />
                           </a>
                         </td>
-                        <td style="padding:0 11px;">
-                          <a href="{esc_linkedin}" style="text-decoration:none;">
-                            <img src="{icon_li}" width="20" height="20" alt="LinkedIn" style="display:block;width:20px;height:20px;border:0;" />
+                        <td style="padding:{social_mid_pad};">
+                          <a href="{esc_linkedin}" style="text-decoration:none;display:inline-block;">
+                            <img src="{icon_li}" width="18" height="18" alt="LinkedIn" style="display:block;width:18px;height:18px;border:0;" />
                           </a>
                         </td>
-                        <td style="padding:0 11px;">
-                          <a href="{esc_instagram}" style="text-decoration:none;">
-                            <img src="{icon_ig}" width="20" height="20" alt="Instagram" style="display:block;width:20px;height:20px;border:0;" />
+                        <td style="padding:{social_last_pad};">
+                          <a href="{esc_instagram}" style="text-decoration:none;display:inline-block;">
+                            <img src="{icon_ig}" width="18" height="18" alt="Instagram" style="display:block;width:18px;height:18px;border:0;" />
                           </a>
                         </td>
                       </tr>
@@ -299,7 +357,7 @@ def _footer_html(*, origin: str, manage_url: str, unsubscribe_url: str) -> str:
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" style="padding:0 20px 10px 20px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;color:#6e6e73;">
+                  <td align="{td_align}" class="one-card-inner" style="padding:0 24px 8px 24px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;color:#6e6e73;">
                     <a href="{esc_privacy}" style="color:#6e6e73;text-decoration:underline;">Privacy</a>
                     &nbsp;&middot;&nbsp;
                     <a href="{esc_manage}" style="color:#6e6e73;text-decoration:underline;">Manage emails</a>
@@ -308,7 +366,7 @@ def _footer_html(*, origin: str, manage_url: str, unsubscribe_url: str) -> str:
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" style="padding:0 20px 22px 20px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;color:#86868b;">
+                  <td align="{td_align}" class="one-card-inner" style="padding:0 24px 22px 24px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;color:#86868b;">
                     You&rsquo;re receiving this because you signed up for One.<br />
                     Hussh
                   </td>
@@ -331,15 +389,22 @@ def _shell_html(*, title: str, preheader: str, inner_rows_html: str) -> str:
   <meta name="supported-color-schemes" content="light only" />
   <title>{esc_title}</title>
   <style type="text/css">
+    *, *::before, *::after {{ box-sizing: border-box; }}
     body, table, td, p, a {{ -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }}
     table, td {{ mso-table-lspace: 0pt; mso-table-rspace: 0pt; }}
     img {{ -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }}
-    @media only screen and (max-width: 620px) {{
+    @media only screen and (max-width: 600px) {{
       .one-outer-pad {{ padding: 0 !important; background-color: #ffffff !important; }}
       .one-shell {{ width: 100% !important; max-width: 100% !important; border-radius: 0 !important; border: none !important; }}
       .one-gutter {{ padding-left: 24px !important; padding-right: 24px !important; }}
-      .one-headline {{ font-size: 28px !important; line-height: 33px !important; }}
-      .one-welcome-wordmark {{ font-size: 52px !important; line-height: 56px !important; }}
+      .one-card-outer {{ padding-left: 12px !important; padding-right: 12px !important; }}
+      .one-card-inner {{ padding-left: 12px !important; padding-right: 12px !important; }}
+      .one-prompt-inner {{ padding: 16px 18px !important; }}
+      .one-headline {{ font-size: 26px !important; line-height: 32px !important; }}
+      .one-welcome-wordmark {{ font-size: 48px !important; line-height: 52px !important; }}
+      .one-stack-col {{ display: block !important; width: auto !important; max-width: 100% !important; padding-left: 0 !important; padding-right: 0 !important; text-align: left !important; }}
+      .one-stack-mascot {{ display: block !important; width: auto !important; max-width: 100% !important; padding-left: 0 !important; padding-right: 0 !important; padding-top: 16px !important; text-align: left !important; }}
+      .one-stack-mascot-img {{ margin-left: 0 !important; margin-right: auto !important; }}
     }}
   </style>
 </head>
@@ -351,7 +416,7 @@ def _shell_html(*, title: str, preheader: str, inner_rows_html: str) -> str:
     <tr>
       <td align="center" class="one-outer-pad" style="padding:28px 12px;">
         <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td><![endif]-->
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-shell" style="max-width:600px;background-color:#ffffff;border:1px solid #e8e8ed;border-radius:16px;overflow:hidden;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="one-shell" style="width:100%;max-width:600px;background-color:#ffffff;border:1px solid #e8e8ed;border-radius:16px;overflow:hidden;">
 {inner_rows_html}
         </table>
         <!--[if mso]></td></tr></table><![endif]-->
@@ -383,7 +448,18 @@ def render_collection_email(
 ) -> RenderedCollectionEmail:
     """Render HTML and plain-text email for any template in the One Email Collection."""
     origin = one_origin.rstrip("/")
-    footer = _footer_html(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
+    footer_center = _footer_html(
+        origin=origin,
+        manage_url=manage_url,
+        unsubscribe_url=unsubscribe_url,
+        align="center",
+    )
+    footer_left = _footer_html(
+        origin=origin,
+        manage_url=manage_url,
+        unsubscribe_url=unsubscribe_url,
+        align="left",
+    )
 
     if template_key == "welcome_option_a":
         subject = "Welcome to One. We’re glad you’re here."
@@ -393,45 +469,45 @@ def render_collection_email(
         orbit_url = html.escape(f"{origin}/brand/welcome/pose-01-orbit-welcome.png", quote=True)
         rows = f"""
           <tr>
-            <td style="padding:16px 16px 0 16px;">
+            <td class="one-card-outer" style="padding:16px 16px 12px 16px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#eff6ff;border-radius:14px;">
                 <tr>
-                  <td align="center" class="one-gutter" style="padding:36px 40px 10px 40px;">
-                    <img src="{mark_url}" width="36" height="36" alt="One" style="display:block;width:36px;height:36px;border:0;border-radius:18px;" />
+                  <td align="center" class="one-card-inner" style="padding:34px 24px 10px 24px;">
+                    <img src="{mark_url}" width="36" height="36" alt="One" style="display:block;width:36px;height:36px;border:0;border-radius:18px;margin:0 auto;" />
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" class="one-gutter" style="padding:0 40px 2px 40px;font-family:{_FONT_STACK};font-size:14px;line-height:20px;color:#6e6e73;">
+                  <td align="center" class="one-card-inner" style="padding:0 24px 2px 24px;font-family:{_FONT_STACK};font-size:14px;line-height:20px;color:#6e6e73;">
                     Welcome to
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" class="one-gutter one-welcome-wordmark" style="padding:0 40px 18px 40px;font-family:{_FONT_STACK};font-size:56px;line-height:60px;font-weight:700;letter-spacing:-0.04em;color:#1d1d1f;">
+                  <td align="center" class="one-card-inner one-welcome-wordmark" style="padding:0 24px 16px 24px;font-family:{_FONT_STACK};font-size:56px;line-height:60px;font-weight:700;letter-spacing:-0.04em;color:#1d1d1f;">
                     One
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" class="one-gutter" style="padding:0 40px 14px 40px;font-family:{_FONT_STACK};font-size:26px;line-height:32px;font-weight:700;letter-spacing:-0.02em;color:#1d1d1f;">
+                  <td align="center" class="one-card-inner" style="padding:0 24px 14px 24px;font-family:{_FONT_STACK};font-size:26px;line-height:32px;font-weight:700;letter-spacing:-0.02em;color:#1d1d1f;">
                     A little help for<br />everyday life.
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" style="padding:4px 20px 16px 20px;">
-                    <img src="{orbit_url}" width="310" alt="One waving hello" style="display:block;width:310px;max-width:100%;height:auto;border:0;" />
+                  <td align="center" class="one-card-inner" style="padding:4px 20px 18px 20px;">
+                    <img src="{orbit_url}" width="300" alt="One waving hello" style="display:block;width:300px;max-width:100%;height:auto;border:0;margin:0 auto;" />
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" class="one-gutter" style="padding:0 40px 6px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;font-weight:500;color:#1d1d1f;">
+                  <td align="center" class="one-card-inner" style="padding:0 24px 6px 24px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;font-weight:600;color:#1d1d1f;">
                     Your private Agent, here for you.
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" class="one-gutter" style="padding:0 40px 24px 40px;font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#6e6e73;">
+                  <td align="center" class="one-card-inner" style="padding:0 24px 24px 24px;font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#51545b;">
                     One helps with your mail, money, and more.
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" class="one-gutter" style="padding:0 40px 34px 40px;">
+                  <td align="center" class="one-card-inner" style="padding:0 24px 34px 24px;">
                     {_pill_cta_html(cta_url, align="center")}
                   </td>
                 </tr>
@@ -439,16 +515,22 @@ def render_collection_email(
             </td>
           </tr>
           <tr>
-            <td align="center" class="one-gutter" style="padding:26px 40px 6px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;">
-              Start with a question.
+            <td class="one-card-outer" style="padding:0 16px 12px 16px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f6f8fb;border:1px solid #e6ebf2;border-radius:12px;">
+                <tr>
+                  <td align="center" class="one-card-inner" style="padding:20px 24px 4px 24px;font-family:{_FONT_STACK};font-size:15px;line-height:22px;font-weight:700;color:#1d1d1f;">
+                    Start with a question.
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" class="one-card-inner" style="padding:0 24px 20px 24px;font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#51545b;">
+                    &ldquo;Help me reply to an email.&rdquo;
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
-          <tr>
-            <td align="center" class="one-gutter" style="padding:0 40px 26px 40px;font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#6e6e73;">
-              &ldquo;Help me reply to an email.&rdquo;
-            </td>
-          </tr>
-{footer}"""
+{footer_center}"""
         text = (
             "Welcome to One\n"
             "A little help for everyday life.\n\n"
@@ -475,22 +557,22 @@ def render_collection_email(
         pose_url = html.escape(f"{origin}/brand/welcome/pose-02-sincere.png", quote=True)
         rows = f"""
           <tr>
-            <td align="left" class="one-gutter" style="padding:36px 40px 26px 40px;">
+            <td align="left" class="one-gutter" style="padding:36px 40px 24px 40px;">
               {_wordmark_left_html(origin)}
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter one-headline" style="padding:0 40px 16px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+            <td align="left" class="one-gutter one-headline" style="padding:0 40px 14px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
               Good to have you here.
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter" style="padding:0 40px 12px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#1d1d1f;">
+            <td align="left" class="one-gutter" style="padding:0 40px 10px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:25px;color:#1d1d1f;">
               Meet One, your private Agent for everyday life.
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter" style="padding:0 40px 24px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#6e6e73;">
+            <td align="left" class="one-gutter" style="padding:0 40px 24px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:25px;color:#51545b;">
               Ask for help with an email or a money question.
             </td>
           </tr>
@@ -501,20 +583,26 @@ def render_collection_email(
           </tr>
           <tr>
             <td class="one-gutter" style="padding:0 40px 28px 40px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #ededf0;">
                 <tr>
-                  <td valign="middle" align="left" style="font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#6e6e73;">
-                    Happy to have you with us,<br />
-                    <strong style="color:#1d1d1f;font-weight:700;">The One team</strong>
-                  </td>
-                  <td valign="middle" align="right" width="104" style="padding-left:16px;">
-                    <img src="{pose_url}" width="92" alt="One greeting you warmly" style="display:block;width:92px;height:auto;border:0;" />
+                  <td style="padding-top:22px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td valign="middle" align="left" class="one-stack-col" style="font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#51545b;padding-right:16px;">
+                          Happy to have you with us,<br />
+                          <strong style="color:#1d1d1f;font-weight:700;">The One team</strong>
+                        </td>
+                        <td valign="middle" align="right" width="96" class="one-stack-col one-stack-mascot">
+                          <img src="{pose_url}" width="84" alt="One greeting you warmly" class="one-stack-mascot-img" style="display:block;width:84px;max-width:84px;height:auto;border:0;margin-left:auto;" />
+                        </td>
+                      </tr>
+                    </table>
                   </td>
                 </tr>
               </table>
             </td>
           </tr>
-{footer}"""
+{footer_left}"""
         text = (
             "One\n\n"
             "Good to have you here.\n\n"
@@ -548,7 +636,7 @@ def render_collection_email(
                   <td valign="middle" style="padding-right:10px;">
                     <img src="{mark_url}" width="32" height="32" alt="One" style="display:block;width:32px;height:32px;border:0;border-radius:16px;" />
                   </td>
-                  <td valign="middle" style="font-family:{_FONT_STACK};font-size:32px;line-height:34px;font-weight:700;letter-spacing:-0.03em;color:#1d1d1f;">
+                  <td valign="middle" style="font-family:{_FONT_STACK};font-size:30px;line-height:32px;font-weight:700;letter-spacing:-0.03em;color:#1d1d1f;">
                     One
                   </td>
                 </tr>
@@ -556,18 +644,24 @@ def render_collection_email(
             </td>
           </tr>
           <tr>
-            <td align="center" class="one-gutter" style="padding:0 40px 20px 40px;">
-              <img src="{pose_url}" width="98" alt="One listening attentively" style="display:block;width:98px;height:auto;border:0;" />
+            <td align="center" class="one-gutter" style="padding:0 40px 18px 40px;">
+              <img src="{pose_url}" width="94" alt="One listening attentively" style="display:block;width:94px;height:auto;border:0;margin:0 auto;" />
             </td>
           </tr>
           <tr>
-            <td align="center" class="one-gutter one-headline" style="padding:0 40px 14px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+            <td align="center" class="one-gutter one-headline" style="padding:0 40px 12px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
               Whenever you&rsquo;re ready.
             </td>
           </tr>
           <tr>
-            <td align="center" class="one-gutter" style="padding:0 40px 24px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#6e6e73;max-width:360px;">
-              One can help you draft a reply when you need&nbsp;the&nbsp;words.
+            <td align="center" class="one-gutter" style="padding:0 40px 24px 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="width:100%;max-width:380px;margin:0 auto;">
+                <tr>
+                  <td align="center" style="font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#51545b;">
+                    One can help you draft a reply when you need&nbsp;the&nbsp;words.
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
           <tr>
@@ -576,22 +670,22 @@ def render_collection_email(
             </td>
           </tr>
           <tr>
-            <td style="padding:0 16px 12px 16px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f7f9fc;border-radius:12px;">
+            <td class="one-card-outer" style="padding:0 16px 12px 16px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f6f8fb;border:1px solid #e6ebf2;border-radius:12px;">
                 <tr>
-                  <td align="center" style="padding:18px 20px 4px 20px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;color:#6e6e73;">
+                  <td align="center" class="one-card-inner" style="padding:18px 24px 4px 24px;font-family:{_FONT_STACK};font-size:11px;line-height:16px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#6e6e73;">
                     Try asking
                   </td>
                 </tr>
                 <tr>
-                  <td align="center" style="padding:0 20px 18px 20px;font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:600;color:#1d1d1f;">
+                  <td align="center" class="one-card-inner" style="padding:0 24px 18px 24px;font-family:{_FONT_STACK};font-size:16px;line-height:23px;font-weight:600;color:#1d1d1f;">
                     &ldquo;Help me reply to this email.&rdquo;
                   </td>
                 </tr>
               </table>
             </td>
           </tr>
-{footer}"""
+{footer_center}"""
         text = (
             "One\n\n"
             "Whenever you’re ready.\n"
@@ -624,64 +718,47 @@ def render_collection_email(
           </tr>
           <tr>
             <td align="left" class="one-gutter" style="padding:0 40px 10px 40px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-                <tr>
-                  <td valign="middle" style="padding-right:8px;">
-                    <img src="{icon_mail}" width="18" height="18" alt="Mail" style="display:block;width:18px;height:18px;border:0;" />
-                  </td>
-                  <td valign="middle" style="font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:#c83b5e;">
-                    Mail
-                  </td>
-                </tr>
-              </table>
+              {_eyebrow_badge_html(icon_url=icon_mail, label="Mail", color="#c83b5e")}
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter one-headline" style="padding:0 40px 16px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+            <td align="left" class="one-gutter one-headline" style="padding:0 40px 14px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
               Find the right words.
             </td>
           </tr>
           <tr>
-            <td class="one-gutter" style="padding:0 40px 20px 40px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-                <tr>
-                  <td valign="middle" align="left" style="font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#51545b;padding-right:16px;">
-                    Tell One what you want to say, and get a draft to&nbsp;review.
-                  </td>
-                  <td valign="middle" align="right" width="104">
-                    <img src="{pose_url}" width="96" alt="One typing a reply" style="display:block;width:96px;height:auto;border:0;" />
-                  </td>
-                </tr>
-              </table>
+            <td align="left" class="one-gutter" style="padding:0 40px 22px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:25px;color:#3a3a3f;">
+              Tell One what you want to say, and get a draft to&nbsp;review.
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter" style="padding:0 40px 8px 40px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:#51545b;">
-              For example
-            </td>
-          </tr>
-          <tr>
-            <td align="right" class="one-gutter" style="padding:0 40px 12px 40px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="right" style="width:82%;max-width:360px;background-color:#e9f2ff;border-radius:14px;">
+            <td class="one-gutter" style="padding:0 40px 26px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;border:1px solid #e5e7eb;border-radius:14px;">
                 <tr>
-                  <td align="left" style="padding:14px 18px;font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#1d1d1f;">
-                    &ldquo;Ask for more time.&rdquo;
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-          <tr>
-            <td align="left" class="one-gutter" style="padding:0 40px 24px 40px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left" style="width:92%;max-width:420px;background-color:#f4f4f6;border-radius:14px;">
-                <tr>
-                  <td align="left" style="padding:14px 18px 4px 18px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:#6e6e73;">
-                    One&rsquo;s draft
-                  </td>
-                </tr>
-                <tr>
-                  <td align="left" style="padding:0 18px 16px 18px;font-family:{_FONT_STACK};font-size:15px;line-height:23px;color:#1d1d1f;">
-                    Could I send this tomorrow? Thanks for your&nbsp;patience.
+                  <td class="one-prompt-inner" style="padding:20px 22px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td valign="middle" align="left" class="one-stack-col" style="padding-right:18px;">
+                          <div style="font-family:{_FONT_STACK};font-size:11px;line-height:16px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#6e6e73;margin-bottom:8px;">
+                            For example
+                          </div>
+                          <div style="background-color:#eef5ff;border-radius:10px;padding:10px 14px;font-family:{_FONT_STACK};font-size:15px;line-height:22px;font-weight:500;color:#1d1d1f;margin-bottom:10px;">
+                            &ldquo;Ask for more time.&rdquo;
+                          </div>
+                          <div style="background-color:#f6f8fb;border:1px solid #e6ebf2;border-radius:10px;padding:12px 14px;">
+                            <div style="font-family:{_FONT_STACK};font-size:11px;line-height:16px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:#6e6e73;margin-bottom:4px;">
+                              One&rsquo;s draft
+                            </div>
+                            <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#1d1d1f;">
+                              Could I send this tomorrow? Thanks for your&nbsp;patience.
+                            </div>
+                          </div>
+                        </td>
+                        <td valign="middle" align="right" width="92" class="one-stack-col one-stack-mascot">
+                          <img src="{pose_url}" width="84" alt="One typing a reply" class="one-stack-mascot-img" style="display:block;width:84px;max-width:84px;height:auto;border:0;margin-left:auto;" />
+                        </td>
+                      </tr>
+                    </table>
                   </td>
                 </tr>
               </table>
@@ -692,7 +769,7 @@ def render_collection_email(
               {_pill_cta_html(cta_url, align="left")}
             </td>
           </tr>
-{footer}"""
+{footer_left}"""
         text = (
             "One · Mail\n\n"
             "Find the right words.\n"
@@ -728,44 +805,50 @@ def render_collection_email(
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter one-headline" style="padding:0 40px 10px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+            <td align="left" class="one-gutter one-headline" style="padding:0 40px 10px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
               More ways One can help.
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter" style="padding:0 40px 16px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#6e6e73;">
+            <td align="left" class="one-gutter" style="padding:0 40px 20px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#51545b;">
               Start with what matters to you.
             </td>
           </tr>
           <tr>
-            <td align="center" class="one-gutter" style="padding:4px 40px 20px 40px;">
-              <img src="{orbit_url}" width="290" alt="More ways One can help" style="display:block;width:290px;max-width:100%;height:auto;border:0;" />
+            <td class="one-gutter" style="padding:0 40px 22px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;border:1px solid #e5e7eb;border-radius:14px;">
+                <tr>
+                  <td align="center" style="padding:18px 16px;">
+                    <img src="{orbit_url}" width="280" alt="More ways One can help" style="display:block;width:280px;max-width:100%;height:auto;border:0;margin:0 auto;" />
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
           <tr>
             <td class="one-gutter" style="padding:0 40px 24px 40px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
-                  <td style="padding:12px 0;border-bottom:1px solid #ededf0;">
+                  <td align="left" style="padding:12px 0;border-bottom:1px solid #ededf0;">
                     <a href="{loc_url}" style="text-decoration:none;display:block;">
-                      <div style="font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;margin-bottom:3px;">Location</div>
-                      <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#6e6e73;">Share where you are with people you trust.</div>
+                      <div style="font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;margin-bottom:3px;">Location&nbsp;<span style="font-weight:400;color:#6e6e73;">&rarr;</span></div>
+                      <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#51545b;">Share where you are with people you trust.</div>
                     </a>
                   </td>
                 </tr>
                 <tr>
-                  <td style="padding:12px 0;border-bottom:1px solid #ededf0;">
+                  <td align="left" style="padding:12px 0;border-bottom:1px solid #ededf0;">
                     <a href="{mail_url}" style="text-decoration:none;display:block;">
-                      <div style="font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;margin-bottom:3px;">Mail</div>
-                      <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#6e6e73;">Find the words for your next reply.</div>
+                      <div style="font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;margin-bottom:3px;">Mail&nbsp;<span style="font-weight:400;color:#6e6e73;">&rarr;</span></div>
+                      <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#51545b;">Find the words for your next reply.</div>
                     </a>
                   </td>
                 </tr>
                 <tr>
-                  <td style="padding:12px 0;">
+                  <td align="left" style="padding:12px 0;">
                     <a href="{fin_url}" style="text-decoration:none;display:block;">
-                      <div style="font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;margin-bottom:3px;">Finance</div>
-                      <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#6e6e73;">Understand your money in plain English.</div>
+                      <div style="font-family:{_FONT_STACK};font-size:16px;line-height:22px;font-weight:700;color:#1d1d1f;margin-bottom:3px;">Finance&nbsp;<span style="font-weight:400;color:#6e6e73;">&rarr;</span></div>
+                      <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;color:#51545b;">Understand your money in plain English.</div>
                     </a>
                   </td>
                 </tr>
@@ -777,7 +860,7 @@ def render_collection_email(
               {_pill_cta_html(cta_url, align="left")}
             </td>
           </tr>
-{footer}"""
+{footer_left}"""
         text = (
             "One\n\n"
             "More ways One can help.\n"
@@ -804,29 +887,35 @@ def render_collection_email(
     cta_url = f"{origin}{spec.cta_path}"
     icon_url = html.escape(f"{origin}/brand/welcome/{spec.icon_file}", quote=True)
     pose_url = html.escape(f"{origin}/brand/welcome/{spec.pose_file}", quote=True)
-    esc_eyebrow = html.escape(spec.eyebrow)
     esc_body = html.escape(spec.body)
     esc_prompt = html.escape(spec.prompt)
     esc_pose_alt = html.escape(spec.pose_alt, quote=True)
     headline_plain = spec.headline.replace("<br>", " ").replace("<br />", " ")
 
+    eyebrow_badge = _eyebrow_badge_html(
+        icon_url=icon_url,
+        label=spec.eyebrow,
+        color=spec.eyebrow_color,
+        dark_surface=spec.navy_header,
+    )
+
     if spec.navy_header:
         header_rows = f"""
           <tr>
-            <td style="padding:16px 16px 24px 16px;">
+            <td class="one-card-outer" style="padding:16px 16px 24px 16px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#0f2a42;border-radius:14px;">
                 <tr>
-                  <td align="left" class="one-gutter" style="padding:28px 28px 20px 28px;">
+                  <td align="left" class="one-card-inner" style="padding:28px 24px 18px 24px;">
                     {_wordmark_left_html(origin, dark=True)}
                   </td>
                 </tr>
                 <tr>
-                  <td align="left" class="one-gutter" style="padding:0 28px 8px 28px;font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:{spec.eyebrow_color};">
-                    {esc_eyebrow}
+                  <td align="left" class="one-card-inner" style="padding:0 24px 10px 24px;">
+                    {eyebrow_badge}
                   </td>
                 </tr>
                 <tr>
-                  <td align="left" class="one-gutter one-headline" style="padding:0 28px 30px 28px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#ffffff;">
+                  <td align="left" class="one-card-inner one-headline" style="padding:0 24px 30px 24px;font-family:{_FONT_STACK};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#ffffff;">
                     {spec.headline}
                   </td>
                 </tr>
@@ -842,47 +931,41 @@ def render_collection_email(
           </tr>
           <tr>
             <td align="left" class="one-gutter" style="padding:0 40px 10px 40px;">
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-                <tr>
-                  <td valign="middle" style="padding-right:8px;">
-                    <img src="{icon_url}" width="18" height="18" alt="{esc_eyebrow}" style="display:block;width:18px;height:18px;border:0;" />
-                  </td>
-                  <td valign="middle" style="font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:{spec.eyebrow_color};">
-                    {esc_eyebrow}
-                  </td>
-                </tr>
-              </table>
+              {eyebrow_badge}
             </td>
           </tr>
           <tr>
-            <td align="left" class="one-gutter one-headline" style="padding:0 40px 16px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:35px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+            <td align="left" class="one-gutter one-headline" style="padding:0 40px 14px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
               {spec.headline}
             </td>
           </tr>"""
 
     rows = f"""{header_rows}
           <tr>
-            <td align="left" class="one-gutter" style="padding:0 40px 22px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:24px;color:#1d1d1f;">
+            <td align="left" class="one-gutter" style="padding:0 40px 22px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:25px;color:#3a3a3f;">
               {esc_body}
             </td>
           </tr>
           <tr>
             <td class="one-gutter" style="padding:0 40px 26px 40px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;border:1px solid #e5e7eb;border-radius:14px;">
                 <tr>
-                  <td valign="top" width="34" style="padding-top:2px;padding-right:12px;">
-                    <img src="{icon_url}" width="24" height="24" alt="{esc_eyebrow}" style="display:block;width:24px;height:24px;border:0;" />
-                  </td>
-                  <td valign="middle" align="left" style="padding-right:16px;">
-                    <div style="font-family:{_FONT_STACK};font-size:12px;line-height:18px;font-weight:600;color:#6e6e73;margin-bottom:4px;">
-                      Try asking
-                    </div>
-                    <div style="font-family:{_FONT_STACK};font-size:18px;line-height:25px;font-weight:500;color:#1d1d1f;">
-                      {esc_prompt}
-                    </div>
-                  </td>
-                  <td valign="middle" align="right" width="104">
-                    <img src="{pose_url}" width="94" alt="{esc_pose_alt}" style="display:block;width:94px;height:auto;border:0;" />
+                  <td class="one-prompt-inner" style="padding:20px 22px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td valign="middle" align="left" class="one-stack-col" style="padding-right:18px;">
+                          <div style="font-family:{_FONT_STACK};font-size:11px;line-height:16px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#6e6e73;margin-bottom:6px;">
+                            Try asking
+                          </div>
+                          <div style="font-family:{_FONT_STACK};font-size:17px;line-height:24px;font-weight:600;color:#1d1d1f;">
+                            {esc_prompt}
+                          </div>
+                        </td>
+                        <td valign="middle" align="right" width="92" class="one-stack-col one-stack-mascot">
+                          <img src="{pose_url}" width="84" alt="{esc_pose_alt}" class="one-stack-mascot-img" style="display:block;width:84px;max-width:84px;height:auto;border:0;margin-left:auto;" />
+                        </td>
+                      </tr>
+                    </table>
                   </td>
                 </tr>
               </table>
@@ -893,7 +976,7 @@ def render_collection_email(
               {_pill_cta_html(cta_url, align="left")}
             </td>
           </tr>
-{footer}"""
+{footer_left}"""
 
     text = (
         f"One · {spec.eyebrow}\n\n"
