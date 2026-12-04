@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  compareDay, formatList, intervalOf, invitationGuidance, invitationStatus, organizerFirstName, overlapMinutes,
+  compareDay, formatList, intervalOf, invitationGuidance, invitationStatus, occursOnDay, organizerFirstName, overlapMinutes,
   type InvitationCheck, type InvitationHold,
 } from "@/lib/calendar/calendar-invitation-model";
 
@@ -41,7 +41,11 @@ describe("the invitation decision", () => {
 
   it("recommends accepting a free time and names what overlaps a busy one", () => {
     const free = invitationGuidance({ status: "free", organizerFirst: "Maya", interval, zone: "UTC", check: check(), hold: null, canOffer: true });
-    expect(free).toEqual({ favour: "accept", title: "This time works for you", reason: "You’re free for all 30 minutes on your connected calendar." });
+    // The length is the invitation's own, and the number of calendars read is never part of the wording.
+    expect(free).toEqual({ favour: "accept", title: "This time works for you", reason: "You’re free for all 30 minutes." });
+    const hour = intervalOf({ dateTime: at("10:00") }, { dateTime: at("11:00") })!;
+    expect(invitationGuidance({ status: "free", organizerFirst: "Maya", interval: hour, zone: "UTC", check: check({ calendars: [{ name: "A", email: null }, { name: "B", email: null }] }), hold: null, canOffer: true })?.reason)
+      .toBe("You’re free for all 60 minutes.");
     const clashes = [{ title: "Client call", ...slot("10:00", "10:30") }];
     const busy = invitationGuidance({ status: "conflict", organizerFirst: "Maya", interval, zone: "UTC", canOffer: true, hold: null,
       check: check({ state: "busy", clashes, openings: [{ start_at: at("11:00"), end_at: at("11:30") }] }) });
@@ -68,9 +72,25 @@ describe("the invitation decision", () => {
     expect(day.blocks[1]!.range).toBe("10:15–10:45 am");
     expect(day.overlapCount).toBe(1);
     const next = compareDay({ interval, zone: "UTC", clashes: [], opening: { start_at: "2030-10-15T09:00:00Z", end_at: "2030-10-15T09:30:00Z" } });
-    expect(next.blocks.map(block => block.tone)).toEqual(["request"]);
+    // Conflict styling is for a real conflict: with nothing overlapping, the request stays plain.
+    expect(next.blocks.map(block => block.tone)).toEqual(["clear"]);
+    expect(day.blocks[0]!.tone).toBe("request");
     expect(next.later?.label).toContain("15 Oct");
     expect(next.later?.label).toContain("9:00–9:30 am");
+  });
+
+  it("places an invitation on the days it really occupies, in the owner's zone", () => {
+    const meeting = { start: { dateTime: "2030-10-14T23:30:00Z" }, end: { dateTime: "2030-10-15T00:00:00Z" } };
+    // In UTC it is the evening of the 14th; in Kolkata it is the early morning of the 15th.
+    expect([occursOnDay(meeting, "2030-10-14", "UTC"), occursOnDay(meeting, "2030-10-15", "UTC")]).toEqual([true, false]);
+    expect([occursOnDay(meeting, "2030-10-14", "Asia/Kolkata"), occursOnDay(meeting, "2030-10-15", "Asia/Kolkata")]).toEqual([false, true]);
+    // A meeting across midnight belongs to both days; one that merely ends at midnight does not belong to the next.
+    const overnight = { start: { dateTime: "2030-10-14T23:00:00Z" }, end: { dateTime: "2030-10-15T01:00:00Z" } };
+    expect([occursOnDay(overnight, "2030-10-14", "UTC"), occursOnDay(overnight, "2030-10-15", "UTC")]).toEqual([true, true]);
+    // An all-day invitation carries calendar dates, the end being the day after the last one.
+    const allDay = { start: { date: "2030-10-14" }, end: { date: "2030-10-16" } };
+    expect(["2030-10-13", "2030-10-14", "2030-10-15", "2030-10-16"].map(day => occursOnDay(allDay, day, "Asia/Kolkata"))).toEqual([false, true, true, false]);
+    expect(occursOnDay({ start: null, end: null }, "2030-10-14", "UTC")).toBe(false);
   });
 
   it("names people the way the owner would", () => {

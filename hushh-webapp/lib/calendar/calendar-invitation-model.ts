@@ -1,5 +1,5 @@
 import type { CalendarEventTime } from "@/lib/calendar/calendar-event-types";
-import { mergedMinutes, rangeLabel, type ScheduleInterval } from "./calendar-schedule-model";
+import { dayBounds, mergedMinutes, rangeLabel, shiftDate, type ScheduleInterval } from "./calendar-schedule-model";
 
 /**
  * The Invitations decision, as plain facts. The server names what is true (the whole requested
@@ -11,6 +11,8 @@ import { mergedMinutes, rangeLabel, type ScheduleInterval } from "./calendar-sch
 export type InvitationReply = "needsAction" | "accepted" | "declined" | "tentative";
 export type InvitationClash = { title: string; start: CalendarEventTime; end: CalendarEventTime; accountEmail?: string | null };
 export type InvitationOpening = { start_at: string; end_at: string };
+/** What one local day offers for an invitation's full length, as the server read it. `complete` is false when a calendar could not be read. */
+export type InvitationDayOpenings = { date: string; openings: InvitationOpening[]; complete: boolean; limited: boolean };
 export type InvitationCalendar = { name: string; email: string | null };
 
 export type InvitationCheck = {
@@ -32,6 +34,21 @@ export type InvitationStatus = "free" | "conflict" | "unchecked" | "expired" | "
 export function intervalOf(start: CalendarEventTime | undefined, end: CalendarEventTime | undefined): ScheduleInterval | null {
   const from = start?.dateTime ? Date.parse(start.dateTime) : NaN, to = end?.dateTime ? Date.parse(end.dateTime) : NaN;
   return Number.isFinite(from) && Number.isFinite(to) && to > from ? { start: from, end: to } : null;
+}
+
+/**
+ * Whether the invitation's own occurrence falls on this local day. It uses the meeting's times in
+ * the owner's zone, never when the email arrived; a recurring invitation is one instance per day,
+ * so the instance on this day is the one that matches.
+ */
+export function occursOnDay(event: { start?: CalendarEventTime; end?: CalendarEventTime }, date: string, zone: string): boolean {
+  const span = intervalOf(event.start, event.end);
+  if (span) { const day = dayBounds(date, zone); return span.start < day.end && span.end > day.start; }
+  // An all-day invitation carries calendar dates, and its end date is the day after it.
+  const first = event.start?.date;
+  if (!first) return false;
+  const last = event.end?.date ? shiftDate(event.end.date, -1) : first;
+  return first <= date && date <= (last < first ? first : last);
 }
 
 /** What to say about one invitation now. `null` while a needed check has not arrived. */
@@ -80,7 +97,7 @@ export function openingLabel(opening: InvitationOpening, zone: string): string |
   const interval = intervalOf({ dateTime: opening.start_at }, { dateTime: opening.end_at });
   return interval ? compactRange(interval, zone) : null;
 }
-function civilDate(instant: number, zone: string): string {
+export function civilDate(instant: number, zone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(instant));
   return parts;
 }
@@ -106,10 +123,9 @@ export function invitationGuidance(input: {
   const opening = check?.openings[0];
   switch (status) {
     case "free": {
-      const calendars = check?.calendars.length ?? 0;
+      // Every connected calendar was read to say this; how many there are is not the owner's concern.
       const minutes = interval ? Math.round((interval.end - interval.start) / 60_000) : 0;
-      return { favour: "accept", title: "This time works for you",
-        reason: `You’re free for all ${minutes} minutes on ${calendars === 1 ? "your connected calendar" : `your ${calendars} connected calendars`}.` };
+      return { favour: "accept", title: "This time works for you", reason: `You’re free for all ${minutes} minutes.` };
     }
     case "conflict": {
       const clashes = check?.clashes ?? [];
@@ -139,13 +155,14 @@ export function invitationGuidance(input: {
 }
 
 /** Compare times: the request, the meetings that overlap it, and the soonest opening, in time order. */
-export type CompareBlock = { key: string; tone: "request" | "busy" | "free"; label: string; range: string };
+export type CompareBlock = { key: string; tone: "request" | "clear" | "busy" | "free"; label: string; range: string };
 export type CompareDay = { heading: string; blocks: CompareBlock[]; later: { label: string } | null; overlapCount: number };
 
 export function compareDay(input: { interval: ScheduleInterval; clashes: InvitationClash[]; opening: InvitationOpening | null; zone: string; pendingOffer?: boolean }): CompareDay {
   const { interval, zone } = input;
   const items: { key: string; slot: ScheduleInterval; label: string; tone: CompareBlock["tone"] }[] = [
-    { key: "request", slot: interval, label: input.pendingOffer ? "Offered time" : "Requested time", tone: "request" },
+    // Conflict styling is for a real conflict only: a requested time nothing overlaps stays plain.
+    { key: "request", slot: interval, label: input.pendingOffer ? "Offered time" : "Requested time", tone: input.clashes.length ? "request" : "clear" },
   ];
   input.clashes.slice(0, 2).forEach((clash, index) => {
     const slot = intervalOf(clash.start, clash.end);

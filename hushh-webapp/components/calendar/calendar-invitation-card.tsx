@@ -8,7 +8,6 @@ import {
 } from "@/lib/calendar/calendar-invitation-model";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
-import { calendarTimeZoneOffset } from "@/lib/calendar/calendar-time-zone";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { meetingProvider } from "./calendar-schedule-presentation";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
@@ -90,7 +89,7 @@ export function InvitationCard(props: InvitationCardProps) {
         <div className={styles.meta}>
           <button type="button" className={styles.source} aria-haspopup="dialog" aria-label={`Original invitation from ${name}`} onClick={props.onOriginal}><InvitationGlyph name="invite" size={16} /><span>From {name}</span></button>
           <p className={styles.facts}>
-            <span className={styles.when}><InvitationGlyph name="clock" size={16} /><span>{status === "accepted" ? "Confirmed time" : "Requested time"}</span> <strong>{interval ? `${dayLabel(interval.start, zone, { weekday: "short" })} · ${compactRange(interval, zone)} ${calendarTimeZoneOffset(zone, interval.start)}` : tile?.label ?? "All day"}</strong></span>
+            <span className={styles.when}><InvitationGlyph name="clock" size={16} /><span>{status === "accepted" ? "Confirmed time" : "Requested time"}</span> <strong>{interval ? `${dayLabel(interval.start, zone, { weekday: "short" })} · ${compactRange(interval, zone)}` : tile?.label ?? "All day"}</strong></span>
             {place || event.conference_url ? <span><InvitationGlyph name="video" size={16} />{place}{event.conference_url ? <> <CalendarJoinLink url={event.conference_url} accountEmail={accountEmail} label="Join" className={styles.link} /></> : null}</span> : null}
           </p>
         </div>
@@ -104,9 +103,7 @@ export function InvitationCard(props: InvitationCardProps) {
           {day.overlapCount ? <button type="button" className={styles.overlaps} aria-haspopup="dialog" onClick={props.onOverlaps}>{day.overlapCount} {day.overlapCount === 1 ? "overlap" : "overlaps"}<InvitationGlyph name="chevron" size={14} /></button> : null}</div>
         <div className={styles.agenda}>{day.blocks.map(block => <div key={block.key} className={styles.block} data-tone={block.tone}><strong>{block.label}</strong><small>{block.range}</small></div>)}</div>
         {day.later ? <p className={styles.later}><InvitationGlyph name="clock" size={16} /><strong>Next opening</strong><span>{day.later.label}</span></p> : null}
-        {check ? <details className={styles.scope}><summary>{check.calendars.length} {check.calendars.length === 1 ? "calendar" : "calendars"} checked</summary>
-          <ul>{check.calendars.map((calendar, index) => <li key={`${calendar.name}:${index}`}>{calendar.name}{calendar.email ? ` · ${calendar.email}` : ""}</li>)}</ul>
-          {check.unchecked.length ? <p className={styles.unchecked}>Not checked: {check.unchecked.map(calendar => calendar.name).join(", ")}</p> : null}</details> : null}
+        {check?.unchecked.length ? <p className={styles.unchecked}>Some calendars couldn’t be checked, so this comparison may be missing a meeting.</p> : null}
       </section>
     </details> : null}
   </article>;
@@ -123,14 +120,14 @@ function sameDay(opening: InvitationOpening, interval: { start: number } | null,
 }
 
 /** A meeting an email suggested. Its own row: it is not an invitation and is never mixed into them. */
-export function EmailMeetingRow({ meeting, onOpen }: { meeting: EmailMeeting; onOpen: () => void }) {
+export function EmailMeetingRow({ meeting, zone, onOpen }: { meeting: EmailMeeting; zone: string; onOpen: () => void }) {
   const start = Date.parse(meeting.startAt);
   return <article className={styles.mailCard}>
     <button type="button" className={styles.mailRow} aria-haspopup="dialog" onClick={onOpen}>
       <span className={styles.mailIcon}><InvitationGlyph name="invite" size={20} /></span>
       <span className={styles.mailCopy}>
         <strong>{meeting.request.title || meeting.subject}</strong>
-        <span>{dayLabel(start, meeting.timeZone)} · {clockLabel(start, meeting.timeZone)}</span>
+        <span>{dayLabel(start, zone)} · {clockLabel(start, zone)}</span>
         <small>From {senderName(meeting.sender)}</small>
       </span>
       <span className={styles.mailAction}>Review<InvitationGlyph name="chevron" size={16} /></span>
