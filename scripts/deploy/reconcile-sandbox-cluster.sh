@@ -21,7 +21,7 @@ case "${PROJECT_ID}" in
     DEFAULT_CLUSTER="hussh-one-sandbox-dev"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-dev@${PROJECT_ID}.iam.gserviceaccount.com"
     DEFAULT_WARM_REPLICAS="1"
-    DEFAULT_CORS="https://dev.one.hussh.si,https://dev.one.hushh.si,https://dev.one.hussh.ai,https://dev.one.hushh.ai,http://localhost:3000"
+    DEFAULT_CORS="https://dev.one.hussh.si,https://dev.one.hushh.si,https://dev.one.hussh.ai,https://dev.one.hushh.ai,http://localhost:3000,http://127.0.0.1:3000,http://localhost,https://localhost,capacitor://localhost,ionic://localhost"
     DEFAULT_PLAID_ENV="sandbox"
     ;;
   hushh-pda-uat)
@@ -29,7 +29,7 @@ case "${PROJECT_ID}" in
     DEFAULT_CLUSTER="hussh-one-sandbox-uat"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-uat@${PROJECT_ID}.iam.gserviceaccount.com"
     DEFAULT_WARM_REPLICAS="2"
-    DEFAULT_CORS="https://uat.one.hussh.si,https://uat.one.hushh.si,https://uat.one.hussh.ai,https://uat.one.hushh.ai,http://localhost:3000"
+    DEFAULT_CORS="https://uat.one.hussh.si,https://uat.one.hushh.si,https://uat.one.hussh.ai,https://uat.one.hushh.ai,http://localhost:3000,http://127.0.0.1:3000,http://localhost,https://localhost,capacitor://localhost,ionic://localhost"
     DEFAULT_PLAID_ENV="sandbox"
     ;;
   hushh-pda)
@@ -37,7 +37,7 @@ case "${PROJECT_ID}" in
     DEFAULT_CLUSTER="hussh-one-sandbox-prod"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-prod@${PROJECT_ID}.iam.gserviceaccount.com"
     DEFAULT_WARM_REPLICAS="2"
-    DEFAULT_CORS="https://one.hussh.si,https://stage.one.hussh.si,https://one.hushh.si,https://one.hussh.ai,https://stage.one.hussh.ai,https://one.hushh.ai"
+    DEFAULT_CORS="https://one.hussh.si,https://stage.one.hussh.si,https://one.hushh.si,https://one.hussh.ai,https://stage.one.hussh.ai,https://one.hushh.ai,https://localhost,capacitor://localhost,ionic://localhost"
     DEFAULT_PLAID_ENV="production"
     ;;
   *)

@@ -559,11 +559,19 @@ export async function fetchWithWebTimeout(
     );
   }, timeoutMs);
 
+  let isStreamingResponse = false;
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    // Keep callerSignal wired for the body lifetime of SSE / chunked streams so
+    // aborting a stream controller closes the underlying HTTP stream immediately.
+    isStreamingResponse = contentType.includes("text/event-stream");
+    return response;
   } finally {
     clearTimeout(timer);
-    callerSignal?.removeEventListener("abort", abortFromCaller);
+    if (!isStreamingResponse) {
+      callerSignal?.removeEventListener("abort", abortFromCaller);
+    }
   }
 }
 

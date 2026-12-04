@@ -38,6 +38,13 @@ export function ComputerUsePreview({
   const [hasPaintedOnce, setHasPaintedOnce] = useState(false);
   const [clickPulse, setClickPulse] = useState<{ id: number; x: number; y: number } | null>(null);
   const displayed = useRef<typeof painted>(null);
+  const hasPaintedOnceRef = useRef(false);
+  const pointerClient = useRef<{ x: number; y: number } | null>(null);
+  const typingBuffer = useRef<{
+    text: string;
+    point: { x: number; y: number };
+    timer: number | null;
+  }>({ text: "", point: { x: 0, y: 0 }, timer: null });
   const owner = state.verified && !state.controlling && manualBrowserInputAllowed(state.snapshot);
   const viewport = state.snapshot?.viewport;
   const manual = owner && visible && !unavailable && painted !== null && painted.epoch === state.snapshot?.controlEpoch
@@ -79,6 +86,7 @@ export function ComputerUsePreview({
   }, []);
 
   useEffect(() => {
+    hasPaintedOnceRef.current = false;
     setHasPaintedOnce(false);
   }, [controller]);
 
@@ -91,14 +99,36 @@ export function ComputerUsePreview({
   useEffect(() => {
     const surface = canvas.current;
     const entry = keyboard.current;
-    displayed.current = null;
-    setPainted(null);
-    if (!surface || !visible || !verified || state.controlling || !activeStreaming) return;
+    // Clear pixels strictly when hidden, unverified, credential-entry paused,
+    // or terminal. Across controlEpoch / controlling flips (Take over / Resume)
+    // AND paused `needs_owner` review states, preserve the last painted frame
+    // so the user always sees the page/login wall without burning idle polling.
+    const preservePausedFrame =
+      Boolean(surface) &&
+      visible &&
+      verified &&
+      phase === "needs_owner" &&
+      !state.snapshot?.credentialEntryActive &&
+      hasPaintedOnceRef.current;
+    if (!surface || !visible || !verified || !activeStreaming) {
+      if (surface && !preservePausedFrame) {
+        surface.getContext("2d")?.clearRect(0, 0, surface.width, surface.height);
+      }
+      if (!preservePausedFrame) {
+        displayed.current = null;
+        setPainted(null);
+      }
+      return;
+    }
+    if (state.controlling) {
+      return;
+    }
     const renderer = createComputerUseCanvas(surface, (frame) => controller.acceptsFrame(frame), (frame) => {
       const previous = displayed.current;
       if (previous?.epoch === frame.controlEpoch && previous.width === frame.width && previous.height === frame.height) return;
       const ready = { epoch: frame.controlEpoch, width: frame.width, height: frame.height };
       displayed.current = ready;
+      hasPaintedOnceRef.current = true;
       setHasPaintedOnce(true);
       setPainted(ready); // Readiness transition only, never one React update per frame.
     });
@@ -108,6 +138,7 @@ export function ComputerUsePreview({
         renderer.clear();
         displayed.current = null;
         pointer.current = null;
+        pointerClient.current = null;
         focusPoint.current = null;
         if (entry) entry.value = "";
         setUnavailable(true);
@@ -125,34 +156,86 @@ export function ComputerUsePreview({
     if (!document.hidden) start();
     return () => {
       session.abort();
-      renderer.close();
-      displayed.current = null;
+      // Preserve last painted pixels across seamless control handoffs; a branch
+      // exit above (unverified / hidden / terminal) clears pixels explicitly.
+      renderer.stop();
       pointer.current = null;
-      focusPoint.current = null;
+      pointerClient.current = null;
       if (entry) entry.value = "";
     };
-  }, [controller, visible, verified, controlEpoch, capability, phase, activeStreaming, state.controlling, reconnectNonce]);
+  }, [controller, visible, verified, controlEpoch, capability, phase, activeStreaming, state.controlling, state.snapshot?.credentialEntryActive, reconnectNonce]);
 
   useEffect(() => {
     const surface = canvas.current;
     if (!surface || !manual) return;
+    // Coalesce bursty trackpad wheel ticks into bounded 50ms deltas so normal
+    // scrolling never overflows the 16-item input queue or trips reconnect toasts.
+    let pendingDx = 0;
+    let pendingDy = 0;
+    let wheelTimer: number | null = null;
+    const flushWheel = () => {
+      wheelTimer = null;
+      const dx = pendingDx;
+      const dy = pendingDy;
+      pendingDx = 0;
+      pendingDy = 0;
+      if (!dx && !dy) return;
+      const current = controller.getSnapshot();
+      if (
+        displayed.current !== painted ||
+        !current.verified ||
+        current.controlling ||
+        !manualBrowserInputAllowed(current.snapshot)
+      ) {
+        return;
+      }
+      const vertical = Math.abs(dy) >= Math.abs(dx);
+      const delta = vertical ? dy : dx;
+      void controller
+        .input({
+          operation: "scroll",
+          direction: vertical
+            ? delta > 0
+              ? "down"
+              : "up"
+            : delta > 0
+              ? "right"
+              : "left",
+          magnitude: Math.max(1, Math.min(2000, Math.round(Math.abs(delta)))),
+        })
+        .catch(() => {
+          void controller.refresh().catch(() => {
+            morphyToast.error("Browser connection interrupted. Reconnect before continuing.");
+          });
+        });
+    };
     const scroll = (event: WheelEvent) => {
       const current = controller.getSnapshot();
-      if (displayed.current !== painted || !current.verified || current.controlling || !manualBrowserInputAllowed(current.snapshot)
-        || (!event.deltaY && !event.deltaX)) return;
+      if (
+        displayed.current !== painted ||
+        !current.verified ||
+        current.controlling ||
+        !manualBrowserInputAllowed(current.snapshot) ||
+        (!event.deltaY && !event.deltaX)
+      ) {
+        return;
+      }
       event.preventDefault();
-      const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
-      const delta = vertical ? event.deltaY : event.deltaX;
-      void controller.input({ operation: "scroll", direction: vertical ? (delta > 0 ? "down" : "up") : (delta > 0 ? "right" : "left"),
-        magnitude: Math.max(1, Math.min(2000, Math.round(Math.abs(delta)))) }).catch(() => {
-        void controller.refresh().catch(() => {
-          morphyToast.error("Browser connection interrupted. Reconnect before continuing.");
-        });
-      });
+      pendingDx += event.deltaX;
+      pendingDy += event.deltaY;
+      if (wheelTimer === null) {
+        wheelTimer = window.setTimeout(flushWheel, 50);
+      }
     };
     // The cancellation applies only to the remote canvas, never the app scroll root.
     surface.addEventListener("wheel", scroll, { passive: false });
-    return () => surface.removeEventListener("wheel", scroll);
+    return () => {
+      surface.removeEventListener("wheel", scroll);
+      if (wheelTimer !== null) {
+        window.clearTimeout(wheelTimer);
+        wheelTimer = null;
+      }
+    };
   }, [controller, manual, painted]);
 
   function send(action: ManualBrowserInput): void {
@@ -164,6 +247,50 @@ export function ComputerUsePreview({
       });
     });
   }
+
+  function flushTypedChars(): void {
+    const buf = typingBuffer.current;
+    if (buf.timer !== null) {
+      window.clearTimeout(buf.timer);
+      buf.timer = null;
+    }
+    if (!buf.text) return;
+    const text = buf.text;
+    const point = buf.point;
+    buf.text = "";
+    send({
+      operation: "type",
+      ...point,
+      text,
+      clear_before_typing: false,
+      focus_existing: true,
+    });
+  }
+
+  function enqueueTypedChar(ch: string, point: { x: number; y: number }): void {
+    const buf = typingBuffer.current;
+    buf.point = point;
+    buf.text += ch;
+    if (buf.timer !== null) {
+      window.clearTimeout(buf.timer);
+    }
+    if (buf.text.length >= 24) {
+      flushTypedChars();
+      return;
+    }
+    buf.timer = window.setTimeout(flushTypedChars, 65);
+  }
+
+  useEffect(() => {
+    const buf = typingBuffer.current;
+    return () => {
+      if (buf.timer !== null) {
+        window.clearTimeout(buf.timer);
+        buf.timer = null;
+      }
+      buf.text = "";
+    };
+  }, [controller, controlEpoch, manual]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-computer-use-preview>
@@ -196,6 +323,7 @@ export function ComputerUsePreview({
             event.currentTarget.focus({ preventScroll: true });
             const pt = computerUsePoint(event.currentTarget, event.clientX, event.clientY);
             pointer.current = pt;
+            pointerClient.current = { x: event.clientX, y: event.clientY };
             event.currentTarget.setPointerCapture?.(event.pointerId);
             const surfaceBounds = surface.current?.getBoundingClientRect();
             if (surfaceBounds) {
@@ -207,14 +335,28 @@ export function ComputerUsePreview({
             }
           }}
           onPointerUp={(event) => {
-            if (!manual || displayed.current !== painted) { pointer.current = null; return; }
+            if (!manual || displayed.current !== painted) {
+              pointer.current = null;
+              pointerClient.current = null;
+              return;
+            }
             const from = pointer.current;
+            const fromClient = pointerClient.current;
             const to = computerUsePoint(event.currentTarget, event.clientX, event.clientY);
             pointer.current = null;
+            pointerClient.current = null;
             event.currentTarget.releasePointerCapture?.(event.pointerId);
             if (!from || !to) return;
+            flushTypedChars();
             focusPoint.current = to;
-            if (Math.hypot(to.x - from.x, to.y - from.y) > 8) {
+            // Measure drag/tap threshold in local CSS pixels (10px for touch,
+            // 6px for mouse) so finger taps on a 390px phone never misclassify
+            // as remote scroll swipes on a 1280px canvas.
+            const cssDistance = fromClient
+              ? Math.hypot(event.clientX - fromClient.x, event.clientY - fromClient.y)
+              : Math.hypot(to.x - from.x, to.y - from.y);
+            const dragThresholdPx = event.pointerType === "touch" ? 10 : 6;
+            if (cssDistance > dragThresholdPx) {
               if (event.pointerType === "touch") {
                 const vertical = Math.abs(to.y - from.y) >= Math.abs(to.x - from.x);
                 const delta = vertical ? from.y - to.y : from.x - to.x;
@@ -223,19 +365,54 @@ export function ComputerUsePreview({
               } else send({ operation: "drag", ...from, destination_x: to.x, destination_y: to.y });
             } else send({ operation: "click", ...to });
           }}
-          onPointerCancel={() => { pointer.current = null; }}
+          onPointerCancel={() => {
+            pointer.current = null;
+            pointerClient.current = null;
+          }}
+          onBlur={() => flushTypedChars()}
+          onPaste={(event) => {
+            if (!manual || publicOnly) return;
+            const pasted = event.clipboardData?.getData("text/plain");
+            if (!pasted) return;
+            event.preventDefault();
+            flushTypedChars();
+            const point = focusPoint.current ?? { x: 0, y: 0 };
+            send({
+              operation: "type",
+              ...point,
+              text: pasted.slice(0, 2000),
+              clear_before_typing: false,
+              focus_existing: true,
+            });
+          }}
           onKeyDown={(event) => {
-            if (!manual || publicOnly || event.key === "Tab") return;
+            if (!manual || publicOnly) return;
             if (event.nativeEvent.isComposing) return;
             if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) return;
+            const lowerKey = event.key.toLowerCase();
+            // Let native onPaste deliver macOS Cmd+V / Ctrl+V clipboard text directly.
+            if ((event.metaKey || event.ctrlKey) && !event.altKey && lowerKey === "v") {
+              return;
+            }
             if (event.key.length !== 1 || event.metaKey || event.ctrlKey || event.altKey) {
               event.preventDefault();
-              const modifiers = [event.ctrlKey && "Control", event.metaKey && "Meta", event.altKey && "Alt", event.shiftKey && "Shift"].filter(Boolean) as string[];
+              flushTypedChars();
+              // Translate common macOS Cmd editing shortcuts to Linux Control inside Chromium.
+              const mapMetaToControl =
+                event.metaKey &&
+                !event.ctrlKey &&
+                ["a", "c", "x", "z", "y", "f", "l", "r"].includes(lowerKey);
+              const modifiers = [
+                (event.ctrlKey || mapMetaToControl) && "Control",
+                event.metaKey && !mapMetaToControl && "Meta",
+                event.altKey && "Alt",
+                event.shiftKey && "Shift",
+              ].filter(Boolean) as string[];
               if (modifiers.length < 4) send({ operation: "keys", keys: [...modifiers, event.key] });
             } else {
               event.preventDefault();
               const point = focusPoint.current ?? { x: 0, y: 0 };
-              send({ operation: "type", ...point, text: event.key, clear_before_typing: false, focus_existing: true });
+              enqueueTypedChar(event.key, point);
             }
           }}
         />
@@ -263,7 +440,7 @@ export function ComputerUsePreview({
         {agentDriving && onTakeControl ? (
           <div
             data-testid="browser-agent-driving-bar"
-            className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[color:var(--app-separator)] bg-background/92 px-3 py-1.5 text-xs shadow-md backdrop-blur-md"
+            className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[color:var(--app-separator)] bg-background/92 px-3 py-1.5 text-xs shadow-md [backdrop-filter:blur(var(--app-surface-blur-budget,10px))]"
           >
             <span className="size-2 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse" aria-hidden />
             <span className="font-medium text-foreground">One is browsing · Click anywhere to take over</span>

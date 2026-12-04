@@ -1,7 +1,9 @@
-import { ApiService } from "./api-service";
+import { Capacitor } from "@capacitor/core";
+import { ApiService, type ApiFetchOptions } from "./api-service";
 import { AuthService } from "./auth-service";
 import {
   isValidatedAuthSessionOwnerCurrent,
+  matchesValidatedFirebaseIdentity,
   snapshotValidatedAuthSessionOwner,
   snapshotValidatedAuthSessionPrincipal,
 } from "@/lib/auth/session-owner";
@@ -117,6 +119,7 @@ export class ComputerUseClient {
   private readonly receipts = new Map<string, string>();
   private readonly ownerSession = snapshotValidatedAuthSessionOwner();
   private readonly principal = snapshotValidatedAuthSessionPrincipal();
+  private readonly initialJsFirebaseUid = AuthService.getCurrentUser()?.uid || undefined;
 
   constructor(
     private readonly ownerId: string,
@@ -124,9 +127,15 @@ export class ComputerUseClient {
   ) {}
 
   private isCurrent = (): boolean => {
+    const platform = Capacitor.getPlatform?.();
+    const isNative = platform === "ios" || platform === "android";
     const current = this.ownerSession?.userId === this.ownerId
       && isValidatedAuthSessionOwnerCurrent(this.ownerSession)
-      && AuthService.getCurrentUser()?.uid === (this.principal?.firebaseUid ?? this.ownerId);
+      && matchesValidatedFirebaseIdentity(
+        this.principal?.firebaseUid ?? this.ownerId,
+        AuthService.getCurrentUser()?.uid || undefined,
+        { isNative, initialJsFirebaseUid: this.initialJsFirebaseUid },
+      );
     if (!current) this.receipts.clear();
     return current;
   };
@@ -143,10 +152,15 @@ export class ComputerUseClient {
       !path.startsWith("/api/one/pod/browser/")
     )
       throw new Error("BROWSER_OWNER_UNAVAILABLE");
+    const isSseStream = path.endsWith("/events");
+    const isBinaryFrame = path.endsWith("/frame");
+    const requestOptions: ApiFetchOptions = isBinaryFrame
+      ? { ...init, responseType: "arraybuffer" }
+      : init;
     const response = await ApiService.ownerPodRequest(
       path.slice("/api/one/pod/".length),
-      init,
-      false,
+      requestOptions,
+      isSseStream,
       undefined,
       admission.podId,
       this.isCurrent,
