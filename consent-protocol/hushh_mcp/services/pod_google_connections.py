@@ -288,7 +288,15 @@ class PodGoogleConnections:
     async def status(self, *, user_id: str, service: str) -> dict[str, Any]:
         held = self._owner_credential(user_id, service)
         connected = bool(held and held.status == credentials.STATUS_CONNECTED)
-        return {"connected": connected, "status": held.status if held else "disconnected"}
+        # The hub's service names the connected account in this answer, and Invitations and RSVPs
+        # refuse to read or answer for an account they cannot name. The login already records it
+        # (it is what the owner sees on the Calendar account chip); a login with none stays unnamed.
+        email = held.account_email if connected and held and held.account_email else None
+        return {
+            "connected": connected,
+            "status": held.status if held else "disconnected",
+            **({"google_email": email} if email else {}),
+        }
 
     async def access_token(
         self,
