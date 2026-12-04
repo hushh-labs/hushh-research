@@ -2,8 +2,6 @@
 -- SPDX-FileCopyrightText: 2026 Hussh
 -- Safe rollback for 475_open_ended_negotiation_escrow_and_push.sql.
 
-BEGIN;
-
 DROP TABLE IF EXISTS public.hussh_coin_escrows;
 
 ALTER TABLE public.pkm_answer_requests
@@ -44,5 +42,3 @@ ALTER TABLE public.pkm_answer_deliveries
   ADD CONSTRAINT pkm_answer_deliveries_source_kind_check CHECK (
     source_kind IN ('pkm_answer', 'vault_blob')
   ) NOT VALID;
-
-COMMIT;

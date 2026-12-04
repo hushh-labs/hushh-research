@@ -5,8 +5,6 @@
 -- steering / linked browser task metadata, and system_push_outbox support.
 -- Additive, idempotent, replay-safe expansion on top of 469 & 474.
 
-BEGIN;
-
 ALTER TABLE pkm_answer_requests
   ADD COLUMN IF NOT EXISTS negotiation_state TEXT NOT NULL DEFAULT 'none',
   ADD COLUMN IF NOT EXISTS negotiation_round INTEGER NOT NULL DEFAULT 0,
@@ -178,5 +176,3 @@ BEGIN
     PERFORM public.install_account_deletion_write_guards();
   END IF;
 END $$;
-
-COMMIT;
