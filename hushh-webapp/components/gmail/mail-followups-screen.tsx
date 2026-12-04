@@ -355,6 +355,19 @@ export function MailFollowupsScreen({
       }
     });
   }
+  /**
+   * The owner removes a finished conversation from Done (the Feed's swipe). It is the Tasks soft delete,
+   * so it stays gone, and a failure is thrown to the row so it can say so and stay where it was.
+   */
+  async function removeDone(task: TodoItem) {
+    if (task.status !== "done") return;
+    const result = await tasks.remove({ ...session, task });
+    if (!result.success) throw new Error("The conversation could not be removed.");
+    const saved = await tasks.load(session);
+    if (!isVaultSessionEpochCurrent(epoch)) return;
+    setItems(saved.tasks);
+    setActiveTask((previous) => (previous?.id === task.id ? undefined : previous));
+  }
   /** Tasks tracked before watching became automatic start here, on the owner's say-so. */
   function watch(task: TodoItem) {
     void run(
@@ -1106,6 +1119,7 @@ export function MailFollowupsScreen({
           onEvidence={openEvidence}
           onAction={plan}
           onDraft={(task) => startDraft(task)}
+          onRemoveDone={removeDone}
           sends={sends}
         />
       )}

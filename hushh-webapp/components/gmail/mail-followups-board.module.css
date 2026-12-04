@@ -211,12 +211,14 @@
   font-size: 12px;
   line-height: 16px;
 }
+/* The action and "Why this?" always share one line, whatever the card's width: the row never wraps, the
+   action gives way first (ending in an ellipsis only when there is truly no room), "Why this?" never moves. */
 .actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0 8px;
+  gap: 4px;
   margin-top: 8px;
   padding-top: 4px;
   border-top: 1px solid var(--app-card-border-standard);
@@ -226,18 +228,24 @@
   min-height: 44px;
   border: 0;
   font: inherit;
-  font-size: 15px;
+  font-size: 14px;
+  line-height: 20px;
   cursor: pointer;
   color: var(--app-accent);
   white-space: nowrap;
 }
 .action {
-  padding-inline: 14px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline: 12px;
   border-radius: 999px;
   background: var(--app-accent-tint);
   font-weight: 600;
 }
 .quiet {
+  flex: none;
   padding-inline: 4px;
   background: transparent;
 }

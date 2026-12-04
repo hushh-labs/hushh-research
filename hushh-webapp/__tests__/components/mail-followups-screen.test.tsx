@@ -4,14 +4,14 @@
  * caused it, and a draft the Overview asked for creates nothing until it is saved.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailFollowupsScreen, type MailDraftRequest } from "@/components/gmail/mail-followups-screen";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 import { SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
-const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn() }));
+const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn(), remove: vi.fn() }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: todos }));
 // Whether the pod can send later, and what it was asked to send.
 const pod = vi.hoisted(() => {
@@ -72,6 +72,7 @@ beforeEach(() => {
   todos.load.mockReset().mockResolvedValue({ tasks: [] });
   todos.trackMail.mockReset().mockResolvedValue({ success: true });
   todos.updateMail.mockReset().mockResolvedValue({ success: true });
+  todos.remove.mockReset().mockResolvedValue({ success: true });
 });
 afterEach(cleanup);
 
@@ -646,6 +647,49 @@ describe("a saved draft is never reused behind the owner's back", () => {
     await openSaved({ ...saved, body: "Re [Mail UAT M29-02]: noted." , draftedAt: new Date().toISOString() }, mail);
     expect(screen.getByLabelText("Message")).toHaveValue("Re [Mail UAT M29-02]: noted.");
     expect(mail.draft).not.toHaveBeenCalled();
+  });
+});
+
+describe("removing a finished conversation from Done", () => {
+  const done = {
+    id: `gmail_mail_thread:${KEY}`, title: "Send the pricing sheet", status: "done", sourceAgent: "gmail", revision: 2,
+    mailFollowup: { ...finding, waiting_on: "participant", watching: false },
+  };
+  const swipeLeft = (row: Element) => {
+    const fire = (type: string, x: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 60 });
+      Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: "touch" }, isPrimary: { value: true } });
+      fireEvent(row, event);
+    };
+    fire("pointerdown", 200);
+    fire("pointermove", 100);
+    fire("pointerup", 100);
+  };
+  function openDone() {
+    todos.load.mockResolvedValue({ tasks: [done] });
+    render(<MailFollowupsScreen mail={services() as never} session={session} account={box.account} connection={box.connection}
+      verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [done] }) as never} />);
+  }
+
+  it("writes the Tasks removal, reloads, and the conversation leaves Done", async () => {
+    openDone();
+    fireEvent.click(await screen.findByRole("button", { name: "View Done conversations" }));
+    const dialog = screen.getByRole("dialog", { name: "Done" });
+    todos.load.mockResolvedValue({ tasks: [{ ...done, status: "deleted", deletedAt: "2026-12-05T00:00:00.000Z" }] });
+    swipeLeft(within(dialog).getByRole("button", { name: "Send the pricing sheet" }));
+    await waitFor(() => expect(todos.remove).toHaveBeenCalledWith({ ...session, task: done }));
+    await waitFor(() => expect(within(screen.getByRole("dialog", { name: "Done" })).queryByText("Send the pricing sheet")).toBeNull());
+    expect(todos.load).toHaveBeenCalled();
+  });
+
+  it("keeps the conversation in Done when the removal cannot be saved", async () => {
+    todos.remove.mockResolvedValue({ success: false });
+    openDone();
+    fireEvent.click(await screen.findByRole("button", { name: "View Done conversations" }));
+    const dialog = screen.getByRole("dialog", { name: "Done" });
+    swipeLeft(within(dialog).getByRole("button", { name: "Send the pricing sheet" }));
+    await waitFor(() => expect(todos.remove).toHaveBeenCalledOnce());
+    expect(within(screen.getByRole("dialog", { name: "Done" })).getByRole("button", { name: "Send the pricing sheet" })).toBeEnabled();
   });
 });
 

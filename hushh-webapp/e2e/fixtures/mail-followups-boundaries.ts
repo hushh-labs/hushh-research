@@ -121,6 +121,11 @@ if (fixture.journey === "board") {
 export const TODO_LIST_PKM_DOMAIN = "one_todos";
 export const TodoListPkmService = {
   load: async () => ({ tasks }),
+  // The Tasks soft delete: the row stays as a tombstone and every reader leaves it out.
+  remove: async (params: { task: TodoItem }) => {
+    tasks = tasks.map((t) => (t.id === params.task.id ? { ...t, status: "deleted" as const } : t));
+    return { success: true };
+  },
   trackMail: async (session: { userId: string }, item: MailFollowup) => {
     if (!tasks.some((r) => r.id === item.key))
       tasks = [...tasks, row({ ...item, watching: item.watching ?? true })];
