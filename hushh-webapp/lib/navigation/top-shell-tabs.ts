@@ -48,8 +48,8 @@ export function connectViewTabs(activeValue: string, connectionsLabel = "My conn
   ] };
 }
 
-/** Unified web Connect top-level switcher: My connections, Find people, and Circles in one bar. */
-export function connectUnifiedTabs(activeValue: string, connectionsLabel = "My connections"): TopShellTabSet {
+/** Unified web Connect top-level switcher: Connections, Find people, and Circles in one bar. */
+export function connectUnifiedTabs(activeValue: string, connectionsLabel = "Connections"): TopShellTabSet {
   const views = connectViewTabs(activeValue, connectionsLabel);
   return {
     ...views,
@@ -180,11 +180,6 @@ export const TOP_SHELL_TAB_REGISTRY = {
         value: "history",
         label: "History",
         href: `${ROUTES.CONSENTS}?tab=history`,
-      },
-      {
-        value: "connections",
-        label: "Connections",
-        href: `${ROUTES.CONSENTS}?tab=connections`,
       },
     ],
   },

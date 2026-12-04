@@ -209,7 +209,7 @@ export function CoreLabSpecimens({
   const [dockTab, setDockTab] = useState("chat");
   const [dockMode, setDockMode] = useState<"composer" | "voice">("composer");
   const [ribbonRetrying, setRibbonRetrying] = useState(false);
-  const [wakeMessageIndex, setWakeMessageIndex] = useState(0);
+  const [wakeMessageIndex, setWakeMessageIndex] = useState(1);
   const [bootMorphed, setBootMorphed] = useState(false);
   const [demoAttachSheetOpen, setDemoAttachSheetOpen] = useState(false);
   const [demoSidePaneOpen, setDemoSidePaneOpen] = useState(false);
@@ -841,13 +841,12 @@ export function CoreLabSpecimens({
               </div>
 
               <div className="boot-status-pill">
-                <span
-                  className={cn(
-                    "boot-status-dot",
-                    bootMorphed && "!bg-emerald-500 !shadow-[0_0_0_3px_rgba(16,185,129,0.2)] !animate-none",
-                  )}
-                  aria-hidden="true"
-                />
+                {bootMorphed ? (
+                  <span
+                    className="boot-status-dot !bg-emerald-500 !shadow-[0_0_0_3px_rgba(16,185,129,0.2)] !animate-none"
+                    aria-hidden="true"
+                  />
+                ) : null}
                 <span className="boot-title">
                   {bootMorphed ? "KT · Ready" : AGENT_WAKE_MESSAGES[wakeMessageIndex]}
                 </span>

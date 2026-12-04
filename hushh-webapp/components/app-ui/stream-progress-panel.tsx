@@ -236,7 +236,7 @@ function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
       </button>
       {open ? (
         <ol
-          className="ml-1.5 space-y-0.5 border-l border-[color:var(--app-separator)]/65 pl-3"
+          className="space-y-0.5 pl-5"
           aria-label={`${group.label} substeps`}
         >
           {visibleItems.map((item) => (
@@ -286,7 +286,7 @@ export const AppStreamEventList = memo(function AppStreamEventList({
         "max-h-[min(42dvh,28rem)] min-h-0 overflow-y-auto overscroll-contain pr-1",
         usePhaseGroups
           ? "space-y-1.5 pl-0.5"
-          : "space-y-0.5 border-l border-[color:var(--app-separator)]/65 pl-2.5",
+          : "space-y-0.5 pl-1",
         className,
       )}
       data-slot="stream-event-list"
@@ -351,7 +351,7 @@ export function AppStreamSection({
         className={cn(
           "group relative inline-flex items-center gap-1.5 text-left text-[12px] font-medium tracking-[-0.01em] text-muted-foreground transition-[color,background-color,border-color,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
           appearance === "plain"
-            ? "min-h-7 rounded-full border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)]/80 px-2.5 py-0.5 [@media(hover:hover)_and_(pointer:fine)]:hover:border-foreground/20 dark:border-white/[0.1] dark:bg-[#0A0A0C]/85"
+            ? "min-h-7 rounded-md bg-transparent px-0.5 py-0.5 text-muted-foreground/90 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground"
             : "w-full justify-between rounded-xl px-3 py-2",
           headerTrailing && appearance !== "plain" && "min-w-0 flex-1",
         )}
@@ -409,7 +409,7 @@ export function AppStreamSection({
           <div
             className={cn(
               appearance === "plain"
-                ? "mt-2 rounded-2xl border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)]/85 px-3.5 py-2.5 shadow-[0_2px_12px_-8px_rgba(15,23,42,0.1)] dark:border-white/[0.1] dark:bg-[#0A0A0C]/90 dark:shadow-none"
+                ? "mt-1 pl-0.5"
                 : "px-3.5 pb-2.5 pt-1",
               bodyClassName,
             )}

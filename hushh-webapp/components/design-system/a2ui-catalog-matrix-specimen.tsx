@@ -226,7 +226,7 @@ function buildRiaJourneySurface(stage: RiaStage): A2uiSurface {
         options: [
           {
             value: "confidential_browser",
-            label: "Fetch official PDF in Confidential Sandbox Browser",
+            label: "Fetch official PDF in Browser",
             description: "Sign in to Schwab privately, download PDF directly into your encrypted Vault.",
           },
           {
@@ -336,7 +336,7 @@ function buildComputerUseJourneySurface(): A2uiSurface {
     {
       id: "root",
       component: "SurfaceCard",
-      title: "Confidential Sandbox Browser · Schwab Portal",
+      title: "Browser · Schwab Portal",
       subtitle: "Isolated memory · Live viewport handoff · Owner-only credential seal",
       capabilityAccent: "browser",
       surfaceTone: "default",

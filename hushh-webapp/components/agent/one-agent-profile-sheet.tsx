@@ -1,6 +1,7 @@
 "use client";
 
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
+import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
@@ -8,6 +9,9 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import headerStyles from "@/components/app-ui/profile-pane-header-controls.module.css";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LiveMirrorPreview } from "@/components/profile/live-mirror-preview";
+import { SettingsGroup } from "@/components/app-ui/settings-ui";
+import { useFeedActionables, type FeedActionable } from "@/lib/feed/use-feed-actionables";
+import { ROUTES } from "@/lib/navigation/routes";
 import {
   AccountProfileIcon,
   Activity,
@@ -16,12 +20,12 @@ import {
   Calendar,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ClipboardList,
   Clock,
   ConnectedSystemsAgentIcon,
   ConsentAgentIcon,
   FinanceAgentIcon,
-  Fingerprint,
   FolderSearch,
   Globe,
   Loader2,
@@ -29,6 +33,7 @@ import {
   Mail,
   MemoryAgentIcon,
   MessageCircle,
+  ShieldCheck,
   UsersRound,
   WalletAgentIcon,
   X,
@@ -142,6 +147,13 @@ const ACTION_ICON_TONES: Readonly<Record<ActionVisualIconKey, string>> = {
   goals: "bg-teal-500/10 text-teal-700 dark:bg-teal-400/12 dark:text-teal-300",
   reasoning: "bg-violet-500/10 text-violet-700 dark:bg-violet-400/12 dark:text-violet-300",
 };
+
+/** Journal events that represent agent/background execution rather than human UI navigation noise. */
+const AGENT_ACTIVITY_JOURNAL_KINDS: ReadonlySet<LiveActivityEvent["kind"]> = new Set([
+  "connector_synced",
+  "connector_sync_failed",
+  "memory_saved",
+]);
 
 function resolveJournalEventVisual(event: LiveActivityEvent): {
   brand?: AgentActionBrand;
@@ -403,7 +415,7 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
         <ol
           aria-label={`${run.title} substeps`}
           data-testid={`action-log-substeps-${run.id}`}
-          className="mb-3 ml-[30px] mr-3.5 space-y-2 border-l border-[color:var(--app-separator)]/80 pl-3.5 pt-0.5"
+          className="mb-3 ml-[30px] mr-3.5 space-y-2 pl-4 pt-0.5"
         >
           {run.substeps.map((sub: AgentActionSubstep) => (
             <li key={sub.id} className="flex items-start justify-between gap-2 text-xs leading-snug">
@@ -502,7 +514,11 @@ function OneActivityWorkspace({
   const journalEvents = useMemo(() => {
     void journalTick;
     if (!isVaultUnlocked || !ownerId) return [];
-    return peekLiveActivity(ownerId, 200);
+    // Activity shows agent executions & automated sync/memory outcomes only;
+    // passive human navigation (e.g. opening/closing workspaces) is excluded.
+    return peekLiveActivity(ownerId, 200).filter((event) =>
+      AGENT_ACTIVITY_JOURNAL_KINDS.has(event.kind),
+    );
   }, [isVaultUnlocked, journalTick, ownerId]);
 
   const unifiedRows = useMemo<readonly UnifiedActionTimelineRow[]>(() => {
@@ -585,17 +601,8 @@ function OneActivityWorkspace({
     return rows;
   }, [journalEvents, sessionActions, storedRuns]);
 
-  const [filterKind, setFilterKind] = useState<"all" | "agent" | "activity">("all");
-  const hasAgentRuns = useMemo(() => unifiedRows.some((row) => row.kind === "run"), [unifiedRows]);
-  const hasJournalRows = useMemo(() => unifiedRows.some((row) => row.kind === "journal"), [unifiedRows]);
-  const filteredRows = useMemo(() => {
-    if (filterKind === "agent") return unifiedRows.filter((row) => row.kind === "run");
-    if (filterKind === "activity") return unifiedRows.filter((row) => row.kind === "journal");
-    return unifiedRows;
-  }, [filterKind, unifiedRows]);
-
-  const visibleRows = filteredRows.slice(0, visibleCount);
-  const canLoadMore = visibleCount < filteredRows.length || hasMoreEncryptedChunks;
+  const visibleRows = unifiedRows.slice(0, visibleCount);
+  const canLoadMore = visibleCount < unifiedRows.length || hasMoreEncryptedChunks;
   const hasLiveRun =
     sessionActions.some((step) => step.status === "running") ||
     storedRuns.some((run) => run.status === "running");
@@ -651,7 +658,7 @@ function OneActivityWorkspace({
       <section className="flex flex-col gap-2.5" aria-label="Action logs" data-testid="one-activity-action-logs">
         <div className={styles.sectionHeading}>
           <div className="flex items-center gap-2">
-            <h3 data-app-pane-section-label>Action logs</h3>
+            <h3 data-app-pane-section-label>Agent activity</h3>
             {hasLiveRun ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
                 <span className="size-1.5 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse" aria-hidden />
@@ -659,36 +666,6 @@ function OneActivityWorkspace({
               </span>
             ) : null}
           </div>
-          {hasAgentRuns && hasJournalRows ? (
-            <div
-              role="group"
-              aria-label="Filter action logs"
-              className="inline-flex items-center gap-0.5 rounded-[9px] bg-[color:var(--app-neutral-fill)] p-0.5"
-            >
-              {(
-                [
-                  ["all", "All"],
-                  ["agent", "Agent"],
-                  ["activity", "Workspace"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setFilterKind(key)}
-                  aria-pressed={filterKind === key}
-                  className={cn(
-                    "min-h-6 rounded-[7px] px-2.5 py-0.5 text-[11.5px] leading-none transition-[background-color,color,box-shadow] duration-[120ms]",
-                    filterKind === key
-                      ? "bg-[color:var(--app-card-surface-default-solid)] font-semibold text-[color:var(--app-accent)] shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:bg-white/[0.13]"
-                      : "font-medium text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          ) : null}
         </div>
 
         {groupedByDay.length > 0 ? (
@@ -894,7 +871,7 @@ function WebOneAgentProfile({
         </ShellActionSurface>
       </div>
       <p id={descriptionId} data-slot="sheet-description" className="sr-only">
-        One workspace activity, tasks, and profile.
+        One agent activity, tasks, and approvals.
       </p>
       <OneProfileContent
         open={open}
@@ -912,10 +889,156 @@ function WebOneAgentProfile({
   );
 }
 
-const ONE_PROFILE_TAB_ORDER = ["activity", "todo", "profile"] as const;
+const ONE_PROFILE_TAB_ORDER = ["activity", "todo", "approvals"] as const;
+
+function ApprovalActionRow({
+  item,
+  onNavigate,
+}: {
+  item: FeedActionable;
+  onNavigate: () => void;
+}) {
+  const Icon = item.icon;
+  const primaryActions = (item.phoneActions ?? item.actions).slice(0, 2);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  return (
+    <div
+      data-testid={`one-approval-row-${item.id}`}
+      className="flex flex-col gap-2 px-3.5 py-3 text-left"
+    >
+      <div className="flex items-start gap-3">
+        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+          <Icon className="size-4 shrink-0" aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13.5px] font-medium leading-[1.3] text-foreground">
+            {item.title}
+          </p>
+          {item.description ? (
+            <p className="mt-0.5 line-clamp-2 text-[12px] leading-[1.35] text-muted-foreground">
+              {item.description}
+            </p>
+          ) : null}
+          {item.sourceLabel ? (
+            <p className="mt-1 text-[11px] font-medium text-muted-foreground/80">
+              {item.sourceLabel}
+            </p>
+          ) : null}
+        </div>
+        {item.href && primaryActions.length === 0 ? (
+          <Link
+            href={item.href}
+            onClick={onNavigate}
+            className="inline-flex min-h-8 shrink-0 items-center gap-0.5 rounded-full px-2 text-[12px] font-medium text-[color:var(--app-accent-deep)] hover:bg-foreground/[0.04] dark:text-[color:var(--app-accent-bright)]"
+          >
+            Review
+            <ChevronRight className="size-3.5" aria-hidden="true" />
+          </Link>
+        ) : null}
+      </div>
+      {primaryActions.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-end gap-1.5 pl-11">
+          {primaryActions.map((action) => (
+            <button
+              key={action.key}
+              type="button"
+              disabled={action.disabled || busyKey !== null}
+              onClick={() => {
+                setBusyKey(action.key);
+                void Promise.resolve(action.run()).finally(() => setBusyKey(null));
+              }}
+              className={cn(
+                "inline-flex h-8 items-center justify-center rounded-full px-3 text-[12px] font-medium transition-opacity duration-[120ms] disabled:opacity-50",
+                action.tone === "success" || action.tone === "primary"
+                  ? "bg-[color:var(--app-accent)] text-white"
+                  : action.tone === "danger"
+                    ? "bg-destructive/10 text-destructive"
+                    : "bg-[color:var(--app-neutral-fill)] text-foreground",
+              )}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function OneApprovalsWorkspace({
+  active,
+  onNavigate,
+}: {
+  active: boolean;
+  onNavigate: () => void;
+}) {
+  const { actionables, loading } = useFeedActionables({
+    enabled: active,
+    allPending: true,
+  });
+  const pendingApprovals = useMemo(
+    () =>
+      actionables.filter(
+        (entry) =>
+          entry.feedVisibility !== "routine" &&
+          (entry.feedVisibility === "decision" ||
+            entry.actions.length > 0 ||
+            Boolean(entry.href)),
+      ),
+    [actionables],
+  );
+
+  return (
+    <div className={styles.profile} data-testid="one-approvals-workspace">
+      <section aria-label="Pending approvals" className="min-w-0">
+        <SettingsGroup
+          embedded
+          separatorInset
+          title={
+            pendingApprovals.length > 0
+              ? `Pending approvals (${pendingApprovals.length})`
+              : "Pending approvals"
+          }
+          titleAction={
+            <Link
+              href={ROUTES.CONSENTS}
+              onClick={onNavigate}
+              className="ui-text-trailing-action inline-flex min-h-11 items-center rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Consent Center
+            </Link>
+          }
+          testId="one-approvals-group"
+        >
+          {loading && pendingApprovals.length === 0 ? (
+            <div className="px-4 py-4 text-[13px] text-muted-foreground">
+              Checking pending approvals…
+            </div>
+          ) : pendingApprovals.length > 0 ? (
+            pendingApprovals.map((entry) => (
+              <ApprovalActionRow key={entry.id} item={entry} onNavigate={onNavigate} />
+            ))
+          ) : (
+            <div className="px-4 py-5 text-center">
+              <p className="text-[13.5px] font-medium text-foreground">
+                No approvals waiting.
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Background agent actions and access requests needing your sign-off appear here.
+              </p>
+            </div>
+          )}
+        </SettingsGroup>
+      </section>
+
+      <LiveMirrorPreview onNavigate={onNavigate} />
+    </div>
+  );
+}
 
 /** One content model and hierarchy across renderers; Feed stays strictly on its
- * dedicated bottom-bar route while One's character pane hosts live Activity. */
+ * dedicated bottom-bar route while One's character pane hosts live Activity, Tasks, and Approvals. */
 function OneProfileContent({
   open,
   onOpenChange,
@@ -947,7 +1070,7 @@ function OneProfileContent({
   };
 
   let activity: ReactNode = (
-    <p className={styles.notice}>Sign in to view workspace activity.</p>
+    <p className={styles.notice}>Sign in to view agent activity.</p>
   );
   if (open && tab === "activity" && user && userId) {
     activity = (
@@ -978,6 +1101,18 @@ function OneProfileContent({
           onDetailModeChange={setTodoDetailOpen}
         />
       </div>
+    );
+  }
+
+  let approvals: ReactNode = (
+    <p className={styles.notice}>Sign in to review pending approvals.</p>
+  );
+  if (open && tab === "approvals" && user && userId) {
+    approvals = (
+      <OneApprovalsWorkspace
+        active={open && tab === "approvals"}
+        onNavigate={() => onOpenChange(false)}
+      />
     );
   }
 
@@ -1018,31 +1153,51 @@ function OneProfileContent({
       {modelControl ? <div className={styles.modelControl}>{modelControl}</div> : null}
       <Tabs value={tab} onValueChange={changeTab} className={styles.tabs}>
         <div className={styles.tabRail}>
-          <TabsList className={styles.tabList} aria-label="One profile sections">
+          <TabsList className={styles.tabList} aria-label="One agent sections">
             <span
               aria-hidden="true"
               className={styles.tabIndicator}
               style={{ transform: `translate3d(${activeTabIndex * 100}%, 0, 0)` }}
             />
-            <TabsTrigger value="activity" className={styles.tabTrigger}>
+            <TabsTrigger
+              value="activity"
+              className={styles.tabTrigger}
+              onPointerDown={(event) => {
+                if (isPrimarySidePanePointerDown(event) && tab !== "activity") {
+                  changeTab("activity");
+                }
+              }}
+            >
               <Activity aria-hidden /> Activity
             </TabsTrigger>
-            <TabsTrigger value="todo" className={styles.tabTrigger}>
+            <TabsTrigger
+              value="todo"
+              className={styles.tabTrigger}
+              onPointerDown={(event) => {
+                if (isPrimarySidePanePointerDown(event) && tab !== "todo") {
+                  changeTab("todo");
+                }
+              }}
+            >
               <ClipboardList aria-hidden /> Tasks
             </TabsTrigger>
-            <TabsTrigger value="profile" className={styles.tabTrigger}>
-              <Fingerprint aria-hidden /> Profile
+            <TabsTrigger
+              value="approvals"
+              className={styles.tabTrigger}
+              onPointerDown={(event) => {
+                if (isPrimarySidePanePointerDown(event) && tab !== "approvals") {
+                  changeTab("approvals");
+                }
+              }}
+            >
+              <ShieldCheck aria-hidden /> Approvals
             </TabsTrigger>
           </TabsList>
         </div>
         <div ref={scrollRef} className={styles.scroll} data-one-profile-scroll>
           <TabsContent value="activity">{activity}</TabsContent>
           <TabsContent value="todo">{todo}</TabsContent>
-          <TabsContent value="profile">
-            <div className={styles.profile}>
-              <LiveMirrorPreview onNavigate={() => onOpenChange(false)} />
-            </div>
-          </TabsContent>
+          <TabsContent value="approvals">{approvals}</TabsContent>
         </div>
       </Tabs>
     </div>

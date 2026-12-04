@@ -219,7 +219,7 @@ export function PrivateOwnerConnectorsPanel(props: {
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),
         { label: google.busy === entry.connector ? "Working…" : entry.connected ? "Disconnect" : "Connect", disabled,
           destructive: entry.connected, run: () => { void google.run(entry.connector, entry.connected); } },
-        { label: "Check connection", disabled, run: () => { void google.refresh({ force: true }); } },
+        { label: "Refresh", disabled, run: () => { void google.refresh({ force: true }); } },
       ] } : selected === "plaid" ? plaid.detailPresentation
       : selected === "stripe" ? { kind: "private-stripe", status: stripe.checking ? "Checking Stripe tools and Sandbox account…" : STRIPE_CONNECTION_STATUS[stripe.status],
       purpose: "Use Payments and earnings to fund purchases and receive earnings. Stripe tool sign-in is optional for sharing.", message: "", busy: stripe.busy || stripe.checking,
@@ -229,7 +229,7 @@ export function PrivateOwnerConnectorsPanel(props: {
       actions: [
         { label: "Open payments and earnings", disabled: false, run: () => openProfilePane(window.location.pathname, window.location.search, { panel: "payouts", detail: null }, { returnsToOrigin: true }) },
         { label: "Connect or reconnect Stripe tools", disabled: !access || !props.onPrepareRecovery || stripe.busy || stripe.checking, run: () => { void stripe.connect(); } },
-        { label: "Check connection", disabled: !access || stripe.busy || stripe.checking, run: () => { void stripe.check(); } },
+        { label: "Refresh", disabled: !access || stripe.busy || stripe.checking, run: () => { void stripe.check(); } },
       ] } : null;
     return props.render({ selectedConnector: selected ? { id: selected, name: entry?.label ?? (selected === "plaid" ? "Plaid" : selected === "stripe" ? "Stripe" : "Connector") } : null,
       detail, custom, nativeComplete: !google.handoff,

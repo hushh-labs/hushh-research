@@ -390,10 +390,17 @@ export function FeedActionableRow({ item, onNavigate }: { item: FeedActionable; 
     ) : <FeedRowMetadata source={item.sourceLabel} title={item.title} description={item.description} indicator={indicator} />,
     ariaLabel: item.smsEmergency ? undefined : [item.title, item.description].filter(Boolean).join(". "),
     textOverflow: "wrap",
-    trailing: <>
-      {!item.smsEmergency ? <FeedRowTimestamp timestamp={item.displayTimestamp} /> : null}
-      <ActionButtons actions={item.actions} phoneActions={item.phoneActions} compact />
-    </>,
+    trailing: hasActions ? (
+      <div
+        data-slot="feed-actionable-trailing"
+        className="flex shrink-0 flex-col items-end justify-center gap-1.5"
+      >
+        {!item.smsEmergency ? <FeedRowTimestamp timestamp={item.displayTimestamp} /> : null}
+        <ActionButtons actions={item.actions} phoneActions={item.phoneActions} compact />
+      </div>
+    ) : !item.smsEmergency ? (
+      <FeedRowTimestamp timestamp={item.displayTimestamp} />
+    ) : null,
     trailingInteractive: hasActions,
     className: FEED_INLINE_ROW_CLASSNAME,
     stackTrailingOnMobile: false,

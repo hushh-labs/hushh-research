@@ -82,6 +82,7 @@ import {
 import {
   type AuthSessionOwnerSnapshot,
   isValidatedAuthSessionOwnerCurrent,
+  matchesValidatedFirebaseIdentity,
   snapshotValidatedAuthSessionOwner,
   snapshotValidatedAuthSessionPrincipal,
   snapshotAuthSessionGeneration,
@@ -558,11 +559,19 @@ export async function fetchWithWebTimeout(
     );
   }, timeoutMs);
 
+  let isStreamingResponse = false;
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    // Keep callerSignal wired for the body lifetime of SSE / chunked streams so
+    // aborting a stream controller closes the underlying HTTP stream immediately.
+    isStreamingResponse = contentType.includes("text/event-stream");
+    return response;
   } finally {
     clearTimeout(timer);
-    callerSignal?.removeEventListener("abort", abortFromCaller);
+    if (!isStreamingResponse) {
+      callerSignal?.removeEventListener("abort", abortFromCaller);
+    }
   }
 }
 
@@ -4495,8 +4504,17 @@ export class ApiService {
   } | null> {
     const principal = snapshotValidatedAuthSessionPrincipal();
     const vaultEpoch = snapshotVaultSessionEpoch();
-    const current = () => Boolean(principal && isValidatedAuthSessionOwnerCurrent(principal)
-      && AuthService.getCurrentUser()?.uid === principal.firebaseUid && isVaultSessionEpochCurrent(vaultEpoch));
+    const initialJsUid = AuthService.getCurrentUser()?.uid;
+    const isNativePlatform = Capacitor.isNativePlatform();
+    const current = () => Boolean(
+      principal &&
+      isValidatedAuthSessionOwnerCurrent(principal) &&
+      matchesValidatedFirebaseIdentity(principal.firebaseUid, AuthService.getCurrentUser()?.uid, {
+        isNative: isNativePlatform,
+        initialJsFirebaseUid: initialJsUid,
+      }) &&
+      isVaultSessionEpochCurrent(vaultEpoch),
+    );
     const response = await ApiService.ownerPodRequest(
       "memory/status", { method: "GET", cache: "no-store" }, false, undefined, hushhId, current,
     );
@@ -4513,10 +4531,17 @@ export class ApiService {
   ): Promise<{ hushhId: string; provider?: { consent?: string } } | null> {
     const principal = snapshotValidatedAuthSessionPrincipal();
     const vaultEpoch = snapshotVaultSessionEpoch();
-    const current = () => Boolean(principal
-      && isValidatedAuthSessionOwnerCurrent(principal)
-      && AuthService.getCurrentUser()?.uid === principal.firebaseUid
-      && isVaultSessionEpochCurrent(vaultEpoch));
+    const initialJsUid = AuthService.getCurrentUser()?.uid;
+    const isNativePlatform = Capacitor.isNativePlatform();
+    const current = () => Boolean(
+      principal &&
+      isValidatedAuthSessionOwnerCurrent(principal) &&
+      matchesValidatedFirebaseIdentity(principal.firebaseUid, AuthService.getCurrentUser()?.uid, {
+        isNative: isNativePlatform,
+        initialJsFirebaseUid: initialJsUid,
+      }) &&
+      isVaultSessionEpochCurrent(vaultEpoch),
+    );
     if (!current()) throw new Error("PRIVATE_AGENT_SIGN_IN_REQUIRED");
     let providerConsentToken: string | undefined;
     if (granted) {
@@ -4784,8 +4809,19 @@ export class ApiService {
     const uid = principal?.ownerId;
     const vaultEpoch = snapshotVaultSessionEpoch();
     if (!uid || signal?.aborted) throw new Error("BROWSER_OWNER_UNAVAILABLE");
+    const initialJsUid = AuthService.getCurrentUser()?.uid;
+    const isNativePlatform = Capacitor.isNativePlatform();
     const current = () => {
-      if (signal?.aborted || !principal || !isValidatedAuthSessionOwnerCurrent(principal) || AuthService.getCurrentUser()?.uid !== principal.firebaseUid || !isVaultSessionEpochCurrent(vaultEpoch)) {
+      if (
+        signal?.aborted ||
+        !principal ||
+        !isValidatedAuthSessionOwnerCurrent(principal) ||
+        !matchesValidatedFirebaseIdentity(principal.firebaseUid, AuthService.getCurrentUser()?.uid, {
+          isNative: isNativePlatform,
+          initialJsFirebaseUid: initialJsUid,
+        }) ||
+        !isVaultSessionEpochCurrent(vaultEpoch)
+      ) {
         throw new Error("BROWSER_OWNER_CHANGED");
       }
     };
@@ -4896,8 +4932,16 @@ export class ApiService {
   ): Promise<Response | null> {
     const principal = snapshotValidatedAuthSessionPrincipal();
     const uid = principal?.ownerId;
-    const ownerIsCurrent = () => Boolean(principal && isValidatedAuthSessionOwnerCurrent(principal)
-      && AuthService.getCurrentUser()?.uid === principal.firebaseUid);
+    const initialJsUid = AuthService.getCurrentUser()?.uid;
+    const isNativePlatform = Capacitor.isNativePlatform();
+    const ownerIsCurrent = () => Boolean(
+      principal &&
+      isValidatedAuthSessionOwnerCurrent(principal) &&
+      matchesValidatedFirebaseIdentity(principal.firebaseUid, AuthService.getCurrentUser()?.uid, {
+        isNative: isNativePlatform,
+        initialJsFirebaseUid: initialJsUid,
+      }),
+    );
     if (!uid || !ownerIsCurrent()) return null;
     const ownerPod = await import("./owner-pod-endpoint");
     let pin = await ownerPod.loadPinnedEndpoint(uid);
@@ -5014,8 +5058,16 @@ export class ApiService {
   } | null> {
     const principal = snapshotValidatedAuthSessionPrincipal();
     const uid = principal?.ownerId;
-    const ownerIsCurrent = () => Boolean(principal && isValidatedAuthSessionOwnerCurrent(principal)
-      && AuthService.getCurrentUser()?.uid === principal.firebaseUid);
+    const initialJsUid = AuthService.getCurrentUser()?.uid;
+    const isNativePlatform = Capacitor.isNativePlatform();
+    const ownerIsCurrent = () => Boolean(
+      principal &&
+      isValidatedAuthSessionOwnerCurrent(principal) &&
+      matchesValidatedFirebaseIdentity(principal.firebaseUid, AuthService.getCurrentUser()?.uid, {
+        isNative: isNativePlatform,
+        initialJsFirebaseUid: initialJsUid,
+      }),
+    );
     if (!uid || !ownerIsCurrent()) return null;
     const ownerPod = await import("./owner-pod-endpoint");
     if (!(await ownerPod.loadPinnedEndpoint(uid).catch(() => null))) return null;

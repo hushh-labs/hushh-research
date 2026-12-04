@@ -478,16 +478,25 @@ export function createDirectComputerUseTransport(
       let lastEpoch = -1;
       let lastSequence = -1;
       let unchangedPolls = 0;
+      const MAX_TRANSIENT_FRAME_ERRORS = 12;
+      const transientBackoffMs = (attempt: number) =>
+        Math.min(4_000, 250 * 2 ** Math.max(0, attempt - 1));
       while (!signal.aborted) {
         let response: Response;
         try {
-          response = await request(`${path(binding)}/frame`, { signal, cache: "no-store",
-            headers: { "X-Browser-Pod-Incarnation": binding.incarnation } });
+          response = await request(`${path(binding)}/frame`, {
+            signal,
+            cache: "no-store",
+            headers: {
+              Accept: "image/png",
+              "X-Browser-Pod-Incarnation": binding.incarnation,
+            },
+          });
         } catch (error) {
           if (signal.aborted) return;
           transientErrors += 1;
-          if (transientErrors > 5) throw error;
-          await delay(signal);
+          if (transientErrors > MAX_TRANSIENT_FRAME_ERRORS) throw error;
+          await delay(signal, transientBackoffMs(transientErrors));
           continue;
         }
         if (signal.aborted || response.status === 410) return;
@@ -500,10 +509,15 @@ export function createDirectComputerUseTransport(
             continue;
           }
         }
-        if (response.status === 502 || response.status === 503 || response.status === 504) {
+        if (
+          response.status === 429 ||
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504
+        ) {
           transientErrors += 1;
-          if (transientErrors > 5) throw new Error("BROWSER_FRAME_UNAVAILABLE");
-          await delay(signal, 350);
+          if (transientErrors > MAX_TRANSIENT_FRAME_ERRORS) throw new Error("BROWSER_FRAME_UNAVAILABLE");
+          await delay(signal, transientBackoffMs(transientErrors));
           continue;
         }
         transientErrors = 0;

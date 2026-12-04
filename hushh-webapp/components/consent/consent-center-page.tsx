@@ -266,9 +266,10 @@ const LOCATION_DURATION_OPTIONS = [
 function normalizeTab(value: string | null): ConsentTab {
   if (value === "active") return "active";
   if (value === "history" || value === "previous") return "history";
-  // "relationships" is the legacy name for the Connections tab.
+  // Legacy ?tab=connections / ?tab=relationships links land safely on Active
+  // now that Connect owns the canonical Connections directory.
   if (value === "connections" || value === "relationships")
-    return "connections";
+    return "active";
   return "requests";
 }
 
@@ -2137,7 +2138,7 @@ export function ConsentCenterPage() {
   const [pendingLocalPage, setPendingLocalPage] = useState(1);
   const [activeLocalPage, setActiveLocalPage] = useState(1);
   const [previousLocalPage, setPreviousLocalPage] = useState(1);
-  const [connectionsLocalPage, setConnectionsLocalPage] = useState(1);
+  const connectionsLocalPage = 1;
   const pendingPage = tab === "requests" ? page : pendingLocalPage;
   const activePage = tab === "active" ? page : activeLocalPage;
   const previousPage = tab === "history" ? page : previousLocalPage;
@@ -4089,65 +4090,6 @@ export function ConsentCenterPage() {
                       }
                       pagination={previousPagination}
                     />
-                    {centerResource.data &&
-                    centerResource.data.activeConnections == null ? (
-                      <ApiRetryState
-                        title="Could not check connections"
-                        description="Your connected people could not be loaded. Try again."
-                        onRetry={() =>
-                          void centerResource.refresh({ force: true })
-                        }
-                      />
-                    ) : (
-                      <ConsentSurfaceListSection
-                        loading={centerResource.loading}
-                        emptyMessage={
-                          tab === "connections"
-                            ? emptyListMessage
-                            : "No connections yet."
-                        }
-                        items={connectionsSurfaceItems}
-                        selectedEntry={selectedEntry}
-                        selectedId={selectedId}
-                        onSelectEntry={(entry) =>
-                          setParam({
-                            requestId: consentSelectionId(entry),
-                          })
-                        }
-                        pagination={
-                          centerResource.data?.activeConnections
-                            ? {
-                                page: centerResource.data.activeConnections
-                                  .page,
-                                limit: CONSENT_CENTER_PAGE_SIZE,
-                                total:
-                                  centerResource.data.activeConnections
-                                    .totalCount,
-                                hasMore:
-                                  centerResource.data.activeConnections.hasMore,
-                                onPrevious: () => {
-                                  const next = Math.max(1, connectionsPage - 1);
-                                  if (tab === "connections")
-                                    setParam({
-                                      page: String(next),
-                                      requestId: null,
-                                    });
-                                  else setConnectionsLocalPage(next);
-                                },
-                                onNext: () => {
-                                  const next = connectionsPage + 1;
-                                  if (tab === "connections")
-                                    setParam({
-                                      page: String(next),
-                                      requestId: null,
-                                    });
-                                  else setConnectionsLocalPage(next);
-                                },
-                              }
-                            : null
-                        }
-                      />
-                    )}
                   </SwipeViews>
                 </div>
               </SettingsGroup>

@@ -1728,7 +1728,7 @@ wheels = [
 
 [[package]]
 name = "hushh-consent-protocol"
-version = "26.12.1"
+version = "26.12.2"
 source = { virtual = "." }
 dependencies = [
     { name = "ag-ui-adk" },

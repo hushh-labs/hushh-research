@@ -1403,6 +1403,11 @@ tests/test_pod_owner_feed.py
 tests/test_pod_todo_sources.py
 tests/test_pod_calendar_schedule.py
 tests/test_pod_calendar_sync.py
+tests/test_pod_calendar_invitations.py
+tests/test_pod_calendar_invitation_offers.py
+tests/services/test_pod_calendar_holds.py
+tests/services/test_calendar_invitation_decision.py
+tests/services/test_calendar_invitation_reply.py
 
 tests/test_personal_agent_notification_checkpoint.py
 tests/test_personal_agent_notification_account_limit.py

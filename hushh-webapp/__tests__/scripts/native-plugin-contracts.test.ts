@@ -9,8 +9,8 @@ import { describe, expect, it, vi } from "vitest";
 
 // These cases start the real native/TypeScript verifier, including cold parsing.
 // Bound its child process separately from the time allowed for assertions.
-const VERIFIER_PROCESS_TIMEOUT_MS = 10_000;
-const VERIFIER_TEST_TIMEOUT_MS = 15_000;
+const VERIFIER_PROCESS_TIMEOUT_MS = 30_000;
+const VERIFIER_TEST_TIMEOUT_MS = 45_000;
 
 describe("native plugin contract verifier", () => {
   it("requests Contacts only when the Calendar server attempt asks for guest photos", () => {

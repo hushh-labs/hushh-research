@@ -96,7 +96,11 @@ export function useAutoFitBrowserViewport({
           !viewport ||
           current.pending ||
           current.controlling ||
-          current.snapshot?.controlOwner !== "owner" ||
+          // Never auto-resize during active owner takeover: resizing bumps
+          // control_epoch mid-session, clears the painted frame, and rejects
+          // in-flight user pointer/keyboard inputs. Users can still resize via
+          // explicit viewport presets.
+          current.snapshot?.controlOwner === "owner" ||
           Boolean(current.snapshot?.review)
         ) {
           return;
