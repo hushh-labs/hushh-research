@@ -104,6 +104,50 @@ describe("what the browser asks", () => {
   });
 });
 
+describe("one card for a conversation with several requests", () => {
+  const obligation = (over: Record<string, unknown> = {}) => ({
+    id: "obl_1",
+    kind: "reply",
+    title: "Send the signed NDA",
+    reason: "Maya asked for the signed NDA.",
+    due: { date: "2026-11-24", role: "needed_by", label: "Needed by 24 November" },
+    term: null,
+    status: "open",
+    evidence: [evidence()],
+    resolution: null,
+    ...over,
+  });
+
+  it("reads every obligation with its own proof, due date and state", () => {
+    const settled = obligation({
+      id: "obl_2",
+      title: "Share the photos",
+      due: null,
+      status: "resolved",
+      resolution: evidence({ direction: "sent", from: "You", quote: "Photos attached" }),
+    });
+    const parsed = parseMailBrief(brief({ attention: [attention({ obligations: [obligation(), settled] })] }));
+    const [card] = parsed.attention;
+    expect(card!.obligations.map((item) => [item.title, item.status])).toEqual([
+      ["Send the signed NDA", "open"],
+      ["Share the photos", "resolved"],
+    ]);
+    expect(card!.obligations[0]!.due?.label).toBe("Needed by 24 November");
+    expect(card!.obligations[1]!.resolution?.quote).toBe("Photos attached");
+  });
+
+  it("makes the card its own one obligation when an answer names none", () => {
+    const [card] = parseMailBrief(brief()).attention;
+    expect(card!.obligations).toHaveLength(1);
+    expect(card!.obligations[0]).toMatchObject({ title: card!.title, status: "open", resolution: null });
+  });
+
+  it("refuses a request shown as settled without the message that settled it", () => {
+    const bad = obligation({ status: "resolved", resolution: null });
+    expect(() => parseMailBrief(brief({ attention: [attention({ obligations: [bad] })] }))).toThrow();
+  });
+});
+
 describe("what comes back", () => {
   it("reads a valid brief into plain, typed items", () => {
     const parsed = parseMailBrief(brief());

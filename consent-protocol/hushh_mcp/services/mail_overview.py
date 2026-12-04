@@ -93,6 +93,9 @@ BRIEF_WINDOW_DAYS = 21
 BRIEF_LIST_LIMIT = 30
 BRIEF_MAX_MESSAGES = 24
 BRIEF_TEXT_BYTES = 1400
+# The newest message of a conversation is what most often carries the request or the answer, so it
+# is read further than the older ones around it.
+BRIEF_TEXT_BYTES_NEWEST = 3200
 # The private brief reads the whole mailbox, newest first, one Gmail page at a time. A page is what
 # Gmail returns in one call. Nothing here counts messages or days: the reader stops only when Gmail
 # has no more pages, and the caller keeps its place between runs.
@@ -492,7 +495,7 @@ class OverviewMailReader(GmailMetadataReader):
                     at = int(message.get("internalDate") or 0) // 1000
                 except (TypeError, ValueError):
                     at = 0
-                members.append({"id": identity, "at": at})
+                members.append({"id": identity, "at": at, "sent": "SENT" in labels})
             states[thread_id] = {"members": members or None}
         return states
 
@@ -563,16 +566,28 @@ class OverviewMailReader(GmailMetadataReader):
         self.brief_has_more = bool(listing.get("nextPageToken"))
         return threads
 
-    async def brief_batch(self, ids: list[str]) -> list[dict[str, Any]]:
+    async def brief_batch(
+        self, ids: list[str], *, text_bytes: dict[str, int] | None = None
+    ) -> list[dict[str, Any]]:
+        """Up to six messages with their readable text, each cut at its own byte budget.
+
+        `text_bytes` names the budget of a message by id; any other message gets
+        `BRIEF_TEXT_BYTES`. A cut message says so (`text_cut`), and the model is told.
+        """
         if not 1 <= len(ids) <= 6 or any(
             not isinstance(i, str) or not _ID.fullmatch(i) for i in ids
         ):
             raise GmailMetadataError("invalid_argument")
+        budgets = {
+            identity: max(200, min(int(size), 6000))
+            for identity, size in (text_bytes or {}).items()
+            if identity in ids
+        }
         return await self._session(
-            lambda client, token: self._brief_rows(client, token, ids), reads_bodies=True
+            lambda client, token: self._brief_rows(client, token, ids, budgets), reads_bodies=True
         )
 
-    async def _brief_rows(self, client, token, ids):
+    async def _brief_rows(self, client, token, ids, budgets=None):
         request = {"format": "full", "fields": _FULL_FIELDS}
 
         async def fetch(identity: str) -> dict[str, Any]:
@@ -587,9 +602,16 @@ class OverviewMailReader(GmailMetadataReader):
         await self.require_current()
         payloads = await in_listing_order(ids, fetch)
         await self.require_current()
-        return [row for payload in payloads if (row := self._brief_row(payload)) is not None]
+        return [
+            row
+            for payload in payloads
+            if (row := self._brief_row(payload, (budgets or {}).get(str(payload.get("id")))))
+            is not None
+        ]
 
-    def _brief_row(self, payload: dict[str, Any]) -> dict[str, Any] | None:
+    def _brief_row(
+        self, payload: dict[str, Any], text_bytes: int | None = None
+    ) -> dict[str, Any] | None:
         labels = payload.get("labelIds") or []
         if "DRAFT" in labels:
             return None
@@ -602,7 +624,7 @@ class OverviewMailReader(GmailMetadataReader):
             text = message_text(payload["payload"])
         except MessageTextError:
             raise GmailMetadataError("invalid_response") from None
-        text, text_cut = cap_utf8(text, BRIEF_TEXT_BYTES)
+        text, text_cut = cap_utf8(text, text_bytes or BRIEF_TEXT_BYTES)
         subject, _ = _label(headers.get("subject"), 320)
         details = _extract_attachment_details(payload.get("payload"))
         return {

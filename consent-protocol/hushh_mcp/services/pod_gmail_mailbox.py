@@ -11,6 +11,7 @@ session confirms through ``POST /api/one/pod/actions/{proposal_id}/confirm``.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -37,6 +38,7 @@ from hushh_mcp.services.gmail_mailbox_actions import (
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader, RequireAccess
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore, pod_action_proposals
 from hushh_mcp.services.pod_gmail_local import HubTableRefused, PodGmailConnection
+from hushh_mcp.services.pod_mail_recipients import recipients_hold
 
 if TYPE_CHECKING:
     from hushh_mcp.services.gmail_reply_source_service import GmailReplySource
@@ -225,7 +227,13 @@ class PodGmailMailboxActions(GmailMailboxActions):
         )
 
     async def propose_thread_reply(
-        self, *, selection: Any, body: str, require_access: RequireAccess
+        self,
+        *,
+        selection: Any,
+        body: str,
+        cc: Sequence[str] = (),
+        bcc: Sequence[str] = (),
+        require_access: RequireAccess,
     ) -> dict[str, Any]:
         source, _, held = await self._reply_envelope(selection, require_access)
         if not credentials.connector_permissions(held)["capabilities"]["manage"]:
@@ -233,8 +241,16 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "GMAIL_MODIFY_PERMISSION_REQUIRED", "Reconnect this mailbox with send access.", 403
             )
         draft = normalize_draft(
-            {"to": source.recipient_email, "subject": source.subject, "body": body}
+            {
+                "to": source.recipient_email,
+                "cc": list(cc),
+                "bcc": list(bcc),
+                "subject": source.subject,
+                "body": body,
+            }
         )
+        if not recipients_hold(draft, source, subject=source.subject):
+            raise _error("GMAIL_DELIVERY_INVALID", "Review the recipients again.", 422)
         exact = json.loads(draft.canonical_json())
         issued = await self._proposals().issue(
             kind=KIND,
@@ -269,10 +285,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
         if (
             source.fingerprint != proposal["reply_fingerprint"]
             or held.credential_id != proposal["credential_id"]
-            or draft.to != (source.recipient_email,)
-            or draft.cc
-            or draft.bcc
-            or draft.subject != source.subject
+            or not recipients_hold(draft, source, subject=source.subject)
         ):
             raise _error("GMAIL_MAILBOX_CONNECTION_CHANGED", "Review this reply again.")
         token = await connection.get_modify_access_token(
@@ -287,11 +300,29 @@ class PodGmailMailboxActions(GmailMailboxActions):
             or current.credential_id != held.credential_id
         ):
             raise _error("GMAIL_MAILBOX_CONNECTION_CHANGED", "Review this reply again.")
-        return await self.deliver_thread_reply(
+        result = await self.deliver_thread_reply(
             token,
             proposal["draft"],
             asdict(source.reply_context),
         )
+        if result.get("status") == "sent" and isinstance(result.get("message_id"), str):
+            # A sealed pointer to the sent email, the same kind the scheduled send records, so the
+            # app can open it without ever holding a Gmail id.
+            # The email has gone out either way: failing to point at it never fails the send.
+            try:
+                from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
+                from hushh_mcp.services.mail_source_identity import seal_source_id
+
+                key = await asyncio.to_thread(resolve_pod_log_key)
+                result["source"] = seal_source_id(
+                    key=key,
+                    owner_user_id=self._owner,
+                    account=held.credential_id,
+                    message_id=result["message_id"],
+                )
+            except Exception as error:  # noqa: BLE001
+                logger.warning("pod_mail_send_source_not_sealed reason=%s", type(error).__name__)
+        return result
 
     async def execute(
         self,

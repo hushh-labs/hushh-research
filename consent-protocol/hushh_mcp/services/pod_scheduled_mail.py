@@ -14,6 +14,7 @@ from hushh_mcp.services.gmail_delivery_service import normalize_draft
 from hushh_mcp.services.mail_source_identity import seal_source_id
 from hushh_mcp.services.pod_gmail_mailbox import PodGmailMailboxActions
 from hushh_mcp.services.pod_mail_followups import Tracked, obligation_key, run_mail
+from hushh_mcp.services.pod_mail_recipients import MAX_EXTRA_RECIPIENTS, recipients_hold
 from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
 from hushh_mcp.services.pod_scheduled_model import resolve_scheduled_model
 
@@ -27,6 +28,9 @@ class ApprovedDraft(BaseModel):
     to: str = Field(min_length=3, max_length=320)
     subject: str = Field(max_length=998)
     body: str = Field(min_length=1, max_length=12000)
+    # Exactly the recipients the owner saw and approved. The model never chose any of them.
+    cc: list[str] = Field(default_factory=list, max_length=MAX_EXTRA_RECIPIENTS)
+    bcc: list[str] = Field(default_factory=list, max_length=MAX_EXTRA_RECIPIENTS)
 
 
 class MailTerms(Tracked):
@@ -52,8 +56,7 @@ class ScheduledMailFollowup:
             raise ScheduleRefused("SCHEDULE_GMAIL_MANAGE_REQUIRED")
         draft = normalize_draft(request.draft.model_dump())
         if (
-            draft.to != (source.recipient_email,)
-            or draft.subject != request.draft.subject
+            not recipients_hold(draft, source, subject=request.draft.subject)
             or request.address != connection._email
             or not draft.body.strip()
         ):

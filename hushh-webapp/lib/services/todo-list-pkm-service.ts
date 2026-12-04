@@ -639,6 +639,7 @@ export const TodoListPkmService = {
     | { reviewed: true }
     | { arrived: NonNullable<MailFollowup["arrived"]> }
     | { confirmArrived: true }
+    | { sent: NonNullable<MailFollowup["sent"]>; keepOpen?: boolean }
     | { draft: NonNullable<MailFollowup["draft"]> }, isCurrent?: () => boolean, verifyAuthority?: () => Promise<void>) {
     const expected = task.mailFollowup;
     if (!expected) throw new Error("Missing mail obligation.");
@@ -660,6 +661,15 @@ export const TodoListPkmService = {
           // Idempotent: a task already settled, or already holding this file, is left as it is.
           if (row.status !== "pending" || item.received || item.arrived?.source === change.arrived.source) return row;
           return { ...row, mailFollowup: followupSchema.parse({ ...item, arrived: change.arrived }), updatedAt: now };
+        }
+        if ("sent" in change) {
+          // Only a send Gmail confirmed gets here. A reply to something the owner owed settles that
+          // obligation: the card goes straight to Done, unless the owner chose to wait for an answer.
+          // A follow-up asking someone for something keeps waiting for them. Idempotent.
+          if (row.status !== "pending" || item.sent) return row;
+          const settles = item.waiting_on === "owner" && !change.keepOpen;
+          return { ...row, mailFollowup: followupSchema.parse({ ...item, sent: change.sent, draft: undefined, draftPlan: undefined,
+            watching: !settles }), ...(settles ? { status: "done" as const, completedAt: now } : {}), updatedAt: now };
         }
         if ("confirmArrived" in change) {
           if (row.status !== "pending" || item.received || !item.arrived) throw new Error("Document unavailable.");

@@ -45,11 +45,21 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
   draftPlan: z.object({ dueAt: z.string().datetime(), instruction: z.string().trim().min(1).max(240) }).optional(),
   watching: z.boolean().optional(),
   reviewed: z.boolean().optional(),
+  /** The reply the owner sent from here, once Gmail confirmed it. Never set before. */
+  sent: z.object({ source: source.optional(), at: z.string().datetime() }).optional(),
   draft: z
     .object({
       to: z.string().email(),
       subject: z.string().max(998),
       body: z.string().max(12000),
+      /** Others on the reply. Only people already on the email (Reply all) or typed by the owner. */
+      cc: z.array(z.string().email()).max(20).optional(),
+      /** Only ever what the owner typed. Nothing is inferred. */
+      bcc: z.array(z.string().email()).max(20).optional(),
+      /** The owner chose Reply all, so the people on the email are re-read from it when it is sent. */
+      replyAll: z.boolean().optional(),
+      /** When the writer produced this text, so an old draft is never mistaken for a fresh one. */
+      draftedAt: z.string().datetime().optional(),
     })
     .optional(),
 });
@@ -124,7 +134,11 @@ export function mailboxTasks(
       )
     )
       return [];
-    const send = item.scheduleId ? sends?.get(item.scheduleId) : undefined;
+    const send: FollowupSend | undefined = item.scheduleId
+      ? sends?.get(item.scheduleId)
+      : item.sent
+        ? { kind: "sent", at: Math.floor(Date.parse(item.sent.at) / 1000) }
+        : undefined;
     // A file that arrived and could not be read needs the owner, whatever became of the send before it.
     const column =
       task.status === "done"

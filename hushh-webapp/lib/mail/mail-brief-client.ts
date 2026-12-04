@@ -38,6 +38,22 @@ export type BriefEvidence = {
 export type AttentionKind = "reply" | "follow_up";
 export type DueRole = "promised" | "needed_by" | "due";
 
+/** One independent request or promise inside a conversation. A card holds all of its conversation's. */
+export type Obligation = {
+  id: string;
+  kind: AttentionKind;
+  title: string;
+  reason: string;
+  due: { date: string; role: DueRole; label: string } | null;
+  term: string | null;
+  /** `resolved` only when a later message that really does the thing is quoted in `resolution`. */
+  status: "open" | "resolved";
+  /** The mail that shows the request or promise. */
+  evidence: BriefEvidence[];
+  /** The mail that settled it, when it is settled. */
+  resolution: BriefEvidence | null;
+};
+
 export type AttentionItem = {
   id: string;
   kind: AttentionKind;
@@ -57,6 +73,8 @@ export type AttentionItem = {
     draft: string | null;
   };
   evidence: BriefEvidence[];
+  /** Every obligation of this conversation, open ones first. At least the one this card leads with. */
+  obligations: Obligation[];
 };
 
 export type UpdateKind = "approval" | "confirmation" | "change" | "received";
@@ -136,6 +154,54 @@ function parseEvidenceList(value: unknown): BriefEvidence[] {
   return value.map(parseEvidence);
 }
 
+function parseDue(value: unknown): Obligation["due"] {
+  if (value === null || value === undefined) return null;
+  const due = record(value);
+  const label = text(due?.label, 60);
+  if (
+    !due ||
+    typeof due.date !== "string" ||
+    !DAY.test(due.date) ||
+    (due.role !== "promised" && due.role !== "needed_by" && due.role !== "due") ||
+    !label
+  ) {
+    throw malformed();
+  }
+  return { date: due.date, role: due.role, label };
+}
+
+function parseObligation(value: unknown): Obligation {
+  const item = record(value);
+  const id = text(item?.id, 64);
+  const title = text(item?.title, 120);
+  const reason = text(item?.reason, 240);
+  const term = nullableText(item?.term);
+  if (
+    !item ||
+    !id ||
+    !title ||
+    !reason ||
+    term === undefined ||
+    (item.kind !== "reply" && item.kind !== "follow_up") ||
+    (item.status !== "open" && item.status !== "resolved")
+  ) {
+    throw malformed();
+  }
+  const resolution = item.resolution === null || item.resolution === undefined ? null : parseEvidence(item.resolution);
+  if (item.status === "resolved" && !resolution) throw malformed();
+  return {
+    id,
+    kind: item.kind,
+    title,
+    reason,
+    due: parseDue(item.due),
+    term,
+    status: item.status,
+    evidence: parseEvidenceList(item.evidence),
+    resolution,
+  };
+}
+
 function parseAttention(value: unknown): AttentionItem {
   const item = record(value);
   const action = record(item?.action);
@@ -178,6 +244,12 @@ function parseAttention(value: unknown): AttentionItem {
     }
     parsedDue = { date: due.date, role: due.role, label };
   }
+  const evidence = parseEvidenceList(item.evidence);
+  const kind: AttentionKind = item.kind;
+  // An older answer names no obligations: the card is its one.
+  const obligations: Obligation[] = Array.isArray(item.obligations) && item.obligations.length
+    ? item.obligations.map(parseObligation)
+    : [{ id, kind, title, reason, due: parsedDue, term, status: "open", evidence, resolution: null }];
   return {
     id,
     kind: item.kind,
@@ -188,7 +260,8 @@ function parseAttention(value: unknown): AttentionItem {
     due: parsedDue,
     term,
     action: { kind: action.kind, sourceId, draft },
-    evidence: parseEvidenceList(item.evidence),
+    evidence,
+    obligations,
   };
 }
 

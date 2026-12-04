@@ -2624,17 +2624,7 @@ function MailPageContent({
                         <MailBriefPanel {...briefProps} />
                         <section className={briefStyles.section} aria-label="Mail tools">
                           <div id="mail-tools-panel">
-                            <MailOverview
-                              userId={userId}
-                              accountKey={receiptAccountKey}
-                              expectedAccount={gmail.status?.google_sub ?? null}
-                              vaultOwnerToken={vaultOwnerToken}
-                              active={workspace === "overview"}
-                              onCompose={handleComposeMail}
-                              onReply={handleReplyToMail}
-                              onReconnect={() => void handleConnectGmail()}
-                              onRequestVaultUnlock={() => setShowVaultUnlock(true)}
-                            />
+                            <MailOverview onCompose={handleComposeMail} />
                           </div>
                         </section>
                       </>
