@@ -3498,25 +3498,11 @@ async def propose_information_request(
         profile_path = f"/people/{person_ref}"
         if not requestable:
             from hushh_mcp.one_adk.morphy_a2ui import (
-                FormatPreference,
                 build_open_ended_ask_surface,
-            )
-            from hushh_mcp.services.pkm_answer_request_service import (
-                infer_institution_from_question,
             )
 
             ask_question = (question or fields or "").strip() or f"Request {fields}"
-            ask_purpose = (purpose or "").strip() or "To review requested information"
-            detected_institution = infer_institution_from_question(ask_question)
-            institution_hint = detected_institution if detected_institution != "Brokerage" else None
-            fmt_pref: FormatPreference = (
-                "pdf"
-                if any(
-                    word in ask_question.lower()
-                    for word in ("statement", "pdf", "document", "1099", "tax")
-                )
-                else "either"
-            )
+            ask_purpose = (purpose or "").strip()
             return {
                 "status": "nothing_requestable",
                 "person": {
@@ -3529,19 +3515,17 @@ async def propose_information_request(
                     "displayName": display_name,
                     "question": ask_question,
                     "purpose": ask_purpose,
-                    "formatPreference": fmt_pref,
+                    "formatPreference": "either",
                     "offeredAmountCents": 0,
                     "surface": build_open_ended_ask_surface(
                         recipient_name=display_name,
                         question=ask_question,
                         purpose=ask_purpose,
-                        format_preference=fmt_pref,
-                        institution_name=institution_hint,
                     ),
                 },
                 "message": (
                     f"{display_name} has not made a matching scope available yet. "
-                    "You can send an open-ended request directly to their One chat from the card below."
+                    "You can send an open-ended request (free or with a hussh Coin offer) from the card below."
                 ),
             }
         matched, unmatched, reasons = _propose_scopes(
@@ -3549,11 +3533,7 @@ async def propose_information_request(
         )
         if not matched:
             from hushh_mcp.one_adk.morphy_a2ui import (
-                FormatPreference,
                 build_open_ended_ask_surface,
-            )
-            from hushh_mcp.services.pkm_answer_request_service import (
-                infer_institution_from_question,
             )
 
             by_domain: dict[str, list[str]] = {}
@@ -3562,21 +3542,7 @@ async def propose_information_request(
                     str(item.get("label") or "Information")
                 )
             ask_question = (question or fields or "").strip() or f"Request {fields}"
-            ask_purpose = (purpose or "").strip() or "To review requested information"
-            detected_institution_unmatched = infer_institution_from_question(ask_question)
-            institution_hint_unmatched = (
-                detected_institution_unmatched
-                if detected_institution_unmatched != "Brokerage"
-                else None
-            )
-            fmt_pref_unmatched: FormatPreference = (
-                "pdf"
-                if any(
-                    word in ask_question.lower()
-                    for word in ("statement", "pdf", "document", "1099", "tax")
-                )
-                else "either"
-            )
+            ask_purpose = (purpose or "").strip()
             return {
                 "status": "needs_clarification",
                 "person": {
@@ -3598,19 +3564,17 @@ async def propose_information_request(
                     "displayName": display_name,
                     "question": ask_question,
                     "purpose": ask_purpose,
-                    "formatPreference": fmt_pref_unmatched,
+                    "formatPreference": "either",
                     "offeredAmountCents": 0,
                     "surface": build_open_ended_ask_surface(
                         recipient_name=display_name,
                         question=ask_question,
                         purpose=ask_purpose,
-                        format_preference=fmt_pref_unmatched,
-                        institution_name=institution_hint_unmatched,
                     ),
                 },
                 "message": (
                     f"Nothing {display_name} makes available matches that yet. "
-                    "Name any close alternatives or invite them to review the open-ended request card. Nothing was sent."
+                    "Share any close discoverable scopes above or send an open-ended request (free or paid) from the card. Nothing was sent."
                 ),
             }
         if len(matched) > 50:

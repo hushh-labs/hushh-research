@@ -140,11 +140,20 @@ and other-loop controls. Do not evaluate a client property during cleanup or
 clear another loop's cache. SDK source qualification is separate from installed
 runtime acceptance and does not authorize an owner update.
 
-Native Browser handback keeps the same session and fresh invocation. ADK 2.14
+Native Browser handback keeps the same session and fresh invocation. ADK 2.15
 retains completed tool history but replaces the root task input; project only
 the original approved goal through `RunConfig.model_input_context`, without
-another persisted turn or uncertain-call replay. The existing Gemini toolset
-omits the provider-rejected exclusion field while retaining local action refusal.
+another persisted turn or uncertain-call replay. Browser executes inside a
+managed ADK `App` (`build_browser_adk_app`) with `ContextCacheConfig` where
+supported, `BrowserScreenshotWindowPlugin` (`ContextFilterPlugin`) for
+transient outgoing PNG compaction without mutating `session.events`, and
+`BrowserRecoveryPlugin` for bounded pre-execution reflection on benign unknown
+verbs or out-of-range coordinates (carrying origin-only `url`, while keeping
+security, consent, SSRF, and uncertain-effect refusals fail-closed).
+`GeminiBrowserToolset` delegates modern verb aliasing, optional mouse action
+auto-probing, per-loop execution locking, URL validation, and modern
+`drag_and_drop` coordinate translation directly to ADK's `ComputerUseToolset`
+while omitting the provider-rejected `excluded_predefined_functions` field.
 
 Fresh isolated research tasks use default scoped contents so ADK retains their
 own input and completed receipts. The no-history current-turn selector cannot

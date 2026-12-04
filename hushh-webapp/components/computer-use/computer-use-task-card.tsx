@@ -318,24 +318,53 @@ export function ComputerUseTaskCard({
   const headerTitle =
     snapshot?.phase === "running"
       ? "Browser · Working"
-      : interactiveReady
-        ? "Browser · Ready"
-        : snapshot?.code === "BROWSER_AGENT_HALTED" || snapshot?.controlOwner === "owner"
-          ? "Browser · Paused"
-          : snapshot?.phase === "needs_owner"
-            ? "Browser · Waiting for you"
-            : "Browser";
+      : snapshot?.phase === "completed"
+        ? "Browser · Completed"
+        : snapshot?.phase === "outcome_uncertain"
+          ? "Browser · Needs review"
+          : snapshot?.phase === "unavailable"
+            ? "Browser · Stopped"
+            : interactiveReady
+              ? "Browser · Ready"
+              : snapshot?.code === "BROWSER_AGENT_HALTED" || snapshot?.controlOwner === "owner"
+                ? "Browser · Paused"
+                : snapshot?.phase === "needs_owner"
+                  ? "Browser · Waiting for you"
+                  : "Browser";
+  const stopReasonCopy =
+    snapshot?.code === "BROWSER_NATIVE_ACTION_UNSUPPORTED"
+      ? snapshot.phase === "needs_owner"
+        ? "Agent paused after an unsupported browser action. You are in control on this page, or release control to retry."
+        : "The browser model requested an unsupported action. Start a fresh task or take control manually."
+      : snapshot?.code === "BROWSER_COORDINATES_INVALID" || snapshot?.code === "BROWSER_ACTION_INVALID" || snapshot?.code === "BROWSER_WAIT_LIMIT"
+        ? snapshot.phase === "needs_owner"
+          ? "Agent paused after an invalid browser step. You are in control on this page, or release control to retry."
+          : "The browser model requested invalid action parameters. Start a fresh task or take control manually."
+        : snapshot?.code === "BROWSER_MODEL_RESULT_MISSING"
+          ? snapshot.phase === "needs_owner"
+            ? "Agent paused without a final summary. Inspect the page here or release control to continue."
+            : "The browser finished browsing without returning a final summary. Open a new session or ask One to check again."
+          : snapshot?.code === "BROWSER_CONTINUATION_LIMIT"
+            ? snapshot.phase === "needs_owner"
+              ? "Reached the 60-step browser action limit. Continue manually here or start a fresh task."
+              : "Reached the 60-step browser action limit for this task. Start a new task to continue."
+            : snapshot?.code === "BROWSER_AUTHORIZATION_EXPIRED" || snapshot?.code === "BROWSER_IDLE_CLOSED"
+              ? "This browser session timed out for safety. Launch browser to start a fresh one."
+              : snapshot?.code === "BROWSER_SCREEN_PROCESSING_REFUSED" || snapshot?.code === "BROWSER_DESTINATION_REFUSED"
+                ? "That destination was blocked by your browser access boundary. Approve the site or start a fresh task."
+                : null;
   const message = !state.verified && !state.pending ? "Couldn’t reach the browser. Check again to reconnect."
     : snapshot?.credentialEntryActive ? "Signing in privately. AI screen viewing is paused."
     : snapshot?.code === "BROWSER_CREDENTIAL_SUBMITTED" ? "Sign-in submitted. Checking the website…"
     : snapshot?.code === "BROWSER_MODEL_RATE_LIMITED" ? "Your AI is busy. Try this task again later."
     : snapshot?.code === "BROWSER_WAITING_FOR_WORKER" ? "Waiting for current background work to finish…"
     : snapshot?.code === "BROWSER_DOWNLOAD_READY" ? "Download ready to save."
+    : snapshot?.phase === "needs_owner" && stopReasonCopy ? stopReasonCopy
     : interactiveReady ? "Browser ready. Browse directly here or tell One what to do in chat."
     : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Agent stopped on this page. Resume, take over, or close."
     : snapshot?.controlOwner === "owner" ? "You’re in control. Agent paused."
     : snapshot?.phase === "unavailable" && snapshot.capability === "ready"
-      ? (snapshot.summary || "This browser session stopped unexpectedly. Launch browser to start a fresh one.")
+      ? (snapshot.summary || stopReasonCopy || "This browser session stopped unexpectedly. Launch browser to start a fresh one.")
     : snapshot ? PHASE_COPY[snapshot.phase] : "Checking browser availability…";
 
   const control = useCallback((action: "takeover" | "halt" | "resume" | "cancel"): void => {
@@ -756,8 +785,15 @@ export function ComputerUseTaskCard({
           ) : null}
         </div>
       ) : null}
-      {state.verified && snapshot && (snapshot.phase === "completed" || interactiveReady) && snapshot.summary ? (
-        <p className="whitespace-pre-wrap break-words text-[13px] leading-[1.45] text-foreground/90">{snapshot.summary}</p>
+      {state.verified && snapshot && (snapshot.phase === "completed" || snapshot.phase === "needs_owner" || interactiveReady) && snapshot.summary ? (
+        <div
+          data-testid="browser-task-summary"
+          className="rounded-lg border border-[color:var(--app-separator)]/70 bg-background/70 px-2.5 py-2"
+        >
+          <p className="whitespace-pre-wrap break-words text-[12.5px] leading-[1.45] text-foreground/90">
+            {snapshot.summary}
+          </p>
+        </div>
       ) : null}
       {usable && snapshot?.downloads?.map(download => (
         <div key={download.id} className="flex min-w-0 flex-wrap items-center gap-2">

@@ -189,6 +189,8 @@ class BrowserAction(StrictContract):
     direction: Literal["up", "down", "left", "right"] | None = None
     magnitude: int | None = Field(default=None, ge=1, le=2000)
     keys: tuple[str, ...] = ()
+    button: Literal["left", "right", "middle"] | None = None
+    click_count: int | None = Field(default=None, ge=1, le=3)
     width: int | None = Field(default=None, ge=320, le=1920)
     height: int | None = Field(default=None, ge=240, le=1080)
 
@@ -209,6 +211,8 @@ class BrowserAction(StrictContract):
         optional = (
             {"press_enter", "clear_before_typing", "focus_existing"}
             if self.operation == "type"
+            else {"button", "click_count"}
+            if self.operation == "click"
             else {"url"}
             if self.operation == "new_tab"
             else set()

@@ -286,8 +286,21 @@ helper hashes before execution. An older host bundle cannot accept this request;
 it needs separate host-maintenance qualification, not an implicit module repair
 during an image update. Missing target evidence disables Browser readiness without
 rewriting owner policy or preventing ordinary agent recovery.
-Native Browser tasks close owned cached model clients after each continuation and
-reuse the canonical private-telemetry refusal; ephemeral sessions are deleted.
+Native Browser tasks run inside a managed ADK 2.15 `App` (`build_browser_adk_app`),
+close owned cached model clients after each continuation, and reuse the canonical
+private-telemetry refusal; ephemeral sessions are deleted. `PodComputer` exposes
+optional modern mouse hooks (`click`, `double_click`, `triple_click`,
+`right_click`, `middle_click`) plus normalized Playwright key combinations so
+ADK's `ComputerUseToolset` natively discovers and locks legacy and modern
+Gemini 3.x/4.x aliases (including `start_x/start_y/end_x/end_y` drag translation)
+without a parallel shadow tool dictionary. `BrowserRecoveryPlugin` converts
+benign pre-execution model mistakes (unknown verbs, out-of-range virtual
+coordinates, or malformed tool arguments) into bounded origin-only error
+responses (max 3 per invocation) while keeping security, consent, SSRF, auth,
+and uncertain-outcome refusals fail-closed. Exhausted benign errors pause a
+healthy browser session into `needs_owner` under manual owner control instead
+of closing the live page. `BrowserScreenshotWindowPlugin` caps outgoing PNG
+payloads to the 6 most recent tool frames without mutating `session.events`.
 
 ### Execution boundary
 

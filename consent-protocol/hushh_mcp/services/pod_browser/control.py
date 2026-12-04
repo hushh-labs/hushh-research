@@ -193,11 +193,16 @@ class BrowserControl:
                 raise BrowserRefused("BROWSER_MODEL_OBSERVATION_PAUSED")
             if actor != self._mode or action.control_epoch != self._epoch:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
-            qualified_native_focus = (
-                native_focus
-                and self.readiness.cloud == "azure"
-                and self.readiness.model_transport
-                == "hushh_mcp.runtime_providers.azure_browser_adk.AzureBrowserAdkModel"
+            qualified_native_focus = native_focus and (
+                (
+                    self.readiness.cloud == "azure"
+                    and self.readiness.model_transport
+                    == "hushh_mcp.runtime_providers.azure_browser_adk.AzureBrowserAdkModel"
+                )
+                or (
+                    self.readiness.model_transport_verified
+                    and self.readiness.model_transport == "google.adk.models.google_llm.Gemini"
+                )
             )
             if actor != "owner" and (
                 action.operation == "resize" or action.focus_existing and not qualified_native_focus

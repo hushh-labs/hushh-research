@@ -90,6 +90,7 @@ _EXPECTED_STATUS_BY_ROUTE: dict[tuple[str, str], set[int]] = {
     ("GET", "/api/kai/market/insights/{user_id}"): {401},
     ("POST", "/db/vault/get"): {404},
     ("POST", "/db/vault/bootstrap-state"): {404},
+    ("GET", "/api/one/pod/browser/tasks/{task_id}/frame"): {409, 410},
 }
 
 _SQL_QUERY_BUDGET_BY_ROUTE: dict[tuple[str, str], int] = {

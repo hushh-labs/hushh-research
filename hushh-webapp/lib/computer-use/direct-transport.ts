@@ -581,6 +581,7 @@ export function createDirectComputerUseTransport(
     },
     watchFrames: async (binding, signal, receive) => {
       let waitingSince: number | undefined;
+      let notReadyPolls = 0;
       let transientErrors = 0;
       let lastEpoch = -1;
       let lastSequence = -1;
@@ -612,7 +613,8 @@ export function createDirectComputerUseTransport(
           if (record(body.detail).code === "BROWSER_FRAME_NOT_READY") {
             waitingSince ??= Date.now();
             if (Date.now() - waitingSince > 120_000) throw new Error("BROWSER_FRAME_UNAVAILABLE");
-            await delay(signal, 250);
+            notReadyPolls += 1;
+            await delay(signal, Math.min(1_000, 250 * notReadyPolls));
             continue;
           }
         }
@@ -628,6 +630,7 @@ export function createDirectComputerUseTransport(
           continue;
         }
         transientErrors = 0;
+        notReadyPolls = 0;
         if (response.headers.get("Content-Type")?.split(";")[0] !== "image/png") {
           throw new Error("BROWSER_FRAME_REFUSED");
         }

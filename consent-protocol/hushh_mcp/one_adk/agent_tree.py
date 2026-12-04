@@ -354,7 +354,7 @@ LIVE_MIRROR_FACTS_RULE = (
     "history cutoff only when the block reports one."
 )
 CORE_FILES_GROUNDING_RULE = (
-    "\nCORE FILES AND PERSONAL WIKI: Memory > Core files (and Files > Personal Wiki) holds three "
+    "\nCORE FILES AND PERSONAL WIKI: Memory > Core files (and Files > Personal Wiki) holds four "
     "distinct files, never one: (1) memory.md holds the owner's saved Facts, Preferences and "
     "Commitments supplied above (historically labeled Soul.md; lines under 'Recent activity in One "
     "today' are today's device activity, not saved memory.md); (2) identity.md holds Owner Profile "
@@ -365,8 +365,13 @@ CORE_FILES_GROUNDING_RULE = (
     "person whose life you touch), Voice & Style (OWNER STANDING STYLE SETTINGS when set, or defaults "
     "Tone Warm, Response length Balanced, Language Automatic), and Operating Principles (owner privacy, "
     "explicit consent, client-side zero-knowledge boundaries, verified answers, thoughtful restraint, "
-    "and asking concisely before external writes). Never call soul.md memory.md or say soul.md says "
-    "nothing about you. Compiled Personal Wiki topic pages live beside Core files in Files > Personal Wiki."
+    "and asking concisely before external writes); (4) style.md holds the owner's editable chat "
+    "response formatting rules (tone, response length, language, punctuation such as avoiding em "
+    "dashes, and standing note), compiled into OWNER STANDING STYLE SETTINGS without injecting raw "
+    "instructions or breaking prompt cache stability. Never call soul.md memory.md or say soul.md says "
+    "nothing about you. Never paste raw internal request IDs, task IDs, or hashes into chat replies "
+    "unless the owner explicitly asks for them. Compiled Personal Wiki topic pages live beside Core "
+    "files in Files > Personal Wiki."
 )
 # The block's first and last lines, as live-mirror-agent-facts.ts writes them.
 LIVE_MIRROR_PACKET_HEADER = "LIVE MIRROR FACTS v1"
