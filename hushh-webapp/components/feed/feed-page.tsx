@@ -1093,8 +1093,9 @@ function FeedPageSession({
         {/* No in-body header: the shared top bar owns the single Feed title. */}
         <SettingsPresentationProvider density="compact">
           <AppPageContentRegion>
+            <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} />
             <FeedPaymentReturnNotice />
-            {hasLiveActionables ? (
+            {!searchingActivity && hasLiveActionables ? (
               <section aria-label="Live">
                 <SectionLabel>Live</SectionLabel>
                 <SettingsGroup
@@ -1111,7 +1112,6 @@ function FeedPageSession({
               </section>
             ) : null}
 
-            <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} />
             {!searchingActivity ? <>
             {hasUsableContent ? <>
               <FeedLaneStatus label="Needs you" loading={actionablesLoading && !hasActionables} error={actionablesError} retry={retryActionables} />

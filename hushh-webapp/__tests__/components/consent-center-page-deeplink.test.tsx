@@ -597,58 +597,39 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(mocks.nativeOptions?.active).toBe(false);
   });
 
-  it("shows active people and their first connection date, not resolved request logs", async () => {
-    mocks.search = "tab=connections&requestId=connection-active-1";
-    mocks.getCenter.mockResolvedValue({
-      connection_requests: [{
-        id: "old-request-1",
-        kind: "connection_request",
-        status: "revoked",
-        action: "REVOKED",
-        counterpart_type: "person",
-        counterpart_label: "Former contact",
-      }],
-    });
-    mocks.listConnectionsPage.mockResolvedValue({
-      items: [{
-        connectionId: "connection-active-1",
-        userId: "other-owner",
-        displayName: "Current contact",
-        photoUrl: null,
-        email: null,
-        createdAt: "2026-09-22T09:00:00.000Z",
-      }],
-      page: 1,
-      hasMore: false,
-      totalCount: 1,
-      audience: "all",
-    });
+  it("normalizes legacy tab=connections deep links safely onto the Active tab without rendering a redundant Connections tab", async () => {
+    mocks.search = "tab=connections";
+    mocks.listEntries.mockResolvedValue(emptyListResponse());
 
     render(<ConsentCenterPage />);
 
-    expect(await screen.findByRole("dialog", { name: "Current contact" })).toBeTruthy();
-    expect(screen.queryByText("Former contact")).toBeNull();
-    expect(screen.getAllByText("First connected").length).toBeGreaterThan(0);
-    expect(mocks.listConnectionsPage).toHaveBeenCalledWith({
-      idToken: "id-token",
-      page: 1,
-      limit: 20,
-      query: "",
-      audience: "all",
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalled());
+    const tabList = screen.getByRole("tablist", {
+      name: "Consent Center navigation",
     });
-    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+    expect(within(tabList).getByRole("tab", { name: "Active" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(tabList).queryByRole("tab", { name: "Connections" })).toBeNull();
+    expect(mocks.listConnectionsPage).not.toHaveBeenCalled();
   });
 
-  it("does not call an unavailable connection graph an empty list", async () => {
-    mocks.search = "tab=connections";
-    mocks.listConnectionsPage.mockRejectedValue(new Error("provider detail must stay private"));
+  it("normalizes legacy tab=relationships deep links safely onto the Active tab", async () => {
+    mocks.search = "tab=relationships";
+    mocks.listEntries.mockResolvedValue(emptyListResponse());
 
     render(<ConsentCenterPage />);
 
-    expect(await screen.findByText("Could not check connections")).toBeTruthy();
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalled());
+    const tabList = screen.getByRole("tablist", {
+      name: "Consent Center navigation",
+    });
+    expect(within(tabList).getByRole("tab", { name: "Active" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(mocks.getCenter).not.toHaveBeenCalled();
-    expect(screen.queryByText("No connections yet.")).toBeNull();
-    expect(screen.queryByText(/provider detail must stay private/)).toBeNull();
   });
 
   it("opens a twelve-item person bundle's sheet straight from its row, with no Review expansion", async () => {
@@ -1454,7 +1435,6 @@ describe("ConsentCenterPage requestId deep links", () => {
       "Requests",
       "Active",
       "History",
-      "Connections",
     ]);
   });
 

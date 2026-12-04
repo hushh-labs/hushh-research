@@ -2592,6 +2592,43 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
   transition-delay: 0s, 0s, var(--motion-side-pane-exit-duration) !important;
 }
 
+/* Native iOS / non-resizing mobile WebView: shrink the history drawer cleanly
+   above the software keyboard so bottom search controls lift in sync with the
+   keyboard (matching the main chat composer) and results stay scrollable. */
+html.native-keyboard-inset [data-agent-history-drawer],
+html.kb-open:not(.kb-resizes) [data-agent-history-drawer] {
+  --app-side-pane-kb-bottom: max(
+    var(--app-side-pane-bottom-inset),
+    var(--kb-height, 0px)
+  );
+  bottom: var(--app-side-pane-kb-bottom) !important;
+  height: calc(
+    100dvh - var(--app-side-pane-top-inset) - var(--app-side-pane-kb-bottom)
+  ) !important;
+  transition-property: transform, translate, bottom, height, visibility !important;
+  transition-duration:
+    var(--motion-side-pane-enter-duration),
+    var(--motion-side-pane-enter-duration),
+    var(--kb-motion-duration, 250ms),
+    var(--kb-motion-duration, 250ms),
+    0s !important;
+  transition-timing-function:
+    var(--motion-side-pane-enter-ease),
+    var(--motion-side-pane-enter-ease),
+    var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
+    var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
+    linear !important;
+}
+
+html.kb-open [data-agent-history-drawer] [data-agent-history-search-controls] {
+  padding-top: 0.5rem;
+  padding-bottom: 0.625rem;
+}
+
+html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls]:focus-within) [data-agent-history-footer] {
+  display: none;
+}
+
 [data-app-pane-material="profile"] {
   color: var(--ios-account-label);
   font-family: var(--font-app-body);
@@ -2823,18 +2860,26 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 }
 
 /* History's authored opener/Close share the exact viewport (x, y) slot so
- * toggling the menu morphs into the cross in place without jumping. */
+ * toggling the menu morphs into the cross in place without jumping.
+ * The outer drawer already anchors below `--app-side-pane-top-inset`, so never
+ * add `--agent-chat-header-safe-top` a second time to min-height on iOS. */
 [data-agent-history-drawer] [data-agent-history-header-layout="aligned"] {
   height: auto !important;
-  min-height: calc(56px + var(--agent-chat-header-safe-top, 0px));
-  padding-top: calc(
-    var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top, 0px) -
-      var(--app-side-pane-top-inset, 0px)
+  min-height: 56px;
+  padding-top: max(
+    8px,
+    calc(
+      var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top, 0px) -
+        var(--app-side-pane-top-inset, 0px)
+    )
   ) !important;
   padding-bottom: 6px !important;
-  padding-inline: calc(
-    var(--agent-chat-header-inline-gutter, 16px) -
-      var(--app-side-pane-left-inset, 0px)
+  padding-inline: max(
+    12px,
+    calc(
+      var(--agent-chat-header-inline-gutter, 16px) -
+        var(--app-side-pane-left-inset, 0px)
+    )
   ) !important;
   gap: 12px !important;
 }
@@ -2842,14 +2887,20 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
   [data-agent-history-drawer] [data-agent-history-header-layout="aligned"] {
     height: auto !important;
     min-height: 60px;
-    padding-top: calc(
-      var(--agent-chat-header-control-top, 15px) + var(--agent-chat-header-safe-top, 0px) -
-        var(--app-side-pane-top-inset, 0px)
+    padding-top: max(
+      8px,
+      calc(
+        var(--agent-chat-header-control-top, 15px) + var(--agent-chat-header-safe-top, 0px) -
+          var(--app-side-pane-top-inset, 0px)
+      )
     ) !important;
     padding-bottom: 6px !important;
-    padding-inline: calc(
-      var(--agent-chat-header-inline-gutter, 24px) -
-        var(--app-side-pane-left-inset, 0px)
+    padding-inline: max(
+      12px,
+      calc(
+        var(--agent-chat-header-inline-gutter, 24px) -
+          var(--app-side-pane-left-inset, 0px)
+      )
     ) !important;
   }
 }

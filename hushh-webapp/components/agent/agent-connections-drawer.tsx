@@ -390,7 +390,7 @@ export function AgentConnectionsDrawer({
             <div
               hidden={mode !== "chats"}
               inert={mode !== "chats"}
-              className="pointer-events-auto h-full min-h-0"
+              className="pointer-events-auto flex h-full min-h-0 flex-col overflow-hidden"
             >
               {historyRenderer === "web" ? chats : null}
             </div>

@@ -185,7 +185,6 @@ import {
 import { cn } from "@/lib/utils";
 import styles from "@/components/connect/connect-workspace.module.css";
 import { useConnectionSearch } from "@/components/connect/use-connection-search";
-import { Tabs, TabsContent } from "@/components/ui/tabs";
 import {
   CONNECT_PAGE_CONTENT_CLASSNAME,
   CONNECT_SECTION_HEADING_CLASSNAME,
@@ -277,7 +276,7 @@ export function writeStoredConnectSearchQuery(query: string): void {
  * Held by e2e/connect-sticky-header.layout.spec.ts.
  */
 const CONNECT_STICKY_HEADER_CLASSNAME =
-  "sticky top-[var(--top-shell-mask-solid-height,0px)] z-20 mx-[calc(var(--page-inline-gutter-standard)*-1)] border-b border-black/[0.06] bg-background px-[var(--page-inline-gutter-standard)] pb-2.5 pt-1.5 dark:border-white/[0.08]";
+  "sticky top-[var(--top-shell-mask-solid-height,0px)] z-20 mx-[calc(var(--page-inline-gutter-standard)*-1)] bg-background px-[var(--page-inline-gutter-standard)] pb-2.5 pt-1.5 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-5 after:bg-gradient-to-b after:from-background after:to-transparent";
 
 /**
  * In-flow search bar: stays cleanly with its list instead of stacking a third
@@ -2327,7 +2326,19 @@ export default function ConnectPageClient() {
   // it is, so a connection the server has not annotated is simply not an
   // advisor, instead of becoming one by sitting under the advisor tab.
   const connectionSearch = useConnectionSearch({ ownerId: userId, query: debouncedConnectionsQuery, audience: connectionAudience, loadPage: loadConnectionsPage, revision: connections });
-  const sortedConnections = connectionSearch.active ? connectionSearch.items : connections;
+  const sortedConnections = useMemo(() => {
+    if (connectionSearch.active) return connectionSearch.items;
+    return [...connections].sort((a, b) => {
+      const aTime = a.createdAt ? Date.parse(a.createdAt) : Number.NaN;
+      const bTime = b.createdAt ? Date.parse(b.createdAt) : Number.NaN;
+      const aValid = Number.isFinite(aTime);
+      const bValid = Number.isFinite(bTime);
+      if (aValid && bValid) return bTime - aTime;
+      if (aValid) return -1;
+      if (bValid) return 1;
+      return 0;
+    });
+  }, [connectionSearch.active, connectionSearch.items, connections]);
   const pendingRemoveConnection = pendingRemoveTarget?.ownerId === userId && pendingRemoveTarget?.generation === batchDraftGenerationRef.current ? pendingRemoveTarget.connection : null;
   const circleIdeas = useCircleDiscoveryCardModel(useLivingConnections({
     currentUserId: userId, circlesState, ownerName: connectPersonName({ displayName: user?.displayName }), ownerPhotoUrl: user?.photoURL,
@@ -3379,6 +3390,26 @@ export default function ConnectPageClient() {
                   ref={connectStackRef}
                   className="relative space-y-3 sm:space-y-4"
                 >
+                  {(() => {
+                    const activeUnifiedConnectTab =
+                      surface === "circles" ? "circles" : connectionView;
+                    const unifiedConnectTabSet = connectUnifiedTabs(
+                      activeUnifiedConnectTab,
+                      "Connections",
+                    );
+                    const handleUnifiedConnectTab = (value: string) => {
+                      if (value === "circles") {
+                        commitSurface("circles");
+                        return;
+                      }
+                      const nextView = value === "discover" ? "discover" : "connections";
+                      setConnectionView(nextView);
+                      if (surface === "circles") {
+                        commitSurface("all");
+                      }
+                    };
+                    return (
+                      <>
                   <div
                     ref={setStickyHeader}
                     data-testid="connect-sticky-header"
@@ -3386,42 +3417,185 @@ export default function ConnectPageClient() {
                     className={CONNECT_STICKY_HEADER_CLASSNAME}
                   >
                     <TopShellTabs
-                      tabSet={connectUnifiedTabs(
-                        surface === "circles" ? "circles" : connectionView,
-                        `${connectionsHeadingLabel}${connectionsLoaded ? ` ${connectionsTotalCount}` : ""}`,
-                      )}
-                      onValueChange={(value) => {
-                        if (value === "circles") {
-                          commitSurface("circles");
-                          return;
-                        }
-                        const nextView = value === "discover" ? "discover" : "connections";
-                        setConnectionView(nextView);
-                        if (surface === "circles") {
-                          commitSurface("all");
-                        }
-                      }}
+                      tabSet={unifiedConnectTabSet}
+                      onValueChange={handleUnifiedConnectTab}
                     />
                   </div>
 
-                  {/* Both surfaces live in one pager so the unified switcher
-                      stays synchronized with horizontal swipes and URL params. */}
+                  {/* All three views live in one unified 120fps GPU pager so
+                      Connections, Find people, and Circles glide seamlessly. */}
                   <SwipeViews
                     className={CONNECT_SWIPE_CLIP_GUARD_CLASSNAME}
-                    tabSetId={CONNECT_SURFACE_TAB_DEFINITION.id}
-                    activeValue={surface}
-                    options={CONNECT_SURFACE_TAB_DEFINITION.tabs}
-                    onSelectionCommit={commitSurface}
+                    tabSetId={unifiedConnectTabSet.id}
+                    activeValue={activeUnifiedConnectTab}
+                    options={unifiedConnectTabSet.tabs}
+                    onSelectionCommit={handleUnifiedConnectTab}
                     panelInset="none"
                     viewportMinHeight="fill"
                     heightMode="active"
                   >
                     <div
                       data-connect-surface="all"
+                      id="top-shell-connect-views-panel-connections"
+                      aria-labelledby="top-shell-connect-views-tab-connections"
+                      aria-label={connectionsHeadingLabel}
                       className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
                     >
-                      <Tabs value={connectionView} onValueChange={setConnectionView} className={styles.connectionViews}>
-                        <TabsContent forceMount value="discover" hidden={connectionView !== "discover"} id="top-shell-connect-views-panel-discover" aria-labelledby="top-shell-connect-views-tab-discover" aria-label="Find people">
+                      <SettingsGroup
+                        className="bg-transparent"
+                        titleControl={<span className={styles.listMeta}>{connectionsLoaded ? `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}
+                        titleAction={
+                          <Button type="button" variant="plain" size="compact"
+                            aria-label="Refresh contacts" aria-busy={connectionsRefreshingFirstPage}
+                            disabled={connectionsRefreshingFirstPage} onClick={handleRefreshConnections}
+                            className={styles.utilityAction}>
+                            <RefreshCw aria-hidden="true" className={cn("mr-1.5 size-4 shrink-0", connectionsRefreshingFirstPage && "animate-spin")} />
+                            {connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh"}
+                          </Button>
+                        }
+                        toolbar={<div className={styles.rosterSearch}>
+                          <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                          <Input type="search" aria-label="Search my connections by name, email or phone"
+                            placeholder="Name, email or phone" value={connectionsQuery}
+                            onChange={event => setConnectionsQuery(event.target.value)} />
+                        </div>}
+                        separatorInset={false}
+                        headingClassName="items-center !mt-0 !mb-1 !px-0"
+                        contentId="connect-my-connections-panel"
+                        shellClassName={cn(
+                          "!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none",
+                        )}
+                        contentClassName="!divide-y-0"
+                        testId="connect-my-connections-group"
+                      >
+                        {(connectionsRefreshError || connectionSearch.error) && (
+                          <SettingsRow
+                            title="Could not refresh connections"
+                            description="Your list may be out of date. Tap to retry."
+                            onClick={connectionSearch.active ? connectionSearch.retry : handleRefreshConnections}
+                            disabled={connectionsRefreshingFirstPage || connectionSearch.loading}
+                            density="compact"
+                          />
+                        )}
+                        {sortedConnections.length === 0 &&
+                        (!connectionsLoaded || connectionSearch.loading) ? (
+                          Array.from({ length: 4 }, (_, index) => (
+                            <SettingsRow
+                              key={`connection-placeholder-${index}`}
+                              layout="person"
+                              leading={<Skeleton className="h-10 w-10 rounded-full" />}
+                              title={<Skeleton className="h-4 w-32 rounded" />}
+                              disabled
+                            />
+                          ))
+                        ) : sortedConnections.length === 0 ? (
+                          <SettingsRow
+                            title={
+                              connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet"
+                            }
+                            density="compact"
+                            disabled
+                          />
+                        ) : (
+                          sortedConnections.map((connection) => {
+                            const connectionName = connectPersonName(connection);
+                            return (
+                              <ConnectPersonRow
+                                key={connection.connectionId}
+                                leading={
+                                  <ConnectionPersonAvatar
+                                    size="compact"
+                                    className="!size-9 max-[350px]:!size-8"
+                                    fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(connection.userId))}
+                                    photoUrl={connection.photoUrl ?? null}
+                                    label={connectionName}
+                                    verified={connection.isRia === true}
+                                    fromContacts={connection.connectedFromContacts === true}
+                                    showBadgeDetails
+                                  />
+                                }
+                                leadingInteractive={connection.isRia === true || connection.connectedFromContacts === true}
+                                title={connectionName}
+                                description={
+                                  connection.createdAt &&
+                                  !Number.isNaN(
+                                    Date.parse(connection.createdAt),
+                                  )
+                                    ? formatConnectedDate(new Date(connection.createdAt))
+                                    : undefined
+                                }
+                                voiceLabel={connectionName}
+                                openLabel={`Open ${connectionName}'s profile`}
+                                onOpen={
+                                  connection.publicPersonRef
+                                    ? () =>
+                                        router.push(
+                                          buildPersonProfileRoute(
+                                            connection.publicPersonRef!,
+                                            { from: connectReturnHref },
+                                          ),
+                                        )
+                                    : undefined
+                                }
+                                trailing={
+                                  <span className="flex shrink-0 items-center justify-end gap-0 whitespace-nowrap">
+                                    {connection.publicPersonRef ? (
+                                      <Button
+                                        type="button"
+                                        variant="plain"
+                                        size="icon-touch"
+                                        aria-label={`Message ${connectionName}`}
+                                        onClick={() => {
+                                          void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
+                                        }}
+                                      >
+                                        <ProfilePaneMessageIcon size={22} strokeWidth={1.65} className="translate-x-1.5" />
+                                      </Button>
+                                    ) : <span className="size-11 shrink-0" aria-hidden="true" />}
+                                    <Button
+                                      type="button"
+                                      variant="plain"
+                                      size="icon-touch"
+                                      aria-label={`Options for ${connectionName}`}
+                                      aria-haspopup="dialog"
+                                      onClick={() => setPendingRemoveTarget(userId ? { ownerId: userId, generation: batchDraftGenerationRef.current, connection } : null)}
+                                    >
+                                      <MoreHorizontal aria-hidden="true" className="size-5 -translate-x-1.5" />
+                                    </Button>
+                                  </span>
+                                }
+                              />
+                            );
+                          })
+                        )}
+                      </SettingsGroup>
+                      {(connectionSearch.active ? connectionSearch.hasMore : connectionsHasMore) ? (
+                        <div className="mt-3 flex justify-center">
+                          <Button
+                            type="button"
+                            variant="plain"
+                            size="compact"
+                            className={CONNECT_PAGER_BUTTON_CLASSNAME}
+                            disabled={
+                              connectionsLoadingMore || connectionSearch.loading ||
+                              connectionsRefreshingFirstPage
+                            }
+                            onClick={() => void (connectionSearch.active ? connectionSearch.loadMore() : handleLoadMoreConnections())}
+                          >
+                            {connectionsLoadingMore || connectionSearch.loading
+                              ? "Loading…"
+                              : "Load more connections"}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                    <div
+                      data-connect-surface="discover"
+                      id="top-shell-connect-views-panel-discover"
+                      aria-labelledby="top-shell-connect-views-tab-discover"
+                      aria-label="Find people"
+                      className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
+                    >
                           {tab === "nearby" ? <div className="space-y-3"><div>{directorySelector}</div>{exploreNetworkAction}<NearbyDirectories getIdToken={getIdToken} /></div> : (
                             <SettingsGroup
                               testId="connect-directory-group"
@@ -3931,175 +4105,6 @@ export default function ConnectPageClient() {
                                 )}
                             </SettingsGroup>
                           )}
-                        </TabsContent>
-                        <TabsContent forceMount value="connections" hidden={connectionView !== "connections"} id="top-shell-connect-views-panel-connections" aria-labelledby="top-shell-connect-views-tab-connections" aria-label={connectionsHeadingLabel}>
-                          <SettingsGroup
-                            className="bg-transparent"
-                            titleControl={<span className={styles.listMeta}>{connectionsLoaded ? `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}
-                            titleAction={
-                              <Button type="button" variant="plain" size="compact"
-                                aria-label="Refresh contacts" aria-busy={connectionsRefreshingFirstPage}
-                                disabled={connectionsRefreshingFirstPage} onClick={handleRefreshConnections}
-                                className={styles.utilityAction}>
-                                <RefreshCw aria-hidden="true" className={cn("mr-1.5 size-4 shrink-0", connectionsRefreshingFirstPage && "animate-spin")} />
-                                {connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh"}
-                              </Button>
-                            }
-                            toolbar={<div className={styles.rosterSearch}>
-                              <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                              <Input type="search" aria-label="Search my connections by name, email or phone"
-                                placeholder="Name, email or phone" value={connectionsQuery}
-                                onChange={event => setConnectionsQuery(event.target.value)} />
-                            </div>}
-                            separatorInset={false}
-                            headingClassName="items-center !mt-0 !mb-1 !px-0"
-                            contentId="connect-my-connections-panel"
-                            shellClassName={cn(
-                              // Visible, not clipped: the 44px action targets reach 11px past
-                              // the column, and a clipped shell scrolls sideways to reveal
-                              // whichever one takes focus.
-                              "!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none",
-                            )}
-                            contentClassName="!divide-y-0"
-                            testId="connect-my-connections-group"
-                          >
-                            {(connectionsRefreshError || connectionSearch.error) && (
-                              <SettingsRow
-                                title="Could not refresh connections"
-                                description="Your list may be out of date. Tap to retry."
-                                onClick={connectionSearch.active ? connectionSearch.retry : handleRefreshConnections}
-                                disabled={connectionsRefreshingFirstPage || connectionSearch.loading}
-                                density="compact"
-                              />
-                            )}
-                            {sortedConnections.length === 0 &&
-                            (!connectionsLoaded || connectionSearch.loading) ? (
-                              // The list's resting shape while its first page
-                              // is on the way: same rows, same height, no claim.
-                              Array.from({ length: 4 }, (_, index) => (
-                                <SettingsRow
-                                  key={`connection-placeholder-${index}`}
-                                  layout="person"
-                                  leading={
-                                    <Skeleton className="h-10 w-10 rounded-full" />
-                                  }
-                                  title={
-                                    <Skeleton className="h-4 w-32 rounded" />
-                                  }
-                                  disabled
-                                />
-                              ))
-                            ) : sortedConnections.length === 0 ? (
-                              <SettingsRow
-                                // No description. "Connections appear here." explained what
-                                // an empty list already showed, and the obvious replacement
-                                // -- pointing at the search box -- is the sentence the
-                                // directory section directly below already carries. Saying
-                                // it twice on one screen is what made it noise the first
-                                // time. The title is the whole message.
-                                title={
-                                  connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet"
-                                }
-                                density="compact"
-                                disabled
-                              />
-                            ) : (
-                              sortedConnections.map((connection) => {
-                                const connectionName = connectPersonName(connection);
-                                return (
-                                  <ConnectPersonRow
-                                    key={connection.connectionId}
-                                    leading={
-                                      <ConnectionPersonAvatar
-                                        size="compact"
-                                        className="!size-9 max-[350px]:!size-8"
-                                        fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(connection.userId))}
-                                        photoUrl={connection.photoUrl ?? null}
-                                        label={connectionName}
-                                        verified={connection.isRia === true}
-                                        fromContacts={connection.connectedFromContacts === true}
-                                        showBadgeDetails
-                                      />
-                                    }
-                                    leadingInteractive={connection.isRia === true || connection.connectedFromContacts === true}
-                                    title={connectionName}
-                                    description={
-                                      connection.createdAt &&
-                                      !Number.isNaN(
-                                        Date.parse(connection.createdAt),
-                                      )
-                                        ? `Connected ${formatConnectedDate(new Date(connection.createdAt))}`
-                                        : "Connected"
-                                    }
-                                    voiceLabel={connectionName}
-                                    openLabel={`Open ${connectionName}'s profile`}
-                                    onOpen={
-                                      connection.publicPersonRef
-                                        ? () =>
-                                            router.push(
-                                              buildPersonProfileRoute(
-                                                connection.publicPersonRef!,
-                                                { from: connectReturnHref },
-                                              ),
-                                            )
-                                        : undefined
-                                    }
-                                    trailing={
-                                      <span className="flex shrink-0 items-center justify-end gap-0 whitespace-nowrap">
-                                        {connection.publicPersonRef ? (
-                                          <Button
-                                            type="button"
-                                            variant="plain"
-                                            size="icon-touch"
-                                            aria-label={`Message ${connectionName}`}
-                                            onClick={() => {
-                                              void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
-                                            }}
-                                          >
-                                            <ProfilePaneMessageIcon size={22} strokeWidth={1.65} className="translate-x-1.5" />
-                                          </Button>
-                                        ) : <span className="size-11 shrink-0" aria-hidden="true" />}
-                                        <Button
-                                          type="button"
-                                          variant="plain"
-                                          size="icon-touch"
-                                          aria-label={`Options for ${connectionName}`}
-                                          aria-haspopup="dialog"
-                                          onClick={() => setPendingRemoveTarget(userId ? { ownerId: userId, generation: batchDraftGenerationRef.current, connection } : null)}
-                                        >
-                                          <MoreHorizontal aria-hidden="true" className="size-5 -translate-x-1.5" />
-                                        </Button>
-                                      </span>
-                                    }
-                                  />
-                                );
-                              })
-                            )}
-                          </SettingsGroup>
-
-                          {(connectionSearch.active ? connectionSearch.hasMore : connectionsHasMore) ? (
-                            <div className="flex justify-center">
-                              <Button
-                                type="button"
-                                variant="plain"
-                                size="compact"
-                                className={CONNECT_PAGER_BUTTON_CLASSNAME}
-                                disabled={
-                                  connectionsLoadingMore || connectionSearch.loading ||
-                                  connectionsRefreshingFirstPage
-                                }
-                                onClick={() => void (connectionSearch.active ? connectionSearch.loadMore() : handleLoadMoreConnections())}
-                              >
-                                {connectionsLoadingMore || connectionSearch.loading
-                                  ? "Loading…"
-                                  : "Load more connections"}
-                              </Button>
-                            </div>
-                          ) : null}
-
-
-                        </TabsContent>
-                      </Tabs>
                     </div>
                     <div
                       data-connect-surface="circles"
@@ -4121,6 +4126,9 @@ export default function ConnectPageClient() {
                       <div hidden={circleSearchActive}><CircleDiscoveryCardBody model={circleIdeas} /></div>
                     </div>
                   </SwipeViews>
+                      </>
+                    );
+                  })()}
                 </div>
               </SurfaceStack>
             </AppPageContentRegion>

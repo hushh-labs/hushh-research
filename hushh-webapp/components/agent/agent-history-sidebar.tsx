@@ -596,9 +596,10 @@ export function AgentHistorySidebar({
         autoComplete="off"
         autoCorrect="off"
         spellCheck={false}
+        enterKeyHint="search"
         className={cn(
-          "rounded-full border border-[color:var(--one-chat-search-border)] bg-[color:var(--one-chat-search-bg)] pl-9 pr-9 text-[14px] text-foreground shadow-none placeholder:text-[color:var(--one-chat-meta)] focus-visible:border-[color:var(--app-accent)]/50 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25 [&::-webkit-search-cancel-button]:appearance-none",
-          isMobileMode ? "h-11" : "h-9",
+          "rounded-full border border-[color:var(--one-chat-search-border)] bg-[color:var(--one-chat-search-bg)] pl-9 pr-9 text-foreground shadow-none placeholder:text-[color:var(--one-chat-meta)] focus-visible:border-[color:var(--app-accent)]/50 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/25 [&::-webkit-search-cancel-button]:appearance-none",
+          isMobileMode ? "h-11 text-[16px]" : "h-9 text-[14px]",
         )}
       />
       <SearchClearButton
@@ -625,9 +626,9 @@ export function AgentHistorySidebar({
           // The modal drawer's outer frame owns its inset and material.
           // The persistent desktop column keeps the workspace surface.
           isMobileMode
-            ? "bg-[color:var(--one-chat-sidebar)]"
+            ? "h-full w-full flex-1 bg-[color:var(--one-chat-sidebar)]"
             : "border-r border-[color:var(--one-chat-divider)] bg-[color:var(--one-chat-sidebar)]",
-          railMode ? "w-16" : "w-60",
+          !isMobileMode && (railMode ? "w-16" : "w-60"),
           className
         )}
         aria-label="Agent chat history"
@@ -969,7 +970,12 @@ export function AgentHistorySidebar({
         {!railMode ? (
           <div
             data-agent-history-search-controls
-            className="flex shrink-0 items-center gap-2 border-t border-[color:var(--one-chat-divider)] px-4 pt-3 pb-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))]"
+            className={cn(
+              "flex shrink-0 items-center gap-2 border-t border-[color:var(--one-chat-divider)] pt-3",
+              isMobileMode
+                ? "px-[var(--page-inline-gutter-standard)] pb-3"
+                : "px-4 pb-[max(0.75rem,calc(env(safe-area-inset-bottom)+0.5rem))]",
+            )}
           >
             {searchField}
             <Button type="button" variant="ghost" size="icon" data-chat-new-button
