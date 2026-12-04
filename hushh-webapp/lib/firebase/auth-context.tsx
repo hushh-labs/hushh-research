@@ -81,6 +81,7 @@ import {
 import {
   publishValidatedAuthSessionPrincipal,
   publishPendingAuthSessionIdentity,
+  syncPriorWebAuthSessionHint,
   snapshotValidatedAuthSessionPrincipal,
   snapshotAuthSessionGeneration,
   type AccountPrincipalBinding,
@@ -453,7 +454,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
     principalRef.current = principal;
     setAccountPrincipal(principal);
     if (nextUser && !principal) publishPendingAuthSessionIdentity(nextUser.uid);
-    else publishValidatedAuthSessionPrincipal(principal);
+    else {
+      publishValidatedAuthSessionPrincipal(principal);
+      syncPriorWebAuthSessionHint(principal !== null);
+    }
     if (!nextUser) {
       setSessionVerificationRequired(false);
     }

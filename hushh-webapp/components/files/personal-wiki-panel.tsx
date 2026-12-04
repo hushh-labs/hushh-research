@@ -365,7 +365,7 @@ export function PersonalWikiPanel({
         }
       })();
     },
-    [act, getActiveSignal, ownerId, unavailable, vaultKey],
+    [getActiveSignal, ownerId, unavailable, vaultKey],
   );
 
   useEffect(() => {

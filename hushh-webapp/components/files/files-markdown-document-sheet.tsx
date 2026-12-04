@@ -247,7 +247,7 @@ export function FilesMarkdownDocumentSheet({
       return parts.join("\n\n");
     }
     return draftBody;
-  }, [target, draftTitle, draftSummary, draftBody]);
+  }, [target, draftTitle, draftBody]);
 
   const sourceLines = useMemo(() => {
     const raw =

@@ -3395,7 +3395,9 @@ export default function ConnectPageClient() {
                       surface === "circles" ? "circles" : connectionView;
                     const unifiedConnectTabSet = connectUnifiedTabs(
                       activeUnifiedConnectTab,
-                      "Connections",
+                      connectionsHeadingLabel === "My connections"
+                        ? "Connections"
+                        : connectionsHeadingLabel,
                     );
                     const handleUnifiedConnectTab = (value: string) => {
                       if (value === "circles") {

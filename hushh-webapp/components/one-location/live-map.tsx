@@ -335,9 +335,13 @@ export function LiveMap({
     const externalUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(coordLabel)}`;
     return (
       <div
+        key={`fallback-${viewportResetKey}`}
+        role="region"
+        title="Live location map preview"
         data-testid="live-map-fallback"
+        data-map-query={coordLabel}
         className={cn(
-          "flex h-full w-full flex-col items-center justify-center gap-3 bg-muted/35 p-4 text-center [contain:layout_style_paint]",
+          "flex h-full w-full flex-col items-center justify-center gap-3 bg-muted/35 p-4 text-center dark:bg-muted/25 [contain:layout_style_paint]",
           className,
         )}
       >

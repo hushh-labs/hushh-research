@@ -1095,7 +1095,7 @@ function FeedPageSession({
           <AppPageContentRegion>
             <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} />
             <FeedPaymentReturnNotice />
-            {!searchingActivity && hasLiveActionables ? (
+            {hasLiveActionables ? (
               <section aria-label="Live">
                 <SectionLabel>Live</SectionLabel>
                 <SettingsGroup

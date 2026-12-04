@@ -85,7 +85,7 @@ export const PRIOR_AUTH_SESSION_HINT_KEY = "hushh.auth.session_hint.v1";
 const BOOT_GUEST_ENTRY_ATTR = "data-boot-guest-entry";
 const BOOT_RETURNING_ENTRY_ATTR = "data-boot-returning-entry";
 
-function syncPriorWebAuthSessionHint(hasSession: boolean): void {
+export function syncPriorWebAuthSessionHint(hasSession: boolean): void {
   if (typeof window === "undefined") return;
   try {
     if (hasSession) {
@@ -135,7 +135,6 @@ export function hasPriorWebAuthSessionHint(): boolean {
 export function publishValidatedAuthSessionOwner(userId: string | null): void {
   if (typeof window === "undefined") return;
   const normalizedUserId = String(userId || "").trim() || null;
-  syncPriorWebAuthSessionHint(normalizedUserId !== null);
   if (browserUserId === normalizedUserId && browserPrincipal === null && browserFirebaseUid === normalizedUserId) return;
   if (lastAdmittedPrincipal?.firebaseUid !== normalizedUserId) lastAdmittedPrincipal = null;
   browserPrincipal = null;
@@ -160,7 +159,6 @@ export function publishPendingAuthSessionIdentity(firebaseUid: string, forceNewE
 export function publishValidatedAuthSessionPrincipal(principal: AccountPrincipalBinding | null): void {
   if (typeof window === "undefined") return;
   if (!principal) { publishValidatedAuthSessionOwner(null); return; }
-  syncPriorWebAuthSessionHint(true);
   if (browserPrincipal?.firebaseUid === principal.firebaseUid
       && browserPrincipal.ownerId === principal.ownerId
       && browserPrincipal.accountGeneration === principal.accountGeneration) return;
