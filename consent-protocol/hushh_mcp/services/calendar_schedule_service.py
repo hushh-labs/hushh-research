@@ -862,7 +862,7 @@ class CalendarScheduleService:
         return event, patch, email
 
     async def _invitation_availability(
-        self, *, user_id, event, calendar_id, time_zone, binding, suggest=False
+        self, *, user_id, event, calendar_id, time_zone, binding, suggest=False, opening_date=None
     ):
         """Conflicts for the invitation's whole interval on every connected account.
 
@@ -960,7 +960,20 @@ class CalendarScheduleService:
         complete = all(item["status"] == "checked" for item in accounts)
         state = "busy" if conflicts else "free" if complete else "unknown"
         openings: list[dict[str, str]] = []
-        if suggest and state == "busy" and board is not None and complete:
+        day: dict[str, Any] | None = None
+        if opening_date:
+            # Another time on a chosen day does not depend on whether the original is free.
+            day = {"date": opening_date, "openings": [], "complete": False, "limited": False}
+            if board is not None:
+                try:
+                    day = await board.day_openings(
+                        user_id=user_id, focus=focus, time_zone=time_zone, date=opening_date
+                    )
+                except GoogleConnectionError as exc:
+                    if exc.status_code == 422:
+                        raise
+            openings = day["openings"]
+        elif suggest and state == "busy" and board is not None and complete:
             try:
                 openings = await board.shared_openings(
                     user_id=user_id, focus=focus, time_zone=time_zone
@@ -976,17 +989,37 @@ class CalendarScheduleService:
                 "checked_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                 "accounts": accounts,
                 "suggested_openings": openings,
+                **(
+                    {
+                        "openings_date": day["date"],
+                        "openings_complete": day["complete"],
+                        "openings_limited": day["limited"],
+                    }
+                    if day is not None
+                    else {}
+                ),
             },
         }
 
     async def invitation_decision(
-        self, *, user_id, event_id, calendar_id, time_zone, expected_account_email=None
+        self,
+        *,
+        user_id,
+        event_id,
+        calendar_id,
+        time_zone,
+        expected_account_email=None,
+        opening_date=None,
     ):
         """The invitation's whole interval checked on every connected account, without replying.
 
         The same check an accept review makes, so what the card shows is what accepting would
         find: the meetings that overlap, which calendars were and were not read, and the earliest
         openings free on every connected account for the full duration. Nothing is written.
+
+        With ``opening_date`` (a local ``YYYY-MM-DD``) the openings are instead the times on that
+        day that fit the full length on every connected account, whether or not the original
+        request is free, and the answer says whether every calendar was read for that day.
         """
         binding = await self._read_binding(user_id)
         event, _patch, email = await self._event(
@@ -1000,6 +1033,7 @@ class CalendarScheduleService:
             time_zone=time_zone,
             binding=binding,
             suggest=True,
+            opening_date=opening_date,
         )
         await self.calendar._check_read_binding(user_id, binding)
         return {
