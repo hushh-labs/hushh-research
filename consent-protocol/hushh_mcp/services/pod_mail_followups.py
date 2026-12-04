@@ -86,6 +86,17 @@ class DraftObligation(BaseModel):
     status: Literal["open", "resolved"] = "open"
 
 
+class KnownPromise(BaseModel):
+    """What the Overview card already worked out and quoted, so recording it needs no model call."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal["reply", "follow_up"]
+    title: str = Field(min_length=1, max_length=160)
+    reason: str = Field(min_length=1, max_length=220)
+    quote: str = Field(min_length=3, max_length=500)
+    due_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
 class Track(Source):
     tracked_quotes: list[Annotated[str, Field(min_length=3, max_length=500)]] = Field(
         default_factory=list, max_length=32
@@ -94,6 +105,11 @@ class Track(Source):
     # The owner's own time zone, so "today" in a draft is the owner's today.
     timezone: str | None = Field(default=None, max_length=64)
     obligations: list[DraftObligation] = Field(default_factory=list, max_length=12)
+    # The owner's own name for signing, as their One account gives it. Used only when it is a real
+    # name; otherwise the draft is signed with the name the mailbox's own sent mail shows, or not at all.
+    signer: str | None = Field(default=None, max_length=80)
+    # The card's own verified finding. When it matches the email, nothing is sent to a model.
+    known: KnownPromise | None = None
 
 
 class Promise(BaseModel):
@@ -406,28 +422,40 @@ async def _draft_reply(
         voice["owner_recent_sent_closings"] = (
             voice["owner_recent_sent_closings"] or known["owner_recent_sent_closings"]
         )
-    needs_voice = known is None and (
-        "name" not in voice["sender"] or not voice["owner_recent_sent_closings"]
-    )
 
     async def look_at_sent_mail():
-        # The conversation holds nothing the owner wrote from this address: look at their latest
-        # sent mail, if it can be read. A draft never waits on this beyond the one read it shares.
+        # Only when nothing verified names the sender: the From header of the owner's latest sent mail.
         return await drafting.owner_voice_from_sent_mail(new_reader, owner_email)
 
     fresh = new_reader()
-    message, more = await asyncio.gather(
+    # Gmail's own display name for this mailbox is read alongside the email and remembered per
+    # mailbox, so a burst of drafts makes one lookup. It is used whatever the One account is.
+    message, gmail_name = await asyncio.gather(
         fresh.reply_source(source.message_id, include_cc=True),
-        look_at_sent_mail() if needs_voice else asyncio.sleep(0, result=None),
+        drafting.gmail_display_name(new_reader, owner_email, credential_id),
     )
-    if more:
-        voice["sender"].setdefault("name", more["sender"].get("name"))
-        if voice["sender"].get("name") is None:
-            voice["sender"].pop("name")
-        voice["owner_recent_sent_closings"] = (
-            voice["owner_recent_sent_closings"] or more["owner_recent_sent_closings"]
-        )
+    signer = drafting.clean_person_name(getattr(selection, "signer", None))
+    named = gmail_name or signer or drafting.clean_person_name(voice["sender"].get("name")) or None
+    if named is None and known is None:
+        more = await look_at_sent_mail()
+        if more:
+            voice["sender"].setdefault("name", more["sender"].get("name"))
+            if voice["sender"].get("name") is None:
+                voice["sender"].pop("name")
+            voice["owner_recent_sent_closings"] = (
+                voice["owner_recent_sent_closings"] or more["owner_recent_sent_closings"]
+            )
+            named = drafting.clean_person_name(voice["sender"].get("name"))
     drafting.remember_voice(owner_email, credential_id, voice)
+    # What was remembered stays as the mailbox's own mail showed it; this draft's name is decided on a
+    # copy: Gmail's name for the mailbox, else the owner's account name, else a name their own sent
+    # mail shows, else none. Never a guess from an address, a participant or a model.
+    voice = {
+        "sender": {k: v for k, v in voice["sender"].items() if k != "name"},
+        "owner_recent_sent_closings": list(voice["owner_recent_sent_closings"]),
+    }
+    if named:
+        voice["sender"]["name"] = named
     envelope = reply_source_from_message(
         message=message,
         account=reader.account,
@@ -447,17 +475,24 @@ async def _draft_reply(
         intelligence=[item.model_dump(exclude_none=True) for item in selection.obligations],
     )
     revision = ai_selection_revision()
-    try:
-        answer = await run_email_gene(
+    model = model_factory()
+
+    async def write(asked: dict) -> dict:
+        return await run_email_gene(
             gene_id="agent_email_draft",
-            prompt=json.dumps(prompt, ensure_ascii=False, separators=(",", ":")),
+            prompt=json.dumps(asked, ensure_ascii=False, separators=(",", ":")),
             user_id=owner,
             consent_token=consent_token,
             output_schema=FREE_JSON,
-            model=model_factory(),
+            model=model,
             timeout_seconds=35,
             retry_on_failure=False,
         )
+
+    try:
+        parts = await drafting.write_reply(prompt, write, name=voice["sender"].get("name"))
+    except (ValueError, TypeError):
+        raise _refuse(422, "MAIL_DRAFT_UNAVAILABLE") from None
     except Exception as exc:
         if provider_refusal(exc) == KEY_REFUSED:
             raise _refuse(503, "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE") from None
@@ -465,10 +500,6 @@ async def _draft_reply(
     await reader.require_current()
     if ai_selection_revision() != revision:
         raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
-    try:
-        parts = drafting.reply_parts(answer)
-    except (ValueError, TypeError):
-        raise _refuse(422, "MAIL_DRAFT_UNAVAILABLE") from None
     # Who it goes to is the source-bound reply's, never the model's. The owner is also shown who
     # Reply all would add, so every intended recipient is on screen before anything is approved.
     everyone: list[str] = list(envelope.cc_list)
@@ -497,6 +528,62 @@ async def _draft_reply(
         "reply_all_cc": everyone,
         **({"suggestions": parts["suggestions"]} if parts["suggestions"] else {}),
         **({"missing": parts["missing"]} if parts["missing"] else {}),
+    }
+
+
+def _known_promise(selection, row, reader, owner_email: str, source_ref):
+    """The follow-up for a card the brief already verified, built from the email itself.
+
+    Nothing here is guessed or generated: the quote must be in this very email, the people come from
+    its headers, and the title, reason and date are the card's own. When anything does not line up
+    the caller falls back to reading the email, so a mismatch can never record the wrong thing.
+    """
+    known = selection.known
+    body = str(row.get("body") or "")
+    wanted = " ".join(known.quote.split())
+    if body.count(known.quote) != 1 and " ".join(body.split()).count(wanted) != 1:
+        return None
+    headers = row.get("headers_metadata") or {}
+    labels = set(headers.get("labels") or [])
+    people = {
+        field: [
+            (name, address) for name, address in getaddresses([headers.get(field) or ""]) if address
+        ]
+        for field in ("from", "to", "cc")
+    }
+    everyone = {address.casefold() for group in people.values() for _, address in group}
+    owner = owner_email.casefold()
+    if "SENT" in labels:
+        other = (people["to"] or people["cc"] or [("", "")])[0]
+    else:
+        other = (people["from"] or [("", "")])[0]
+    other_name, other_address = other
+    if not other_address or other_address.casefold() == owner:
+        return None
+    debtor = owner if known.kind == "reply" else other_address
+    if debtor.casefold() not in everyone:
+        return None
+    threads = reader.offered_thread_ids()
+    if len(threads) != 1:
+        return None
+    return {
+        "title": known.title,
+        "reason": known.reason,
+        "participant": (other_name.strip() or other_address.split("@")[0])[:160],
+        "debtor": debtor,
+        "waiting_on": "owner" if known.kind == "reply" else "participant",
+        "quote": known.quote,
+        "fulfilment": known.title[:240],
+        "promised_wording": None,
+        "document": None,
+        "due_date": known.due_date,
+        "due_time": None,
+        "source_kind": "mail_thread",
+        "account": selection.account,
+        "connection": selection.connection,
+        "thread": source_ref(threads[0]),
+        "source": selection.source,
+        "key": obligation_key(selection.connection, selection.source, known.quote),
     }
 
 
@@ -851,6 +938,11 @@ async def assess_mail(
 
     if not row.get("body") or row.get("body_truncated"):
         raise _refuse(422, "MAIL_SOURCE_INCOMPLETE")
+    if getattr(selection, "known", None) is not None:
+        recorded = _known_promise(selection, row, reader, owner_address(), source_ref)
+        if recorded is not None:
+            await reader.require_current()
+            return recorded
     raw = await run_email_gene(
         gene_id="agent_email_followup_extractor",
         prompt=json.dumps(

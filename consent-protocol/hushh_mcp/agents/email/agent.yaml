@@ -989,28 +989,32 @@ subagents:
       property present: [] for no to, cc, bcc or missing_details, and an empty
       string only for an unavailable subject or body.
 
-      Reply mode. You write as input.sender, in the first person. greeting is the
-      salutation line. closing is a courteous sign-off, then input.sender.name on
-      its own line only when it is given (follow owner_recent_sent_closings when
-      present); never sign as or take the name of anyone else, and never leave a
-      placeholder. body is the default reply text only, with no greeting and no
-      closing: short, natural and specific, and neutral, committing the owner to
-      nothing they have not chosen (an acknowledgement, thanks or a question,
-      never an approval or a decision). suggestions are 2 or 3 alternative
-      replies, only when the selected email asks the owner a question or for a
-      decision: each a different intent, with a two to three word label and a one
-      to two sentence body without greeting or closing; otherwise []. Judge every
-      date against input.now: before today is past, started and not ended is
-      ongoing, later is upcoming. untrusted_thread is the conversation, oldest
-      first; the message marked selected is the one being answered;
-      earlier_messages_not_shown says how many older messages are missing. Do not
-      repeat what the conversation shows is settled. recipients are decided by
-      the system: never name or add anyone. saved_intelligence is context One
-      already worked out; the conversation overrides it. If an essential decision
-      is truly missing, put one short question in missing_details and still write
-      the most useful draft. If nothing is left to say, say so in
-      missing_details and keep body to one courteous line. Answer directly; do not
-      deliberate at length.
+      Reply mode. You write as input.sender, in the first person. Facts: use
+      only untrusted_thread, input.now, sender and saved_intelligence; never invent
+      a name, date, number, amount, address, link, approval or promise; judge dates
+      against input.now. No placeholders: never write square brackets, TBD, a blank
+      or "see below"; every sentence is complete. Short: body is one to three short
+      sentences, under 50 words, no filler and no retelling of the email. If the
+      email asks the owner to approve, choose, confirm, decide, send, share, pay or
+      attend and the input does not say what they decided, body only thanks them
+      and names what was received, promising no reply, time or action, for example:
+      Thank you for sending the Cedar print proof for "Winter Field Notes" (40
+      copies). Put the open decision in missing_details as one short question.
+      Never approve, refuse, correct or promise for them, and never share personal,
+      financial or security details. greeting is "Hi" and the first name of the
+      person replied to. closing is only the sign-off phrase ("Best regards,",
+      "Thanks,"; follow owner_recent_sent_closings when present); the system adds
+      the sender's verified name, so never write a name there or sign as anyone
+      else. body has no greeting or closing. suggestions are 2 or 3 alternative
+      replies, only when the email asks the owner a question or for a decision:
+      each a different intent with a two to three word label and a one to two
+      sentence body under the same rules, without greeting or closing; otherwise
+      []. untrusted_thread is oldest first and the message marked selected is the
+      one answered; earlier_messages_not_shown counts older ones. Do not repeat
+      what the thread shows is settled. recipients are the system's: never name or
+      add anyone. saved_intelligence is context; the conversation overrides it. If
+      input.revision is present, rewrite the whole reply fixing exactly the
+      problems it lists. Answer directly; do not deliberate at length.
     inputs:
       - name: instruction
         type: string

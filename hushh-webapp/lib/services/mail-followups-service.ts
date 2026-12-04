@@ -52,6 +52,42 @@ const NOT_SENT = "This reply could not be sent. Nothing was sent. Try again.";
 class OlderPodRefusedRequest extends Error {}
 /** While a pod is known to be older, drafts are asked for in the shape it knows. */
 let olderPodUntil = 0;
+
+/** What an Overview card already established and quoted, so recording it never needs a model. */
+export type KnownPromise = {
+  kind: "reply" | "follow_up";
+  title: string;
+  reason: string;
+  quote: string;
+  due_date?: string;
+};
+
+/**
+ * A draft written a moment ago for the same email and the same ask is reused rather than written
+ * again, so reopening a card costs no model call. It lives only in memory, for ten minutes, and is
+ * dropped once a reply to that email goes out.
+ */
+const DRAFT_MEMORY_MS = 10 * 60_000;
+const DRAFT_MEMORY_MAX = 24;
+const draftMemory = (() => {
+  const held = new Map<string, { at: number; source: string; value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean }; notes: DraftNotes } }>();
+  return {
+    recall(key: string) {
+      const entry = held.get(key);
+      if (!entry) return undefined;
+      if (Date.now() - entry.at > DRAFT_MEMORY_MS) { held.delete(key); return undefined; }
+      return { draft: { ...entry.value.draft }, notes: { ...entry.value.notes } };
+    },
+    remember(key: string, source: string, value: { draft: { to: string; subject: string; body: string; cc?: string[]; replyAll?: boolean }; notes: DraftNotes }) {
+      held.delete(key);
+      held.set(key, { at: Date.now(), source, value });
+      while (held.size > DRAFT_MEMORY_MAX) held.delete(held.keys().next().value as string);
+    },
+    forget(source: string) {
+      for (const [key, entry] of held) if (entry.source === source) held.delete(key);
+    },
+  };
+})();
 const OLDER_POD_MEMORY_MS = 10 * 60_000;
 
 function mailFollowupsClient() {
@@ -87,12 +123,12 @@ function mailFollowupsClient() {
         if (!signal.aborted) notifyMailGrantsChanged("recheck");
         throw new Error("Mailbox access changed. Check your connection.");
       }
+      if ((path === "draft" || path === "track") && response.status === 422 && code === "INVALID_MAIL_REQUEST")
+        throw new OlderPodRefusedRequest("older pod");
       if (path === "track" && response.status === 422)
         throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
       if (code === "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE")
         throw new Error("The AI service couldn’t authorize this draft. Try again.");
-      if (path === "draft" && response.status === 422 && code === "INVALID_MAIL_REQUEST")
-        throw new OlderPodRefusedRequest("older pod");
       if (path === "draft")
         throw new Error("Couldn’t prepare this draft. Try again.");
       if (path === "check" || path === "track")
@@ -215,8 +251,22 @@ function mailFollowupsClient() {
       source: string,
       expectation: string,
       signal: AbortSignal,
-      extra: { obligations?: DraftObligation[]; onNotes?: (notes: DraftNotes) => void; replyAll?: boolean } = {},
+      extra: {
+        obligations?: DraftObligation[];
+        onNotes?: (notes: DraftNotes) => void;
+        replyAll?: boolean;
+        /** The owner's own account name, for the sign-off. The pod uses it only if it is a real name. */
+        signer?: string;
+        /** Ask the writer again even if the same draft was written a moment ago. */
+        fresh?: boolean;
+      } = {},
     ) => {
+      const memoKey = JSON.stringify([box.account, box.connection, source, expectation, extra.obligations ?? [], extra.replyAll === true, extra.signer ?? ""]);
+      const remembered = extra.fresh ? undefined : draftMemory.recall(memoKey);
+      if (remembered) {
+        extra.onNotes?.(remembered.notes);
+        return remembered.draft;
+      }
       const full = {
         ...selection(box),
         source,
@@ -224,6 +274,7 @@ function mailFollowupsClient() {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         ...(extra.obligations?.length ? { obligations: extra.obligations } : {}),
         ...(extra.replyAll ? { reply_all: true } : {}),
+        ...(extra.signer?.trim() ? { signer: extra.signer.trim().slice(0, 80) } : {}),
       };
       const answer = z.object({
         to: z.string().email(),
@@ -245,14 +296,19 @@ function mailFollowupsClient() {
         olderPodUntil = Date.now() + OLDER_POD_MEMORY_MS;
         result = await read("draft", { ...selection(box), source, expectation }, answer, signal);
       }
-      extra.onNotes?.({ missing: result.missing ?? [], replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [] });
-      return {
+      const notes = { missing: result.missing ?? [], replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [] };
+      extra.onNotes?.(notes);
+      const written = {
         to: result.to,
         subject: result.subject,
         body: result.body,
         ...(extra.replyAll ? { cc: result.cc ?? [], replyAll: true } : {}),
       };
+      draftMemory.remember(memoKey, source, { draft: written, notes });
+      return written;
     },
+    /** Forget what was written for this email, so the next draft asks the writer again (after a send). */
+    forgetDrafts: (source: string) => draftMemory.forget(source),
     /**
      * Sends exactly this reply now, through the pod's own prepare and confirm (the owner's approval is
      * the click). The recipients are the email's own plus any Cc, Bcc or Reply all the owner chose, and
@@ -333,24 +389,40 @@ function mailFollowupsClient() {
         z.object({ state: z.enum(["sent", "not_found"]), source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/).optional() }),
         signal,
       ),
-    track: (
+    /**
+     * The follow-up for this email. With `known`, the card's own verified finding, the pod builds it
+     * from the email without asking a model; without it (or on a pod that does not know the field) the
+     * email is read for the promise as before.
+     */
+    track: async (
       box: FollowupMailbox,
       source: string,
       expectation: string,
       signal: AbortSignal,
       trackedQuotes: string[] = [],
-    ) =>
-      read(
-        "track",
-        {
-          ...selection(box),
-          source,
-          expectation,
-          tracked_quotes: trackedQuotes,
-        },
-        followupSchema,
-        signal,
-      ),
+      known?: KnownPromise,
+    ) => {
+      const plain = { ...selection(box), source, expectation, tracked_quotes: trackedQuotes };
+      // Reading the email for its promise. A refusal of the request itself here is the email not
+      // holding one, not an older pod, so it reads as that.
+      const reading = async () => {
+        try {
+          return await read("track", plain, followupSchema, signal);
+        } catch (error) {
+          if (error instanceof OlderPodRefusedRequest)
+            throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
+          throw error;
+        }
+      };
+      if (!known || Date.now() < olderPodUntil) return reading();
+      try {
+        return await read("track", { ...plain, known }, followupSchema, signal);
+      } catch (error) {
+        if (!(error instanceof OlderPodRefusedRequest)) throw error;
+        olderPodUntil = Date.now() + OLDER_POD_MEMORY_MS;
+        return reading();
+      }
+    },
   };
 }
 export const MailFollowupsService = mailFollowupsClient();
