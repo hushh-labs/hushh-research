@@ -98,8 +98,66 @@ describe("Follow-ups board", () => {
     render(<MailFollowupsBoard tasks={[sent]} mailboxes={[box]} sends={sends} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={onAction} />);
     const toDo = screen.getByRole("region", { name: "To Do" });
     expect(within(toDo).getByText("A file arrived. Check it is the right one.")).toBeVisible();
-    fireEvent.click(within(toDo).getByRole("button", { name: "Review document" }));
+    fireEvent.click(within(toDo).getByRole("button", { name: "Review docs" }));
     expect(onAction).toHaveBeenCalledWith(sent);
     expect(within(screen.getByRole("region", { name: "In Progress" })).queryByRole("article")).toBeNull();
+  });
+});
+
+describe("each conversation is its own card", () => {
+  it("never shares one container between conversations, so no line runs between them", () => {
+    mount();
+    const toDo = screen.getByRole("region", { name: "To Do" });
+    for (const card of within(toDo).getAllByRole("article")) {
+      // Each card is a direct child of the column's list, not a row inside a shared surface.
+      expect(card.parentElement?.getAttribute("aria-label")).toBeNull();
+    }
+    const parents = new Set(
+      screen.getAllByRole("article").map((card) => card.parentElement),
+    );
+    // One list per column, and the cards are siblings in it.
+    expect(parents.size).toBeLessThanOrEqual(3);
+  });
+
+  it("puts the action on one short line: Review docs", () => {
+    render(
+      <MailFollowupsBoard
+        tasks={[task("d", "Get the signed vendor agreement", { arrived: { source: sid("d"), filename: "agreement.pdf" } })]}
+        mailboxes={[box]}
+        onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} onDraft={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Review docs" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Review document" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Why this?" })).toBeVisible();
+  });
+});
+
+describe("a file is never worded as settled unless the owner confirmed it", () => {
+  const unreadable = { arrived: { source: sid("v"), filename: "vendor-agreement.pdf" } };
+  const wording = (card: ReturnType<typeof task>) => {
+    cleanup();
+    render(<MailFollowupsBoard tasks={[card]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} onDraft={vi.fn()} />);
+    return screen.getByRole("article");
+  };
+
+  it("keeps an unread file open in To Do and asks the owner to check it", () => {
+    const card = wording(task("v", "Get the vendor agreement", unreadable));
+    expect(within(screen.getByRole("region", { name: "To Do" })).getByRole("article")).toBe(card);
+    expect(card).toHaveTextContent("A file arrived. Check it is the right one.");
+  });
+
+  it("says the owner confirmed it once they did, in Done", () => {
+    const card = wording(task("v", "Get the vendor agreement", { ...unreadable, reviewed: true,
+      received: { source: sid("v"), filename: "vendor-agreement.pdf", review: true } }, "done"));
+    expect(within(screen.getByRole("region", { name: "Done" })).getByRole("article")).toBe(card);
+    expect(card).toHaveTextContent("You confirmed the file is the right one.");
+    expect(card).not.toHaveTextContent("Check it is the right one");
+  });
+
+  it("never lets a card that was marked done without the check read as checked", () => {
+    const card = wording(task("v", "Get the vendor agreement", unreadable, "done"));
+    expect(card).toHaveTextContent("Marked done before the file was checked.");
+    expect(within(card).getByRole("button", { name: "Review docs" })).toBeVisible();
   });
 });

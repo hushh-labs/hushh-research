@@ -56,8 +56,6 @@ _logger = logging.getLogger(__name__)
 
 # If the window is too large to read in one pass (a few very large messages), read fewer, newest first.
 BRIEF_SMALL_WINDOW = 10
-MAX_ATTENTION = 8
-MAX_UPDATES = 5
 MAX_COMPLETED = 5
 COMPLETED_LOOKBACK_DAYS = 30
 _MODEL_TIMEOUT_SECONDS = 40.0
@@ -214,6 +212,8 @@ class Message:
     unread: bool
     text: str
     attachments: list[str]
+    # The text was cut at the reader's byte budget; the model is told so.
+    cut: bool = False
 
     @property
     def haystack(self) -> str:
@@ -228,6 +228,8 @@ class Message:
 class Packet:
     messages: list[Message] = field(default_factory=list)
     today: date = field(default_factory=lambda: datetime.now(timezone.utc).date())
+    # Conversation alias -> how many messages it holds, so the model knows when it is shown only part.
+    sizes: dict[str, int] = field(default_factory=dict)
 
     def by_ref(self, ref: Any) -> Message | None:
         return next((m for m in self.messages if m.ref == ref), None)
@@ -245,7 +247,11 @@ class Packet:
 
 
 def build_packet(
-    rows: list[dict[str, Any]], *, now: datetime, limit: int | None = BRIEF_MAX_MESSAGES
+    rows: list[dict[str, Any]],
+    *,
+    now: datetime,
+    limit: int | None = BRIEF_MAX_MESSAGES,
+    sizes: dict[str, int] | None = None,
 ) -> Packet:
     """Newest-first rows into aliased messages. Gmail ids never reach the model.
 
@@ -282,13 +288,25 @@ def build_packet(
                 unread=bool(row.get("unread")),
                 text=str(row.get("text") or ""),
                 attachments=[str(name) for name in row.get("attachments") or []],
+                cut=bool(row.get("text_cut")),
             )
         )
+    for identity, alias in thread_alias.items():
+        if sizes and identity in sizes:
+            packet.sizes[alias] = int(sizes[identity])
     return packet
 
 
 def model_prompt(packet: Packet) -> str:
-    payload = {
+    shown: dict[str, int] = {}
+    for message in packet.messages:
+        shown[message.thread] = shown.get(message.thread, 0) + 1
+    omitted = {
+        alias: packet.sizes[alias] - count
+        for alias, count in shown.items()
+        if packet.sizes.get(alias, count) > count
+    }
+    payload: dict[str, Any] = {
         "today": packet.today.isoformat(),
         "note": (
             "Messages are the owner's own mail, newest first. direction sent means the "
@@ -305,10 +323,18 @@ def model_prompt(packet: Packet) -> str:
                 "subject": m.subject,
                 "attachments": m.attachments,
                 "text": m.text,
+                **({"text_cut": True} if m.cut else {}),
             }
             for m in packet.messages
         ],
     }
+    if omitted:
+        # A conversation shown in part says how much is missing, so the model never takes the
+        # absence of a message it was not shown for the absence of an answer.
+        payload["conversations_shown_in_part"] = [
+            {"thread": alias, "earlier_messages_not_shown": count}
+            for alias, count in sorted(omitted.items())
+        ]
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -380,7 +406,10 @@ def _day_label(value: date) -> str:
     return f"{value.day} {value.strftime('%B')}"
 
 
-def _verify_attention(
+_NO_DUE = "9999-12-31"
+
+
+def _verify_obligation(
     raw: Any,
     packet: Packet,
     *,
@@ -388,6 +417,14 @@ def _verify_attention(
     account: str,
     seal: Callable[..., str] = seal_source_id,
 ) -> dict[str, Any]:
+    """One independent request or promise, with the mail that proves it and, when the model says it
+    was settled, the mail that settles it.
+
+    What counts as settled is the model's reading of the whole conversation. Code only proves that
+    every message and quote it relies on is in the packet, in this conversation, in the right
+    order. A settled claim that cannot be proved stays open: an unproved "done" never hides a
+    request.
+    """
     if not isinstance(raw, dict):
         raise Reject("shape")
     kind = raw.get("kind")
@@ -404,13 +441,6 @@ def _verify_attention(
     primary, _ = evidence[0]
     if primary.direction != "received":
         raise Reject("primary_not_received")
-    later = [m for m in members if m.at > primary.at]
-    if kind == "reply" and any(m.direction == "sent" for m in later):
-        raise Reject("already_answered")
-    if kind == "follow_up" and any(
-        m.direction == "received" and m.from_address == primary.from_address for m in later
-    ):
-        raise Reject("counterpart_has_written_since")
     title = _plain_clip(raw.get("title"), _TITLE_MAX)
     reason = _plain_clip(raw.get("reason"), _REASON_MAX)
     if not title or not reason:
@@ -451,12 +481,18 @@ def _verify_attention(
     if term_text and len(term_text) <= 60 and norm(term_text) in evidence_text:
         term = term_text
 
+    settled: tuple[Message, str] | None = None
+    status = "open"
+    if raw.get("status") == "resolved":
+        try:
+            by, by_quote = _quote(raw.get("resolution"), packet, thread)
+        except Reject:
+            by = None
+        if by is not None and by.at > primary.at and by.message_id != primary.message_id:
+            settled, status = (by, by_quote), "resolved"
+
     draft = _safe_draft(raw.get("draft"), "\n".join(m.text for m in members))
     return {
-        "id": "att_"
-        + hashlib.sha256(
-            f"{owner_user_id}|{account}|{kind}|{primary.message_id}".encode()
-        ).hexdigest()[:20],
         "kind": kind,
         "title": title,
         "reason": reason,
@@ -464,18 +500,88 @@ def _verify_attention(
         "person": primary.person,
         "due": due_out,
         "term": term,
-        "action": {
-            "kind": "draft_reply" if kind == "reply" else "draft_followup",
-            "source_id": seal(
-                owner_user_id=owner_user_id, account=account, message_id=primary.message_id
-            ),
-            "draft": draft,
-        },
+        "status": status,
+        "draft": draft,
         "evidence": _evidence_out(
             evidence, owner_user_id=owner_user_id, account=account, seal=seal
         ),
+        "resolution": (
+            _evidence_out([settled], owner_user_id=owner_user_id, account=account, seal=seal)[0]
+            if settled
+            else None
+        ),
         "_thread": thread,
-        "_sort": (due_out["date"] if due_out else "9999-12-31", -primary.at.timestamp()),
+        "_primary": primary,
+        "_key": (due_out["date"] if due_out else _NO_DUE, -primary.at.timestamp()),
+    }
+
+
+def _obligation_out(item: dict[str, Any], *, owner_user_id: str, account: str) -> dict[str, Any]:
+    primary: Message = item["_primary"]
+    digest = hashlib.sha256(
+        f"{owner_user_id}|{account}|{item['kind']}|{primary.message_id}|{norm(item['title'])}".encode()
+    ).hexdigest()[:20]
+    return {
+        "id": "obl_" + digest,
+        "kind": item["kind"],
+        "title": item["title"],
+        "reason": item["reason"],
+        "due": item["due"],
+        "term": item["term"],
+        "status": item["status"],
+        "evidence": item["evidence"],
+        "resolution": item["resolution"],
+    }
+
+
+def _card(
+    thread: str,
+    items: list[dict[str, Any]],
+    *,
+    owner_user_id: str,
+    account: str,
+    seal: Callable[..., str] = seal_source_id,
+) -> dict[str, Any] | None:
+    """All of one conversation's obligations as ONE card. None when none is still open.
+
+    The card leads with the open obligation that is due first. A settled one stays inside the
+    card, marked, so settling one request never removes the others.
+    """
+    ordered = sorted(items, key=lambda item: (item["status"] != "open", item["_key"]))
+    lead = ordered[0]
+    if lead["status"] != "open":
+        return None
+    primary: Message = lead["_primary"]
+    return {
+        "id": "att_"
+        + hashlib.sha256(
+            f"{owner_user_id}|{account}|conversation|{primary.thread_id}".encode()
+        ).hexdigest()[:20],
+        "kind": lead["kind"],
+        "title": lead["title"],
+        "reason": lead["reason"],
+        "context": lead["context"],
+        "person": lead["person"],
+        "due": lead["due"],
+        "term": lead["term"],
+        "action": {
+            "kind": "draft_reply" if lead["kind"] == "reply" else "draft_followup",
+            "source_id": seal(
+                owner_user_id=owner_user_id, account=account, message_id=primary.message_id
+            ),
+            "draft": lead["draft"],
+        },
+        "evidence": lead["evidence"],
+        "obligations": [
+            _obligation_out(item, owner_user_id=owner_user_id, account=account) for item in ordered
+        ],
+        "_thread": thread,
+        "_sort": lead["_key"],
+        # Not shown and not stored: how far back the open requests reach, so a caller can tell
+        # whether messages it did not show could have settled one.
+        "_since": min(
+            item["_primary"].at.timestamp() for item in ordered if item["status"] == "open"
+        ),
     }
 
 
@@ -555,10 +661,23 @@ def _items(raw: dict[str, Any], key: str) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-# A model never needs to name more than this many items for six messages. It is a guard against
-# a runaway answer, not a cap on what an owner sees.
-_RAW_ITEM_GUARD = 100
-_BENIGN_REJECTIONS = {"already_answered", "counterpart_has_written_since"}
+# A guard against a runaway answer for one call, not a cap on what an owner sees: a call reads at
+# most a few dozen messages.
+_RAW_ITEM_GUARD = 200
+VERDICTS = frozenset({"needs_owner", "update", "nothing", "need_earlier_messages"})
+
+
+def _verdicts(raw: dict[str, Any], packet: Packet) -> dict[str, str]:
+    """What the model says it decided about each conversation of the packet, by alias."""
+    known = {message.thread for message in packet.messages}
+    decided: dict[str, str] = {}
+    for entry in _items(raw, "threads"):
+        if not isinstance(entry, dict):
+            continue
+        alias, verdict = entry.get("thread"), entry.get("verdict")
+        if isinstance(alias, str) and alias in known and verdict in VERDICTS:
+            decided[alias] = verdict
+    return decided
 
 
 def verify_items(
@@ -569,36 +688,46 @@ def verify_items(
     account: str,
     seal: Callable[..., str] = seal_source_id,
 ) -> dict[str, Any]:
-    """Every item whose every claim is in the packet, each still tied to its thread.
+    """Every obligation and update whose every claim is in the packet, one card per conversation.
 
-    No count limit. `flagged` names the threads (None when a rejection names none) where
+    No count limit. `flagged` names the conversations (None when a rejection names none) where
     something could not be verified, so a caller that remembers results can leave those out.
+    `reviewed` names the conversations the model decided about, and `earlier` the ones it could not
+    decide without the messages that were not shown. A conversation in neither was not assessed:
+    the caller must not record it as having nothing for the owner.
     """
     rejected: dict[str, int] = {}
     incomplete: set[str] = set()
     flagged: set[str | None] = set()
-    attention: list[dict[str, Any]] = []
-    seen_threads: set[str] = set()
+    by_thread: dict[str, list[dict[str, Any]]] = {}
+    seen: set[tuple[str, str, str]] = set()
     for item in _items(raw, "attention")[:_RAW_ITEM_GUARD]:
         try:
-            checked = _verify_attention(
+            checked = _verify_obligation(
                 item, packet, owner_user_id=owner_user_id, account=account, seal=seal
             )
         except Reject as exc:
-            if str(exc) not in _BENIGN_REJECTIONS:
-                incomplete.add("attention")
-                thread = item.get("thread") if isinstance(item, dict) else None
-                flagged.add(thread if isinstance(thread, str) else None)
+            incomplete.add("attention")
+            thread = item.get("thread") if isinstance(item, dict) else None
+            flagged.add(thread if isinstance(thread, str) else None)
             rejected[str(exc)] = rejected.get(str(exc), 0) + 1
             continue
-        if checked["_thread"] in seen_threads:
-            rejected["duplicate_thread"] = rejected.get("duplicate_thread", 0) + 1
+        same = (checked["_thread"], checked["kind"], norm(checked["title"]))
+        if same in seen:
+            rejected["duplicate_obligation"] = rejected.get("duplicate_obligation", 0) + 1
             continue
-        seen_threads.add(checked["_thread"])
-        attention.append(checked)
-    attention.sort(key=lambda item: item["_sort"])
+        seen.add(same)
+        by_thread.setdefault(checked["_thread"], []).append(checked)
+    attention: list[dict[str, Any]] = []
+    for thread, items in by_thread.items():
+        card = _card(thread, items, owner_user_id=owner_user_id, account=account, seal=seal)
+        if card is not None:
+            attention.append(card)
+    attention.sort(key=lambda card: card["_sort"])
+    open_threads = {card["_thread"] for card in attention}
 
     updates: list[dict[str, Any]] = []
+    updated: set[str] = set()
     for item in _items(raw, "updates")[:_RAW_ITEM_GUARD]:
         try:
             checked = _verify_update(
@@ -610,19 +739,30 @@ def verify_items(
             flagged.add(thread if isinstance(thread, str) else None)
             rejected[str(exc)] = rejected.get(str(exc), 0) + 1
             continue
-        if checked["_thread"] in seen_threads:
-            rejected["update_on_attention_thread"] = (
-                rejected.get("update_on_attention_thread", 0) + 1
+        if checked["_thread"] in open_threads or checked["_thread"] in updated:
+            reason = (
+                "update_on_attention_thread"
+                if checked["_thread"] in open_threads
+                else "duplicate_thread"
             )
+            rejected[reason] = rejected.get(reason, 0) + 1
             continue
-        seen_threads.add(checked["_thread"])
+        updated.add(checked["_thread"])
         updates.append(checked)
+
+    decided = _verdicts(raw, packet)
+    earlier = {alias for alias, verdict in decided.items() if verdict == "need_earlier_messages"}
+    reviewed = {alias for alias in decided if alias not in earlier}
+    reviewed |= set(by_thread) | updated
+    reviewed |= {thread for thread in flagged if thread is not None}
     return {
         "attention": attention,
         "updates": updates,
         "rejected": rejected,
         "incomplete": sorted(incomplete),
         "flagged": flagged,
+        "reviewed": reviewed,
+        "earlier": earlier - reviewed,
     }
 
 
@@ -634,17 +774,16 @@ def verify_brief(
     account: str,
     seal: Callable[..., str] = seal_source_id,
 ) -> dict[str, Any]:
-    """Only items whose every claim is in the packet. Rejections are counted, never echoed.
+    """The shared hub's short window: every verified card and update, however many.
 
-    The shared hub's short window: the few most pressing items. The private brief uses
-    `verify_items` and shows every one.
+    Nothing is cut to a fixed count here; the screen decides how many to show at once.
     """
     checked = verify_items(raw, packet, owner_user_id=owner_user_id, account=account, seal=seal)
-    attention = checked["attention"][:MAX_ATTENTION]
-    updates = checked["updates"][:MAX_UPDATES]
+    attention, updates = checked["attention"], checked["updates"]
     for item in attention + updates:
         item.pop("_thread", None)
         item.pop("_sort", None)
+        item.pop("_since", None)
     return {
         "attention": attention,
         "updates": updates,

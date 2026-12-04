@@ -68,6 +68,34 @@ async def test_the_decision_checks_every_calendar_and_writes_nothing():
     service.calendar._check_read_binding.assert_awaited_once()
 
 
+async def test_a_chosen_day_reaches_the_availability_check_whatever_the_original_state():
+    seen: dict[str, object] = {}
+    service = _service([])
+
+    async def availability(**kwargs):
+        seen.update(kwargs)
+        return {
+            **BUSY,
+            "conflicts": [],
+            "availability": {"state": "free", "complete": True, "suggested_openings": []},
+        }
+
+    service._invitation_availability = availability  # type: ignore[method-assign]
+    await service.invitation_decision(
+        user_id="owner",
+        event_id="inv",
+        calendar_id="primary",
+        time_zone="Asia/Kolkata",
+        opening_date="2030-10-14",
+    )
+    assert seen["opening_date"] == "2030-10-14"
+    # Without a chosen day the decision asks for the next openings exactly as before.
+    await service.invitation_decision(
+        user_id="owner", event_id="inv", calendar_id="primary", time_zone="UTC"
+    )
+    assert seen["opening_date"] is None
+
+
 async def test_the_decision_refuses_another_account_than_the_one_on_screen():
     service = _service([], email="someone-else@example.com")
     with pytest.raises(GoogleConnectionError):
@@ -107,7 +135,20 @@ def test_the_decision_route_needs_a_signed_in_owner_and_never_caches(monkeypatch
     response = TestClient(app).post("/api/one/calendar/invitations/decision", json=_PAYLOAD)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "private, no-store"
-    assert seen == [{"user_id": "owner", **_PAYLOAD, "expected_account_email": None}]
+    assert seen == [
+        {"user_id": "owner", **_PAYLOAD, "expected_account_email": None, "opening_date": None}
+    ]
+    # A chosen day is passed on as sent; only an exact local day is accepted.
+    TestClient(app).post(
+        "/api/one/calendar/invitations/decision", json={**_PAYLOAD, "opening_date": "2030-10-14"}
+    )
+    assert seen[-1]["opening_date"] == "2030-10-14"
+    for invalid in ("tomorrow", "2030-10-14T09:00:00", "14/10/2030"):
+        refused = TestClient(app).post(
+            "/api/one/calendar/invitations/decision", json={**_PAYLOAD, "opening_date": invalid}
+        )
+        assert refused.status_code == 422
+    assert len(seen) == 2
     # Nothing the route accepts can turn it into a reply.
     bad = TestClient(app).post(
         "/api/one/calendar/invitations/decision", json={**_PAYLOAD, "response_status": "accepted"}

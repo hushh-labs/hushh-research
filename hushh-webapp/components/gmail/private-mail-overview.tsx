@@ -1,25 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { MailOverviewError, type OpenedOverviewMessage } from "@/lib/mail/mail-overview-client";
 import type { MailBrief } from "@/lib/mail/mail-brief-client";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
-import { MailFollowupsService } from "@/lib/services/mail-followups-service";
+import { MailFollowupsService, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import type { DraftRequest } from "./mail-brief";
 import { MailBriefPanel } from "./mail-brief-panel";
 import { MailWhySheet, type WhyTarget } from "./mail-brief-why";
-import styles from "./mail-brief.module.css";
 
 /** What a draft needs: the message it is written on, and what the owner is asking for. */
-export type PrivateDraftRequest = { sourceId: string; title: string; expectation: string };
+export type PrivateDraftRequest = {
+  sourceId: string;
+  title: string;
+  expectation: string;
+  /** What One already worked out about this conversation, so the reply is written from it. */
+  obligations: DraftObligation[];
+  /** The card's own verified finding, so recording the follow-up never needs a model. */
+  known?: KnownPromise;
+};
 
-type Rows = Awaited<ReturnType<typeof MailFollowupsService.recent>>["items"];
 type Mailbox = { account: string; connection: string; address: string };
 
-const noDate = "";
 const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 /** Pauses between tries when the private agent drops a read; the owner sees none of them. */
 const READ_RETRY_MS = [700, 1_600] as const;
@@ -53,140 +58,11 @@ function briefPart(session: NonNullable<ReturnType<typeof usePrivateMailSession>
 }
 
 /**
- * Recent mail and search for one private mailbox, shown as soon as the Overview is.
- * Reading happens on the owner's private runtime; a row opens that exact message and
- * nothing else. A read that fails is tried again quietly before anything is said.
- */
-function PrivateRecentMail({ mailbox, onOpen }: { mailbox: Mailbox; onOpen: (row: Rows[number]) => void }) {
-  const mailSession = usePrivateMailSession();
-  const remember = mailSession?.rememberRecent;
-  const recentScope = mailSession?.recentScope;
-  const [query, setQuery] = useState("");
-  const [submitted, setSubmitted] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const [rows, setRows] = useState<{ key: string; items: Rows }>();
-  const [failed, setFailed] = useState(false);
-  const quietRetries = useRef(0);
-  const { account, connection, address } = mailbox;
-  const key = JSON.stringify([account, connection, submitted]);
-  useEffect(() => {
-    quietRetries.current = 0;
-  }, [key]);
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number | undefined;
-    const box = { account, connection, address };
-    setFailed(false);
-    const read = submitted
-      ? MailFollowupsService.search(box, submitted, controller.signal)
-      : MailFollowupsService.recent(box, controller.signal);
-    read
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        quietRetries.current = 0;
-        setRows({ key, items: result.items });
-        if (!submitted && recentScope) remember?.(recentScope, result.items);
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted || aborted(error)) return;
-        const pause = READ_RETRY_MS[quietRetries.current];
-        if (pause === undefined) {
-          setFailed(true);
-          return;
-        }
-        quietRetries.current += 1;
-        timer = window.setTimeout(() => setAttempt((value) => value + 1), pause);
-      });
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [account, connection, address, submitted, key, attempt, remember, recentScope]);
-  const current = rows?.key === key ? rows.items : !submitted ? mailSession?.recentRows : undefined;
-  return (
-    <section className={styles.section} aria-labelledby="mail-recent-title" data-testid="private-mail-tools">
-      <div className={styles.head}>
-        <h2 id="mail-recent-title" className={styles.h2}>
-          {submitted ? "Search results" : "Recent mail"}
-        </h2>
-        {submitted ? (
-          <button
-            type="button"
-            className={styles.link}
-            onClick={() => {
-              setQuery("");
-              setSubmitted("");
-            }}
-          >
-            Clear
-          </button>
-        ) : null}
-      </div>
-      <form
-        className={styles.searchRow}
-        role="search"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setSubmitted(query.trim());
-        }}
-      >
-        <input
-          className={styles.searchInput}
-          aria-label="Search mail"
-          placeholder="Search mail"
-          maxLength={512}
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            if (!event.target.value.trim()) setSubmitted("");
-          }}
-        />
-        <button type="submit" className={styles.pill} disabled={!query.trim()}>
-          Search
-        </button>
-      </form>
-      {failed && current ? <p className={styles.state} role="status">Showing the last mail loaded.</p> : null}
-      {failed && !current ? (
-        <div className={styles.state} role="alert">
-          <p>Couldn’t load mail.</p>
-          <button
-            type="button"
-            className={styles.link}
-            onClick={() => {
-              quietRetries.current = 0;
-              setAttempt((value) => value + 1);
-            }}
-          >
-            Try again
-          </button>
-        </div>
-      ) : !current ? (
-        <div className={styles.skeleton} aria-busy="true" role="status" aria-label="Loading mail" />
-      ) : current.length === 0 ? (
-        <div className={styles.state} role="status">
-          <p>{submitted ? "No matching emails." : "No mail found."}</p>
-        </div>
-      ) : (
-        <ul className={styles.panel} data-testid="private-mail-rows">
-          {current.map((row) => (
-            <li key={row.source} className={styles.mailRow}>
-              <button type="button" className={styles.mailRowButton} onClick={() => onOpen(row)}>
-                <span className={styles.mailRowSubject}>{row.subject || "(No subject)"}</span>
-                <span className={styles.mailRowSender}>{row.sender}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-/**
- * The private mailbox's Overview: the same Needs your attention, Recent updates and
- * Recently completed sections as every Mail Overview, filled from this one mailbox
- * on the owner's private runtime. A section that cannot be filled says why; none is
- * shown as empty when it merely failed.
+ * The private mailbox's Overview: Needs your attention and Recent updates, filled from this one
+ * mailbox on the owner's private runtime, and nothing else. Reading, searching and opening mail
+ * stay available to what needs them (a card's evidence, Track a conversation); they are no longer
+ * a list on this screen. A section that cannot be filled says why; none is shown as empty when it
+ * merely failed.
  */
 export function PrivateMailOverview({
   mailbox,
@@ -248,14 +124,41 @@ export function PrivateMailOverview({
   );
 
   const draftInfo = useMemo(() => {
-    const map = new Map<string, { title: string; expectation: string }>();
+    const map = new Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise }>();
     for (const item of session?.brief?.attention ?? []) {
+      const open = item.obligations.filter((obligation) => obligation.status === "open");
+      const lead = open.length ? open : item.obligations;
+      // One reply can cover every request still open in the conversation, so it is asked for as one.
+      const asked = lead.map((obligation) => obligation.title).join("; ");
       map.set(item.id, {
         title: item.title,
-        expectation: item.kind === "follow_up" ? `Ask for this outstanding item: ${item.title}` : `Reply to this message: ${item.title}`,
+        expectation: (
+          lead.length > 1
+            ? `Reply covering these open requests: ${asked}`
+            : item.kind === "follow_up" ? `Ask for this outstanding item: ${item.title}` : `Reply to this message: ${item.title}`
+        ).slice(0, 500),
+        obligations: item.obligations.slice(0, 12).map((obligation) => ({
+          title: obligation.title,
+          reason: obligation.reason,
+          ...(obligation.due ? { due: obligation.due.label } : {}),
+          status: obligation.status,
+        })),
+        // The finding the brief already checked against the email, so the follow-up is recorded from it.
+        ...(() => {
+          const quote = (lead[0]?.evidence[0]?.quote ?? "").trim();
+          return lead[0] && quote.length >= 3
+            ? { known: {
+                kind: lead[0].kind,
+                title: lead[0].title.slice(0, 160),
+                reason: (lead[0].reason || lead[0].title).slice(0, 220),
+                quote: quote.slice(0, 500),
+                ...(lead[0].due?.date ? { due_date: lead[0].due.date } : {}),
+              } satisfies KnownPromise }
+            : {};
+        })(),
       });
     }
-    for (const item of session?.brief?.updates ?? []) map.set(item.id, { title: item.title, expectation: `Thank them: ${item.title}` });
+    for (const item of session?.brief?.updates ?? []) map.set(item.id, { title: item.title, expectation: `Thank them: ${item.title}`, obligations: [] });
     return map;
   }, [session?.brief]);
 
@@ -272,7 +175,13 @@ export function PrivateMailOverview({
         onWhy={setWhy}
         onDraft={(request: DraftRequest) => {
           const info = draftInfo.get(request.key);
-          onDraft({ sourceId: request.sourceId, title: info?.title ?? "Follow up", expectation: info?.expectation ?? "Reply to this message." });
+          onDraft({
+            sourceId: request.sourceId,
+            title: info?.title ?? "Follow up",
+            expectation: info?.expectation ?? "Reply to this message.",
+            obligations: info?.obligations ?? [],
+            ...(info?.known ? { known: info.known } : {}),
+          });
         }}
         onOpenReceipt={onOpenReceipt}
         onOpenFollowups={onOpenFollowups}
@@ -281,16 +190,6 @@ export function PrivateMailOverview({
         }}
         onReconnect={onReconnect}
         onUnlock={onUnlock}
-      />
-      <PrivateRecentMail
-        mailbox={box}
-        onOpen={(row) =>
-          setWhy({
-            title: row.subject || "(No subject)",
-            evidence: [{ sourceId: row.source, from: row.sender || "Unknown sender", on: noDate, direction: "received", quote: "" }],
-            openFirst: true,
-          })
-        }
       />
       <MailWhySheet
         target={why}

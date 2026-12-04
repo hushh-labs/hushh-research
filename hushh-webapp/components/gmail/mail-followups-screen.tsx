@@ -9,6 +9,8 @@ import styles from "./mail-brief.module.css";
 import ui from "./mail-followup-dialog.module.css";
 import { MailFollowupDocument } from "./mail-followup-document";
 import { MailFollowupNextStep } from "./mail-followup-next-step";
+import { MailDraftRecipients } from "./mail-draft-recipients";
+import { MailSmartReplies } from "./mail-smart-replies";
 import { MailTrackDialog } from "./mail-track-dialog";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
@@ -22,7 +24,9 @@ import {
   evidenceSchema,
   followupSend,
 } from "@/lib/mail/mail-followup-model";
-import { MailFollowupsService } from "@/lib/services/mail-followups-service";
+import { MailFollowupsService, SendRefused, SendUnconfirmed, type DraftNotes, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
+import { usableSavedDraft } from "@/lib/mail/mail-draft-text";
+import { forgetAttempt, recallAttempt, rememberAttempt } from "@/lib/mail/mail-send-attempts";
 import {
   TodoListPkmService as tasks,
   type TodoItem,
@@ -47,7 +51,16 @@ export type FollowupAction = "evidence" | "explain" | "plan" | "draft";
 type Evidence = z.infer<typeof evidenceSchema>;
 
 /** A draft the Overview asked for on one email. It becomes a Task only when the owner saves it. */
-export type MailDraftRequest = { id: string; sourceId: string; title: string; expectation: string };
+export type MailDraftRequest = {
+  id: string;
+  sourceId: string;
+  title: string;
+  expectation: string;
+  /** What One already worked out about this email, so the reply is written from it. */
+  obligations?: DraftObligation[];
+  /** The card's own verified finding, so the follow-up can be recorded without asking a model. */
+  known?: KnownPromise;
+};
 
 /** The one open Task already tracking this exact email, so a draft is attached to it and nothing is created twice. */
 function trackedFor(rows: readonly TodoItem[], box: FollowupMailbox, source: string) {
@@ -71,10 +84,6 @@ function sendLabel(schedule: Parameters<typeof followupSend>[0]): string {
 }
 
 const ALREADY_ON_RECORD = "A follow-up is already on record for this. Its status is on the card.";
-const SENDING_SOON = "Sending in about 2 minutes. Stops if the reply arrives.";
-
-/** Sending now still goes through the one-time scheduled send, which needs more than a minute of lead. */
-const SEND_NOW_LEAD_SECONDS = 120;
 
 const EDIT_PREFIX = "mail_followup_draft_edit:";
 subscribeVaultSessionEpoch(() => CacheService.getInstance().invalidatePattern(EDIT_PREFIX));
@@ -84,6 +93,7 @@ export function MailFollowupsScreen({
   account,
   connection,
   verifiedAddress,
+  ownerName,
   savedTasks,
   handoff,
   draftRequest,
@@ -102,6 +112,8 @@ export function MailFollowupsScreen({
   account: string;
   connection: string;
   verifiedAddress?: string;
+  /** The owner's own name from their One account, used to sign replies. Never taken from mail. */
+  ownerName?: string;
   savedTasks?: ReturnType<typeof tasks.load>;
 }) {
   const [view, setView] = useState<"board" | "evidence" | "plan" | "draft">("board");
@@ -110,6 +122,10 @@ export function MailFollowupsScreen({
   const [activeTask, setActiveTask] = useState<TodoItem>();
   const [downloaded, setDownloaded] = useState(false);
   const [draft, setDraft] = useState<MailFollowup["draft"]>();
+  // What the writer asks the owner beside the draft. It belongs to this screen, never to a stored draft.
+  // The message as the writer produced it, so a suggestion never silently replaces the owner's edits.
+  const generatedBody = useRef("");
+  const [draftNotes, setDraftNotes] = useState<DraftNotes>({ missing: [], replyAllCc: [], suggestions: [] });
   const [notice, setNotice] = useState("");
   const [box, setBox] = useState<FollowupMailbox>();
   const [items, setItems] = useState<TodoItem[]>([]);
@@ -163,9 +179,6 @@ export function MailFollowupsScreen({
   const sendActive = [...sends.values()].some((send) => send.kind === "sending");
   // "Sending in about 2 minutes" is only true while the send waits; the card says where it went after.
   useEffect(() => {
-    if (!sendActive) setNotice((value) => (value === SENDING_SOON ? "" : value));
-  }, [sendActive]);
-  useEffect(() => {
     if (!box || !tasksReady || view !== "board" || !hasScheduled) return;
     const controller = new AbortController();
     const read = () =>
@@ -184,6 +197,11 @@ export function MailFollowupsScreen({
   }, [box, tasksReady, view, hasScheduled, sendActive, scheduler]);
   const [busy, setBusy] = useState(false);
   const [sendingNow, setSendingNow] = useState(false);
+  // One send at a time, whatever is clicked, refreshed or switched meanwhile.
+  const sendLock = useRef(false);
+  // The owner chose to wait for an answer: the card stays open instead of going to Done.
+  const [keepOpen, setKeepOpen] = useState(false);
+  // A reply Gmail confirmed whose card could not be updated yet. It is never sent again.
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const flight = useRef<AbortController | null>(null);
@@ -427,6 +445,26 @@ export function MailFollowupsScreen({
     setDraft(next);
   }
 
+  /**
+   * A saved draft is shown exactly as it was left, edits included, and never rewritten behind the
+   * owner's back. When it was written on an earlier day it says so, and offers a fresh one.
+   */
+  function writeNewDraft() {
+    if (!box || !draft) return;
+    const item = activeTask?.mailFollowup;
+    const source = item?.source ?? pendingDraft?.sourceId;
+    const expectation =
+      pendingDraft?.expectation ??
+      (item ? (item.waiting_on === "owner" ? "Reply to this message: " : "Ask for this outstanding item: ") + item.fulfilment : undefined);
+    if (!source || !expectation) return;
+    void run(
+      (signal) => mail.draft(box, source, expectation, signal, { obligations: draftRequest?.obligations, onNotes: setDraftNotes, signer: ownerName, fresh: true }),
+      (fresh) => {
+        generatedBody.current = fresh.body;
+        editDraft({ ...fresh, draftedAt: new Date().toISOString() });
+      },
+    );
+  }
   const lastPrepare = useRef<{ task: TodoItem; instruction?: string }>(undefined);
   const [asking, setAsking] = useState(false);
   const [say, setSay] = useState("");
@@ -438,12 +476,14 @@ export function MailFollowupsScreen({
     cancel();
     setActiveTask(task);
     setNotice("");
+    setDraftNotes({ missing: [], replyAllCc: [], suggestions: [] });
     setScheduleMode(Boolean(sendTime));
     setSendAt(sendTime ?? "");
-    setDraft(task.mailFollowup?.draft);
+    const saved = usableSavedDraft(task.mailFollowup?.draft);
+    setDraft(saved);
     setView("draft");
     const item = task.mailFollowup!;
-    const decides = item.waiting_on === "owner" && !instruction && !sendTime && !item.draft && !item.received;
+    const decides = item.waiting_on === "owner" && !instruction && !sendTime && !saved && !item.received;
     setSay("");
     setAsking(decides);
     if (!decides) prepare(task, instruction);
@@ -462,7 +502,7 @@ export function MailFollowupsScreen({
           throw new Error("Review the received document first.");
         return {
           draft:
-            item.draft ??
+            usableSavedDraft(item.draft) ??
             (await mail.draft(
               box,
               next?.source ?? item.source,
@@ -473,6 +513,7 @@ export function MailFollowupsScreen({
                   (item.waiting_on === "owner" ? "Reply to this message: " : "Ask for this outstanding item: ") +
                     item.fulfilment,
               signal,
+              { onNotes: setDraftNotes, signer: ownerName },
             )),
         };
       },
@@ -485,7 +526,8 @@ export function MailFollowupsScreen({
           const edits = CacheService.getInstance().peek<Pick<NonNullable<MailFollowup["draft"]>, "subject" | "body">>(
             editKey(task, result.draft.to),
           )?.data;
-          setDraft({ ...result.draft, ...edits });
+          generatedBody.current = result.draft.body;
+          setDraft({ ...result.draft, draftedAt: new Date().toISOString(), ...edits });
           setView("draft");
         }
       },
@@ -518,6 +560,7 @@ export function MailFollowupsScreen({
                 ? [row.mailFollowup.quote]
                 : [],
             ),
+            pendingDraft.known,
           ));
       signal.throwIfAborted();
       if (found.account !== mailbox.account || found.connection !== mailbox.connection || found.source !== pendingDraft.sourceId)
@@ -541,13 +584,134 @@ export function MailFollowupsScreen({
     return { task: stored, saved };
   }
   /** Back to the board with what was stored, and one line saying what happened. */
-  function settled(saved: Awaited<ReturnType<typeof tasks.load>>, reviewed: NonNullable<MailFollowup["draft"]>, message: string) {
-    setItems(saved.tasks);
+  function settled(saved: Awaited<ReturnType<typeof tasks.load>> | null, reviewed: NonNullable<MailFollowup["draft"]>, message: string) {
+    if (saved) setItems(saved.tasks);
     setPendingDraft(undefined);
     setView("board");
     if (activeTask) CacheService.getInstance().invalidate(editKey(activeTask, reviewed.to));
     setNotice(message);
     onDraftSaved?.(message);
+  }
+  /**
+   * Put a confirmed send on the card: the owner's reply settles what they owed (straight to Done), a
+   * follow-up asking someone waits for them, and a reply the owner chose to wait on stays open.
+   * Only called once Gmail has confirmed the email. The saved draft goes with it.
+   */
+  async function recordSent(
+    mailbox: FollowupMailbox,
+    reviewed: NonNullable<MailFollowup["draft"]>,
+    sent: { source: string | null; at: string; keepOpen: boolean },
+    signal: AbortSignal,
+  ) {
+    const change = { sent: { ...(sent.source ? { source: sent.source } : {}), at: sent.at }, ...(sent.keepOpen ? { keepOpen: true as const } : {}) };
+    let task = activeTask;
+    if (task) {
+      // The current row, not the one on screen: saving a draft or a refresh may have moved its revision.
+      task = (await tasks.load(session)).tasks.find((row) => row.id === task!.id) ?? task;
+    } else {
+      task = (await persistDraft(mailbox, reviewed, signal)).task;
+    }
+    const result = await tasks.updateMail(session, task, change);
+    if (!result.success) throw new Error("The reply went out, but the follow-up could not be updated.");
+    return tasks.load(session);
+  }
+  /**
+   * Put a confirmed send on its card. A reply to something that is not a follow-up (a thank-you) has
+   * nothing to record. Otherwise a few quiet tries cover a busy moment in storage; the owner is never
+   * told "did not finish" about bookkeeping, because the reply they wrote has gone out.
+   */
+  async function recordQuietly(
+    mailbox: FollowupMailbox,
+    reviewed: NonNullable<MailFollowup["draft"]>,
+    sent: { source: string | null; at: string; keepOpen: boolean },
+    signal: AbortSignal,
+  ): Promise<{ saved: Awaited<ReturnType<typeof tasks.load>> | null; done: boolean }> {
+    if (!activeTask && !pendingDraft?.known) return { saved: null, done: true };
+    for (const pause of [0, 600, 1500]) {
+      if (pause) await new Promise((resolve) => window.setTimeout(resolve, pause));
+      try {
+        return { saved: await recordSent(mailbox, reviewed, sent, signal), done: true };
+      } catch {
+        if (signal.aborted) break;
+      }
+    }
+    return { saved: null, done: false };
+  }
+  /**
+   * Send the reviewed draft now. Clicking is the owner's approval of exactly this text, so it goes
+   * out at once through the pod's own authorized send, with no schedule and no waiting period. The
+   * card moves only after Gmail confirms. A refusal keeps the draft and can be retried safely; an
+   * answer that never arrived is settled against the owner's sent mail before anything is sent again.
+   */
+  async function sendNow() {
+    if (!box || !draft || sendLock.current) return;
+    const source = activeTask?.mailFollowup?.source ?? pendingDraft?.sourceId;
+    if (!source) return;
+    const mailbox = box, reviewed = draft, owner = session.userId, wait = keepOpen;
+    const controller = new AbortController();
+    sendLock.current = true;
+    setSendingNow(true);
+    setError("");
+    setNotice("");
+    onDraftSavingChange?.(true);
+    const lost = "We could not confirm this reply went out. Check your Sent mail before sending again.";
+    try {
+      let outcome: { source: string | null } | null = null;
+      // Words sent before whose outcome was never learned: settled first, never sent over.
+      const earlier = recallAttempt(owner, mailbox.connection, source, reviewed.body);
+      if (earlier) {
+        const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since: earlier.since }, controller.signal)
+          .catch(() => { throw new SendUnconfirmed(lost); });
+        if (found.state === "sent") outcome = { source: found.source ?? null };
+      }
+      if (!outcome) {
+        const since = Math.floor(Date.now() / 1000);
+        rememberAttempt(owner, mailbox.connection, source, reviewed.body, since);
+        try {
+          outcome = await mail.sendReply(mailbox, { source, draft: reviewed }, controller.signal);
+        } catch (cause) {
+          if (cause instanceof SendRefused) {
+            forgetAttempt(owner, mailbox.connection, source, reviewed.body);
+            throw cause;
+          }
+          if (!(cause instanceof SendUnconfirmed)) {
+            // Nothing was asked of Gmail: an abort or a failure before confirmation.
+            forgetAttempt(owner, mailbox.connection, source, reviewed.body);
+            throw cause;
+          }
+          const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since }, new AbortController().signal)
+            .catch(() => null);
+          if (found?.state === "sent") outcome = { source: found.source ?? null };
+          else if (found?.state === "not_found") {
+            forgetAttempt(owner, mailbox.connection, source, reviewed.body);
+            throw new SendRefused("It is not in your Sent mail, so it was not sent. You can send it again.");
+          } else throw new SendUnconfirmed(lost);
+        }
+      }
+      // An earlier send that did not go through could still be waiting for review: it must never go
+      // out behind this one.
+      const earlierSchedule = activeTask?.mailFollowup?.scheduleId;
+      if (earlierSchedule) {
+        try {
+          const row = (await scheduler.status(controller.signal)).tasks.find((item) => item.id === earlierSchedule);
+          if (row && (row.state === "needs_review" || row.state === "paused")) await scheduler.control(row, "cancel", controller.signal);
+        } catch { /* The reply is already out; a stale review is cleaned up next time it is opened. */ }
+      }
+      mail.forgetDrafts(source);
+      const sent = { source: outcome.source, at: new Date().toISOString(), keepOpen: wait };
+      // The email is out. Putting it on the card is bookkeeping, built from what is already known (no
+      // model) and retried quietly. If it still cannot be saved the attempt stays on record, so the next
+      // Send now finds the delivered email, records it and never sends it again.
+      const recorded = await recordQuietly(mailbox, reviewed, sent, controller.signal);
+      if (recorded.done) forgetAttempt(owner, mailbox.connection, source, reviewed.body);
+      if (isVaultSessionEpochCurrent(epoch)) settled(recorded.saved, reviewed, wait ? "Sent. Waiting for their reply." : "Sent.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "This reply could not be sent. Nothing was sent. Try again.");
+    } finally {
+      sendLock.current = false;
+      setSendingNow(false);
+      onDraftSavingChange?.(false);
+    }
   }
   /**
    * Hand the approved draft to the one-time scheduled send and link it to the follow-up. A send that did
@@ -604,20 +768,27 @@ export function MailFollowupsScreen({
     setScheduleMode(false);
     setSendAt("");
     setNotice("");
-    setPendingDraft({ sourceId: draftRequest.sourceId, title: draftRequest.title, expectation: draftRequest.expectation });
+    setPendingDraft({ sourceId: draftRequest.sourceId, title: draftRequest.title, expectation: draftRequest.expectation, known: draftRequest.known });
     setDraft(undefined);
+    setDraftNotes({ missing: [], replyAllCc: [], suggestions: [] });
     if (!onDraftSaved) setView("draft");
     // A draft already saved for this email is shown at once, with no model call.
-    const saved = tasksReady ? trackedFor(items, box, draftRequest.sourceId)?.mailFollowup?.draft : undefined;
+    const saved = tasksReady ? usableSavedDraft(trackedFor(items, box, draftRequest.sourceId)?.mailFollowup?.draft) : undefined;
     if (saved) {
       setDraft(saved);
       setView("draft");
       return;
     }
     void run(
-      (signal) => mail.draft(box, draftRequest.sourceId, draftRequest.expectation, signal),
+      (signal) =>
+        mail.draft(box, draftRequest.sourceId, draftRequest.expectation, signal, {
+          obligations: draftRequest.obligations,
+          onNotes: setDraftNotes,
+          signer: ownerName,
+        }),
       (prepared) => {
-        setDraft(prepared);
+        generatedBody.current = prepared.body;
+        setDraft({ ...prepared, draftedAt: new Date().toISOString() });
         setView("draft");
       },
     );
@@ -629,7 +800,7 @@ export function MailFollowupsScreen({
   // Save for review only has to write the Task.
   const trackAhead = useRef<{ key: string; promise: Promise<MailFollowup>; controller: AbortController }>(undefined);
   useEffect(() => {
-    if (!box || !pendingDraft || activeTask || !hasDraft || !tasksReady) return;
+    if (!box || !pendingDraft?.known || activeTask || !hasDraft || !tasksReady) return;
     if (trackedFor(items, box, pendingDraft.sourceId)) return;
     const key = `${box.account}\u0000${box.connection}\u0000${pendingDraft.sourceId}\u0000${pendingDraft.expectation}`;
     if (trackAhead.current?.key === key && !trackAhead.current.controller.signal.aborted) return;
@@ -638,7 +809,7 @@ export function MailFollowupsScreen({
     const quotes = items.flatMap((row) =>
       row.mailFollowup?.source === pendingDraft.sourceId && row.mailFollowup.connection === box.connection ? [row.mailFollowup.quote] : [],
     );
-    const promise = Promise.resolve().then(() => mail.track(box, pendingDraft.sourceId, pendingDraft.expectation, controller.signal, quotes));
+    const promise = Promise.resolve().then(() => mail.track(box, pendingDraft.sourceId, pendingDraft.expectation, controller.signal, quotes, pendingDraft.known));
     promise.catch(() => undefined);
     trackAhead.current = { key, promise, controller };
   }, [box, pendingDraft, activeTask, hasDraft, tasksReady, items, mail]);
@@ -665,7 +836,8 @@ export function MailFollowupsScreen({
   const scheduleId = activeTask?.mailFollowup?.scheduleId;
   const previousSend = scheduleId ? sends.get(scheduleId) : undefined;
   const sendFree = !scheduleId || (Boolean(schedules) && (!previousSend || previousSend.kind === "failed" || previousSend.kind === "stopped"));
-  const showSendNow = canSend === true && !scheduleMode && Boolean(draft) &&
+  // Sending now goes through the pod's own send, not the scheduler, so it does not wait on it.
+  const showSendNow = !scheduleMode && Boolean(draft) &&
     (activeTask ? activeTask.status === "pending" && sendFree && !activeTask.mailFollowup?.received : Boolean(pendingDraft));
   const focus = activeTask;
   const focusItem = focus?.mailFollowup;
@@ -744,9 +916,11 @@ export function MailFollowupsScreen({
             address={box.address}
             busy={busy}
             canSend={canSend}
-            scheduled={focusItem.scheduleId ? { state: sendLabel(scheduled), sent: Boolean(scheduled?.last_run?.sent_source) } : undefined}
+            scheduled={focusItem.scheduleId
+              ? { state: sendLabel(scheduled), sent: Boolean(scheduled?.last_run?.sent_source) }
+              : focusItem.sent ? { state: "Sent", sent: Boolean(focusItem.sent.source) } : undefined}
             onViewSent={() => {
-              const sent = scheduled?.last_run?.sent_source;
+              const sent = focusItem.scheduleId ? scheduled?.last_run?.sent_source : focusItem.sent?.source;
               if (sent) openEvidence({ ...focusItem, source: sent });
             }}
             watching={Boolean(focusItem.watching)}
@@ -763,10 +937,32 @@ export function MailFollowupsScreen({
       {view === "draft" && box && (activeTask || pendingDraft) && draft && (
         <section className={`${styles.draftForm} ${ui.body}`}>
           <div className={styles.letter}>
-            <dl className={styles.draftEnvelope}>
-              <dt>To</dt><dd>{draft.to}</dd>
-              <dt>From</dt><dd>{box.address}</dd>
-            </dl>
+            <MailDraftRecipients draft={draft} replyAllCc={draftNotes.replyAllCc} onChange={editDraft}>
+              <dl className={styles.draftEnvelope}>
+                <dt>To</dt><dd>{draft.to}</dd>
+                <dt>From</dt><dd>{box.address}</dd>
+              </dl>
+            </MailDraftRecipients>
+            {(!draft.draftedAt || new Date(draft.draftedAt).toDateString() !== new Date().toDateString()) && (
+              <p className={ui.hint} data-testid="draft-age">
+                {draft.draftedAt
+                  ? `Drafted ${new Date(draft.draftedAt).toLocaleDateString(undefined, { day: "numeric", month: "long" })}.`
+                  : "Drafted earlier."}{" "}
+                The conversation may have moved on; your edits below stay until you write a new one.{" "}
+                <button type="button" className={styles.link} disabled={busy} onClick={writeNewDraft}>Write a new draft</button>
+              </p>
+            )}
+            <MailSmartReplies
+              suggestions={draftNotes.suggestions}
+              body={draft.body}
+              generated={generatedBody.current}
+              onChoose={(body) => editDraft({ ...draft, body })}
+            />
+            {draftNotes.missing.length > 0 && (
+              <p className={ui.hint} role="note" data-testid="draft-missing">
+                Before you send: {draftNotes.missing.join(" ")}
+              </p>
+            )}
             <div className={styles.subjectLine}>
               <span aria-hidden="true">{draft.subject || "Subject"}{" "}</span>
               <textarea
@@ -799,7 +995,6 @@ export function MailFollowupsScreen({
             </label>
           )}
           <div className={ui.footer}>
-            {!activeTask && pendingDraft && <p className={ui.hint}>Saving links this reply to a follow-up.</p>}
             {activeTask && previousSend?.kind === "failed" && (
               <p className={ui.hint}>The last send did not go through. Check your Sent mail before sending again.</p>
             )}
@@ -853,42 +1048,23 @@ export function MailFollowupsScreen({
               </button>
             )}
             {showSendNow && (
-              <button
-                type="button"
-                className={ui.link}
-                disabled={busy || !draft.body.trim()}
-                onClick={() => {
-                  setSendingNow(true);
-                  void run(
-                    async (signal) => {
-                      onDraftSavingChange?.(true);
-                      // Sending is the owner's approval of exactly this text. It is stored first, then
-                      // handed to the same one-time scheduled send as "Approve and schedule".
-                      const { task } = await persistDraft(box, draft, signal);
-                      signal.throwIfAborted();
-                      const outcome = await approveSend(
-                        box,
-                        task,
-                        draft,
-                        Math.floor(Date.now() / 1000) + SEND_NOW_LEAD_SECONDS,
-                        signal,
-                      );
-                      return { saved: await tasks.load(session), outcome };
-                    },
-                    ({ saved, outcome }) =>
-                      settled(
-                        saved,
-                        draft,
-                        outcome === "on-record" ? ALREADY_ON_RECORD : SENDING_SOON,
-                      ),
-                  ).finally(() => {
-                    setSendingNow(false);
-                    onDraftSavingChange?.(false);
-                  });
-                }}
-              >
-                {sendingNow ? "Sending…" : "Send now"}
-              </button>
+              <>
+                {(activeTask ? activeTask.mailFollowup?.waiting_on === "owner" : !pendingDraft?.expectation.startsWith("Ask for this outstanding item")) && (
+                  <label className={ui.hint} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <input type="checkbox" checked={keepOpen} onChange={(event) => setKeepOpen(event.target.checked)} disabled={sendingNow} />
+                    Keep this open until they reply
+                  </label>
+                )}
+                <button
+                  type="button"
+                  className={ui.link}
+                  disabled={busy || sendingNow || !draft.body.trim()}
+                  aria-busy={sendingNow}
+                  onClick={() => void sendNow()}
+                >
+                  {sendingNow ? "Sending…" : "Send now"}
+                </button>
+              </>
             )}
           </div>
         </section>

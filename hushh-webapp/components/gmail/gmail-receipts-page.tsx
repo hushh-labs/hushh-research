@@ -16,6 +16,7 @@ import { Capacitor } from "@capacitor/core";
 import { usePathname } from "next/navigation";
 import { Loader2, Lock, RefreshCw } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
+import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
 
 import {
@@ -2624,17 +2625,7 @@ function MailPageContent({
                         <MailBriefPanel {...briefProps} />
                         <section className={briefStyles.section} aria-label="Mail tools">
                           <div id="mail-tools-panel">
-                            <MailOverview
-                              userId={userId}
-                              accountKey={receiptAccountKey}
-                              expectedAccount={gmail.status?.google_sub ?? null}
-                              vaultOwnerToken={vaultOwnerToken}
-                              active={workspace === "overview"}
-                              onCompose={handleComposeMail}
-                              onReply={handleReplyToMail}
-                              onReconnect={() => void handleConnectGmail()}
-                              onRequestVaultUnlock={() => setShowVaultUnlock(true)}
-                            />
+                            <MailOverview onCompose={handleComposeMail} />
                           </div>
                         </section>
                       </>
@@ -2642,7 +2633,7 @@ function MailPageContent({
                   </>
                 ),
                 followups: privateMail ? (privateMailbox && userId && vaultKey && vaultOwnerToken ?
-                  <MailFollowupsScreen key={privateMailbox.credentialId} savedTasks={mailSession?.savedTasks} account={privateMailbox.accountId} connection={privateMailbox.credentialId} verifiedAddress={privateMailbox.email ?? undefined}
+                  <MailFollowupsScreen key={privateMailbox.credentialId} savedTasks={mailSession?.savedTasks} account={privateMailbox.accountId} connection={privateMailbox.credentialId} verifiedAddress={privateMailbox.email ?? undefined} ownerName={ownerSignatureName(user, privateMailbox.email)}
                     session={{ userId, vaultKey, vaultOwnerToken }} /> :
                   privateMailbox ? <PrivateMailState cause="checking" onReconnect={() => {}} onAdd={addPrivateMailbox} onRetry={() => mailSession?.refresh()} /> : privateMailState) : (
                   <>
@@ -2692,10 +2683,10 @@ function MailPageContent({
             surfaceClassName={briefStyles.composerSurface} desktopMaxWidthClassName="sm:!max-w-[600px]"
             mobilePresentation="sheet" showCloseButton={!draftSaving} onOpenChange={open => { if (!open && !draftSaving) setDraftRequest(undefined); }}>
             <MailFollowupsScreen key={draftRequest.id} account={privateMailbox.accountId} connection={privateMailbox.credentialId}
-              verifiedAddress={privateMailbox.email ?? undefined} savedTasks={mailSession?.savedTasks}
+              verifiedAddress={privateMailbox.email ?? undefined} ownerName={ownerSignatureName(user, privateMailbox.email)} savedTasks={mailSession?.savedTasks}
               session={{ userId, vaultKey, vaultOwnerToken }} draftRequest={draftRequest}
               onDraftSavingChange={setDraftSaving}
-              onDraftSaved={(message) => { setDraftRequest(undefined); toast.success(message); }} />
+              onDraftSaved={(message) => { setDraftRequest(undefined); toast.success(message, { position: "top-center" }); }} />
           </AdaptiveDetailSurface>
         )}
       <MailWhySheet

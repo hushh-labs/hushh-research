@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailFollowupsScreen, type MailDraftRequest } from "@/components/gmail/mail-followups-screen";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
+import { SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
 const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn() }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: todos }));
@@ -40,7 +41,8 @@ const finding: MailFollowup = {
   title: "Choose the payment term", participant: "Morgan Lee", debtor: "morgan@example.test", waiting_on: "owner",
   fulfilment: "A payment term", quote: "Please choose a payment term.", document: null, promised_wording: null,
 };
-const request: MailDraftRequest = { id: "r1", sourceId: sid("morgan"), title: "Choose the payment term", expectation: "Reply to this message: Choose the payment term" };
+const known = { kind: "reply" as const, title: "Choose the payment term", reason: "Morgan needs a payment term.", quote: "Please choose a payment term." };
+const request: MailDraftRequest = { id: "r1", sourceId: sid("morgan"), title: "Choose the payment term", expectation: "Reply to this message: Choose the payment term", known };
 
 function services() {
   return {
@@ -48,6 +50,9 @@ function services() {
     open: vi.fn(async () => ({subject: "Kit received", sender: "Morgan", body: "Reference 123", files: [], body_truncated: false})),
     track: vi.fn(async () => finding),
     recent: vi.fn(async () => ({ items: [] })),
+    sendReply: vi.fn(async () => ({ proposalId: "gmod_synthetic_proposal_1", source: sid("sentmail") })),
+    reconcileSend: vi.fn(async () => ({ state: "not_found" as const })),
+    forgetDrafts: vi.fn(),
   };
 }
 function mount(mail = services(), draftRequest: MailDraftRequest | null = request) {
@@ -82,13 +87,13 @@ describe("a draft the Overview asked for", () => {
     expect(screen.queryByRole("button", {name: "Track a conversation"})).toBeNull();
     fireEvent.click(screen.getByRole("button", {name: "Try again"}));
     expect(await screen.findByLabelText("Message")).toHaveValue("Thirty days works for us.");
-    expect(mail.draft).toHaveBeenLastCalledWith(box, request.sourceId, request.expectation, expect.anything());
+    expect(mail.draft).toHaveBeenLastCalledWith(box, request.sourceId, request.expectation, expect.anything(), expect.objectContaining({ onNotes: expect.any(Function) }));
   });
 
   it("opens for review and creates no Task until it is saved", async () => {
     const { mail } = mount();
     expect(await screen.findByRole("heading", { name: "Review draft" })).toBeVisible();
-    expect(mail.draft).toHaveBeenCalledWith(box, request.sourceId, request.expectation, expect.anything());
+    expect(mail.draft).toHaveBeenCalledWith(box, request.sourceId, request.expectation, expect.anything(), expect.objectContaining({ onNotes: expect.any(Function) }));
     expect(screen.getByLabelText("Message")).toHaveValue("Thirty days works for us.");
     expect(todos.trackMail).not.toHaveBeenCalled();
     expect(todos.updateMail).not.toHaveBeenCalled();
@@ -109,62 +114,163 @@ describe("a draft the Overview asked for", () => {
     expect(mail.track).toHaveBeenCalledTimes(1);
     expect(todos.trackMail).toHaveBeenCalledTimes(1);
     expect(todos.trackMail).toHaveBeenCalledWith(session, expect.objectContaining({ source: request.sourceId, draft: expect.objectContaining({ body: "Thirty days works for us." }) }));
-    expect(todos.updateMail).toHaveBeenCalledWith(session, task, { draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." } });
+    expect(todos.updateMail).toHaveBeenCalledWith(session, task, { draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us.", draftedAt: expect.any(String) } });
     expect(screen.queryByRole("heading", { name: "Review draft" })).toBeNull();
   });
 
-  it("offers Send now only where the pod can send, and then stores the draft before scheduling it", async () => {
-    pod.canSend = true;
-    const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", revision: 1, mailFollowup: finding };
-    const sent = { ...task, revision: 3, mailFollowup: { ...finding, draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." } } };
-    // Read after the Task is created, read again once the draft is stored on it, then once it is scheduled.
-    todos.load.mockResolvedValueOnce({ tasks: [task] }).mockResolvedValue({ tasks: [sent] });
-    mount();
+  it("sends the reviewed draft immediately, without a schedule, and files the reply as Done only after Gmail confirmed it", async () => {
+    const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+    const stored = { ...task, revision: 2, mailFollowup: { ...finding, draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." } } };
+    todos.load.mockResolvedValueOnce({ tasks: [task] }).mockResolvedValue({ tasks: [stored] });
+    const { mail } = mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    expect(mail.sendReply.mock.calls[0]![1]).toMatchObject({ source: request.sourceId, draft: expect.objectContaining({ to: "morgan@example.test", body: "Thirty days works for us." }) });
+    // No schedule, no waiting period, no second model call.
+    expect(pod.send).not.toHaveBeenCalled();
+    expect(mail.draft).toHaveBeenCalledTimes(1);
+    // The card records the confirmed send; for something the owner owed, that settles it.
+    const change = todos.updateMail.mock.calls.at(-1)![2] as { sent: { source?: string; at: string }; keepOpen?: boolean };
+    expect(change.sent.source).toBe(sid("sentmail"));
+    expect(change.keepOpen).toBeUndefined();
+    expect(screen.queryByRole("heading", { name: "Review draft" })).toBeNull();
+  });
+
+  it("shows Sending… while it works and ignores a second click", async () => {
+    const { mail } = mount();
+    let confirm!: (value: { proposalId: string; source: string | null }) => void;
+    mail.sendReply.mockImplementation(() => new Promise((resolve) => { confirm = resolve; }));
+    todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
     const button = await screen.findByRole("button", { name: "Send now" });
-    const before = Date.now();
     fireEvent.click(button);
-    await waitFor(() => expect(screen.getByText(/Sending in about 2 minutes/)).toBeVisible());
-    // The reviewed text is what is stored, and exactly that text is what is scheduled.
-    const draft = { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." };
-    expect(todos.trackMail).toHaveBeenCalledTimes(1);
-    expect(pod.send).toHaveBeenCalledTimes(1);
-    const [boxArg, itemArg, draftArg, due] = pod.send.mock.calls[0]!;
-    expect(boxArg).toEqual(box);
-    expect((itemArg as MailFollowup).key).toBe(KEY);
-    expect(draftArg).toEqual(draft);
-    // More than the one minute the pod needs, and not later than a few minutes.
-    expect(due as number).toBeGreaterThan(Math.floor(before / 1000) + 60);
-    expect(due as number).toBeLessThan(Math.floor(Date.now() / 1000) + 300);
-    expect(todos.updateMail).toHaveBeenNthCalledWith(1, session, task, { draft });
-    expect(todos.updateMail).toHaveBeenNthCalledWith(2, session, sent, { scheduleId: "schedule-1", watching: true });
-    expect(screen.queryByRole("heading", { name: "Review draft" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Sending…" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Sending…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sending…" }));
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    confirm({ proposalId: "gmod_synthetic_proposal_1", source: sid("sentmail") });
+    await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
   });
 
-  it("stops saying the reply is on its way once it has been sent", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      pod.canSend = true;
-      const now = Math.floor(Date.now() / 1000);
-      const draft = { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." };
-      const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
-      const scheduled = { ...task, revision: 3, mailFollowup: { ...finding, draft, scheduleId: "schedule-1", watching: true } };
-      todos.load.mockResolvedValueOnce({ tasks: [task] }).mockResolvedValue({ tasks: [scheduled] });
-      pod.tasks = [{ id: "schedule-1", state: "scheduled", next_run_at: now + 90, last_run: null }];
-      mount();
-      fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
-      await waitFor(() => expect(screen.getByText(/Sending in about 2 minutes/)).toBeVisible());
-      // The pod sends it; the board asks again and the line goes, the card says where it went.
-      pod.tasks = [{ id: "schedule-1", state: "completed", next_run_at: now - 60, last_run: { started_at: now - 60, finished_at: now - 55, sent_source: "ms1.sent" } }];
-      await vi.advanceTimersByTimeAsync(9000);
-      await waitFor(() => expect(screen.queryByText(/Sending in about 2 minutes/)).toBeNull());
-      expect(screen.getByRole("button", { name: "View sent" })).toBeVisible();
-    } finally {
-      vi.useRealTimers();
-    }
+  it("keeps the draft and says nothing was sent when the send is refused, and lets the owner try again", async () => {
+    const { mail } = mount();
+    mail.sendReply.mockRejectedValueOnce(new SendRefused("Allow One to send from this Gmail account, then try again."));
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Allow One to send from this Gmail account");
+    expect(screen.getByLabelText("Message")).toHaveValue("Thirty days works for us.");
+    expect(todos.updateMail).not.toHaveBeenCalled();
+    todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
+    expect(mail.sendReply).toHaveBeenCalledTimes(2);
   });
 
-  it("tells the surface that opened it that the reply is sending, not that a draft was saved", async () => {
-    pod.canSend = true;
+  it("settles a send whose answer was lost against the sent mail before anything is sent again", async () => {
+    const { mail } = mount();
+    mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail."));
+    mail.reconcileSend.mockResolvedValueOnce({ state: "sent", source: sid("sentmail") } as never);
+    todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    // The email is in Sent mail, so it is recorded as sent and never sent a second time.
+    await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    expect(mail.reconcileSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not send again when it cannot tell whether the last send went out", async () => {
+    const { mail } = mount();
+    mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("We could not confirm this reply went out."));
+    mail.reconcileSend.mockRejectedValue(new Error("unavailable"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check your Sent mail before sending again");
+    expect(todos.updateMail).not.toHaveBeenCalled();
+    // A second click settles the first attempt first, finds it cannot, and still sends nothing.
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(mail.reconcileSend).toHaveBeenCalledTimes(2));
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check your Sent mail before sending again");
+  });
+
+  it("allows a retry once the sent mail shows the first attempt never went out", async () => {
+    const { mail } = mount();
+    mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("lost"));
+    mail.reconcileSend.mockResolvedValue({ state: "not_found" });
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("it was not sent");
+    todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
+    expect(mail.sendReply).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the card open when the owner chose to wait for the answer", async () => {
+    const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+    todos.load.mockResolvedValue({ tasks: [task] });
+    mount();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Keep this open until they reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText("Sent. Waiting for their reply.")).toBeVisible());
+    expect(todos.updateMail.mock.calls.at(-1)![2]).toMatchObject({ keepOpen: true });
+  });
+
+  it("records a delivered reply quietly: a busy moment in storage is retried and nothing says it did not finish", async () => {
+    const { mail } = mount();
+    todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
+    todos.updateMail.mockResolvedValueOnce({ success: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText(/^Sent\.$/)).toBeVisible());
+    expect(screen.queryByText(/did not finish/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save to Follow-ups" })).toBeNull();
+    // The first save was refused and the second went through; the email was sent exactly once.
+    expect(todos.updateMail.mock.calls.length).toBe(3);
+    expect(todos.updateMail.mock.calls.at(-1)![2]).toMatchObject({ sent: { source: sid("sentmail") } });
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+  });
+
+  it("never sends again when the follow-up still cannot be saved: the next Send now finds the delivered email instead", async () => {
+    const { mail } = mount();
+    todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
+    todos.updateMail.mockResolvedValue({ success: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText(/^Sent\.$/)).toBeVisible(), { timeout: 5000 });
+    expect(screen.queryByText(/did not finish/i)).toBeNull();
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    expect(mail.forgetDrafts).toHaveBeenCalledWith(request.sourceId);
+    // The attempt stays on record, so sending the same words again reads the Sent mail first.
+    cleanup();
+    mail.reconcileSend.mockResolvedValue({ state: "sent" as never, source: sid("sentmail") } as never);
+    todos.updateMail.mockResolvedValue({ success: true });
+    render(<MailFollowupsScreen mail={mail as never} session={session} account={box.account} connection={box.connection}
+      verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [] }) as never} draftRequest={request} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(mail.reconcileSend).toHaveBeenCalled());
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+  }, 15000);
+
+  it("records the follow-up from the card's own finding and never asks a model for it", async () => {
+    const { mail } = mount();
+    todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText(/^Sent\.$/)).toBeVisible());
+    expect(mail.track).toHaveBeenCalled();
+    for (const call of mail.track.mock.calls) expect(call[5]).toEqual(known);
+  });
+
+  it("has nothing to record for a thank-you, so it records nothing and asks no model", async () => {
+    const mail = services();
+    const thanks: MailDraftRequest = { id: "r2", sourceId: sid("priya"), title: "Cedar print order confirmed", expectation: "Thank them: Cedar print order confirmed" };
+    render(<MailFollowupsScreen mail={mail as never} session={session} account={box.account} connection={box.connection}
+      verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [] }) as never} draftRequest={thanks} onDraftSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Sending…" })).toBeNull());
+    expect(mail.track).not.toHaveBeenCalled();
+    expect(todos.trackMail).not.toHaveBeenCalled();
+    expect(screen.queryByText(/did not finish/i)).toBeNull();
+  });
+
+  it("tells the surface that opened it that the reply was sent, not that a draft was saved", async () => {
     const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
     todos.load.mockResolvedValue({ tasks: [task] });
     const saved = vi.fn();
@@ -172,24 +278,19 @@ describe("a draft the Overview asked for", () => {
       verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [] }) as never} draftRequest={request} onDraftSaved={saved} />);
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
     await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
-    expect(saved).toHaveBeenCalledWith(expect.stringMatching(/^Sending in about 2 minutes/));
+    expect(saved).toHaveBeenCalledWith("Sent.");
   });
 
-  it("does not offer Send now where sending is unavailable", async () => {
-    mount();
-    await screen.findByRole("heading", { name: "Review draft" });
-    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Save for review" })).toBeVisible();
-  });
-
-  it("schedules nothing when the draft cannot be stored", async () => {
+  it("schedules nothing, even when the follow-up cannot be stored: the reply goes out once and says Sent.", async () => {
     pod.canSend = true;
     todos.trackMail.mockResolvedValue({ success: false });
-    mount();
+    const { mail } = mount();
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("The shared task could not be saved.");
+    await waitFor(() => expect(screen.getByText(/^Sent\.$/)).toBeVisible(), { timeout: 5000 });
     expect(pod.send).not.toHaveBeenCalled();
-  });
+    expect(mail.sendReply).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  }, 15000);
 
   it("refuses to save for another mailbox's finding", async () => {
     const mail = services();
@@ -213,7 +314,7 @@ it("opens a completed text reply directly and drafts against the received messag
   expect(screen.queryByRole("button", {name: "Back to Follow-ups"})).toBeNull();
   fireEvent.click(screen.getByRole("button", {name: "Draft reply"}));
   await screen.findByLabelText("Message");
-  expect(mail.draft).toHaveBeenCalledWith(box, received.source, expect.stringContaining("acknowledgement"), expect.anything());
+  expect(mail.draft).toHaveBeenCalledWith(box, received.source, expect.stringContaining("acknowledgement"), expect.anything(), expect.objectContaining({ onNotes: expect.any(Function) }));
 });
 
 describe("a draft for an email that is already tracked, or about to be", () => {
@@ -232,7 +333,7 @@ describe("a draft for an email that is already tracked, or about to be", () => {
     await waitFor(() => expect(screen.getByText("Draft saved for review.")).toBeVisible());
     expect(mail.track).not.toHaveBeenCalled();
     expect(todos.trackMail).not.toHaveBeenCalled();
-    expect(todos.updateMail).toHaveBeenCalledWith(session, open, { draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." } });
+    expect(todos.updateMail).toHaveBeenCalledWith(session, open, { draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us.", draftedAt: expect.any(String) } });
   });
 
   it("shows the draft already saved on that Task at once, without asking the model", async () => {
@@ -270,7 +371,7 @@ describe("when the owner owes the answer", () => {
     fireEvent.change(screen.getByLabelText("What would you like to say?"), { target: { value: "Thirty days works" } });
     fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
     expect(await screen.findByLabelText("Message")).toHaveValue("Thirty days works for us.");
-    expect(mail.draft).toHaveBeenCalledWith(box, finding.source, "Reply to this message and say: Thirty days works Write a short, polite, complete reply.", expect.anything());
+    expect(mail.draft).toHaveBeenCalledWith(box, finding.source, "Reply to this message and say: Thirty days works Write a short, polite, complete reply.", expect.anything(), expect.objectContaining({ onNotes: expect.any(Function) }));
     expect(screen.getByRole("heading", { name: "Review draft" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Back to Follow-ups/ })).toBeNull();
     expect(screen.getAllByRole("button", { name: "Save for review" })).toHaveLength(1);
@@ -280,7 +381,7 @@ describe("when the owner owes the answer", () => {
     const { mail } = await openDraftDialog();
     fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
     expect(await screen.findByLabelText("Message")).toBeVisible();
-    expect(mail.draft).toHaveBeenCalledWith(box, finding.source, "Reply to this message: A payment term", expect.anything());
+    expect(mail.draft).toHaveBeenCalledWith(box, finding.source, "Reply to this message: A payment term", expect.anything(), expect.objectContaining({ onNotes: expect.any(Function) }));
   });
 });
 
@@ -324,42 +425,65 @@ describe("the board after the owner approved a send", () => {
     expect(await screen.findByRole("button", { name: "Send now" })).toBeVisible();
   });
 
-  it("stops the send that did not go through before the new approval replaces it", async () => {
+  it("sends now, and never lets the send that did not go through go out behind it", async () => {
     const row = { id: scheduleId, state: "needs_review", revision: 3, next_run_at: nowSeconds - 60, last_run: { state: "outcome_uncertain", started_at: nowSeconds - 60, finished_at: nowSeconds - 59 } };
     pod.tasks = [row];
-    board();
+    const mail = services();
+    pod.canSend = true;
+    todos.load.mockResolvedValue({ tasks: [approved] });
+    render(<MailFollowupsScreen mail={mail as never} session={session} account={box.account} connection={box.connection}
+      verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [approved] }) as never} />);
     await waitFor(() => expect(column("To Do")).toHaveTextContent("Send did not go through"));
     fireEvent.click(screen.getByRole("button", { name: "Review draft" }));
     expect(await screen.findByText(/Check your Sent mail before sending again/)).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
-    await waitFor(() => expect(screen.getByText(/Sending in about 2 minutes/)).toBeVisible());
-    expect(pod.control).toHaveBeenCalledWith(row, "cancel", expect.anything());
-    expect(pod.send).toHaveBeenCalledTimes(1);
-    expect(pod.control.mock.invocationCallOrder[0]).toBeLessThan(pod.send.mock.invocationCallOrder[0]!);
-    expect(todos.updateMail).toHaveBeenCalledWith(session, expect.anything(), { scheduleId: "schedule-1", watching: true });
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+    // The earlier review is cancelled only after Gmail confirmed this send, and nothing is scheduled.
+    await waitFor(() => expect(pod.control).toHaveBeenCalledWith(row, "cancel", expect.anything()));
+    expect(pod.send).not.toHaveBeenCalled();
+    expect(mail.sendReply.mock.invocationCallOrder[0]).toBeLessThan(pod.control.mock.invocationCallOrder[0]!);
   });
 
-  it("links a send that is already on record for this promise instead of sending a second", async () => {
-    pod.canSend = true;
-    const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
-    todos.load.mockResolvedValue({ tasks: [task] });
-    pod.send.mockRejectedValue(new pod.PodScheduleError("SCHEDULE_REQUEST_CONFLICT", scheduleId));
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
-    await waitFor(() => expect(screen.getByText(/already on record for this/)).toBeVisible());
-    expect(todos.updateMail).toHaveBeenCalledWith(session, expect.anything(), { scheduleId, watching: true });
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
+  describe("a send the owner schedules for later (unchanged)", () => {
+    async function openScheduledReview(mail = services()) {
+      pod.canSend = true;
+      const open = { ...approved, mailFollowup: { ...approved.mailFollowup, scheduleId: undefined, draft: undefined } };
+      todos.load.mockResolvedValue({ tasks: [open] });
+      render(<MailFollowupsScreen mail={mail as never} session={session} account={box.account} connection={box.connection}
+        verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [open] }) as never} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Follow up" }));
+      fireEvent.click(await screen.findByRole("radio", { name: /Send one follow-up/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Review message" }));
+      await screen.findByLabelText("Message");
+      return { mail, open };
+    }
 
-  it("tells the owner why the pod would not take a send, in words and never as a code", async () => {
-    pod.canSend = true;
-    todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
-    pod.send.mockRejectedValue(new pod.PodScheduleError("SCHEDULE_GMAIL_MANAGE_REQUIRED"));
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Allow One to send from this Gmail account");
-    expect(alert.textContent).not.toMatch(/SCHEDULE_|BROWSER_/);
+    it("is still approved and scheduled through the one-time send, not sent at once", async () => {
+      const { mail } = await openScheduledReview();
+      fireEvent.click(await screen.findByRole("button", { name: "Approve and schedule" }));
+      await waitFor(() => expect(pod.send).toHaveBeenCalledTimes(1));
+      const [, , , due] = pod.send.mock.calls[0]!;
+      expect(due as number).toBeGreaterThan(Math.floor(Date.now() / 1000));
+      expect(mail.sendReply).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+    });
+
+    it("links a send that is already on record for this promise instead of scheduling a second", async () => {
+      pod.send.mockRejectedValue(new pod.PodScheduleError("SCHEDULE_REQUEST_CONFLICT", scheduleId));
+      await openScheduledReview();
+      fireEvent.click(await screen.findByRole("button", { name: "Approve and schedule" }));
+      await waitFor(() => expect(screen.getByText(/already on record for this/)).toBeVisible());
+      expect(todos.updateMail).toHaveBeenCalledWith(session, expect.anything(), { scheduleId, watching: true });
+    });
+
+    it("tells the owner why the pod would not take the schedule, in words and never as a code", async () => {
+      pod.send.mockRejectedValue(new pod.PodScheduleError("SCHEDULE_GMAIL_MANAGE_REQUIRED"));
+      await openScheduledReview();
+      fireEvent.click(await screen.findByRole("button", { name: "Approve and schedule" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Allow One to send from this Gmail account");
+      expect(alert.textContent).not.toMatch(/SCHEDULE_|BROWSER_/);
+    });
   });
 
   it("does not offer a second send while the first is waiting", async () => {
@@ -367,5 +491,188 @@ describe("the board after the owner approved a send", () => {
     board();
     await waitFor(() => expect(column("In Progress")).toHaveTextContent("Get the signed NDA"));
     expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+  });
+});
+
+describe("who a reply goes to", () => {
+  function withRecipients() {
+    const mail = services();
+    mail.draft = vi.fn(async (_box: unknown, _source: unknown, _expectation: unknown, _signal: unknown, extra?: { onNotes?: (notes: { missing: string[]; replyAllCc: string[]; suggestions: never[] }) => void }) => {
+      extra?.onNotes?.({ missing: ["Which of the two dates should we offer?"], replyAllCc: ["ankit@example.test", "dee@example.test"], suggestions: [] });
+      return { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." };
+    }) as never;
+    return mail;
+  }
+
+  it("shows the person replied to, asks what the writer could not decide, and adds no one by itself", async () => {
+    mount(withRecipients());
+    await screen.findByRole("heading", { name: "Review draft" });
+    expect(screen.getByTestId("draft-missing")).toHaveTextContent("Which of the two dates should we offer?");
+    const envelope = screen.getByText("To").closest("dl")!;
+    expect(envelope).toHaveTextContent("morgan@example.test");
+    expect(envelope).not.toHaveTextContent("Cc");
+    // Cc and Bcc are one compact control until asked for; nothing else about them is on screen.
+    expect(screen.queryByLabelText("Add Cc")).toBeNull();
+    expect(screen.queryByLabelText("Add Bcc")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cc Bcc" }));
+    expect(screen.getByRole("checkbox", { name: /Reply all/ })).not.toBeChecked();
+    expect(screen.getByTestId("draft-recipients")).toHaveTextContent("Also sends to ankit@example.test, dee@example.test");
+  });
+
+  it("adds the others on the email only when Reply all is chosen, and takes them off again", async () => {
+    mount(withRecipients());
+    await screen.findByRole("heading", { name: "Review draft" });
+    fireEvent.click(screen.getByRole("button", { name: "Cc Bcc" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Reply all/ }));
+    expect(screen.getByRole("list", { name: "Cc recipients" })).toHaveTextContent("ankit@example.test");
+    expect(screen.getByRole("list", { name: "Cc recipients" })).toHaveTextContent("dee@example.test");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Reply all/ }));
+    expect(screen.queryByRole("list", { name: "Cc recipients" })).toBeNull();
+  });
+
+  it("takes only addresses the owner types, in Cc or Bcc, and never one that is not an address", async () => {
+    mount(withRecipients());
+    await screen.findByRole("heading", { name: "Review draft" });
+    fireEvent.click(screen.getByRole("button", { name: "Cc Bcc" }));
+    fireEvent.change(screen.getByLabelText("Add Bcc"), { target: { value: "audit@example.test, not-an-address" } });
+    fireEvent.keyDown(screen.getByLabelText("Add Bcc"), { key: "Enter" });
+    expect(screen.getByRole("alert")).toHaveTextContent("is not an email address");
+    expect(screen.queryByRole("list", { name: "Bcc recipients" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Add Bcc"), { target: { value: "Audit@Example.test" } });
+    fireEvent.keyDown(screen.getByLabelText("Add Bcc"), { key: "Enter" });
+    expect(screen.getByRole("list", { name: "Bcc recipients" })).toHaveTextContent("audit@example.test");
+    fireEvent.click(screen.getByRole("button", { name: "Remove audit@example.test from Bcc" }));
+    expect(screen.queryByRole("list", { name: "Bcc recipients" })).toBeNull();
+  });
+
+  it("keeps exactly the reviewed recipients when the draft is saved", async () => {
+    mount(withRecipients());
+    await screen.findByRole("heading", { name: "Review draft" });
+    fireEvent.click(screen.getByRole("button", { name: "Cc Bcc" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Reply all/ }));
+    fireEvent.change(screen.getByLabelText("Add Bcc"), { target: { value: "audit@example.test" } });
+    fireEvent.keyDown(screen.getByLabelText("Add Bcc"), { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Save for review" }));
+    await waitFor(() => expect(todos.trackMail).toHaveBeenCalled());
+    expect(todos.trackMail).toHaveBeenCalledWith(
+      session,
+      expect.objectContaining({
+        draft: expect.objectContaining({
+          to: "morgan@example.test",
+          cc: ["ankit@example.test", "dee@example.test"],
+          bcc: ["audit@example.test"],
+          replyAll: true,
+        }),
+      }),
+    );
+  });
+});
+
+
+describe("a saved draft is never reused behind the owner's back", () => {
+  const yesterday = new Date(Date.now() - 26 * 3600 * 1000).toISOString();
+  const saved = { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us.", draftedAt: yesterday };
+  const tracked = (draft: object) => ({ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", revision: 1, mailFollowup: { ...finding, draft } });
+
+  async function openSaved(draft: object, mail = services()) {
+    todos.load.mockResolvedValue({ tasks: [tracked(draft)] });
+    const view = render(
+      <MailFollowupsScreen mail={mail as never} session={session} account={box.account} connection={box.connection}
+        verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [tracked(draft)] }) as never} draftRequest={request} />,
+    );
+    await screen.findByLabelText("Message");
+    return { mail, view };
+  }
+
+  it("shows a draft from an earlier day exactly as it was left, says when it was written, and writes nothing new by itself", async () => {
+    const { mail } = await openSaved(saved);
+    expect(screen.getByLabelText("Message")).toHaveValue("Thirty days works for us.");
+    expect(screen.getByTestId("draft-age")).toHaveTextContent(/Drafted .*conversation may have moved on/);
+    expect(mail.draft).not.toHaveBeenCalled();
+  });
+
+  it("writes a fresh draft only when the owner asks for one", async () => {
+    const mail = services();
+    mail.draft.mockResolvedValueOnce({ to: "morgan@example.test", subject: "Re: Payment terms", body: "Thanks, 45 days it is." });
+    await openSaved(saved, mail);
+    fireEvent.click(screen.getByRole("button", { name: "Write a new draft" }));
+    await waitFor(() => expect(screen.getByLabelText("Message")).toHaveValue("Thanks, 45 days it is."));
+    expect(mail.draft).toHaveBeenCalledTimes(1);
+    // The fresh text is stamped as written now, so the note goes away.
+    expect(screen.queryByTestId("draft-age")).toBeNull();
+  });
+
+  it("says nothing about a draft written today, and says a draft with no known time was written earlier", async () => {
+    await openSaved({ ...saved, draftedAt: new Date().toISOString() });
+    expect(screen.queryByTestId("draft-age")).toBeNull();
+    cleanup();
+    await openSaved({ to: saved.to, subject: saved.subject, body: saved.body });
+    expect(screen.getByTestId("draft-age")).toHaveTextContent("Drafted earlier.");
+    expect(screen.getByLabelText("Message")).toHaveValue("Thirty days works for us.");  // the owner's words stay
+  });
+
+  it("does not show an old machine draft that still has a gap in it; a fresh one is written instead", async () => {
+    const mail = services();
+    await openSaved({ to: saved.to, subject: saved.subject, body: "Thank you. Please see my response below: [specify approval or corrections]." }, mail);
+    await waitFor(() => expect(mail.draft).toHaveBeenCalled());
+    expect(screen.queryByDisplayValue(/\[specify approval/)).toBeNull();
+    expect(await screen.findByLabelText("Message")).toHaveValue("Thirty days works for us.");
+  });
+
+  it("keeps a dated draft exactly as the owner left it, even if it has square brackets", async () => {
+    const mail = services();
+    await openSaved({ ...saved, body: "Re [Mail UAT M29-02]: noted." , draftedAt: new Date().toISOString() }, mail);
+    expect(screen.getByLabelText("Message")).toHaveValue("Re [Mail UAT M29-02]: noted.");
+    expect(mail.draft).not.toHaveBeenCalled();
+  });
+});
+
+describe("Smart Reply", () => {
+  function withSuggestions() {
+    const mail = services();
+    mail.draft = vi.fn(async (_b: unknown, _s: unknown, _e: unknown, _sig: unknown, extra?: { onNotes?: (n: unknown) => void }) => {
+      extra?.onNotes?.({
+        missing: [], replyAllCc: [],
+        suggestions: [
+          { label: "Approve", body: "Hi Sharu,\n\nApproved for that period.\n\nBest regards,\nJhumma" },
+          { label: "I'll review", body: "Hi Sharu,\n\nThanks, I'll review and get back to you.\n\nBest regards,\nJhumma" },
+        ],
+      });
+      return { to: "morgan@example.test", subject: "Re: Payment terms", body: "Hi Sharu,\n\nNoted, thank you.\n\nBest regards,\nJhumma" };
+    }) as never;
+    return mail;
+  }
+
+  it("offers short replies and fills the draft with the one chosen, with no second model call and nothing sent", async () => {
+    const { mail } = mount(withSuggestions());
+    await screen.findByRole("heading", { name: "Review draft" });
+    expect(screen.getByLabelText("Message")).toHaveValue("Hi Sharu,\n\nNoted, thank you.\n\nBest regards,\nJhumma");
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(screen.getByLabelText("Message")).toHaveValue("Hi Sharu,\n\nApproved for that period.\n\nBest regards,\nJhumma");
+    fireEvent.click(screen.getByRole("button", { name: "I'll review" }));
+    expect(screen.getByLabelText("Message")).toHaveValue("Hi Sharu,\n\nThanks, I'll review and get back to you.\n\nBest regards,\nJhumma");
+    expect(mail.draft).toHaveBeenCalledTimes(1);
+    expect(pod.send).not.toHaveBeenCalled();
+    expect(todos.trackMail).not.toHaveBeenCalled();
+  });
+
+  it("asks before replacing the owner's own edits, and keeps them if told to", async () => {
+    mount(withSuggestions());
+    await screen.findByRole("heading", { name: "Review draft" });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "My own words." } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Replace your edits");
+    expect(screen.getByLabelText("Message")).toHaveValue("My own words.");
+    fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+    expect(screen.getByLabelText("Message")).toHaveValue("My own words.");
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    expect(screen.getByLabelText("Message")).toHaveValue("Hi Sharu,\n\nApproved for that period.\n\nBest regards,\nJhumma");
+  });
+
+  it("shows no suggestions when the writer gave none", async () => {
+    mount();
+    await screen.findByRole("heading", { name: "Review draft" });
+    expect(screen.queryByTestId("smart-replies")).toBeNull();
   });
 });

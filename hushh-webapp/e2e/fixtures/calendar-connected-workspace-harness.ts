@@ -232,7 +232,11 @@ export async function openFixture(page: Page, width: number, locked = false, var
         conflicts: clash ? [{ title: "QA Existing meeting", start: event.start, end: event.end, account_email: "qa-owner@example.com" }] : [],
         availability: { state: clash ? "busy" : "free", complete: true, checked_at: new Date(qaNow).toISOString(),
           accounts: [{ account_id: "default", account_email: "qa-owner@example.com", invited: true, status: "checked", calendars: [{ id: "primary", name: "QA Personal" }, { id: "work", name: "QA Work" }], unchecked_calendars: [] }],
-          suggested_openings: clash ? [{ start_at: new Date(opening).toISOString(), end_at: new Date(opening + length).toISOString() }] : [] } } });
+          // Another time on a chosen day is read whatever the original's state: two full-length openings on that day.
+          suggested_openings: body.opening_date
+            ? [9, 10].map(hour => { const start = Date.parse(`${body.opening_date}T${String(hour).padStart(2, "0")}:00:00Z`); return { start_at: new Date(start).toISOString(), end_at: new Date(start + length).toISOString() }; })
+            : clash ? [{ start_at: new Date(opening).toISOString(), end_at: new Date(opening + length).toISOString() }] : [],
+          ...(body.opening_date ? { openings_date: body.opening_date, openings_complete: true, openings_limited: false } : {}) } } });
     }
     if (routePath.endsWith("/invitations")) return route.fulfill({ json: {
       events: fixtureEvents("2026-10-14", variant === "long" ? "long" : "standard").slice(0, 3).map((event, index) => ({ ...event,

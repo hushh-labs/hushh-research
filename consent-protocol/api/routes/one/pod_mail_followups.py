@@ -18,6 +18,7 @@ from hushh_mcp.services.mail_overview import MailOverviewError
 from hushh_mcp.services.pod_mail_followups import (
     Document,
     OpenMessage,
+    Reconcile,
     Search,
     Selection,
     Source,
@@ -41,6 +42,7 @@ MailOperation = Literal[
     "check",
     "draft",
     "document",
+    "reconcile",
 ]
 REQUEST_TYPES: dict[MailOperation, type[Selection]] = {
     "brief": Selection,
@@ -54,6 +56,7 @@ REQUEST_TYPES: dict[MailOperation, type[Selection]] = {
     "check": Tracked,
     "draft": Track,
     "document": Document,
+    "reconcile": Reconcile,
 }
 
 

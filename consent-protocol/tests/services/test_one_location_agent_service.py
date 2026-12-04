@@ -1275,6 +1275,31 @@ def test_private_share_measurement_excludes_implicit_commands_and_replays(
         assert captured[0]["source_id"] == result["grant"]["id"]
 
 
+def test_atomic_sos_reports_recipient_alerted(monkeypatch: pytest.MonkeyPatch) -> None:
+    service = AtomicPrivateShareProbe()
+    monkeypatch.setattr(service, "_send_location_share_created_notification", lambda **_: True)
+    confirmed_at = datetime.now(timezone.utc)
+
+    result = service.create_grant_with_initial_envelope(
+        owner_user_id="owner",
+        recipient_user_id="recipient",
+        recipient_key_id="recipient-key",
+        duration_hours=8,
+        client_operation_id="123e4567-e89b-12d3-a456-426614174099",
+        confirmed_at=confirmed_at,
+        envelope={
+            **encrypted_envelope("recipient-key"),
+            "capturedAt": confirmed_at.isoformat(),
+        },
+        reason="sos_panic",
+        share_kind="sos",
+        enforce_connection=True,
+    )
+
+    assert result["grant"]["shareKind"] == "sos"
+    assert result["recipientAlerted"] is True
+
+
 def test_atomic_private_share_commits_grant_envelope_and_events_together() -> None:
     service = AtomicPrivateShareProbe()
     confirmed_at = datetime.now(timezone.utc)

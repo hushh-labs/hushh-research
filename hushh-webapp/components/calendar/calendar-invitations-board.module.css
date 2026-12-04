@@ -114,6 +114,8 @@
 .block small { font-size: .8125rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
 .block[data-tone="request"] { border: 1.5px dashed var(--iv-request-rule); border-inline-start-width: 3px; background: var(--iv-paper); color: var(--iv-request-ink); }
 .block[data-tone="free"] { border-inline-start-color: var(--iv-free-rule); background: var(--iv-free-bg); color: var(--iv-free-ink); }
+/* The requested time with nothing overlapping it: plain, never the conflict dash. */
+.block[data-tone="clear"] { border-inline-start-color: var(--iv-line); background: var(--iv-paper); color: var(--iv-ink); }
 .later { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; margin: 10px 0 0; color: var(--iv-free-ink); font-size: .875rem; }
 :global(.dark) .later { color: var(--iv-free-ink); }
 .scope { margin-top: .45rem; color: var(--iv-muted); font-size: .9375rem; }
@@ -159,6 +161,15 @@
 .form :is(input, select, textarea) { width: 100%; min-width: 0; min-height: 44px; padding: 7px 9px; border: 1px solid var(--iv-line); border-radius: 9px; background: var(--iv-paper); color: var(--iv-ink); font: inherit; font-size: 1rem; }
 .form textarea { resize: vertical; line-height: 1.45; }
 .hint { margin: 0; color: var(--iv-muted); font-size: .875rem; line-height: 1.4; }
+/* The Schedule's own day control, kept compact above the lists. */
+.dateNav { margin: 0 0 .25rem; }
+.inlineLink { display: inline; min-height: 0; padding: 0; border: 0; background: none; color: var(--iv-link); font: inherit; font-weight: 600; cursor: pointer; }
+.inlineLink:hover { text-decoration: underline; text-underline-offset: .15em; }
+.inlineLink:disabled { opacity: .5; cursor: default; }
+/* Date and time side by side, as in the approved Suggest a time; stacked on a narrow phone. */
+.offerFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.offerFields > div { display: grid; gap: .5rem; min-width: 0; }
+@media (max-width: 420px) { .offerFields { grid-template-columns: minmax(0, 1fr); } }
 .envelope { display: grid; gap: .4rem; margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--iv-tint); }
 .envelope div { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: .5rem; }
 .envelope dt { color: var(--iv-muted); font-size: .875rem; }

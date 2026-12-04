@@ -354,9 +354,14 @@ describe("three-account Calendar board", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: /third@example.com/ }));
     expect(screen.getByRole("button", { name: "Calendar account: third@example.com" }).querySelector("[data-photo-url]")).toHaveAttribute("data-photo-url", thirdPhoto);
     fireEvent.click(screen.getByRole("tab", { name: "Invitations" }));
-    fireEvent.keyDown(screen.getByRole("button", { name: "Calendar account: default@example.com" }), { key: "Enter" });
+    // Invitations has no picker of its own: the account chip beside the profile is the one selector.
+    const invitations = screen.getAllByRole("region", { name: "Invitations" })[0]!;
+    expect(within(invitations).queryByText("Calendar account")).toBeNull();
+    expect(within(invitations).queryByRole("button", { name: /^Calendar account:/ })).toBeNull();
+    openMenu(/Manage accounts, default@example.com/);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /second@example.com/ }));
-    expect(screen.getByRole("button", { name: "Calendar account: second@example.com" }).querySelector("[data-photo-url]")).toHaveAttribute("data-photo-url", secondPhoto);
+    expect(screen.getByRole("button", { name: "Manage accounts, second@example.com" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("menuitemradio")).toBeNull());
     fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
     // An account with no events still books into itself, and shows its own profile.
     openMenu(/Show schedule for/);

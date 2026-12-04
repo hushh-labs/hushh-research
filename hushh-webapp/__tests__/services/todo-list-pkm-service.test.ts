@@ -753,3 +753,50 @@ describe("Schedule's durable task links", () => {
     expect(() => TodoListPkmService.trackMeetingFollowup(persistence, { ...input, followup: { ...followup, quote: "" } })).toThrow("Follow-up evidence is invalid.");
   });
 });
+
+describe("a reply Gmail confirmed", () => {
+  async function sentFrom(waitingOn: "owner" | "participant", change: { keepOpen?: true } = {}) {
+    vi.clearAllMocks();
+    const save = mockSuccessfulWrite();
+    const source = "ms1." + "s".repeat(32);
+    const finding = { key: "d".repeat(64), source_kind: "mail_thread" as const, account: "mail-e", connection: "slot-e", thread: source, source,
+      title: "Choose the term", participant: "Morgan", debtor: "morgan@example.test", waiting_on: waitingOn,
+      fulfilment: "A payment term", quote: "Please choose a payment term.", document: null, promised_wording: null,
+      draft: { to: "morgan@example.test", subject: "Re: Terms", body: "Thirty days." } };
+    let domain: Record<string, unknown> = {};
+    async function apply(write: Promise<unknown>) {
+      await write;
+      const plan = await save.mock.calls.at(-1)![0].build({ ...coordinatorContext, currentDomainData: domain });
+      domain = plan.domainData;
+      return readTodoListState(domain).tasks;
+    }
+    let rows = await apply(TodoListPkmService.trackMail(persistence, finding));
+    const sent = { source: "ms1." + "z".repeat(32), at: "2026-12-04T10:00:00.000Z" };
+    rows = await apply(TodoListPkmService.updateMail(persistence, rows[0]!, { sent, ...change }));
+    return { rows, sent, again: async () => apply(TodoListPkmService.updateMail(persistence, rows[0]!, { sent: { at: "2026-12-04T11:00:00.000Z" } })) };
+  }
+
+  it("settles what the owner owed: the card goes straight to Done, the draft is gone, and the sent email is recorded", async () => {
+    const { rows, sent } = await sentFrom("owner");
+    expect(rows[0]).toMatchObject({ status: "done", mailFollowup: { sent, watching: false } });
+    expect(rows[0]!.mailFollowup!.draft).toBeUndefined();
+    expect(rows[0]!.completedAt).toBeTruthy();
+  });
+
+  it("keeps waiting when the owner chose to wait for the answer", async () => {
+    const { rows, sent } = await sentFrom("owner", { keepOpen: true });
+    expect(rows[0]).toMatchObject({ status: "pending", mailFollowup: { sent, watching: true } });
+  });
+
+  it("keeps a follow-up that asked someone for something waiting for them", async () => {
+    const { rows, sent } = await sentFrom("participant");
+    expect(rows[0]).toMatchObject({ status: "pending", mailFollowup: { sent, watching: true } });
+  });
+
+  it("is recorded once: a second confirmation changes nothing", async () => {
+    const { rows, sent, again } = await sentFrom("participant");
+    const after = await again();
+    expect(after[0]!.mailFollowup!.sent).toEqual(sent);
+    expect(after[0]!.revision).toBe(rows[0]!.revision);
+  });
+});

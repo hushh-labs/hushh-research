@@ -91,6 +91,12 @@ class InvitationRef(InvitationWindow):
         return self
 
 
+class InvitationDecision(InvitationRef):
+    """One invitation's decision, optionally with the openings on a chosen local day."""
+
+    opening_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
 class InvitationReply(InvitationRef):
     response_status: Literal["accepted", "declined", "tentative"]
     reason: str = Field(default="", max_length=500)
@@ -255,6 +261,8 @@ def _availability(raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(item, dict)
     ]
     state = raw.get("state") if raw.get("state") in {"free", "busy", "unknown"} else "unknown"
+    # The next few openings, or every opening on the one day the owner chose.
+    day = isinstance(raw.get("openings_date"), str)
     return {
         "state": state,
         "complete": raw.get("complete") is True,
@@ -264,11 +272,20 @@ def _availability(raw: dict[str, Any]) -> dict[str, Any]:
             {"start_at": str(item["start_at"]), "end_at": str(item["end_at"])}
             for item in raw.get("suggested_openings") or []
             if isinstance(item, dict) and item.get("start_at") and item.get("end_at")
-        ][:3],
+        ][: 20 if day else 3],
+        **(
+            {
+                "openings_date": raw["openings_date"][:10],
+                "openings_complete": raw.get("openings_complete") is True,
+                "openings_limited": raw.get("openings_limited") is True,
+            }
+            if day
+            else {}
+        ),
     }
 
 
-async def run_invitation_decision(ref: InvitationRef, **door: Any) -> dict[str, Any]:
+async def run_invitation_decision(ref: InvitationDecision, **door: Any) -> dict[str, Any]:
     owner = await _admit(door)
     calendar, schedule = _schedule()
     try:
@@ -276,7 +293,11 @@ async def run_invitation_decision(ref: InvitationRef, **door: Any) -> dict[str, 
         snapshot = await _snapshot(schedule, owner, ref)
         calendar_id, event_id = _provider_ids(snapshot, owner, held.account_subject, ref.id)
         decided = await schedule.invitation_decision(
-            user_id=owner, event_id=event_id, calendar_id=calendar_id, time_zone=ref.time_zone
+            user_id=owner,
+            event_id=event_id,
+            calendar_id=calendar_id,
+            time_zone=ref.time_zone,
+            opening_date=ref.opening_date,
         )
         await _admit(door)
         calendar.connections.require_current()
@@ -619,7 +640,7 @@ def _act_route(path: str, model: type[BaseModel], run: Any) -> None:
 
 
 _read_route("/calendar/invitations", InvitationWindow, run_invitations)
-_read_route("/calendar/invitations/decision", InvitationRef, run_invitation_decision)
+_read_route("/calendar/invitations/decision", InvitationDecision, run_invitation_decision)
 _read_route("/calendar/invitations/draft", InvitationDraft, run_invitation_draft)
 _act_route("/actions/calendar/invitation-response", InvitationReply, run_invitation_reply)
 _act_route("/actions/calendar/invitation-offer", InvitationOffer, run_invitation_offer)

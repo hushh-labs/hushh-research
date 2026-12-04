@@ -899,7 +899,11 @@ def get_location_sms_contacts(
     return {
         "smsContactUserIds": ids,
         "recipients": service.list_verified_recipients(
-            owner_user_id=owner, user_ids=ids, limit=max(1, len(ids))
+            owner_user_id=owner,
+            user_ids=ids,
+            limit=max(1, len(ids)),
+            _preverified_active_ids=frozenset(ids),
+            include_recommendations=False,
         )
         if ids
         else [],

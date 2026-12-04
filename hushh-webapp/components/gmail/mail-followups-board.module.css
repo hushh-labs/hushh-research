@@ -152,39 +152,48 @@
 .listRow:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; border-radius: 12px; }
 .listTitle { font-size: 16px; line-height: 21px; font-weight: 600; letter-spacing: -0.01em; }
 .listLine { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
-/* All the conversations in a column share one surface, with a hairline between them. */
+/* Every conversation is its own floating card: its own border, rounded corners and soft shadow, with
+   the same gap between cards in every column. Nothing is shared between them. */
 .stack {
   display: grid;
-  gap: 0;
+  gap: 12px;
   min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--app-card-border-standard);
-  border-radius: 20px;
-  background: var(--app-card-surface-default-solid);
-  box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -22px rgb(16 24 40 / 0.24);
 }
 .card {
   display: grid;
+  grid-template-rows: auto auto 1fr auto auto;
   gap: 2px;
   min-width: 0;
-  padding: 14px 16px 6px;
-  background: transparent;
+  padding: 14px 16px 10px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 20px;
+  background: var(--app-card-surface-default-solid);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 12px 24px -20px rgb(16 24 40 / 0.22);
   overflow-wrap: anywhere;
 }
-.card + .card { border-top: 1px solid var(--app-card-border-standard); }
 .eyebrow {
+  overflow: hidden;
   color: var(--app-secondary-label);
   font-size: 12px;
   line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+/* Titles take up to two lines and every card reserves them, so cards line up across columns. */
 .cardTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-height: 44px;
   margin: 0;
-  font-size: 16px;
-  line-height: 21px;
+  overflow: hidden;
+  font-size: 17px;
+  line-height: 22px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 .reason {
+  min-height: 57px;
   margin: 2px 0 0;
   color: var(--app-secondary-label);
   font-size: 14px;
@@ -195,6 +204,7 @@
   overflow: hidden;
 }
 .meta {
+  min-height: 16px;
   margin-top: 2px;
   color: var(--app-secondary-label);
   font-size: 12px;
@@ -217,6 +227,7 @@
   font-size: 15px;
   cursor: pointer;
   color: var(--app-accent);
+  white-space: nowrap;
 }
 .action {
   padding-inline: 16px;
@@ -240,7 +251,7 @@
 }
 .empty {
   margin: 0;
-  padding: 18px 16px;
+  padding: 18px 4px;
   color: var(--app-secondary-label);
   font-size: 14px;
   line-height: 19px;
