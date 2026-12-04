@@ -353,15 +353,17 @@ export function PersonalWikiPanel({
         setDocTarget({ kind: "wiki", page: cachedPage });
       }
       if (unavailable) return;
-      void act(
-        async () => {
+      void (async () => {
+        try {
           const detail = await FilesService.wikiPage(pageId, activeSignal);
           activeSignal.throwIfAborted();
           setDocTarget({ kind: "wiki", page: detail });
-        },
-        "Note opened",
-        false,
-      );
+        } catch {
+          if (!activeSignal.aborted) {
+            setLoadError("Could not open note. Try again.");
+          }
+        }
+      })();
     },
     [act, getActiveSignal, ownerId, unavailable, vaultKey],
   );
@@ -495,7 +497,7 @@ export function PersonalWikiPanel({
           />
         </div>
 
-        <div className="flex shrink-0 items-center gap-2.5">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
           <input
             ref={importInputRef}
             type="file"

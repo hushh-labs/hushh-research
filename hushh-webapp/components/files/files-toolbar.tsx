@@ -25,11 +25,13 @@ type FilesToolbarProps = {
   onTrash: () => void;
   onSettings: () => void;
   onActivity: () => void;
-  onWiki: () => void;
   onRefresh: () => void;
   onUpload: () => void;
   onNewFolder: () => void;
   onQuery: (query: string) => void;
+  selectMode?: boolean;
+  canSelect?: boolean;
+  onToggleSelectMode?: () => void;
 };
 export function FilesToolbar({
   folders,
@@ -43,11 +45,13 @@ export function FilesToolbar({
   onTrash,
   onSettings,
   onActivity,
-  onWiki,
   onRefresh,
   onUpload,
   onNewFolder,
   onQuery,
+  selectMode = false,
+  canSelect = false,
+  onToggleSelectMode,
 }: FilesToolbarProps) {
   return (
     <div className="space-y-2.5">
@@ -98,6 +102,19 @@ export function FilesToolbar({
           </div>
         </nav>
         <div className="-mr-1 flex shrink-0 items-center gap-0.5">
+          {canSelect && onToggleSelectMode ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              onClick={onToggleSelectMode}
+              disabled={loading || locked}
+              aria-pressed={selectMode}
+              className="h-8 rounded-full px-2.5 text-[12.5px] font-medium text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]"
+            >
+              {selectMode ? "Done" : "Edit"}
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             size="icon-touch"
@@ -120,12 +137,6 @@ export function FilesToolbar({
                 disabled: locked,
               },
               {
-                id: "wiki",
-                label: "Personal wiki",
-                onSelect: onWiki,
-                disabled: loading || locked || blocked,
-              },
-              {
                 id: "trash",
                 label: trash ? "All files" : "Trash",
                 onSelect: onTrash,
@@ -142,11 +153,11 @@ export function FilesToolbar({
             aria-hidden="true"
           />
           <Input
-            aria-label="Search loaded files"
-            placeholder="Search this page"
+            aria-label="Search files and wiki"
+            placeholder="Search files and wiki"
             value={query}
             onChange={(e) => onQuery(e.target.value)}
-            className="h-10 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-10 pr-4 text-[14px] shadow-none"
+            className="h-10 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-10 pr-4 text-[16px] shadow-none sm:text-[14px]"
           />
         </div>
         <div className="ms-auto flex shrink-0 items-center gap-1.5">
