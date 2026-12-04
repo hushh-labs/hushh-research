@@ -630,8 +630,12 @@ def test_welcome_unsubscribe_multipart_form_data_and_plg_isolation_controls(
     assert prod_exc.value.status_code == 404
 
 
+@pytest.mark.parametrize(
+    "initial_attempt_opt_out", [False, True], ids=["new-enrollment", "attempt-opt-out"]
+)
 def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_later_reoptin(
     monkeypatch: pytest.MonkeyPatch,
+    initial_attempt_opt_out: bool,
 ) -> None:
     """Regression for Finding 2: welcome token revokes post-claim DB enrollment and spares re-opt-in."""
     import re
@@ -679,6 +683,32 @@ def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_la
         "attempt": None,
         "epoch": {"generation": uuid4()},
     }
+    if initial_attempt_opt_out:
+        state["mkt"] = {
+            "user_id": owner_id,
+            "user_hash": owner_hash,
+            "enabled": True,
+            "frequency": "weekly",
+            "revision": 1,
+            "generation": uuid4(),
+            "disclosure_version": marketing_preferences.DISCLOSURE_VERSION,
+            "email_hash": marketing_preferences._email_hash("subsecond@hushh.ai"),
+            "consent_at": db_clock["now"],
+            "chosen_at": db_clock["now"],
+        }
+        state["attempt"] = {
+            "user_id": owner_id,
+            "user_hash": owner_hash,
+            "enabled": False,
+            "delivery_blocked": False,
+            "revision": 2,
+            "generation": uuid4(),
+            "activity_generation": state["epoch"]["generation"],
+            "email_hash": marketing_preferences._email_hash("subsecond@hushh.ai"),
+            "consent_at": db_clock["now"],
+            "chosen_at": db_clock["now"],
+        }
+    initial_attempt_preference = dict(state["attempt"]) if state["attempt"] is not None else None
 
     class FakeTx:
         async def __aenter__(self):
@@ -890,7 +920,10 @@ def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_la
     )
     assert result["status"] == "sent"
     assert state["mkt"] is not None and state["mkt"]["enabled"] is True
-    assert state["attempt"] is not None and state["attempt"]["enabled"] is True
+    assert state["attempt"] is not None
+    assert state["attempt"]["enabled"] is (not initial_attempt_opt_out)
+    if initial_attempt_opt_out:
+        assert state["attempt"] == initial_attempt_preference
 
     mime = message_from_bytes(sent_envelopes[0], policy=email_default_policy)
     list_unsub = str(mime["List-Unsubscribe"])
