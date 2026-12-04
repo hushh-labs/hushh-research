@@ -424,11 +424,19 @@ class BrowserTaskRuntime:
                 task.revision += 1
                 await self._checkpoint(task)
                 return self._owner_snapshot(task)
+            prior_goal = task.request.goal if task.request is not None else None
             prior_origins = task.request.allowed_origins if task.request is not None else ()
             merged_origins = tuple(dict.fromkeys((*prior_origins, *request.allowed_origins)))[:20]
             next_request = request.model_copy(
                 update={"allowed_origins": merged_origins, "start_paused": False}
             )
+            if prior_goal is not None and prior_goal != next_request.goal:
+                # Owner explicitly steered the live session with a new chat goal;
+                # release the previous cached ADK model goal context so follow-up
+                # turns never trip BROWSER_PROCESSING_TERMS_MISMATCH.
+                release_fn = getattr(self._model, "release_task", None)
+                if callable(release_fn):
+                    await release_fn(task.binding)
             task.request = next_request
             task.processing = BrowserModelProcessing(
                 information=BrowserInformation(self._source, task.consent),
@@ -533,7 +541,9 @@ class BrowserTaskRuntime:
                     task, phase="unavailable", code="BROWSER_TASK_DELIVERY_UNCONFIRMED"
                 )
         if starting is not None:
-            await asyncio.wait({starting}, timeout=0.15)
+            # Wait briefly for initial browser boot and first page settlement
+            # rather than returning prematurely at 150ms before the page loads.
+            await asyncio.wait({starting}, timeout=2.5)
             if starting.done():
                 await starting
         return self._owner_snapshot(task)

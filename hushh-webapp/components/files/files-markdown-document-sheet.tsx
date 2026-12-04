@@ -11,6 +11,10 @@ import {
 } from "react";
 
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
+import {
+  extractLeadingTldr,
+  filterNonDuplicateWikiClaims,
+} from "@/lib/files/wiki/canonical-autowriter";
 import { NativeFeatureBack, NativeFeaturePage } from "@/components/app-ui/native-feature-page";
 import {
   Check,
@@ -239,17 +243,11 @@ export function FilesMarkdownDocumentSheet({
     if (target.kind === "wiki") {
       const parts: string[] = [];
       if (draftTitle.trim()) parts.push(`# ${draftTitle.trim()}`);
-      if (
-        draftSummary.trim() &&
-        !isSummaryDuplicateOfBody(draftSummary, draftBody)
-      ) {
-        parts.push(`> ${draftSummary.trim()}`);
-      }
       if (draftBody.trim()) parts.push(draftBody.trim());
       return parts.join("\n\n");
     }
     return draftBody;
-  }, [target, draftTitle, draftSummary, draftBody]);
+  }, [target, draftTitle, draftBody]);
 
   const sourceLines = useMemo(() => {
     const raw =
@@ -504,7 +502,24 @@ export function FilesMarkdownDocumentSheet({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
           {mode === "preview" ? (
-            <div className="space-y-5">
+            <div className="space-y-4">
+              {(() => {
+                const tldrText =
+                  target.kind === "wiki"
+                    ? extractLeadingTldr(draftSummary, draftBody)
+                    : null;
+                return tldrText && !isSummaryDuplicateOfBody(tldrText, draftBody) ? (
+                  <div
+                    data-testid="files-md-tldr-card"
+                    className="rounded-2xl border border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent-tint)]/55 px-3.5 py-2.5 text-[13px] leading-[1.5] text-foreground"
+                  >
+                    <span className="mr-1.5 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+                      TLDR
+                    </span>
+                    <span>{tldrText}</span>
+                  </div>
+                ) : null;
+              })()}
               {isFileNonMarkdown ? (
                 <pre className="whitespace-pre-wrap break-words rounded-xl bg-[color:var(--agent-md-well)] p-4 font-mono text-xs leading-relaxed">
                   {draftBody}
@@ -515,7 +530,18 @@ export function FilesMarkdownDocumentSheet({
                 <p className="text-sm text-muted-foreground">This document is empty.</p>
               )}
 
-              {target.kind === "wiki" && activeClaims.length > 0 ? (
+              {(() => {
+                if (target.kind !== "wiki" || activeClaims.length === 0) {
+                  return null;
+                }
+                const distinctIds = new Set(
+                  filterNonDuplicateWikiClaims(
+                    activeClaims,
+                    draftBody,
+                    formatPlainFactText,
+                  ).map((claim) => claim.claimId),
+                );
+                return (
                 <details
                   data-testid="wiki-saved-facts-disclosure"
                   className="group rounded-2xl border border-[color:var(--app-card-border-standard)] bg-foreground/[0.02] transition-colors"
@@ -535,16 +561,19 @@ export function FilesMarkdownDocumentSheet({
                   <div className="divide-y divide-[color:var(--app-separator)] border-t border-[color:var(--app-separator)]">
                     {activeClaims.map((claim) => {
                       const cleanStatement = formatPlainFactText(claim.statement);
+                      const showStatement = distinctIds.has(claim.claimId);
                       return (
                         <div
                           key={claim.claimId}
                           className="flex items-center justify-between gap-3 px-3.5 py-2.5"
                         >
                           <div className="min-w-0 flex-1">
-                            <p className="line-clamp-2 text-[13px] font-medium leading-[18px] text-foreground">
-                              {cleanStatement}
-                            </p>
-                            <p className="mt-0.5 truncate text-[11.5px] leading-4 text-muted-foreground">
+                            {showStatement ? (
+                              <p className="line-clamp-2 text-[13px] font-medium leading-[18px] text-foreground">
+                                {cleanStatement}
+                              </p>
+                            ) : null}
+                            <p className={cn("truncate text-[11.5px] leading-4 text-muted-foreground", showStatement && "mt-0.5")}>
                               {claim.origins.length > 0
                                 ? `From ${claim.origins.join(", ")}`
                                 : `Recorded ${claim.observedAt}`}
@@ -574,7 +603,8 @@ export function FilesMarkdownDocumentSheet({
                     })}
                   </div>
                 </details>
-              ) : null}
+                );
+              })()}
             </div>
           ) : mode === "source" ? (
             <div className="space-y-3">
@@ -627,11 +657,12 @@ export function FilesMarkdownDocumentSheet({
                   </div>
                   <div className="space-y-1">
                     <label htmlFor="wiki-note-summary" className="text-xs font-medium">
-                      Summary
+                      TLDR
                     </label>
                     <Input
                       id="wiki-note-summary"
                       aria-label="Summary"
+                      placeholder="One-line TLDR shown at the top of this note"
                       value={draftSummary}
                       disabled={saving || busy}
                       onChange={(event) => setDraftSummary(event.target.value)}
@@ -698,13 +729,23 @@ export function FilesMarkdownDocumentSheet({
                 className="min-h-[18rem] flex-1 font-mono text-xs leading-relaxed"
               />
 
-              {target.kind === "wiki" && activeClaims.length > 0 ? (
+              {(() => {
+                const distinctClaims =
+                  target.kind === "wiki"
+                    ? filterNonDuplicateWikiClaims(
+                        activeClaims,
+                        draftBody,
+                        formatPlainFactText,
+                      )
+                    : [];
+                if (target.kind !== "wiki" || distinctClaims.length === 0) return null;
+                return (
                 <details className="rounded-xl border px-3 py-2 text-xs">
                   <summary className="cursor-pointer font-medium">
-                    Saved facts ({activeClaims.length})
+                    Additional tracked facts ({distinctClaims.length})
                   </summary>
                   <div className="mt-2 space-y-2">
-                    {activeClaims.map((claim) => {
+                    {distinctClaims.map((claim) => {
                       const cleanStatement = formatPlainFactText(claim.statement);
                       return (
                       <div key={claim.claimId} className="flex items-center justify-between gap-2">
@@ -739,7 +780,8 @@ export function FilesMarkdownDocumentSheet({
                     })}
                   </div>
                 </details>
-              ) : null}
+                );
+              })()}
 
               <div className="flex items-center justify-between gap-2 border-t pt-3">
                 <Button

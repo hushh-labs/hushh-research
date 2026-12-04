@@ -122,7 +122,9 @@ class ConnectedBrowserExecutor:
                 {"request", "credential_proof"} if "credential_proof" in payload else {"request"},
             )
             self._requests += 1
-            if self._shutdown is not None or self._requests > 512:
+            # Modern e-commerce / SPA workflows routinely issue 200-400 fetches per
+            # page load; keep a bounded ceiling without breaking multi-step chains.
+            if self._shutdown is not None or self._requests > 2048:
                 raise BrowserRefused("BROWSER_STOPPED")
             request = BrowserRequest.model_validate_json(json.dumps(payload["request"]))
             if request.scope != self._scope:

@@ -624,7 +624,45 @@ class PlaywrightExecutor:
             await self._redirects.wait_for_document(
                 page, scope.remaining() * 1000 if scope is not None else timeout_ms
             )
+            # Bounded multi-signal page settlement so SPAs finish loading,
+            # hydrating, and painting before capturing the frame or returning
+            # next steps to the agent.
+            wait_load_fn = getattr(page, "wait_for_load_state", None)
+            if callable(wait_load_fn) and action.operation in {
+                "navigate",
+                "go_back",
+                "go_forward",
+                "open_web_browser",
+            }:
+                remaining_ms = scope.remaining() * 1000 if scope is not None else float(timeout_ms)
+                try:
+                    await wait_load_fn("load", timeout=min(4000.0, max(300.0, remaining_ms * 0.45)))
+                except Exception:
+                    pass
+                await asyncio.sleep(0.18)
+            elif action.operation in {"click", "keys"}:
+                await asyncio.sleep(0.12)
             await self._settle_requests()
+            eval_fn = getattr(page, "evaluate", None)
+            if callable(eval_fn) and action.operation in {
+                "navigate",
+                "go_back",
+                "go_forward",
+                "click",
+            }:
+                try:
+                    await asyncio.wait_for(
+                        eval_fn(
+                            "() => Promise.race(["
+                            "  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve())"
+                            "    .then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))),"
+                            "  new Promise(r => setTimeout(r, 320))"
+                            "])"
+                        ),
+                        timeout=0.45,
+                    )
+                except Exception:
+                    pass
             if self._active_tab_id is not None:
                 title_fn = getattr(page, "title", None)
                 if callable(title_fn):

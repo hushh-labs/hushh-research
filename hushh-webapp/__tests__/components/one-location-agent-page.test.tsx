@@ -6587,8 +6587,8 @@ describe("OneLocationAgentPage", () => {
       expect.objectContaining({ avatarUrl: staleGrant.ownerPhotoUrl, displayName: staleGrant.ownerDisplayName }),
     );
     liveMap.mockRestore();
-    expect(mapPreview.getAttribute("src")).toContain(
-      "https://www.google.com/maps?q=28.613900%2C77.209000",
+    expect(mapPreview.getAttribute("data-map-query")).toBe(
+      "28.613900,77.209000",
     );
     expect(mapPreview.parentElement).toHaveClass(
       "h-[clamp(208px,56vw,304px)]",

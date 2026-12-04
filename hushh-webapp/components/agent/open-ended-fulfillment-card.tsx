@@ -211,7 +211,7 @@ function buildFallbackFulfillmentSurface(
           component: "SurfaceCard",
           title: `Choose how to fulfill for ${requester}`,
           subtitle:
-            "Select a file from Private Files above, upload any file from this device, or fetch one with Confidential Sandbox Browser.",
+            "Select a file from Private Files above, upload any file from this device, or fetch one with the Browser.",
           capabilityAccent: "consent",
           children: ["details", "actions"],
         },
@@ -817,7 +817,7 @@ export function OpenEndedOwnerFulfillmentCard({
       if (intent === "open_confidential_browser_task") {
         setBrowserFetchLaunched(true);
         onLaunchBrowserPrompt?.(
-          `Open the Confidential Sandbox Browser to help me fetch my latest ${institution} brokerage statement PDF for "${request.question}" and save it into my Private Files.`,
+          `Open the Browser to help me fetch my latest ${institution} brokerage statement PDF for "${request.question}" and save it into my Private Files.`,
         );
         return;
       }

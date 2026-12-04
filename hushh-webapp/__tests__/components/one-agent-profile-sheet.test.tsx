@@ -181,7 +181,7 @@ const session = () => useChatOnboardingSession.getState();
 const lines = (row: HTMLElement) =>
   [...row.querySelectorAll('[data-slot="settings-row-description"] > span')].map(line => line.textContent);
 const openProfileTab = () =>
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Profile" }), { button: 0, ctrlKey: false });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Approvals" }), { button: 0, ctrlKey: false });
 const mirrorStatus = () => within(screen.getByTestId("live-mirror-status"));
 
 describe("One agent profile feed preview", () => {
@@ -463,9 +463,9 @@ describe("One agent profile feed preview", () => {
     const binding = pane.dataset.context;
     expect(screen.getByRole("heading", { name: "Love" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Activity" })).toBeInTheDocument();
-    expect(screen.getAllByRole("tab").map(tab => tab.textContent?.trim())).toEqual(["Activity", "Tasks", "Profile"]);
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent?.trim())).toEqual(["Activity", "Tasks", "Approvals"]);
     expect(await screen.findByTestId("one-activity-workspace")).toBeInTheDocument();
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Profile" }), { button: 0, ctrlKey: false });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Approvals" }), { button: 0, ctrlKey: false });
     expect(await screen.findByRole("link", { name: "Open Memory" })).toHaveAttribute("href", "/one/pkm");
     expect(screen.getByRole("heading", { name: "Live memory" })).toBeInTheDocument();
     expect(screen.getByTestId("native-one-pane")).toBe(pane);
@@ -692,7 +692,7 @@ describe("One agent profile feed preview", () => {
     expect(mocks.loadTasks).not.toHaveBeenCalled();
     view.rerender(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
     expect(mocks.loadTasks).not.toHaveBeenCalled();
-    expect(screen.getAllByRole("tab").map(tab => tab.textContent?.trim())).toEqual(["Activity", "Tasks", "Profile"]);
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent?.trim())).toEqual(["Activity", "Tasks", "Approvals"]);
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Tasks" }), { button: 0, ctrlKey: false });
     expect(await screen.findByText("Anytime task")).toBeInTheDocument();
     expect(screen.getByText("Tomorrow task")).toBeInTheDocument();
@@ -701,5 +701,27 @@ describe("One agent profile feed preview", () => {
     expect(screen.queryByRole("link", { name: /Open To-do List/i })).toBeNull();
     expect(mocks.close).not.toHaveBeenCalled();
     expect(mocks.push).not.toHaveBeenCalled();
+  });
+
+  it("filters passive human section_opened navigation events out of agent Activity while retaining automated sync events", async () => {
+    const {
+      attachLiveActivityStore,
+      clearLiveActivity,
+      recordLiveActivity,
+    } = await import("@/lib/pkm/live-activity/live-activity-journal");
+    clearLiveActivity();
+    const detach = attachLiveActivityStore({ userId: "viewer", vaultKey: "fixture-key" });
+    try {
+      recordLiveActivity({ kind: "section_opened", subject: "mail" });
+      recordLiveActivity({ kind: "connector_synced", subject: "gmail", quantity: 3 });
+
+      render(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
+      const activity = await screen.findByTestId("one-activity-workspace");
+      expect(activity.textContent).not.toMatch(/Opened Mail/i);
+      expect(activity.textContent).not.toMatch(/\bWorkspace\b/);
+    } finally {
+      detach();
+      clearLiveActivity();
+    }
   });
 });

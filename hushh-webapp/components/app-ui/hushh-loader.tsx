@@ -113,7 +113,7 @@ export function HushhLoader({
       aria-atomic="true"
       className={cn(loaderVariants({ variant }), className)}
     >
-      <div className="inline-flex items-center gap-2 rounded-full border border-foreground/[0.07] bg-foreground/[0.035] px-3.5 py-1.5 backdrop-blur-md dark:border-white/[0.1] dark:bg-white/[0.05]">
+      <div className="inline-flex items-center gap-2 rounded-full border border-foreground/[0.07] bg-foreground/[0.045] px-3.5 py-1.5 dark:border-white/[0.1] dark:bg-white/[0.06]">
         <span
           aria-hidden="true"
           className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"

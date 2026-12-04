@@ -279,4 +279,26 @@ describe("google native connect", () => {
     }
     expect(nativeOpen).toHaveBeenCalledTimes(3);
   });
+
+  it('proceeds on iOS native when Firebase auth lives only in Capacitor SDK (JS currentUser is empty) and still fences mid-flight account changes', async () => {
+    // Simulate Capacitor iOS native session: validated principal is published,
+    // while web firebase/auth `auth.currentUser` is empty/unpopulated.
+    owner.uid = '' as string;
+    publishValidatedAuthSessionPrincipal({ firebaseUid: 'ios-native-uid', ownerId: 'ios-native-uid', accountGeneration: 0 });
+    const openAuthSession = vi.fn().mockRejectedValueOnce(new Error('SIGN_IN_CANCELLED'));
+    await expect(
+      connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession }),
+    ).resolves.toEqual({ ok: false, code: 'SIGN_IN_CANCELLED' });
+    expect(openAuthSession).toHaveBeenCalledOnce();
+
+    // If the native session changes/signs out during the OAuth sheet, fail closed with POD_OWNER_CHANGED.
+    const openWithSignOut = vi.fn(async (authUrl: string, redirectUri: string) => {
+      const state = new URL(authUrl).searchParams.get('state')!;
+      publishValidatedAuthSessionPrincipal(null);
+      return `${redirectUri}?code=test-code&state=${encodeURIComponent(state)}`;
+    });
+    await expect(
+      connectGoogleConnector('gmail', { platform: 'ios', vaultOwnerCapability: CAPABILITY, openAuthSession: openWithSignOut }),
+    ).resolves.toEqual({ ok: false, code: 'POD_OWNER_CHANGED' });
+  });
 });

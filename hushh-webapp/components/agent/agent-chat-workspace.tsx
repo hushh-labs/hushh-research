@@ -412,6 +412,7 @@ import {
   requestAgentConversationStop,
 } from "@/lib/agent/agent-voice-settings";
 import {
+  isBottomChromeTouchActive,
   onContentScroll as onKaiBottomChromeScroll,
   snapKaiBottomChromeVisible,
 } from "@/lib/navigation/kai-bottom-chrome-visibility";
@@ -914,7 +915,13 @@ export function syncHeaderScrollCompaction(
   options?: { reset?: boolean },
 ) {
   if (!scroller) return;
-  const scrollTop = Math.max(0, scroller.scrollTop);
+  const hasMeasuredBounds = scroller.scrollHeight > 0 && scroller.clientHeight > 0;
+  const maxScrollTop = hasMeasuredBounds
+    ? Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+    : Number.POSITIVE_INFINITY;
+  // Clamp iOS WKWebView elastic top (< 0) and bottom (> maxScrollTop) overscroll
+  // so rubber-band rebound never yanks the header character/pill back out.
+  const scrollTop = Math.min(maxScrollTop, Math.max(0, scroller.scrollTop));
   let state = options?.reset
     ? undefined
     : headerScrollCompactionStates.get(scroller);
@@ -964,7 +971,7 @@ export function syncHeaderScrollCompaction(
       state.identityEl = state.headerEl?.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]') ?? null;
     }
 
-    if (scrollTop <= HEADER_SCROLLED_TOP_PX) {
+    if ((hasMeasuredBounds && maxScrollTop < 48) || scrollTop <= HEADER_SCROLLED_TOP_PX) {
       state.lastScrollTop = scrollTop;
       state.progress = 0;
       state.direction = -1;
@@ -1024,15 +1031,16 @@ export function syncHeaderScrollCompaction(
         }, HEADER_SETTLE_TRANSITION_MS);
       }
       window.clearTimeout(activeState.settleTimer);
-      if (!settling && p > 0.02 && p < 0.98) {
+      if (!settling && !isBottomChromeTouchActive() && p > 0.02 && p < 0.98) {
         activeState.settleTimer = window.setTimeout(() => {
           activeState.settleTimer = 0;
+          if (isBottomChromeTouchActive()) return;
           const cur = activeState.progress;
           if (cur <= 0.02 || cur >= 0.98) return;
           activeState.progress =
             activeState.direction > 0 ? (cur >= 0.25 ? 1 : 0) : (cur <= 0.75 ? 0 : 1);
           flush(true);
-        }, HEADER_SETTLE_IDLE_MS);
+        }, Math.max(HEADER_SETTLE_IDLE_MS, 220));
       }
     }
   };
@@ -2720,7 +2728,7 @@ export function AgentChatWorkspace({
       return null;
     }
     if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.livePresence === "waking") {
-      return "waking" as const;
+      return null;
     }
     if (chatWake.livePresence === "gone") {
       return "warning" as const;
@@ -11475,7 +11483,9 @@ export function AgentChatWorkspace({
       // The full-height drawer owns Close at the same leading header slot as
       // the underlying opener. It translates with the panel, never the Chat.
       hideCloseButton={false}
-      closeControl={isHistoryDrawerOpen && onClose ? <NativeHistoryClose owner={renderedWorkspaceOwnerId}
+      // Keep NativeHistoryClose mounted across open and exit transitions so
+      // React never swaps to the fallback icon mid-slide (prevents X glitch).
+      closeControl={onClose ? <NativeHistoryClose owner={renderedWorkspaceOwnerId}
         context={`${chatChromeContext}:${agentSurface}`} onClose={onClose} stationary /> : undefined}
       surface={agentSurface}
       onClose={onClose}
@@ -12368,7 +12378,7 @@ export function AgentChatWorkspace({
                     aria-label="One's model"
                     aria-busy={modelPreferenceSaving || undefined}
                     title={`Running ${formatOwnerModelDisplayLabel(modelPreference.effective_provider, modelPreference.effective_model)}`}
-                    className="agent-chat-model-picker relative !h-11 !min-h-11 w-auto max-w-[7.5rem] shrink-0 gap-1.5 overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 py-0 text-[12px] font-medium leading-none text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] active:enabled:duration-0 hover:bg-[color:var(--app-shell-surface-bg-hover)] hover:text-foreground dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:hover:border-white/[0.2] lg:max-w-[9rem] xl:max-w-[13.5rem]"
+                    className="agent-chat-model-picker relative !h-9 !min-h-9 w-auto max-w-[7.5rem] shrink-0 gap-1.5 overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-2.5 py-0 text-[12px] font-medium leading-none text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] active:enabled:duration-0 hover:bg-[color:var(--app-shell-surface-bg-hover)] hover:text-foreground dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:hover:border-white/[0.2] lg:max-w-[9rem] xl:max-w-[13.5rem]"
                   >
                     <MaterialRipple variant="none" effect="fade" disableHover disabled={modelPreferenceSaving} />
                     {/* The verified catalog owns labels; Hydrogen preserves full brand denotation with a crisp compact narrow label. */}
@@ -12429,7 +12439,7 @@ export function AgentChatWorkspace({
                   if (next === "puppy") enterPuppySurface();
                   else setAgentSurface(next);
                 }} focusRef={agentSurfaceFocusRef}
-                className="agent-chat-surface-control flex h-11 w-[94px] shrink-0 items-center justify-center sm:w-[116px]">
+                className="agent-chat-surface-control flex h-11 w-[84px] shrink-0 items-center justify-center sm:w-[112px]">
               <SegmentedControl
                 selectedButtonRef={agentSurfaceFocusRef}
                 variant="sliding"
@@ -12467,7 +12477,7 @@ export function AgentChatWorkspace({
                 variant="avatar"
                 data-testid="profile-open-button"
                 aria-label="Open Profile"
-                className="!size-11"
+                className="!size-11 !border-0 !bg-transparent !shadow-none"
                 contentClassName="!size-11"
                 onPointerEnter={requestProfilePanePrewarm}
                 onFocus={requestProfilePanePrewarm}
@@ -12483,7 +12493,7 @@ export function AgentChatWorkspace({
                   requestProfilePaneOpen("tap", event.currentTarget);
                 }}
               >
-                <Avatar className="size-11">
+                <Avatar className="size-9 ring-1 ring-black/[0.08] dark:ring-white/[0.14]">
                   {userAvatarUrl ? (
                     <AvatarImage src={userAvatarUrl} alt="" />
                   ) : null}
@@ -12715,7 +12725,8 @@ export function AgentChatWorkspace({
                   // scrolling Chat up/down hides or reveals nav consistently,
                   // without a React render on each frame.
                   if (isCanonicalChatActive) {
-                    onKaiBottomChromeScroll(scrollTop);
+                    const clampedForChrome = Math.min(maxScrollTop, Math.max(0, scrollTop));
+                    onKaiBottomChromeScroll(clampedForChrome, maxScrollTop);
                   }
                 }
               }}
@@ -12728,7 +12739,7 @@ export function AgentChatWorkspace({
                 transcriptUserScrollRef.current = true;
               }}
               className={cn(
-                "h-full w-full touch-pan-y overflow-y-auto px-4 pt-5 [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5",
+                "h-full w-full touch-pan-y overscroll-y-contain overflow-y-auto px-4 pt-5 [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5",
                 "pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(5.5rem,var(--agent-chat-composer-stack-height,0px)+1.75rem)))] scroll-pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(5.5rem,var(--agent-chat-composer-stack-height,0px)+1.75rem)))] lg:px-6",
               )}
               tabIndex={0}

@@ -313,7 +313,7 @@ describe("private-agent chat shell contract", () => {
     const providers = read("app/providers.tsx");
 
     expect(workspace).toContain('data-agent-chat-route={isCanonicalChatRoute ? "root" : "embedded"}');
-    expect(workspace).toContain("onKaiBottomChromeScroll(scrollTop)");
+    expect(workspace).toContain("onKaiBottomChromeScroll(clampedForChrome, maxScrollTop)");
     expect(shell).toContain("agentBarHidden?: boolean");
     expect(shell).not.toContain("const agentBarVisible = !model.agentBarHidden");
     expect(shell).toContain("<AgentDockVoiceBoundary>");

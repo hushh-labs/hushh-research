@@ -73,8 +73,8 @@ export function humanizeConsentScope(scope: string | null | undefined): string {
   }
 
   if (normalized === "vault.owner") return "Full vault access";
-  if (normalized === "pkm.read") return "Personal Knowledge Model access";
-  if (normalized === "pkm.write") return "Personal Knowledge Model updates";
+  if (normalized === "pkm.read") return "Personal memory access";
+  if (normalized === "pkm.write") return "Personal memory updates";
 
   return mailDisplayLabel(normalized
     .replace(/[._]/g, " ")

@@ -361,6 +361,7 @@ export class ComputerUseTaskController {
     const waiting = new AbortController();
     this.inputWait = waiting;
     const deadline = Date.now() + 340_000;
+    let consecutiveReadErrors = 0;
     try {
       while (!this.disposed && !waiting.signal.aborted && Date.now() < deadline) {
         const current = this.state.snapshot;
@@ -378,7 +379,16 @@ export class ComputerUseTaskController {
           if (waiting.signal.aborted) finish();
         });
         if (waiting.signal.aborted || this.disposed) break;
-        const receipt = await this.transport.read(this.binding, waiting.signal);
+        let receipt: ComputerUseSnapshot;
+        try {
+          receipt = await this.transport.read(this.binding, waiting.signal);
+        } catch (err) {
+          if (waiting.signal.aborted || this.disposed) break;
+          consecutiveReadErrors += 1;
+          if (consecutiveReadErrors >= 4) throw err;
+          continue;
+        }
+        consecutiveReadErrors = 0;
         // An independent review response can win this read. Ignore an older
         // same-task observation, while retaining all binding checks in accept.
         if (sameComputerUseBinding(this.binding, receipt.binding)
