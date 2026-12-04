@@ -6,7 +6,7 @@ import { MailOverviewError, type OpenedOverviewMessage } from "@/lib/mail/mail-o
 import type { MailBrief } from "@/lib/mail/mail-brief-client";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
-import { MailFollowupsService, type DraftObligation } from "@/lib/services/mail-followups-service";
+import { MailFollowupsService, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import type { DraftRequest } from "./mail-brief";
 import { MailBriefPanel } from "./mail-brief-panel";
@@ -19,6 +19,8 @@ export type PrivateDraftRequest = {
   expectation: string;
   /** What One already worked out about this conversation, so the reply is written from it. */
   obligations: DraftObligation[];
+  /** The card's own verified finding, so recording the follow-up never needs a model. */
+  known?: KnownPromise;
 };
 
 type Mailbox = { account: string; connection: string; address: string };
@@ -122,7 +124,7 @@ export function PrivateMailOverview({
   );
 
   const draftInfo = useMemo(() => {
-    const map = new Map<string, { title: string; expectation: string; obligations: DraftObligation[] }>();
+    const map = new Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise }>();
     for (const item of session?.brief?.attention ?? []) {
       const open = item.obligations.filter((obligation) => obligation.status === "open");
       const lead = open.length ? open : item.obligations;
@@ -141,6 +143,19 @@ export function PrivateMailOverview({
           ...(obligation.due ? { due: obligation.due.label } : {}),
           status: obligation.status,
         })),
+        // The finding the brief already checked against the email, so the follow-up is recorded from it.
+        ...(() => {
+          const quote = (lead[0]?.evidence[0]?.quote ?? "").trim();
+          return lead[0] && quote.length >= 3
+            ? { known: {
+                kind: lead[0].kind,
+                title: lead[0].title.slice(0, 160),
+                reason: (lead[0].reason || lead[0].title).slice(0, 220),
+                quote: quote.slice(0, 500),
+                ...(lead[0].due?.date ? { due_date: lead[0].due.date } : {}),
+              } satisfies KnownPromise }
+            : {};
+        })(),
       });
     }
     for (const item of session?.brief?.updates ?? []) map.set(item.id, { title: item.title, expectation: `Thank them: ${item.title}`, obligations: [] });
@@ -165,6 +180,7 @@ export function PrivateMailOverview({
             title: info?.title ?? "Follow up",
             expectation: info?.expectation ?? "Reply to this message.",
             obligations: info?.obligations ?? [],
+            ...(info?.known ? { known: info.known } : {}),
           });
         }}
         onOpenReceipt={onOpenReceipt}

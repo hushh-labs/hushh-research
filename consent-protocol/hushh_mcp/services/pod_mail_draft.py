@@ -22,13 +22,15 @@ without it rather than invent one.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import re
 import time
 from collections import OrderedDict
 from datetime import datetime, timezone
 from email.utils import getaddresses, parseaddr
-from typing import Any
+from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -216,7 +218,17 @@ def draft_prompt(
 
 # -- the answer ----------------------------------------------------------------------------------
 
-_PLACEHOLDER = re.compile(r"\[[^\]\n]{1,60}\]")
+_PLACEHOLDER = re.compile(r"\[[^\]\n]{1,60}\]|\b(?:TBD|TBC|XXX+)\b|_{3,}")
+_NUMBER = re.compile(r"\d[\d,.:/]*\d|\d")
+_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_LINK = re.compile(r"https?://[^\s)>\]]+", re.IGNORECASE)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+_PHRASE = re.compile(r"[^\W\d_]+(?: [^\W\d_]+){0,2}")
+_NAME = re.compile(r"[^\W\d_]+(?:[ .'\-][^\W\d_]+)*\.?")
+
+# A default reply is a few short sentences. Longer than this is sent back to be shortened.
+MAX_REPLY_CHARS = 600
+MAX_NAME_CHARS = 60
 
 
 class ReplySuggestion(BaseModel):
@@ -236,8 +248,40 @@ class ReplyDraft(BaseModel):
     missing_details: list[str] = Field(default_factory=list, max_length=3)
 
 
+def clean_person_name(value: Any) -> str | None:
+    """A name fit to sign with: letters, spaces and . ' - only, never an address, id or number.
+
+    A name typed in lower or upper case is shown in ordinary capitals. Anything else is refused, so
+    the sign-off is either the person's real name or nothing.
+    """
+    text = " ".join(str(value or "").split())
+    if not text or len(text) > MAX_NAME_CHARS or not _NAME.fullmatch(text):
+        return None
+    return text.title() if text == text.lower() or text == text.upper() else text
+
+
+def sign_off(closing: str, name: str | None) -> str:
+    """The sign-off phrase the model chose, then the verified name, or nothing when no name is known.
+
+    The model supplies only the phrase. It never writes the name, so it cannot sign as someone else
+    or guess one; and a sign-off with no name under it is left out rather than left hanging.
+    """
+    if not name:
+        return ""
+    phrase = next(
+        (line.strip() for line in str(closing or "").splitlines() if line.strip()), ""
+    ).rstrip(",.! ")
+    if (
+        not _PHRASE.fullmatch(phrase)
+        or phrase.casefold() in name.casefold().split()
+        or phrase.casefold().startswith(name.casefold())
+    ):
+        phrase = "Best regards"
+    return f"{phrase},\n{name}"
+
+
 def assemble(greeting: str, body: str, closing: str) -> str:
-    """Greeting, body and closing as paragraphs. Spacing is code's, never left to the model."""
+    """Greeting, body and sign-off as paragraphs. Spacing is code's, never left to the model."""
     parts = [
         "\n".join(line.rstrip() for line in part.strip().splitlines())
         for part in (greeting, body, closing)
@@ -250,26 +294,183 @@ def has_placeholder(text: str) -> bool:
     return bool(_PLACEHOLDER.search(text))
 
 
-def reply_parts(answer: dict[str, Any]) -> dict[str, Any]:
+def _fact_tokens(text: str) -> set[str]:
+    found = {m.group(0).rstrip(".,:/") for m in _NUMBER.finditer(text)}
+    found |= {m.group(0).casefold() for m in _ADDRESS.finditer(text)}
+    found |= {m.group(0).rstrip(".,").casefold() for m in _LINK.finditer(text)}
+    return {token for token in found if token}
+
+
+def _parts(token: str) -> set[str]:
+    return {token, *(piece for piece in re.split(r"[,.:/]", token) if piece)}
+
+
+def ungrounded(text: str, known: str) -> list[str]:
+    """Numbers, addresses and links in `text` that nothing the model was shown contains.
+
+    A number counts as shown when the conversation holds it whole or as a part of a longer figure
+    (10 in 10:00), so ordinary rewording is never flagged but a made-up figure is.
+    """
+    shown: set[str] = set()
+    for token in _fact_tokens(known):
+        shown |= _parts(token)
+    lowered = known.casefold()
+    loose = []
+    for token in _fact_tokens(text):
+        if "@" in token or token.startswith("http"):
+            if token not in lowered:
+                loose.append(token)
+        elif not _parts(token) <= shown:
+            loose.append(token)
+    return sorted(loose)
+
+
+def _drop_sentences_with(text: str, tokens: list[str]) -> str:
+    kept = [
+        part
+        for part in _SENTENCE.split(text)
+        if not any(token.casefold() in part.casefold() for token in tokens)
+    ]
+    return " ".join(kept).strip()
+
+
+def reply_parts(
+    answer: dict[str, Any], *, name: str | None = None, known: str = ""
+) -> dict[str, Any]:
     """The default reply and its suggestions, each a whole reply the owner can edit.
 
-    A suggestion that repeats the default, repeats another, or carries a bracketed placeholder is
-    left out. A default that carries one is refused, never shown.
+    `problems` lists what must be repaired before the owner sees it: a placeholder, a reply that is
+    longer than a few short sentences, or a number, address or link that the conversation does not
+    contain. A suggestion that repeats the default, repeats another, carries a placeholder or states
+    a fact the conversation does not hold is left out. The name under the sign-off is the verified
+    one, or no sign-off at all.
     """
     parsed = ReplyDraft.model_validate(answer)
-    body = assemble(parsed.greeting, parsed.body, parsed.closing)
+    closing = sign_off(parsed.closing, name)
+    body = assemble(parsed.greeting, parsed.body, closing)
+    problems: list[str] = []
     if has_placeholder(body):
-        raise ValueError("placeholder")
+        problems.append("placeholder")
+    if len(parsed.body) > MAX_REPLY_CHARS:
+        problems.append("too_long")
+    loose = ungrounded(parsed.body, known) if known else []
+    if loose:
+        problems.append("ungrounded:" + ",".join(loose[:6]))
     seen = {body}
     suggestions: list[dict[str, str]] = []
     for item in parsed.suggestions:
-        text = assemble(parsed.greeting, item.body, parsed.closing)
-        if text in seen or has_placeholder(text):
+        text = assemble(parsed.greeting, item.body, closing)
+        if text in seen or has_placeholder(text) or (known and ungrounded(item.body, known)):
             continue
         seen.add(text)
         suggestions.append({"label": item.label.strip()[:40], "body": text})
     missing = [text.strip()[:240] for text in parsed.missing_details if text.strip()][:3]
-    return {"body": body, "suggestions": suggestions, "missing": missing}
+    return {
+        "body": body,
+        "suggestions": suggestions,
+        "missing": missing,
+        "problems": problems,
+        "_loose": loose,
+    }
+
+
+Writer = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+async def write_reply(prompt: dict[str, Any], write: Writer, *, name: str | None) -> dict[str, Any]:
+    """Ask the writer once, check the answer in code, and ask again once if it broke a rule.
+
+    The check is deterministic, so the reply the owner sees never depends on the model having
+    followed the instruction. The second ask names what to fix and shows the first attempt. A reply
+    that still holds a placeholder is refused; one that only states unsupported facts has those
+    sentences removed; one that is merely long is kept.
+    """
+    known = json.dumps(prompt, ensure_ascii=False)
+    answer = await write(prompt)
+    parts = reply_parts(answer, name=name, known=known)
+    if parts["problems"]:
+        again = {
+            **prompt,
+            "revision": {
+                "problems": parts["problems"],
+                "previous_body": parts["body"][: MAX_REPLY_CHARS * 2],
+                "fix": "Rewrite the whole reply and fix exactly these problems; change nothing else.",
+            },
+        }
+        answer = await write(again)
+        parts = reply_parts(answer, name=name, known=known)
+    if "placeholder" in parts["problems"]:
+        raise ValueError("placeholder")
+    if parts["_loose"]:
+        cut = _drop_sentences_with(str(answer.get("body") or ""), parts["_loose"])
+        if not cut:
+            raise ValueError("ungrounded")
+        parts = reply_parts({**answer, "body": cut}, name=name, known=known)
+    parts.pop("_loose", None)
+    parts.pop("problems", None)
+    return parts
+
+
+# -- the name Gmail itself holds for the mailbox ---------------------------------------------------
+
+_IDENTITY_TTL_SECONDS = 12 * 3600.0
+_IDENTITY_MISS_SECONDS = (
+    600.0  # Gmail has no name set: look again in a few minutes, not every draft
+)
+_IDENTITY_ERROR_SECONDS = 60.0  # the lookup failed: a drafting burst does not hammer it
+_IDENTITY_MAX = 64
+_identities: OrderedDict[tuple[str, str], tuple[float, str | None]] = OrderedDict()
+
+
+def remembered_identity(
+    owner_email: str, mailbox: str, *, now: float | None = None
+) -> tuple[bool, str | None]:
+    """(known, name): what Gmail said for this mailbox lately, including that it said nothing."""
+    key = (owner_email.casefold(), mailbox)
+    entry = _identities.get(key)
+    moment = time.monotonic() if now is None else now
+    if entry is None or moment >= entry[0]:
+        _identities.pop(key, None)
+        return False, None
+    _identities.move_to_end(key)
+    return True, entry[1]
+
+
+def remember_identity(
+    owner_email: str, mailbox: str, name: str | None, *, lasts: float, now: float | None = None
+) -> None:
+    key = (owner_email.casefold(), mailbox)
+    _identities[key] = ((time.monotonic() if now is None else now) + lasts, name)
+    _identities.move_to_end(key)
+    while len(_identities) > _IDENTITY_MAX:
+        _identities.popitem(last=False)
+
+
+def forget_identities() -> None:
+    _identities.clear()
+
+
+async def gmail_display_name(new_reader: Any, owner_email: str, mailbox: str) -> str | None:
+    """The mailbox's own display name from Gmail's `sendAs` settings, remembered per mailbox.
+
+    The name is Gmail's, never guessed: it is used only if it is a real name (letters, no digits or
+    addresses), and where Gmail has none, or the lookup cannot be made, the answer is simply None.
+    A failed lookup never fails a draft, and logs only what kind of failure it was.
+    """
+    known, name = remembered_identity(owner_email, mailbox)
+    if known:
+        return name
+    try:
+        raw = await asyncio.wait_for(new_reader().get_send_as_display_name(owner_email), 10.0)
+    except Exception as error:
+        _logger.warning("mail_draft_gmail_name_unavailable reason=%s", type(error).__name__)
+        remember_identity(owner_email, mailbox, None, lasts=_IDENTITY_ERROR_SECONDS)
+        return None
+    name = clean_person_name(raw)
+    remember_identity(
+        owner_email, mailbox, name, lasts=_IDENTITY_TTL_SECONDS if name else _IDENTITY_MISS_SECONDS
+    )
+    return name
 
 
 # -- the sender's voice, remembered for a while ----------------------------------------------------
