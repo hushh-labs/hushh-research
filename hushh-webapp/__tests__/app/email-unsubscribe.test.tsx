@@ -492,6 +492,13 @@ describe("One-domain email unsubscribe flow", () => {
     expect(
       screen.getByRole("link", { name: /Open email preferences in Hussh One/i }),
     ).toHaveAttribute("href", "/one/profile/account#email-updates");
+    expect(
+      screen.getByRole("link", { name: /Open email preferences in Hussh One/i }),
+    ).toHaveClass("w-full", "whitespace-normal");
+    expect(screen.getByRole("link", { name: /Privacy/i })).toHaveAttribute(
+      "href",
+      "/privacy",
+    );
   });
 
   it("rejects arbitrary 200 text/html on activity POST and enforces chunked 413 + GCLB hop rate limits", async () => {

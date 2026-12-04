@@ -72,6 +72,11 @@ describe("@feature_account_deletion @trace_loop AuthProvider terminal session in
     expect(snapshotValidatedAuthSessionOwner()?.userId).toBe(ownerId);
     expect(mocks.apiStartFreshAccount).toHaveBeenCalledTimes(1);
     expect(mocks.apiStartFreshAccount).toHaveBeenCalledWith("persisted-token", review, expect.any(Function));
+    if (outcome === "confirmed") {
+      expect(mocks.apiNotifyFirstWelcome).toHaveBeenCalledWith({ idToken: "persisted-token" });
+    } else {
+      expect(mocks.apiNotifyFirstWelcome).not.toHaveBeenCalled();
+    }
     expect(mocks.authServiceSignOut).not.toHaveBeenCalled();
   });
 
