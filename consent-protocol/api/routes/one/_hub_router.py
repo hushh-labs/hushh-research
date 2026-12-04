@@ -43,6 +43,7 @@ from .information_chat import router as information_chat_router
 from .information_exchange import router as information_exchange_router
 from .information_requests import router as information_requests_router
 from .insurance_agents import router as insurance_agents_router
+from .lifecycle_reminders import router as lifecycle_reminders_router
 from .location import public_router as public_location_router
 from .location import router as location_router
 from .location_chat import router as location_chat_router
@@ -143,6 +144,7 @@ router.include_router(public_location_router)
 router.include_router(location_chat_router)
 router.include_router(location_chat_plans_router)
 router.include_router(location_settings_router)
+router.include_router(lifecycle_reminders_router)
 router.include_router(information_chat_router)
 router.include_router(information_requests_router)
 router.include_router(insurance_agents_router)

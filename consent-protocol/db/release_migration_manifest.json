@@ -407,7 +407,8 @@
     "472_one_location_next44.sql",
     "473_calendar_holds.sql",
     "474_calendar_sync.sql",
-    "475_open_ended_negotiation_escrow_and_push.sql"
+    "475_open_ended_negotiation_escrow_and_push.sql",
+    "476_one_lifecycle_reminder_emails.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -870,6 +871,7 @@
     "472_one_location_next44.sql": "rollback/472_one_location_next44.rollback.sql",
     "473_calendar_holds.sql": "rollback/473_calendar_holds.rollback.sql",
     "474_calendar_sync.sql": "rollback/474_calendar_sync.rollback.sql",
-    "475_open_ended_negotiation_escrow_and_push.sql": "rollback/475_open_ended_negotiation_escrow_and_push.rollback.sql"
+    "475_open_ended_negotiation_escrow_and_push.sql": "rollback/475_open_ended_negotiation_escrow_and_push.rollback.sql",
+    "476_one_lifecycle_reminder_emails.sql": "rollback/476_one_lifecycle_reminder_emails.rollback.sql"
   }
 }

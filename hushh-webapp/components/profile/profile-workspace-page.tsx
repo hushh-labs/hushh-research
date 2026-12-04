@@ -2,6 +2,7 @@
 
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { EMAIL_UPDATES_DESCRIPTION, MarketingPreferencePanel } from "@/components/account/marketing-preference-panel";
+import { LifecycleReminderPreferenceRow } from "@/components/account/lifecycle-reminder-preference-row";
 import { useMarketingPreference } from "@/components/account/use-marketing-preference";
 
 import { useDocumentFeedStream } from "@/lib/feed/use-document-feed-stream";
@@ -3778,6 +3779,9 @@ function ProfilePageContent({
       <SettingsGroup title="Email preferences">
         <div id="email-updates">
           <MarketingPreferencePanel model={emailPreference} />
+          <LifecycleReminderPreferenceRow
+            userId={activePanel === "account" ? (applicationOwnerId ?? null) : null}
+          />
         </div>
       </SettingsGroup>
       <SettingsGroup title="Account actions">

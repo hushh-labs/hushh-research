@@ -47,7 +47,14 @@ import {
  */
 
 const REPO = path.resolve(__dirname, "../..");
-const ORIGINS = ["one.hushh.ai", "uat.one.hushh.ai", "dev.one.hushh.ai"];
+const ORIGINS = [
+  "one.hushh.ai",
+  "uat.one.hushh.ai",
+  "dev.one.hushh.ai",
+  "one.hussh.ai",
+  "uat.one.hussh.ai",
+  "dev.one.hussh.ai",
+];
 
 function read(relative: string): string {
   return readFileSync(path.join(REPO, relative), "utf8");
@@ -137,7 +144,7 @@ describe("Universal Link / App Link claim", () => {
       release: read("android/app/src/main/AndroidManifest.xml"),
       debug: read("android/app/src/debug/AndroidManifest.xml"),
     };
-    const DEBUG_ONLY_ORIGINS = ["dev.one.hushh.ai"];
+    const DEBUG_ONLY_ORIGINS = ["dev.one.hushh.ai", "dev.one.hussh.ai"];
     for (const [variant, manifest] of Object.entries(manifests)) {
       expect(manifest).toContain('android:autoVerify="true"');
       for (const claimed of UNIVERSAL_LINK_PATHS) {
@@ -159,9 +166,32 @@ describe("Universal Link / App Link claim", () => {
   it("claims shared invitations without claiming every page on the domain", () => {
     expect(UNIVERSAL_LINK_PATHS).toEqual(expect.arrayContaining([
       "/", "/circle/join", "/circle/join/", "/one/location/invite/*",
+      "/one/location", "/one/location/check-in", "/one/career", "/one/email",
     ]));
     expect(UNIVERSAL_LINK_PATHS).not.toContain("*");
     expect(UNIVERSAL_LINK_PATHS).not.toContain("/*");
+    expect(UNIVERSAL_LINK_PATHS).not.toContain("/email/unsubscribe/*");
+  });
+
+  it("deep-links subagent resume URLs across hussh.ai and hushh.ai while keeping unsubscribe web-only", () => {
+    for (const host of ORIGINS) {
+      expect(resolveDeepLinkPath(`https://${host}/one/location/check-in?resume=checkout`)).toBe(
+        "/one/location/check-in?resume=checkout",
+      );
+      expect(
+        resolveDeepLinkPath(`https://${host}/one/location?section=shared&grantId=g-1&action=ask`),
+      ).toBe("/one/location?section=shared&grantId=g-1&action=ask");
+      expect(resolveDeepLinkPath(`https://${host}/one/profile/account#email-updates`)).toBe(
+        "/one/profile/account#email-updates",
+      );
+      expect(resolveDeepLinkPath(`https://${host}/email/unsubscribe/lifecycle.demo`)).toBeNull();
+    }
+    for (const file of [
+      "android/app/src/main/AndroidManifest.xml",
+      "android/app/src/debug/AndroidManifest.xml",
+    ]) {
+      expect(read(file)).not.toContain("/email/unsubscribe");
+    }
   });
 
   it("keeps a real invitation token on a bundled, query-backed native page", () => {

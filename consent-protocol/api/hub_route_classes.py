@@ -425,6 +425,7 @@ GET /api/one/advisors/{crd}
 GET /api/one/agent-chat/capabilities
 GET,PATCH /api/one/connect/voice-preferences
 GET,PATCH /api/one/email/information-requests/preference
+GET,PATCH /api/one/lifecycle-email-preferences
 POST /api/one/insurance-agents/search
 GET,PATCH /api/one/location/account-settings
 POST /api/one/location/account-settings/pause
@@ -436,6 +437,8 @@ GET /api/pkm/domain-registry
 POST /api/pkm/slice-price
 [OPS]
 POST /api/one/metrics/adoption
+POST /api/one/lifecycle-reminders/drain
+POST /api/one/workflow-checkpoints
 POST /api/one/plg/subscriptions/pull
 POST /api/one/plg/subscriptions/ack
 GET,POST /api/one/plg/activity
