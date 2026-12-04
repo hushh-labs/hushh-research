@@ -558,7 +558,10 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         steering_prompt: str | None = None,
     ) -> dict[str, Any]:
         """Explicit owner tap on Check with One unlocks intelligence from 0-token arrival."""
-        from hushh_mcp.one_adk.morphy_a2ui import build_fulfillment_choice_surface
+        from hushh_mcp.one_adk.morphy_a2ui import (
+            build_fulfillment_choice_surface,
+            suggest_browser_for_request,
+        )
 
         clean_steering = _validate_steering_prompt(steering_prompt)
 
@@ -629,11 +632,17 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             "offeredAmountCents": details["offered_amount_cents"],
             "agreedAmountCents": details["agreed_amount_cents"],
             "recipientKey": details["recipient_key"],
+            "suggestBrowser": suggest_browser_for_request(
+                details["question"], details["steering_prompt"]
+            ),
             "fulfillmentSurface": build_fulfillment_choice_surface(
                 request_id=request_id,
                 requester_name=requester_name,
                 institution_name=resolved_institution,
                 format_preference=fmt,
+                suggest_browser=suggest_browser_for_request(
+                    details["question"], details["steering_prompt"]
+                ),
             ),
         }
 

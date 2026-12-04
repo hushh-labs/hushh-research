@@ -149,14 +149,78 @@ export interface SavedVaultStatementCandidate {
   institution: string;
   scopeLabel: string;
   savedAt: string | null;
-  origin: "pkm_vault" | "private_files";
+  origin: "pkm_vault" | "private_files" | "personal_wiki";
+  folderPath?: string | null;
   inlinePdfBase64?: string;
+  inlineMarkdown?: string;
   fileEntry?: FileEntry;
 }
 
 export interface LocalVaultStatementInspection {
   status: "ready_in_vault" | "not_in_vault" | "vault_locked";
   candidates: SavedVaultStatementCandidate[];
+  foldersScanned?: number;
+  wikiPagesScanned?: number;
+  suggestBrowser?: boolean;
+}
+
+const KNOWN_FINANCIAL_INSTITUTIONS = new Set([
+  "charles schwab",
+  "schwab",
+  "fidelity",
+  "vanguard",
+  "interactive brokers",
+  "ibkr",
+  "morgan stanley",
+  "e*trade",
+  "etrade",
+  "robinhood",
+  "coinbase",
+  "jpmorgan chase",
+  "chase",
+  "bank of america",
+  "merrill",
+  "wealthfront",
+  "betterment",
+  "altruist",
+]);
+
+const BROWSER_SUGGEST_HINTS = [
+  "http://",
+  "https://",
+  ".com",
+  ".org",
+  ".gov",
+  "website",
+  "browser",
+  "portal",
+  "log in",
+  "login",
+  "download",
+  "statement",
+  "invoice",
+  "receipt",
+  "order history",
+  "tracking",
+  "booking",
+  "reservation",
+  "schwab",
+  "fidelity",
+  "vanguard",
+  "chase",
+  "robinhood",
+  "amazon",
+  "utility bill",
+  "tax transcript",
+  "irs",
+] as const;
+
+export function shouldSuggestBrowserForRequest(
+  question?: string | null,
+  steeringPrompt?: string | null,
+): boolean {
+  const hay = `${question ?? ""} ${steeringPrompt ?? ""}`.toLowerCase();
+  return BROWSER_SUGGEST_HINTS.some((hint) => hay.includes(hint));
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -167,14 +231,25 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 export function normalizeInstitutionLabel(raw?: string | null): string {
   const cleaned = String(raw ?? "").trim().slice(0, 80);
-  return cleaned || "Brokerage";
+  if (!cleaned) return "Your records";
+  return cleaned;
+}
+
+export function isNamedFinancialInstitution(raw?: string | null): boolean {
+  const lower = String(raw ?? "").trim().toLowerCase();
+  if (!lower || lower === "your records" || lower === "brokerage") return false;
+  return KNOWN_FINANCIAL_INSTITUTIONS.has(lower);
 }
 
 export function buildStatementScopeLabel(institution?: string | null): string {
   const normalized = normalizeInstitutionLabel(institution);
-  return normalized === "Brokerage"
-    ? "Brokerage Statements"
-    : `Brokerage Statements - ${normalized}`.slice(0, 120);
+  const lower = normalized.toLowerCase();
+  if (lower === "your records") return "Shared Records";
+  if (lower === "brokerage") return "Brokerage Statements";
+  if (KNOWN_FINANCIAL_INSTITUTIONS.has(lower)) {
+    return `Brokerage Statements - ${normalized}`.slice(0, 120);
+  }
+  return `Shared Records - ${normalized}`.slice(0, 120);
 }
 
 export function hasPdfMagicHeader(bytes: Uint8Array): boolean {
@@ -245,10 +320,11 @@ export async function readAndVerifyVaultBlob(
 ): Promise<VerifiedStatementPdf> {
   let blobBytes: Uint8Array<ArrayBuffer>;
   let explicitMime = options.mimeType ?? null;
-  if (input instanceof Uint8Array) {
-    const copy = new ArrayBuffer(input.byteLength);
+  if (input instanceof Uint8Array || ArrayBuffer.isView(input)) {
+    const view = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    const copy = new ArrayBuffer(view.byteLength);
     blobBytes = new Uint8Array(copy);
-    blobBytes.set(input);
+    blobBytes.set(view);
   } else {
     if (!explicitMime && input.type) explicitMime = input.type;
     const rawBuffer = await readBlobArrayBuffer(input);
@@ -429,32 +505,65 @@ export async function saveStatementToOwnerVault(params: {
   return { savedToPkm: Boolean(result.success), privateFileId };
 }
 
-function institutionMatchesQuery(candidateInstitution: string, fileName: string, target?: string | null): boolean {
+function institutionMatchesQuery(
+  candidateInstitution: string,
+  fileName: string,
+  target?: string | null,
+): boolean {
   const normalizedTarget = normalizeInstitutionLabel(target).toLowerCase();
-  if (!normalizedTarget || normalizedTarget === "brokerage") return true;
+  if (!normalizedTarget || normalizedTarget === "brokerage" || normalizedTarget === "your records") {
+    return true;
+  }
   const hay = `${candidateInstitution} ${fileName}`.toLowerCase();
   const tokens = normalizedTarget.split(/\s+/u).filter((tok) => tok.length >= 3);
   return tokens.length === 0 || tokens.some((tok) => hay.includes(tok));
 }
 
+function scoreCandidateRelevance(haystack: string, query?: string | null, steering?: string | null): number {
+  const raw = `${query ?? ""} ${steering ?? ""}`.toLowerCase();
+  const stopWords = new Set(["the", "and", "for", "your", "with", "from", "can", "you", "share", "latest", "please", "that", "this", "have", "about"]);
+  const tokens = Array.from(
+    new Set(
+      raw
+        .split(/[^a-z0-9]+/u)
+        .filter((tok) => tok.length >= 3 && !stopWords.has(tok)),
+    ),
+  );
+  if (tokens.length === 0) return 0;
+  const lowerHay = haystack.toLowerCase();
+  let score = 0;
+  for (const token of tokens) {
+    if (lowerHay.includes(token)) score += 1;
+  }
+  return score;
+}
+
+const MAX_RECURSIVE_PRIVATE_FOLDERS = 40;
+const MAX_RECURSIVE_PRIVATE_FILES = 250;
+
 /**
- * Zero-AI-token local Vault + Private Files inspection so the owner's arrival and
- * fulfillment cards know immediately which files are already in Vault or Private
- * Files (including files freshly captured by Confidential Sandbox Browser).
+ * Zero-AI-token local Vault, recursive Private Files (all folders), and
+ * Personal Wiki inspection so Check with One finds records across every folder
+ * and wiki note without burning LLM tokens on arrival.
  */
 export async function inspectLocalVaultStatements(params: {
   userId?: string | null;
   vaultKey?: string | null;
   vaultOwnerToken?: string | null;
   institution?: string | null;
+  question?: string | null;
+  steeringPrompt?: string | null;
 }): Promise<LocalVaultStatementInspection> {
-  const { userId, vaultKey, vaultOwnerToken, institution } = params;
+  const { userId, vaultKey, vaultOwnerToken, institution, question, steeringPrompt } = params;
+  const suggestBrowser = shouldSuggestBrowserForRequest(question, steeringPrompt);
   if (!userId || !vaultKey || !vaultOwnerToken) {
-    return { status: "vault_locked", candidates: [] };
+    return { status: "vault_locked", candidates: [], foldersScanned: 0, wikiPagesScanned: 0, suggestBrowser };
   }
 
   const candidates: SavedVaultStatementCandidate[] = [];
   const seenHashes = new Set<string>();
+  let foldersScanned = 0;
+  let wikiPagesScanned = 0;
 
   try {
     const financial = await PersonalKnowledgeModelService.loadDomainData({
@@ -510,13 +619,54 @@ export async function inspectLocalVaultStatements(params: {
     // Non-fatal on empty financial domain.
   }
 
-  const privatePage = await withPrivateFilesAccess(
+  const privateScan = await withPrivateFilesAccess(
     { userId, vaultKey, vaultOwnerToken },
-    () => FilesService.list(PRIVATE_FILES_ROOT_PARENT),
+    async () => {
+      const collected: Array<{ entry: FileEntry; folderPath: string }> = [];
+      const queue: Array<{ parentId: string; path: string }> = [
+        { parentId: PRIVATE_FILES_ROOT_PARENT, path: "" },
+      ];
+      const visited = new Set<string>([PRIVATE_FILES_ROOT_PARENT]);
+      let scannedFolders = 0;
+
+      while (
+        queue.length > 0 &&
+        scannedFolders < MAX_RECURSIVE_PRIVATE_FOLDERS &&
+        collected.length < MAX_RECURSIVE_PRIVATE_FILES
+      ) {
+        const current = queue.shift()!;
+        scannedFolders += 1;
+        let page: Awaited<ReturnType<typeof FilesService.list>> | null = null;
+        try {
+          page = await FilesService.list(current.parentId);
+        } catch {
+          continue;
+        }
+        if (!page?.entries) continue;
+        for (const entry of page.entries) {
+          if (entry.kind === "folder") {
+            if (!visited.has(entry.id) && scannedFolders + queue.length < MAX_RECURSIVE_PRIVATE_FOLDERS) {
+              visited.add(entry.id);
+              const folderLabel = entry.name?.trim() || "Folder";
+              queue.push({
+                parentId: entry.id,
+                path: current.path ? `${current.path}/${folderLabel}` : folderLabel,
+              });
+            }
+            continue;
+          }
+          if (collected.length < MAX_RECURSIVE_PRIVATE_FILES) {
+            collected.push({ entry, folderPath: current.path });
+          }
+        }
+      }
+      return { collected, scannedFolders };
+    },
   );
-  if (privatePage) {
+  if (privateScan) {
+    foldersScanned = privateScan.scannedFolders;
     const privateCandidates: SavedVaultStatementCandidate[] = [];
-    for (const entry of privatePage.entries) {
+    for (const { entry, folderPath } of privateScan.collected) {
       if (
         entry.kind !== "file" ||
         entry.state !== "ready" ||
@@ -526,6 +676,9 @@ export async function inspectLocalVaultStatements(params: {
       ) {
         continue;
       }
+      const isWikiEntry =
+        folderPath.toLowerCase().includes("wiki") && entry.name.toLowerCase().endsWith(".md");
+      if (isWikiEntry) wikiPagesScanned += 1;
       if (entry.receivedHash && seenHashes.has(entry.receivedHash)) continue;
       if (entry.receivedHash) seenHashes.add(entry.receivedHash);
       const inst = normalizeInstitutionLabel(institution);
@@ -537,16 +690,24 @@ export async function inspectLocalVaultStatements(params: {
         bytes: entry.size,
         sha256: entry.receivedHash,
         institution: inst,
-        scopeLabel: buildStatementScopeLabel(inst),
+        scopeLabel: isWikiEntry
+          ? "Personal Wiki Note"
+          : folderPath
+            ? `${buildStatementScopeLabel(inst)} · ${folderPath}`.slice(0, 120)
+            : buildStatementScopeLabel(inst),
         savedAt: null,
-        origin: "private_files",
+        origin: isWikiEntry ? "personal_wiki" : "private_files",
+        folderPath: folderPath || null,
         fileEntry: entry,
       });
     }
-    // Prioritize institution-matching files and PDFs first, while keeping every ready Private File selectable.
+    // Rank by question/steering keyword relevance, institution match, PDF priority, then revision.
     privateCandidates.sort((a, b) => {
-      const aMatch = institutionMatchesQuery("", a.fileName, institution) ? 1 : 0;
-      const bMatch = institutionMatchesQuery("", b.fileName, institution) ? 1 : 0;
+      const aRel = scoreCandidateRelevance(`${a.fileName} ${a.folderPath ?? ""}`, question, steeringPrompt);
+      const bRel = scoreCandidateRelevance(`${b.fileName} ${b.folderPath ?? ""}`, question, steeringPrompt);
+      if (aRel !== bRel) return bRel - aRel;
+      const aMatch = institutionMatchesQuery("", `${a.fileName} ${a.folderPath ?? ""}`, institution) ? 1 : 0;
+      const bMatch = institutionMatchesQuery("", `${b.fileName} ${b.folderPath ?? ""}`, institution) ? 1 : 0;
       if (aMatch !== bMatch) return bMatch - aMatch;
       const aPdf = isPdfVaultBlob(a.fileName, a.mimeType) ? 1 : 0;
       const bPdf = isPdfVaultBlob(b.fileName, b.mimeType) ? 1 : 0;
@@ -562,6 +723,9 @@ export async function inspectLocalVaultStatements(params: {
   return {
     status: candidates.length > 0 ? "ready_in_vault" : "not_in_vault",
     candidates,
+    foldersScanned,
+    wikiPagesScanned,
+    suggestBrowser,
   };
 }
 
@@ -701,5 +865,93 @@ export async function verifyDecryptedVaultBlobPayload(
     blobBytes,
     pdfBytes: blobBytes,
     ownerIdentity: asRecord(record.ownerIdentity) as DecryptedVaultBlobDocument["ownerIdentity"],
+  };
+}
+
+export interface DecryptedUnifiedReply {
+  note: string | null;
+  document: DecryptedVaultBlobDocument | null;
+  ownerIdentity?: DecryptedVaultBlobDocument["ownerIdentity"];
+}
+
+/**
+ * Seal a composed markdown/text note and/or an encrypted file attachment into
+ * one ECDH-P256-AES256-GCM envelope (`sourceKind: "unified_reply"`).
+ */
+export async function sealUnifiedReplyForRecipient(params: {
+  note?: string | null;
+  attachment?: VerifiedStatementPdf | null;
+  recipientKey: RecipientPublicKeyInfo;
+  ownerIdentity?: DecryptedVaultBlobDocument["ownerIdentity"];
+  title?: string | null;
+}): Promise<{ envelope: MarketplaceEncryptedEnvelope; vaultBlobRef: OpenEndedVaultBlobRef }> {
+  const cleanNote = String(params.note ?? "").trim();
+  const attachment = params.attachment ?? null;
+  if (!cleanNote && !attachment) {
+    throw new Error("Write a reply or attach a file before sharing.");
+  }
+  if (!params.recipientKey?.keyId || !params.recipientKey?.publicKeyJwk) {
+    throw new Error(
+      "The requester has not enabled secure receiving yet. Ask them to open the request on their device.",
+    );
+  }
+
+  const effectiveDoc =
+    attachment ??
+    (await readAndVerifyVaultBlob(new TextEncoder().encode(cleanNote), {
+      fileName: `${(params.title || "private-reply").replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, 60) || "private-reply"}.md`,
+      mimeType: "text/markdown",
+      institution: "Your records",
+    }));
+
+  const ref = toVaultBlobRef(effectiveDoc);
+  ref.scopeLabel = attachment ? effectiveDoc.scopeLabel : "Written Reply";
+
+  const envelope = await encryptSliceForRecipient({
+    recipientKeyId: params.recipientKey.keyId,
+    recipientPublicKeyJwk: params.recipientKey.publicKeyJwk,
+    payload: {
+      version: 1,
+      answerMode: "unified_reply",
+      note: cleanNote || null,
+      hasAttachment: Boolean(attachment),
+      fileId: effectiveDoc.fileId,
+      fileName: effectiveDoc.fileName,
+      mimeType: effectiveDoc.mimeType,
+      bytes: effectiveDoc.bytes,
+      sha256: effectiveDoc.sha256,
+      institution: effectiveDoc.institution,
+      scopeLabel: ref.scopeLabel,
+      blobBase64: effectiveDoc.blobBase64,
+      ...(params.ownerIdentity ? { ownerIdentity: params.ownerIdentity } : {}),
+    },
+    metadata: {
+      answerMode: "unified_reply",
+      fileName: effectiveDoc.fileName,
+      mimeType: effectiveDoc.mimeType,
+      bytes: effectiveDoc.bytes,
+      sha256: effectiveDoc.sha256,
+    },
+  });
+  return { envelope, vaultBlobRef: ref };
+}
+
+export async function verifyDecryptedUnifiedReplyPayload(
+  decrypted: unknown,
+): Promise<DecryptedUnifiedReply> {
+  const record = asRecord(decrypted);
+  if (!record || record.version !== 1 || record.answerMode !== "unified_reply") {
+    throw new Error("This reply envelope could not be verified.");
+  }
+  const note = typeof record.note === "string" && record.note.trim() ? record.note.trim() : null;
+  const hasAttachment = record.hasAttachment === true;
+  const verifiedDoc = await verifyDecryptedVaultBlobPayload({
+    ...record,
+    answerMode: "vault_blob",
+  });
+  return {
+    note,
+    document: hasAttachment ? verifiedDoc : note ? null : verifiedDoc,
+    ownerIdentity: verifiedDoc.ownerIdentity,
   };
 }

@@ -49,12 +49,12 @@ export function projectNativePayoutReceipt(receipt: PayoutReceipt, prefix: strin
   switch (receipt.kind) {
     case "earning":
       fees(receipt.breakdown);
-      if (["credited", "held", "reversed"].includes(receipt.status) && receipt.coins !== null) value("Hussh Coins", receipt.coins.toLocaleString());
-      for (const stage of receipt.stages) value(({ paid: "Buyer paid", delivered: "Files delivered", credited: "Hussh Coins credited", held: "Under review", reversed: "Reversed" })[stage.stage], receiptDateTime(stage.at));
+      if (["credited", "held", "reversed"].includes(receipt.status) && receipt.coins !== null) value("hussh Coins", receipt.coins.toLocaleString());
+      for (const stage of receipt.stages) value(({ paid: "Buyer paid", delivered: "Files delivered", credited: "hussh Coins credited", held: "Under review", reversed: "Reversed" })[stage.stage], receiptDateTime(stage.at));
       if (receipt.cashOut) link(redemptionTitle(receipt.cashOut.status), receipt.cashOut.itemId);
       break;
     case "redemption": {
-      value("Hussh Coins", receipt.coins.toLocaleString()); value("Amount", dollars(receipt.amountCents));
+      value("hussh Coins", receipt.coins.toLocaleString()); value("Amount", dollars(receipt.amountCents));
       const transfer = receipt.transfer;
       if (transfer.requestedAt) value("Requested", receiptDateTime(transfer.requestedAt));
       const at = transfer.status === "sent" ? transfer.sentAt ?? transfer.completedAt : transfer.status === "failed" ? transfer.completedAt : null;
@@ -92,7 +92,7 @@ export function projectNativePayoutReceipt(receipt: PayoutReceipt, prefix: strin
       }
       break;
     case "adjustment": {
-      value(receipt.type === "earning_reversed" ? "Hussh Coins removed" : "Hussh Coins returned", signedDollars(receipt.type === "earning_reversed" ? -receipt.coins : receipt.coins));
+      value(receipt.type === "earning_reversed" ? "hussh Coins removed" : "hussh Coins returned", signedDollars(receipt.type === "earning_reversed" ? -receipt.coins : receipt.coins));
       value("What changed", adjustmentReason(receipt.type));
       if (receipt.at) value("When", receiptDateTime(receipt.at));
       const related = parsePayoutActivityItemId(receipt.relatedItemId);

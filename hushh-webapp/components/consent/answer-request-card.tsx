@@ -19,7 +19,9 @@ import { answerProfilePhotoUrl, isAnswerProfilePhotoScope } from "@/lib/answers/
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useVault } from "@/lib/vault/vault-context";
+import { queuePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
 import {
   isVaultSessionEpochCurrent,
   snapshotVaultSessionEpoch,
@@ -28,6 +30,8 @@ import {
 import { AuthService } from "@/lib/services/auth-service";
 import {
   AnswerRequestService,
+  formatHusshCoinAmount,
+  type AnswerEscrowQuote,
   type AnswerPaymentView,
   type AnswerRequestState,
   type PendingAnswerRequest,
@@ -58,6 +62,7 @@ import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import {
   isInlinePreviewableVaultBlob,
   isPdfVaultBlob,
+  verifyDecryptedUnifiedReplyPayload,
   verifyDecryptedVaultBlobPayload,
   type DecryptedVaultBlobDocument,
 } from "@/lib/vault/vault-blob-fulfillment";
@@ -71,8 +76,12 @@ function money(cents: number | null): string {
 }
 
 export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
+  const router = useRouter();
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
+  const [escrowQuote, setEscrowQuote] = useState<AnswerEscrowQuote | null>(null);
+  const [reqCounterDollars, setReqCounterDollars] = useState<string>("");
+  const [showReqCounter, setShowReqCounter] = useState(false);
   const [state, setState] = useState<AnswerRequestState | null>(null);
   const ownerRef = useRef(userId);
   ownerRef.current = userId;
@@ -102,6 +111,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
         epoch: number;
         document: DecryptedVaultBlobDocument;
         blobUrl: string;
+        note?: string | null;
       }
     | null
   >(null);
@@ -153,9 +163,18 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
         requestState.role === "owner"
           ? null
           : await AnswerRequestService.payment(token, requestId).catch(() => null);
+      const quote =
+        requestState.role === "requester" &&
+        paid?.requestStatus === "approved" &&
+        typeof paid.amountCents === "number" &&
+        paid.amountCents > 0 &&
+        typeof AnswerRequestService.quoteEscrow === "function"
+          ? await AnswerRequestService.quoteEscrow(token, requestId).catch(() => null)
+          : null;
       if (!valid()) return;
       if (requestState.role === "owner") answerStageTiming(requestId, "owner_projection", projectionStarted);
       setState(requestState);
+      setEscrowQuote(quote);
       setLoadedIdentity(`${owner ?? ""}:${requestId}`);
       setPending(inbox.find((entry) => entry.requestId === requestId) ?? null);
       setPayment(paid);
@@ -205,7 +224,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
 
 
   useEffect(() => {
-    if (!state?.role || ["answered", "cancelled", "declined", "expired"].includes(payment?.requestStatus ?? state.requestStatus)) return;
+    if (!state?.role || ["answered", "cancelled", "declined", "expired", "not_found"].includes(payment?.requestStatus ?? state.requestStatus)) return;
     let polls = 0;
     const timer = window.setInterval(() => {
       if (++polls >= 40) window.clearInterval(timer);
@@ -290,6 +309,31 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
       if (!current())
         return;
       const value = decrypted as Record<string, unknown>;
+      if (value?.version === 1 && value.answerMode === "unified_reply") {
+        const verifiedReply = await verifyDecryptedUnifiedReplyPayload(value);
+        if (!current()) return;
+        if (verifiedReply.document) {
+          const blobUrl =
+            typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+              ? URL.createObjectURL(
+                  new Blob([verifiedReply.document.blobBytes], {
+                    type: verifiedReply.document.mimeType || "application/octet-stream",
+                  }),
+                )
+              : "";
+          setAnswer({
+            kind: "vault_blob",
+            userId: owner,
+            epoch,
+            document: verifiedReply.document,
+            blobUrl,
+            note: verifiedReply.note,
+          });
+        } else if (verifiedReply.note) {
+          setAnswer({ kind: "agent", userId: owner, epoch, value: verifiedReply.note, photo: null });
+        }
+        return;
+      }
       if (value?.version === 1 && value.answerMode === "vault_blob") {
         const verifiedDoc = await verifyDecryptedVaultBlobPayload(value);
         if (!current()) return;
@@ -356,6 +400,14 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
           <OpenEndedOwnerFulfillmentCard
             key={pending.requestId}
             request={pending}
+            onLaunchBrowserPrompt={(prompt) => {
+              queuePendingChatLaunch({ prompt, requestId: pending.requestId, openBrowser: true });
+              router.push("/");
+            }}
+            onAddMonthlyTaskPrompt={(prompt) => {
+              queuePendingChatLaunch({ prompt, requestId: pending.requestId, openBrowser: false });
+              router.push("/");
+            }}
             onCompleted={() => {
               dispatchConsentStateChanged({ userId, requestId: `answer_request:${requestId}` });
               void load();
@@ -402,13 +454,16 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
   }
 
   if (state?.role === "owner") {
-    const isVaultBlobOwnerStage = state.answerSourceKind === "vault_blob";
+    const isVaultBlobOwnerStage =
+      state.answerSourceKind === "vault_blob" || state.answerSourceKind === "unified_reply";
     return (
       <div className="consent-presentation-surface space-y-4">
         <BodyText>{state.question}</BodyText>
         <HelperText as="p" role="status">
-          {isVaultBlobOwnerStage && state.requestStatus === "approved"
-            ? "Document sealed and staged. Waiting for the requester to complete payment to unlock it."
+          {state.requestStatus === "not_found"
+            ? `Closed as not found (zero charge).${state.notFoundReason ? ` ${state.notFoundReason}` : ""}`
+            : isVaultBlobOwnerStage && state.requestStatus === "approved"
+            ? "Reply sealed and staged. Waiting for the requester to settle with hussh Coins or card."
             : state.requestStatus === "answering"
             ? "Payment verified. Unlock and choose Write answer. Failed attempts can be retried until the 72-hour deadline; then a full refund is due."
             : state.requestStatus === "approved" && state.requesterKeyReady === false
@@ -472,11 +527,99 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
             ) : null}
           </div>
         ) : null}
+        {state?.negotiationState === "countered_by_owner" &&
+        typeof state.offeredAmountCents === "number" &&
+        !["answered", "cancelled", "declined", "expired", "not_found"].includes(payment.requestStatus) ? (
+          <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-3" data-testid="requester-counter-offer-banner">
+            <BodyText>
+              Counter-offer: {formatHusshCoinAmount(state.offeredAmountCents)}
+            </BodyText>
+            <HelperText as="p">
+              Round {state.negotiationRound ?? 1}. Accept this amount or send a counter-offer before release.
+            </HelperText>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                data-consent-role="compact-action"
+                type="button"
+                size="standard"
+                variant="none"
+                disabled={busy}
+                onClick={() => void run((token) => AnswerRequestService.acceptOffer(token, requestId))}
+              >
+                Accept offer
+              </Button>
+              <Button
+                data-consent-role="compact-action"
+                type="button"
+                size="standard"
+                variant="none"
+                disabled={busy}
+                onClick={() => {
+                  setReqCounterDollars(String(Math.round((state.offeredAmountCents ?? 0) / 100)));
+                  setShowReqCounter((v) => !v);
+                }}
+              >
+                {showReqCounter ? "Close counter" : "Counter price"}
+              </Button>
+            </div>
+            {showReqCounter ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  step={1}
+                  value={reqCounterDollars}
+                  onChange={(event) => setReqCounterDollars(event.target.value)}
+                  disabled={busy}
+                  aria-label="Counter price in USD"
+                  className="h-8 w-24 rounded-lg border border-border/70 bg-background px-2 text-xs tabular-nums"
+                />
+                <Button
+                  data-consent-role="compact-action"
+                  type="button"
+                  size="standard"
+                  variant="none"
+                  disabled={busy}
+                  onClick={() => {
+                    const usd = Math.round(Number(reqCounterDollars));
+                    if (!Number.isFinite(usd) || usd < 0 || usd > 500) {
+                      setError("Enter $0 or a whole dollar amount up to $500.");
+                      return;
+                    }
+                    setShowReqCounter(false);
+                    void run((token) =>
+                      AnswerRequestService.counterOffer(token, requestId, { amountCents: usd * 100 }),
+                    );
+                  }}
+                >
+                  Send counter
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {payment.requestStatus === "not_found" ? (
+          <HelperText as="p" role="status">
+            No matching information was found. You have not been charged.
+            {state?.notFoundReason ? ` ${state.notFoundReason}` : ""}
+          </HelperText>
+        ) : null}
+
         {owed ? (
           <>
             <BodyText>
               {money(payment.amountCents)} to answer this question.
             </BodyText>
+            {escrowQuote && escrowQuote.amountCoins > 0 ? (
+              <HelperText as="p">
+                Wallet balance: {formatHusshCoinAmount(escrowQuote.availableWalletCoins)}
+                {escrowQuote.fullyCoveredByWallet
+                  ? " · Covers this reply in full."
+                  : ` · ${formatHusshCoinAmount(escrowQuote.stripeShortfallCents)} needed via card checkout.`}
+              </HelperText>
+            ) : null}
             {payments === "on" && payment.preparationStatus === "ready" && coverage && state?.requesterKeyReady !== false ? (
               <>
                 {/* The wait is disclosed BEFORE checkout, not after. */}
@@ -486,14 +629,37 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
                 </HelperText>
                 {!isVaultUnlocked ? <Button data-consent-role="compact-action" data-voice-control-id="answer-request-unlock-pay" disabled={busy} onClick={() => setUnlockOpen(true)}>Unlock to pay</Button> : !deviceKeyReady ? (
                   <HelperText as="p" role="status">This device cannot receive the prepared answer. Open this question on the device that sent it before paying.</HelperText>
-                ) : <Button data-consent-role="primary-action" data-voice-control-id="answer-request-pay"
-                  type="button"
-                  size="prominent"
-                  disabled={busy}
-                  onClick={() => void openCheckout()}
-                >
-                  {busy ? "Opening…" : `Pay ${money(payment.amountCents)}`}
-                </Button>}
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {escrowQuote?.fullyCoveredByWallet ? (
+                      <Button
+                        data-consent-role="primary-action"
+                        type="button"
+                        size="prominent"
+                        disabled={busy}
+                        data-testid="pay-with-hussh-coins-btn"
+                        onClick={() =>
+                          void run((token) => AnswerRequestService.payWithEscrow(token, requestId))
+                        }
+                      >
+                        {busy
+                          ? "Settling…"
+                          : `Pay with ${escrowQuote.amountCoins.toLocaleString()} hussh Coins`}
+                      </Button>
+                    ) : null}
+                    <Button
+                      data-consent-role={escrowQuote?.fullyCoveredByWallet ? "compact-action" : "primary-action"}
+                      data-voice-control-id="answer-request-pay"
+                      type="button"
+                      size={escrowQuote?.fullyCoveredByWallet ? "standard" : "prominent"}
+                      variant={escrowQuote?.fullyCoveredByWallet ? "none" : undefined}
+                      disabled={busy}
+                      onClick={() => void openCheckout()}
+                    >
+                      {busy ? "Opening…" : `Pay ${money(payment.amountCents)}`}
+                    </Button>
+                  </div>
+                )}
               </>
             ) : (
               // The price stands and the request is intact; only paying is
@@ -535,6 +701,7 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
             answer.kind === "vault_blob" ? (
               <SurfaceCard tone="default" data-testid="decrypted-vault-blob-reader">
                 <SurfaceCardContent className="space-y-3 py-3">
+                  {answer.note ? <AgentMarkdown text={answer.note} /> : null}
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-0.5">
                       <RowLabel>{answer.document.fileName}</RowLabel>
@@ -622,7 +789,8 @@ export function AnswerRequestCard({ requestId }: AnswerRequestCardProps) {
         ) : null}
 
         {payment.requestStatus !== "answered" &&
-        payment.requestStatus !== "cancelled" ? (
+        payment.requestStatus !== "cancelled" &&
+        payment.requestStatus !== "not_found" ? (
           <Button data-consent-role="compact-action"
             type="button"
             size="standard"

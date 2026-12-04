@@ -82,7 +82,7 @@ export function useNativePayouts(active: boolean) {
   };
   const data = wallet.data;
   const rootRows: NativeDrawerRow[] = [
-    { id: "payout-coins", label: data ? coins(data.live.balanceCoins) : "Hussh Coins", detail: data ? coinSummary(data.live, redeem.liveRedeemEnabled, accountState) : wallet.loading ? "Loading…" : "Balance unavailable",
+    { id: "payout-coins", label: data ? coins(data.live.balanceCoins) : "hussh Coins", detail: data ? coinSummary(data.live, redeem.liveRedeemEnabled, accountState) : wallet.loading ? "Loading…" : "Balance unavailable",
       enabled: !wallet.loading, chevron: true, artworkId: "account-wallet", ...(data?.live.amountCents ? { trailing: money(data.live.amountCents) } : {}) },
   ];
   bind("payout-coins", () => change(value => ({ ...value, panel: "activity", filter: "coins", mode: "live", activityPage: 0 })));
@@ -115,7 +115,7 @@ export function useNativePayouts(active: boolean) {
   }
   const redeemRows: NativeDrawerRow[] = [];
   const shown = redeem.redeemAmount >= 1 || !redeem.newRedemption || redeem.busy || redeem.refreshing;
-  if (redeem.sandboxEnabled) redeemRows.push(read("payout-test-balance", "Test balance", data ? `${coins(data.sandbox.availableCoins)} · Your real Hussh Coins stay unchanged.` : "Loading…"));
+  if (redeem.sandboxEnabled) redeemRows.push(read("payout-test-balance", "Test balance", data ? `${coins(data.sandbox.availableCoins)} · Your real hussh Coins stay unchanged.` : "Loading…"));
   if ((redeem.liveRedeemEnabled || redeem.sandboxEnabled) && shown) {
     const blocked = redeem.busy || redeem.refreshing || wallet.failed || !data || redeem.held ||
       (redeem.liveRedeemEnabled ? redeem.newRedemption && (redeem.redeemAmount < 1 || !!redeem.cashOutBlocked || !redeem.fresh)
@@ -149,7 +149,7 @@ export function useNativePayouts(active: boolean) {
       artworkId: ({ earning: "payout-receipt", redemption: "account-wallet", deposit: "payouts", adjustment: "payout-warning" })[item.kind] }); bind(id, () => openReceipt(item.id, item.test));
   }
   const root: NativeProfilePage = { id: "payouts", title: "Payouts", sections: [{ id: "payout-your-money", title: "Your money", rows: rootRows },
-    ...(redeemRows.length ? [{ id: "payout-redeeming", title: redeem.sandboxEnabled ? "Payout sandbox" : "Redeem Hussh Coins", rows: redeemRows }] : []),
+    ...(redeemRows.length ? [{ id: "payout-redeeming", title: redeem.sandboxEnabled ? "Payout sandbox" : "Redeem hussh Coins", rows: redeemRows }] : []),
     { id: "payout-activity-entry", title: "Activity", rows: [...(!local.panel && !local.receipts.length ? activityRows : []), { id: "payout-activity-open", label: "View all activity", enabled: true, chevron: true }] }] };
   bind("payout-activity-open", () => change(value => ({ ...value, panel: "activity" })));
   const pages: NativeProfilePage[] = [root];

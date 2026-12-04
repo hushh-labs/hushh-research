@@ -13,9 +13,9 @@ export function payoutErrorCopy(error: unknown, fallback: string): string {
 
 export function earningStatus(item: DocumentEarning, activeMode?: "test" | "live"): string {
   if (item.stripeMode === "legacy") return "Under review";
-  if (item.status === "hashcoins_credited") return "Hussh Coins credited";
-  if (item.status === "hashcoins_held") return "Hussh Coins under review";
-  if (item.status === "hashcoins_reversed") return "Hussh Coins reversed";
+  if (item.status === "hashcoins_credited") return "hussh Coins credited";
+  if (item.status === "hashcoins_held") return "hussh Coins under review";
+  if (item.status === "hashcoins_reversed") return "hussh Coins reversed";
   if (item.stripeMode === "test" && activeMode === "live") return "No bank deposit";
   switch (item.status) {
     case "awaiting_delivery": return "Awaiting delivery";

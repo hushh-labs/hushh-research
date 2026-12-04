@@ -26,6 +26,7 @@ import { AuthService } from "@/lib/services/auth-service";
 import {
   ANSWER_REQUEST_HELPER,
   AnswerRequestService,
+  type AnswerFormatPreference,
   validAnswerRequest,
 } from "@/lib/services/answer-request-service";
 import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
@@ -65,6 +66,11 @@ export function RequestScopeButton({
   const [open, setOpen] = useState(false);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [question, setQuestion] = useState("");
+  const [optionsExpanded, setOptionsExpanded] = useState(false);
+  const [formatPref, setFormatPref] = useState<AnswerFormatPreference>("either");
+  const [offerUsd, setOfferUsd] = useState("");
+  const [remindMonthly, setRemindMonthly] = useState(false);
+  const [paymentsEnabled, setPaymentsEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef<symbol | null>(null);
   const mounted = useRef(true);
@@ -75,6 +81,10 @@ export function RequestScopeButton({
     inFlight.current = null;
     setBusy(false);
     setQuestion("");
+    setOptionsExpanded(false);
+    setFormatPref("either");
+    setOfferUsd("");
+    setRemindMonthly(false);
     setCreated(null);
     setError(null);
     setUncertain(false);
@@ -124,8 +134,10 @@ export function RequestScopeButton({
         const token = await AuthService.getIdToken();
         if (!token) throw new Error("Sign in to send this request.");
         const gates = await AnswerRequestService.gates(token);
-        if (!cancelled)
+        if (!cancelled) {
+          setPaymentsEnabled(gates.payments === true);
           setGate(gates.requests ? { kind: "ready" } : { kind: "disabled" });
+        }
       } catch (cause) {
         if (cancelled) return;
         // Still not sendable, but retryable and for a different reason.
@@ -147,6 +159,10 @@ export function RequestScopeButton({
 
   const reset = () => {
     setQuestion("");
+    setOptionsExpanded(false);
+    setFormatPref("either");
+    setOfferUsd("");
+    setRemindMonthly(false);
     setError(null);
     setUncertain(false);
   };
@@ -182,12 +198,25 @@ export function RequestScopeButton({
       if (!admitted()) return;
       const cleanQuestion = question.trim();
       if (attempt.current?.question !== cleanQuestion) attempt.current = { question: cleanQuestion, id: crypto.randomUUID() };
+      const parsedOffer = offerUsd.trim() ? Math.round(Number(offerUsd)) : 0;
+      const offeredAmountCents =
+        paymentsEnabled && Number.isFinite(parsedOffer) && parsedOffer > 0
+          ? Math.min(500, parsedOffer) * 100
+          : 0;
+      const hasOpenEndedOptions =
+        optionsExpanded && (formatPref !== "either" || offeredAmountCents > 0 || remindMonthly);
       const { requestId } = await AnswerRequestService.create(
         token,
         personRef,
-        {
-          question,
-        },
+        hasOpenEndedOptions
+          ? {
+              question,
+              engagementMode: "owner_deferred",
+              formatPreference: formatPref,
+              ...(offeredAmountCents > 0 ? { offeredAmountCents } : {}),
+              ...(remindMonthly ? { remindMonthly: true } : {}),
+            }
+          : { question },
         { clientRequestId: attempt.current.id, isEffectCurrent: admitted },
       );
       // A current server acknowledgement survives a connection refresh. It
@@ -331,6 +360,88 @@ export function RequestScopeButton({
               />
             </div>
             <HelperText as="p">{ANSWER_REQUEST_HELPER}</HelperText>
+            <div className="space-y-2">
+              <Button
+                data-consent-role="compact-action"
+                data-consent-quiet-action="true"
+                type="button"
+                size="standard"
+                variant="none"
+                disabled={busy}
+                aria-expanded={optionsExpanded}
+                onClick={() => setOptionsExpanded((v) => !v)}
+              >
+                {optionsExpanded ? "Hide options" : "More options"}
+              </Button>
+              {optionsExpanded ? (
+                <div className="space-y-2.5 rounded-xl border border-border/70 bg-muted/20 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-foreground">Reply format</span>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: "either", label: "Either" },
+                          { id: "structured", label: "Text" },
+                          { id: "pdf", label: "PDF" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setFormatPref(opt.id)}
+                          className={`rounded-md border px-2 py-1 text-xs ${
+                            formatPref === opt.id
+                              ? "border-foreground bg-foreground text-background"
+                              : "border-border bg-background text-foreground"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {paymentsEnabled ? (
+                    <label className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-foreground">
+                        Optional offer (whole USD, up to 500)
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        step={1}
+                        disabled={busy}
+                        value={offerUsd}
+                        onChange={(event) => setOfferUsd(event.target.value)}
+                        placeholder="0"
+                        className="h-8 w-24 rounded-md border border-border bg-background px-2 text-xs tabular-nums"
+                      />
+                    </label>
+                  ) : null}
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-foreground">Request monthly updates</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={remindMonthly}
+                      disabled={busy}
+                      onClick={() => setRemindMonthly((v) => !v)}
+                      className={`rounded-full border px-2.5 py-0.5 text-xs ${
+                        remindMonthly
+                          ? "border-foreground bg-foreground text-background"
+                          : "border-border bg-background text-muted-foreground"
+                      }`}
+                    >
+                      {remindMonthly ? "On" : "Off"}
+                    </button>
+                  </label>
+                  <HelperText as="p">
+                    Zero-wake delivery: {personName}&apos;s agent stays asleep until they tap Check with One.
+                  </HelperText>
+                </div>
+              ) : null}
+            </div>
             {error ? (
               <HelperText as="p" role="alert">
                 {error}
