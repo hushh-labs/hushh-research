@@ -781,10 +781,15 @@ export function NativeHistoryOpener({ owner, context, eligible, open, pendingAtt
       }}
       aria-label={`${label}${pendingAttention > 0 && !open
         ? `, ${pendingAttention} Drive ${pendingAttention === 1 ? "review needs" : "reviews need"} you` : ""}`}
-      title={label} aria-expanded={open} className="relative z-[540] size-11 text-foreground">
-      <AnimatedMenuCrossIcon isOpen={open} />
+      title={label} aria-expanded={open} className="relative z-[540] size-11 !border-0 !bg-transparent !shadow-none text-foreground">
+      <span
+        aria-hidden="true"
+        className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] shadow-[var(--app-glass-shadow)] transition-[background-color,border-color] duration-150 dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)]"
+      >
+        <AnimatedMenuCrossIcon isOpen={open} />
+      </span>
       {pendingAttention > 0 && !open && showAttentionDot
-        ? <span aria-hidden="true" className="pointer-events-none absolute right-0 top-0 size-2 rounded-full bg-[color:var(--app-warning)]" /> : null}
+        ? <span aria-hidden="true" className="pointer-events-none absolute right-1 top-1 size-2 rounded-full bg-[color:var(--app-warning)]" /> : null}
     </ShellActionSurface>
   </NativeChatChrome>;
 }
@@ -807,8 +812,13 @@ export function NativeHistoryClose({ onClose }: {
         if (isDuplicateSidePaneClick(event, lastPointerActivationRef.current)) return;
         appHaptic("light");
         onClose();
-      }} className="size-11 text-foreground">
-      <AnimatedMenuCrossIcon isOpen />
+      }} className="size-11 !border-0 !bg-transparent !shadow-none text-foreground">
+      <span
+        aria-hidden="true"
+        className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--profile-pane-surface-soft,var(--app-glass-surface))] transition-[background-color,border-color] duration-150"
+      >
+        <AnimatedMenuCrossIcon isOpen />
+      </span>
     </ShellActionSurface>
   </span>;
 }

@@ -1177,11 +1177,11 @@ function ResponsiveToaster() {
       closeButton
       offset={
         compactPhone
-          ? { top: "calc(var(--top-inset, 0px) + 56px)" }
-          : { bottom: "88px", right: "16px" }
+          ? { top: "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)" }
+          : { bottom: "96px", right: "16px" }
       }
       mobileOffset={{
-        top: "calc(var(--top-inset, 0px) + 56px)",
+        top: "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)",
         left: "1rem",
         right: "1rem",
       }}

@@ -7,6 +7,7 @@ import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { loadMarkdownMemory, replaceChatMarkdownMemory, type ChatMemoryCheckpoint } from "@/lib/pkm/markdown-memory";
 import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT } from "./agent-pkm-auto-save-policy";
+import { hasExplicitMemoryAsk } from "@/lib/files/wiki/canonical-autowriter";
 
 export type ChatMemoryMessage = {
   id: string; conversationId: string; role: "user" | "assistant"; content: string;
@@ -180,7 +181,9 @@ export function createChatMemoryRuntime(deps: {
   const scheduleIdle = () => {
     if (disposed) return;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => { timer = undefined; void trigger("idle").catch(() => undefined); }, deps.idleMs ?? 300_000);
+    // Semantic post-turn cadence: 60s default idle (down from 5 min) so durable
+    // facts land smoothly in encrypted wiki memory without waiting for long chats.
+    timer = setTimeout(() => { timer = undefined; void trigger("idle").catch(() => undefined); }, deps.idleMs ?? 60_000);
   };
 
   async function registerSnapshot(input: { conversationId: string; messages: readonly ChatMemoryMessage[] }): Promise<void> {
@@ -213,8 +216,22 @@ export function createChatMemoryRuntime(deps: {
       return messages.length > previousCount;
     });
     if (added) {
-      scheduleIdle();
-      if (tokenCount() >= (deps.tokenThreshold ?? 12_000)) void trigger("tokens").catch(() => undefined);
+      const explicitAsk = input.messages.some(
+        (message) =>
+          message.role === "user" &&
+          !message.consentDerived &&
+          hasExplicitMemoryAsk(message.content),
+      );
+      if (explicitAsk) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        void trigger("idle").catch(() => undefined);
+      } else {
+        scheduleIdle();
+        if (tokenCount() >= (deps.tokenThreshold ?? 4_000)) void trigger("tokens").catch(() => undefined);
+      }
     }
   }
 

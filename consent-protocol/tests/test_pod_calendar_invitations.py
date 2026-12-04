@@ -1,0 +1,270 @@
+"""Invitations for a private custody: the owner's own session, the agent's own login, allowlisted answers."""
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from api.routes.one import pod_calendar_invitations as doors
+from api.routes.one.pod_todo_sources import _key
+from tests import pod_connector_harness as h
+from tests.test_pod_calendar_schedule import (
+    DAY,
+    LIST_SCOPE,
+    _post,
+    _serve,
+)
+
+LIST = "/api/one/pod/calendar/invitations"
+DECISION = "/api/one/pod/calendar/invitations/decision"
+REPLY = "/api/one/pod/actions/calendar/invitation-response"
+OWNER = h.OWNER_UID
+ACCOUNT = "account-subject"
+START = f"{DAY}T10:00:00+00:00"
+END = f"{DAY}T10:30:00+00:00"
+WINDOW = {
+    "time_zone": "UTC",
+    "start_at": f"{DAY}T00:00:00+00:00",
+    "end_at": f"{DAY}T23:59:00+00:00",
+}
+
+
+def _raw(identity="invite-1", **over):
+    return {
+        "id": identity,
+        "calendar_id": "primary",
+        "calendar_name": "Owner",
+        "title": "Design review",
+        "status": "confirmed",
+        "start": {"dateTime": START, "timeZone": "UTC"},
+        "end": {"dateTime": END, "timeZone": "UTC"},
+        "description": "Maya Desai invited you to review the latest designs." + " x" * 3000,
+        "location": "Room 4",
+        "conference_url": "https://meet.google.com/abc-defg-hij",
+        "conference_name": "Google Meet",
+        "organizer": {"email": "maya@example.com", "displayName": "Maya Desai"},
+        "attendees": [
+            {
+                "email": "guest-one@example.com",
+                "display_name": "Guest One",
+                "response_status": "accepted",
+            },
+            {"email": "owner@example.com", "self": True, "response_status": "needsAction"},
+        ],
+        "response_status": "needsAction",
+        "can_respond": True,
+        "recurring_event_id": None,
+        "conflicts": [
+            {
+                "title": "Client call",
+                "start": {"dateTime": START},
+                "end": {"dateTime": END},
+                "id": "provider-secret",
+            }
+        ],
+        **over,
+    }
+
+
+class _Schedule:
+    def __init__(self):
+        self.reads, self.decisions, self.replies = [], [], []
+
+    async def invitations(self, **kwargs):
+        self.reads.append(kwargs)
+        return {
+            "events": [_raw(), _raw("invite-2", response_status="accepted", conflicts=[])],
+            "account_email": "owner@example.com",
+            "pending_count": 1,
+            "time_zone": kwargs["time_zone"],
+            "start_at": kwargs["start_at"],
+            "end_at": kwargs["end_at"],
+            "unreadable_calendars": [
+                {"id": "holidays", "name": "Holidays", "reason": "free_busy_only", "secret": 1}
+            ],
+        }
+
+    async def invitation_decision(self, **kwargs):
+        self.decisions.append(kwargs)
+        return {
+            "account_email": "owner@example.com",
+            "conflicts": [
+                {
+                    "title": "Client call",
+                    "start": {"dateTime": START},
+                    "end": {"dateTime": END},
+                    "account_email": "owner@example.com",
+                    "id": "provider-secret",
+                }
+            ],
+            "availability": {
+                "state": "busy",
+                "complete": True,
+                "checked_at": "2026-12-03T00:00:00Z",
+                "accounts": [
+                    {
+                        "account_id": "provider-account",
+                        "account_email": "owner@example.com",
+                        "invited": True,
+                        "status": "checked",
+                        "calendars": [{"id": "primary", "name": "Owner", "access_role": "owner"}],
+                        "unchecked_calendars": [],
+                    }
+                ],
+                "suggested_openings": [
+                    {"start_at": f"{DAY}T11:00:00Z", "end_at": f"{DAY}T11:30:00Z"}
+                ],
+            },
+        }
+
+    async def respond_direct(self, **kwargs):
+        self.replies.append(kwargs)
+        return {
+            "calendar": kwargs["response_status"],
+            "email": "not_sent",
+            "calendar_error": None,
+            "email_error": None,
+        }
+
+
+@pytest.fixture
+def served(monkeypatch, tmp_path):
+    served = _serve(monkeypatch, tmp_path, (*h.SCOPES["calendar"], LIST_SCOPE))
+    served.client.app.include_router(doors.router)
+    schedule = _Schedule()
+    calendar = SimpleNamespace(
+        connections=SimpleNamespace(
+            require_current=lambda: SimpleNamespace(account_subject=ACCOUNT)
+        )
+    )
+    monkeypatch.setattr(doors, "_schedule", lambda: (calendar, schedule))
+    served.schedule = schedule
+    try:
+        with served.client:
+            yield served
+    finally:
+        h.uninstall()
+
+
+def _digest(identity="invite-1"):
+    return _key(OWNER, ACCOUNT, f"primary:{identity}")
+
+
+def test_the_list_names_invitations_by_digest_and_carries_only_allowlisted_fields(served):
+    response = _post(served, LIST, WINDOW)
+    assert response.status_code == 200
+    body = response.json()
+    first = body["events"][0]
+    assert first["id"] == _digest() and len(first["id"]) == 64
+    assert first["title"] == "Design review" and first["response_status"] == "needsAction"
+    assert first["organizer"] == {"email": "maya@example.com", "display_name": "Maya Desai"}
+    assert first["can_respond"] is True and first["conference_name"] == "Google Meet"
+    assert len(first["description"]) == 4000 and first["location"] == "Room 4"
+    assert first["conflicts"] == [
+        {"title": "Client call", "start": {"dateTime": START}, "end": {"dateTime": END}}
+    ]
+    assert body["pending_count"] == 1 and body["account_email"] == "owner@example.com"
+    assert body["unreadable_calendars"] == [
+        {"id": "holidays", "name": "Holidays", "reason": "free_busy_only"}
+    ]
+    text = response.text
+    # No guest list, no guest address, no provider id of an event or a conflict.
+    assert "guest-one@example.com" not in text and "provider-secret" not in text
+    assert '"invite-1"' not in text and "attendees" not in first
+
+
+def test_every_door_needs_the_owners_own_session(served):
+    for path, body in (
+        (LIST, WINDOW),
+        (DECISION, {**WINDOW, "id": _digest()}),
+        (REPLY, {**WINDOW, "id": _digest(), "response_status": "declined"}),
+    ):
+        assert served.client.post(path, json=body).status_code in {401, 403}
+    assert served.schedule.reads == [] and served.schedule.replies == []
+
+
+def test_a_window_is_bounded_and_complete(served):
+    for bad in (
+        {"time_zone": "UTC", "start_at": WINDOW["start_at"]},
+        {**WINDOW, "end_at": "2027-12-01T00:00:00+00:00"},
+        {**WINDOW, "extra": 1},
+    ):
+        assert _post(served, LIST, bad).status_code == 422
+    assert served.schedule.reads == []
+
+
+def test_the_decision_is_read_for_the_invitation_the_list_named_and_for_no_other(served):
+    response = _post(served, DECISION, {**WINDOW, "id": _digest()})
+    assert response.status_code == 200
+    body = response.json()
+    assert served.schedule.decisions == [
+        {"user_id": OWNER, "event_id": "invite-1", "calendar_id": "primary", "time_zone": "UTC"}
+    ]
+    assert body["availability"]["state"] == "busy"
+    assert body["availability"]["suggested_openings"] == [
+        {"start_at": f"{DAY}T11:00:00Z", "end_at": f"{DAY}T11:30:00Z"}
+    ]
+    assert body["availability"]["accounts"][0]["calendars"] == [{"id": "primary", "name": "Owner"}]
+    assert "provider-secret" not in response.text and "provider-account" not in response.text
+    missing = _post(served, DECISION, {**WINDOW, "id": "f" * 64})
+    assert missing.status_code == 404 and len(served.schedule.decisions) == 1
+
+
+async def test_a_reply_changes_only_the_owners_answer_on_the_invitation_the_digest_names(
+    monkeypatch,
+):
+    schedule = _Schedule()
+    calendar = SimpleNamespace(
+        connections=SimpleNamespace(
+            require_current=lambda: SimpleNamespace(account_subject=ACCOUNT)
+        )
+    )
+    monkeypatch.setattr(doors, "_schedule", lambda: (calendar, schedule))
+
+    async def admitted(_door):
+        return OWNER
+
+    monkeypatch.setattr(doors, "_admit_act", admitted)
+    reply = doors.InvitationReply(
+        **WINDOW,
+        id=_digest(),
+        response_status="declined",
+        reason="I have another commitment.",
+        accept_conflicts=False,
+    )
+    result = await doors.run_invitation_reply(reply)
+    # The provider ids come from the owner's own list read, never from the caller.
+    assert schedule.replies == [
+        {
+            "user_id": OWNER,
+            "event_id": "invite-1",
+            "calendar_id": "primary",
+            "response_status": "declined",
+            "time_zone": "UTC",
+            "reason": "I have another commitment.",
+            "accept_conflicts": False,
+            "expected_account_email": None,
+        }
+    ]
+    assert result == {
+        "calendar": "declined",
+        "email": "not_sent",
+        "calendar_error": None,
+        "email_error": None,
+    }
+    unknown = doors.InvitationReply(**WINDOW, id="e" * 64, response_status="accepted")
+    with pytest.raises(HTTPException) as refused:
+        await doors.run_invitation_reply(unknown)
+    assert refused.value.status_code == 404 and len(schedule.replies) == 1
+
+
+def test_a_reply_cannot_carry_anything_but_an_answer_a_reason_and_a_clash_acknowledgement():
+    for bad in (
+        {"response_status": "maybe"},
+        {"response_status": "accepted", "send_email": True},
+        {"response_status": "accepted", "reason": "x" * 501},
+        {"response_status": "accepted", "accept_conflicts": "yes"},
+    ):
+        with pytest.raises(ValidationError):
+            doors.InvitationReply(**WINDOW, id=_digest(), **bad)

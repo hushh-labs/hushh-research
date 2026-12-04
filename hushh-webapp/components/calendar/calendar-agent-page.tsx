@@ -687,27 +687,6 @@ export function CalendarAgentPage({
       </AlertDialog></NativeCalendarReactOnly>
   );
 
-  const connectMail = async () => {
-    if (!user || !userId || busyRef.current) return;
-    const attemptIdentity = identity;
-    const cancel = new AbortController();
-    popupCancelRef.current = cancel;
-    const started = connectGmailInPlace({
-      owner: user, purpose: "send", presentation: "calendar", signal: popupLifetimeRef.current?.signal,
-      cancelSignal: cancel.signal,
-      isCurrent: () => identityRef.current === attemptIdentity && activeOwnerIdRef.current === userId,
-    });
-    setBusy(true); setPopupWaiting(started.surface === "window");
-    try {
-      const outcome = await started.result;
-      if (identityRef.current !== attemptIdentity) return;
-      if (outcome !== "connected") throw new Error("Mail sending was not enabled. Your draft is still here.");
-      morphyToast.success("Mail sending enabled. Review your message again.", { className: presentationStyles.toast });
-    } finally {
-      if (identityRef.current === attemptIdentity) { setBusy(false); setPopupWaiting(false); }
-    }
-  };
-
   const hasWorkspace = (connected || Boolean(status?.accounts?.length)) && journeyVariant === "workspace" && Boolean(user && userId && status);
   const nativeRoot: CalendarNativeSection[] = [{ key: "connection", rows: [
     { key: "status", label: checkingConnection ? "Checking Calendar connection…" : statusError || connectionLabel, detail },
@@ -835,7 +814,7 @@ export function CalendarAgentPage({
         onDisconnectAccount={(accountId) => { setDisconnectAccountId(accountId); setDisconnectConfirmOpen(true); }}
         onChat={(prompt, slot, invitation, attendance) => openCalendarChat(slot || invitation || attendance ? undefined : prompt?.trim() || "Summarize my calendar events and help me plan meetings", slot, invitation, attendance)}
         onDisconnect={() => { const trigger = document.activeElement; disconnectTriggerRef.current = trigger instanceof HTMLButtonElement ? trigger : null; setDisconnectConfirmOpen(true); }}
-        onMailConnect={connectMail} onFollowupMailConnect={connectSelectedFollowupMail}
+        onFollowupMailConnect={connectSelectedFollowupMail}
         connectionNotice={popupWaitingNotice} getIdToken={() => user.getIdToken()} connectionRevision={statusRequestRef.current} />
       {disconnectDialog}
       {transitionDialog}

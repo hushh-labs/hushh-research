@@ -32,9 +32,9 @@ export function IncomingConsentChatBanner({
       role="status"
       aria-live="polite"
       data-testid="incoming-consent-chat-banner"
-      className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-3 sm:px-4"
+      className="pointer-events-none fixed inset-x-0 top-[calc(var(--top-inset,0px)+var(--agent-chat-header-row-height,56px)+10px)] z-50 flex justify-center px-3 sm:px-4"
     >
-      <div className="pointer-events-auto flex w-full max-w-lg items-center gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)]/95 px-3.5 py-2.5 shadow-[0_14px_40px_-20px_rgba(0,0,0,0.35)] backdrop-blur-xl">
+      <div className="pointer-events-auto flex w-full max-w-lg items-center gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-2.5 shadow-[0_14px_36px_-20px_rgba(0,0,0,0.28)] [contain:layout_style_paint]">
         <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center">
           <ConsentAgentIcon className="h-5 w-5" aria-hidden="true" />
         </span>

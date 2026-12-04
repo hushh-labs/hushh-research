@@ -1113,7 +1113,7 @@ export function SwipeViews({
         // incoming pane is the one that gets clipped instead.
         heightMode === "active" &&
           heightSettling &&
-          "transition-[height] duration-[var(--motion-duration-md)] ease-[var(--motion-ease-standard)] motion-reduce:transition-none",
+          "transition-[height] duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
         className,
       )}
       ref={emblaRef}

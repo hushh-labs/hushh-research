@@ -87,10 +87,13 @@ vi.mock("@/lib/morphy-ux/button", () => ({
 }));
 
 import Home from "@/app/page";
+import { PRIOR_AUTH_SESSION_HINT_KEY, publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { buildWelcomeRoute } from "@/lib/navigation/routes";
 
 describe("authenticated root entry", () => {
   beforeEach(() => {
+    window.localStorage.clear();
+    publishValidatedAuthSessionOwner(null);
     mocks.replace.mockReset();
     mocks.push.mockReset();
     mocks.resolveAfterLogin.mockReset();
@@ -159,6 +162,27 @@ describe("authenticated root entry", () => {
     render(<Home />);
     expect(screen.queryByText("Welcome")).toBeNull();
     expect(mocks.replace).not.toHaveBeenCalled();
+  });
+
+  it("renders the welcome intro immediately for fresh signed-out web visitors while auth initializes", () => {
+    mocks.user = null;
+    mocks.loading = true;
+    mocks.search = "";
+    render(<Home />);
+    expect(screen.getByRole("button", { name: "Welcome" })).toBeInTheDocument();
+    expect(screen.queryByText("Preparing welcome…")).toBeNull();
+    screen.getByRole("button", { name: "Welcome" }).click();
+    expect(mocks.push).toHaveBeenCalledWith("/login");
+  });
+
+  it("holds the session boot loader for returning visitors with a prior session hint", () => {
+    window.localStorage.setItem(PRIOR_AUTH_SESSION_HINT_KEY, "1");
+    mocks.user = null;
+    mocks.loading = true;
+    mocks.search = "";
+    render(<Home />);
+    expect(screen.queryByText("Welcome")).toBeNull();
+    expect(screen.getByText("Preparing welcome…")).toBeInTheDocument();
   });
 
   it("bypasses the guest intro for an already signed-in One invitation", async () => {

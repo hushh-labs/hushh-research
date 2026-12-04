@@ -14,7 +14,11 @@
  * only a connector intent.
  */
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
-import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import {
+  snapshotValidatedAuthSessionPrincipal,
+  isValidatedAuthSessionOwnerCurrent,
+  matchesValidatedFirebaseIdentity,
+} from "@/lib/auth/session-owner";
 import { Capacitor } from "@capacitor/core";
 import { ApiService } from "@/lib/services/api-service";
 import { AuthService } from '@/lib/services/auth-service';
@@ -180,9 +184,15 @@ export async function sendConnectorCredentialToAgent(
   plaintext: AuthorizationCodePlaintext & { transition?: GoogleConnectorTransition },
   expectedFirebaseUid?: string,
   isCurrent?: () => boolean,
+  allowNativePrincipalFallback = false,
 ): Promise<ConnectOutcome> {
   let response: Response;
-  if (isCurrent?.() === false || (expectedFirebaseUid && AuthService.getCurrentUser()?.uid !== expectedFirebaseUid)) return { ok: false, code: 'POD_OWNER_CHANGED' };
+  const firebaseMatches = !expectedFirebaseUid || matchesValidatedFirebaseIdentity(
+    expectedFirebaseUid,
+    AuthService.getCurrentUser()?.uid,
+    { isNative: allowNativePrincipalFallback, initialJsFirebaseUid: allowNativePrincipalFallback ? null : expectedFirebaseUid },
+  );
+  if (isCurrent?.() === false || !firebaseMatches) return { ok: false, code: 'POD_OWNER_CHANGED' };
   try {
     response = await ApiService.ownerPodRequest(`connectors/${connector}`, {
       method: "PUT",
@@ -239,11 +249,22 @@ export async function connectGoogleConnector(
   if (!client && !browserSupported) return { ok: false, code: platform === 'android' ? 'ANDROID_CONNECTOR_DEV_REQUIRED' : 'NATIVE_CLIENT_NOT_CONFIGURED' };
   const vaultEpoch = snapshotVaultSessionEpoch();
   const principal = snapshotValidatedAuthSessionPrincipal();
-  const firebaseUid = AuthService.getCurrentUser()?.uid;
+  const isNativePlatform = platform === "ios" || platform === "android";
+  const initialJsUid = AuthService.getCurrentUser()?.uid || undefined;
+  const allowNativePrincipalFallback = isNativePlatform && !initialJsUid;
+  const firebaseUid = initialJsUid ?? (isNativePlatform ? principal?.firebaseUid : undefined);
   const owner = principal?.ownerId;
-  const current = () => Boolean(principal && isValidatedAuthSessionOwnerCurrent(principal)
-    && firebaseUid === principal.firebaseUid && AuthService.getCurrentUser()?.uid === firebaseUid
-    && isVaultSessionEpochCurrent(vaultEpoch) && (deps.isCurrent?.() ?? true));
+  const current = () => Boolean(
+    principal &&
+    isValidatedAuthSessionOwnerCurrent(principal) &&
+    firebaseUid === principal.firebaseUid &&
+    matchesValidatedFirebaseIdentity(firebaseUid, AuthService.getCurrentUser()?.uid, {
+      isNative: isNativePlatform,
+      initialJsFirebaseUid: initialJsUid,
+    }) &&
+    isVaultSessionEpochCurrent(vaultEpoch) &&
+    (deps.isCurrent?.() ?? true),
+  );
   const changedCode = () => !isVaultSessionEpochCurrent(vaultEpoch) ? 'PRIVATE_AGENT_UNLOCK_REQUIRED' : 'POD_OWNER_CHANGED';
   if (!owner) return { ok: false, code: 'PRIVATE_AGENT_SIGN_IN_REQUIRED' };
   const capability = deps.vaultOwnerCapability;
@@ -337,7 +358,7 @@ export async function connectGoogleConnector(
       scopes: requestedScopes,
       ...(deps.mailAccount ? { mailAccount: deps.mailAccount } : {}),
       transition,
-    }, firebaseUid, current);
+    }, firebaseUid, current, allowNativePrincipalFallback);
     if (!current()) return { ok: false, code: changedCode() };
     if (connector === "gmail" && (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED")) notifyMailGrantsChanged();
     return delivered;

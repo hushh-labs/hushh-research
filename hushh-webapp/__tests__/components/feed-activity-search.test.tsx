@@ -23,9 +23,11 @@ const props = { ownerId: "qa_search", getToken, isCurrent: current, onOpen: vi.f
 const open = () => act(() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT)));
 describe("Server-backed Feed search", () => {
     beforeEach(() => { vi.clearAllMocks(); clearFeedSearch(); clearFeedSearchCache(); mocks.search.mockResolvedValue({ items: [], next_cursor: null }); });
-    it("starts calm and scopes immediately with an empty query before pagination", async () => {
+    it("starts calm with sticky search bar and scopes immediately when opened", async () => {
         render(<FeedActivitySearch {...props}/>);
-        expect(screen.queryByRole("search")).toBeNull();
+        expect(screen.getByRole("textbox", { name: "Search Feed" })).toHaveValue("");
+        expect(screen.queryByRole("combobox", { name: "Agent scope" })).toBeNull();
+        expect(mocks.search).not.toHaveBeenCalled();
         open();
         expect(screen.getByRole("option", {name:"Cards"})).toBeInTheDocument();
         fireEvent.change(screen.getByRole("combobox", { name: "Agent scope" }), { target: { value: "wallet" } });
@@ -74,7 +76,8 @@ describe("Server-backed Feed search", () => {
         returned.unmount();
         expect(consumeFeedSearchReturn(props.ownerId)).toBeNull();
         render(<FeedActivitySearch {...props}/>);
-        expect(screen.queryByRole("search")).toBeNull();
+        expect(screen.getByRole("textbox", { name: "Search Feed" })).toHaveValue("");
+        expect(screen.queryByRole("combobox", { name: "Agent scope" })).toBeNull();
     });
     it("ignores a response after its owner episode ends", async () => {
         let resolve!: (value: unknown) => void;

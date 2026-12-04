@@ -13,6 +13,7 @@ import {
   AlertCircle,
   ArrowLeftIcon as ArrowLeft,
   AudioLines,
+  BookOpen,
   CameraIcon as Camera,
   CaretRightIcon as ChevronRight,
   Check,
@@ -49,8 +50,23 @@ import {
   type PendingChatAttachment,
 } from "@/lib/agent/chat-attachments";
 import { activeFilesAccess } from "@/lib/files/connection";
-import { FilesService, type FileEntry } from "@/lib/files/service";
+import {
+  peekFilesWikiOverviewCache,
+  peekFilesWikiPageCache,
+} from "@/lib/files/files-cache";
+import {
+  FilesService,
+  type FileEntry,
+  type WikiSummaryPage,
+} from "@/lib/files/service";
 import { withUnlockedFilesConnection } from "@/lib/files/use-files-connection";
+import {
+  CORE_AGENT_MARKDOWN_IDS,
+  CORE_AGENT_MARKDOWN_META,
+  loadCoreAgentMarkdownFile,
+  peekCoreAgentMarkdownFile,
+  type CoreAgentMarkdownId,
+} from "@/lib/pkm/agent-core-markdown-files";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { ApiService } from "@/lib/services/api-service";
 import {
@@ -141,9 +157,16 @@ export function AgentAttachmentLeadingControls({
   const [oneFilesLoading, setOneFilesLoading] = useState(false);
   const [oneFilesEntries, setOneFilesEntries] = useState<FileEntry[]>([]);
   const [oneFilesError, setOneFilesError] = useState<string | null>(null);
+  const [wikiView, setWikiView] = useState(false);
+  const [wikiLoading, setWikiLoading] = useState(false);
+  const [wikiPages, setWikiPages] = useState<WikiSummaryPage[]>([]);
+  const [wikiError, setWikiError] = useState<string | null>(null);
+  const [wikiAttachingId, setWikiAttachingId] = useState<string | null>(null);
   const handledOpenSignalRef = useRef(openSignal ?? 0);
   const handledAttachSeqRef = useRef(nativeAttachRequest?.seq ?? 0);
   const oneFilesAbortRef = useRef<AbortController | null>(null);
+  const wikiAbortRef = useRef<AbortController | null>(null);
+  const triggerPointerActivatedAtRef = useRef(0);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const photosInputRef = useRef<HTMLInputElement | null>(null);
@@ -284,8 +307,131 @@ export function AgentAttachmentLeadingControls({
 
   const openOneFilesBrowser = useCallback(async () => {
     if (disabled || atLimit || !ensureUnlocked()) return;
+    setWikiView(false);
     await loadOneFilesEntries();
   }, [disabled, atLimit, ensureUnlocked, loadOneFilesEntries]);
+
+  const loadPersonalWikiPages = useCallback(async () => {
+    wikiAbortRef.current?.abort();
+    const controller = new AbortController();
+    wikiAbortRef.current = controller;
+    setOneFilesView(false);
+    setWikiView(true);
+    setWikiError(null);
+    const cacheKey = ownerId ?? "default";
+    const warm = typeof peekFilesWikiOverviewCache === "function"
+      ? peekFilesWikiOverviewCache(cacheKey)
+      : null;
+    if (warm?.pages && Array.isArray(warm.pages)) {
+      setWikiPages(warm.pages);
+      setWikiLoading(false);
+    } else {
+      setWikiLoading(true);
+    }
+    if (typeof FilesService.wikiOverview !== "function") {
+      setWikiLoading(false);
+      return;
+    }
+    try {
+      const overview = activeFilesAccess()
+        ? await FilesService.wikiOverview(controller.signal)
+        : ownerId && vaultKey && vaultOwnerToken
+          ? await withUnlockedFilesConnection(
+              {
+                userId: ownerId,
+                vaultKey,
+                vaultOwnerToken,
+                signal: controller.signal,
+              },
+              async () => FilesService.wikiOverview(controller.signal),
+            )
+          : await FilesService.wikiOverview(controller.signal);
+      if (controller.signal.aborted) return;
+      setWikiPages(Array.isArray(overview?.pages) ? overview.pages : []);
+    } catch {
+      if (controller.signal.aborted) return;
+      if (!warm?.pages?.length) {
+        setWikiError("Could not load Personal Wiki pages right now.");
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setWikiLoading(false);
+      }
+    }
+  }, [ownerId, vaultKey, vaultOwnerToken]);
+
+  const openPersonalWikiBrowser = useCallback(async () => {
+    if (disabled || atLimit || !ensureUnlocked()) return;
+    await loadPersonalWikiPages();
+  }, [disabled, atLimit, ensureUnlocked, loadPersonalWikiPages]);
+
+  const attachCoreWikiFile = useCallback(async (docId: CoreAgentMarkdownId) => {
+    if (disabled || atLimit || !ownerId || !vaultKey || !vaultOwnerToken) {
+      toast.info("Unlock your Vault to attach Personal Wiki notes.");
+      return;
+    }
+    setWikiAttachingId(docId);
+    try {
+      const warm = peekCoreAgentMarkdownFile(ownerId, docId);
+      const doc = warm && !warm.isDefaultTemplate
+        ? warm
+        : await loadCoreAgentMarkdownFile({
+            userId: ownerId,
+            vaultKey,
+            vaultOwnerToken,
+            docId,
+          });
+      const content = (doc?.markdown ?? "").trim() || `# ${docId}\n`;
+      const file = new File([content], docId, { type: "text/markdown;charset=utf-8" });
+      onSelectLocalFiles([file], "one_files");
+      setMenuOpen(false);
+    } catch {
+      toast.error(`Could not attach ${docId}.`);
+    } finally {
+      setWikiAttachingId(null);
+    }
+  }, [atLimit, disabled, onSelectLocalFiles, ownerId, vaultKey, vaultOwnerToken]);
+
+  const attachWikiPage = useCallback(async (page: WikiSummaryPage) => {
+    if (disabled || atLimit || !ensureUnlocked()) return;
+    const controller = new AbortController();
+    setWikiAttachingId(page.pageId);
+    try {
+      const cacheKey = ownerId ?? "default";
+      const warm = typeof peekFilesWikiPageCache === "function"
+        ? peekFilesWikiPageCache(cacheKey, page.pageId)
+        : null;
+      const detail = warm
+        ? warm
+        : activeFilesAccess()
+          ? await FilesService.wikiPage(page.pageId, controller.signal)
+          : ownerId && vaultKey && vaultOwnerToken
+            ? await withUnlockedFilesConnection(
+                { userId: ownerId, vaultKey, vaultOwnerToken, signal: controller.signal },
+                async () => FilesService.wikiPage(page.pageId, controller.signal),
+              )
+            : await FilesService.wikiPage(page.pageId, controller.signal);
+      const safeSlug = (detail.title || page.title || page.pageId)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 64) || "wiki-note";
+      const parts = [`# ${detail.title || page.title}`];
+      const tldr = (detail.tldr || page.tldr || "").trim();
+      if (tldr) parts.push(`> TL;DR: ${tldr}`);
+      if (detail.body?.trim()) parts.push(detail.body.trim());
+      const markdown = `${parts.join("\n\n")}\n`;
+      const file = new File([markdown], `${safeSlug}.md`, {
+        type: "text/markdown;charset=utf-8",
+      });
+      onSelectLocalFiles([file], "one_files");
+      setMenuOpen(false);
+    } catch {
+      toast.error(`Could not attach ${page.title}.`);
+    } finally {
+      setWikiAttachingId(null);
+    }
+  }, [atLimit, disabled, ensureUnlocked, onSelectLocalFiles, ownerId, vaultKey, vaultOwnerToken]);
 
   useEffect(() => {
     const nextSignal = openSignal ?? 0;
@@ -340,13 +486,19 @@ export function AgentAttachmentLeadingControls({
     if (!menuOpen) {
       oneFilesAbortRef.current?.abort();
       oneFilesAbortRef.current = null;
+      wikiAbortRef.current?.abort();
+      wikiAbortRef.current = null;
       setOneFilesView(false);
       setOneFilesError(null);
+      setWikiView(false);
+      setWikiError(null);
+      setWikiAttachingId(null);
     }
   }, [menuOpen]);
 
   useEffect(() => () => {
     oneFilesAbortRef.current?.abort();
+    wikiAbortRef.current?.abort();
   }, []);
 
   const handleFileInputChange = (
@@ -368,6 +520,26 @@ export function AgentAttachmentLeadingControls({
       aria-haspopup="dialog"
       aria-expanded={menuOpen}
       disabled={disabled}
+      onPointerDown={(event) => {
+        if (disabled) return;
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        if (event.button > 0) return;
+        // Start attachment sheet/popover animation on Frame 1 (0ms pointerdown)
+        // instead of waiting 80-150ms for finger release.
+        triggerPointerActivatedAtRef.current = Date.now();
+        event.preventDefault();
+        setMenuOpen((prev) => !prev);
+      }}
+      onClick={(event) => {
+        if (
+          event.detail > 0 &&
+          triggerPointerActivatedAtRef.current > 0 &&
+          Date.now() - triggerPointerActivatedAtRef.current < 450
+        ) {
+          event.preventDefault();
+          return;
+        }
+      }}
       className={cn(
         "group !border-0 !shadow-none !bg-transparent relative size-11 shrink-0 rounded-full text-foreground/80 hover:text-foreground dark:text-white/85 dark:hover:text-white",
         "disabled:cursor-not-allowed disabled:opacity-45",
@@ -376,14 +548,14 @@ export function AgentAttachmentLeadingControls({
       <span
         aria-hidden="true"
         className={cn(
-          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
+          "pointer-events-none flex size-9 items-center justify-center rounded-full border border-foreground/[0.06] bg-foreground/[0.055] transition-[background-color,border-color] duration-150 ease-(--motion-curve-enter) group-hover:bg-foreground/[0.09] dark:border-white/[0.08] dark:bg-white/[0.08] dark:group-hover:bg-white/[0.13]",
           menuOpen &&
             "border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)] dark:border-[color:var(--app-accent-bright,var(--app-accent))]/30 dark:bg-[color:var(--app-accent-bright,var(--app-accent))]/18",
         )}
       >
         <Plus
           className={cn(
-            "size-4 transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+            "size-4 transition-transform duration-150 ease-(--motion-curve-enter) motion-reduce:transition-none",
             menuOpen && "rotate-45",
           )}
           aria-hidden="true"
@@ -392,7 +564,117 @@ export function AgentAttachmentLeadingControls({
     </ShellActionSurface>
   );
 
-  const menuBody = oneFilesView ? (
+  const inSubmenu = oneFilesView || wikiView;
+
+  const menuBody = wikiView ? (
+    <div className="space-y-2.5">
+      <div className="flex items-center gap-2 border-b border-[color:var(--app-separator)] pb-2">
+        <button
+          type="button"
+          onClick={() => setWikiView(false)}
+          className="relative inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50"
+          aria-label="Back to attachment sources"
+        >
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          <MaterialRipple variant="none" effect="fade" disableHover />
+        </button>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[14px] font-semibold leading-5 text-foreground">
+            Attach from Personal Wiki
+          </div>
+          <div className="truncate text-[12px] leading-4 text-muted-foreground">
+            Core memory files and structured wiki notes
+          </div>
+        </div>
+      </div>
+
+      <div
+        data-ui-role="grouped-card"
+        className="max-h-[42dvh] divide-y divide-[color:var(--app-separator)] overflow-y-auto rounded-[16px] border border-[color:var(--app-glass-border)] bg-background/60 dark:bg-white/[0.04]"
+      >
+        {CORE_AGENT_MARKDOWN_IDS.map((docId) => {
+          const meta = CORE_AGENT_MARKDOWN_META[docId];
+          const busy = wikiAttachingId === docId;
+          return (
+            <button
+              key={docId}
+              type="button"
+              data-testid={`attach-wiki-core-${docId}`}
+              disabled={atLimit || wikiAttachingId !== null}
+              onClick={() => void attachCoreWikiFile(docId)}
+              className="relative flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left transition-colors hover:bg-foreground/[0.045] active:enabled:duration-0 active:enabled:bg-foreground/[0.07] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]">
+                {busy ? (
+                  <Loader2 className="size-[18px] animate-spin" aria-hidden="true" />
+                ) : (
+                  <BookOpen className="size-[18px]" aria-hidden="true" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px] font-medium leading-5 text-foreground">
+                  {meta.title}
+                </span>
+                <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+                  {meta.subtitle}
+                </span>
+              </span>
+              <MaterialRipple variant="none" effect="fade" disableHover />
+            </button>
+          );
+        })}
+
+        {wikiLoading ? (
+          <div className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            <span>Loading wiki pages...</span>
+          </div>
+        ) : wikiError ? (
+          <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-muted-foreground">
+            <span className="min-w-0 flex-1">{wikiError}</span>
+            <button
+              type="button"
+              onClick={() => void loadPersonalWikiPages()}
+              className="shrink-0 rounded-full bg-foreground/[0.07] px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.12]"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          wikiPages.map((page) => {
+            const busy = wikiAttachingId === page.pageId;
+            return (
+              <button
+                key={page.pageId}
+                type="button"
+                data-testid={`attach-wiki-page-${page.pageId}`}
+                disabled={atLimit || wikiAttachingId !== null}
+                onClick={() => void attachWikiPage(page)}
+                className="relative flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left transition-colors hover:bg-foreground/[0.045] active:enabled:duration-0 active:enabled:bg-foreground/[0.07] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-foreground/[0.055] text-foreground dark:bg-white/[0.08]">
+                  {busy ? (
+                    <Loader2 className="size-[18px] animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileText className="size-[18px]" aria-hidden="true" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] font-medium leading-5 text-foreground">
+                    {page.title}
+                  </span>
+                  <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+                    {page.tldr || page.folder || "Personal Wiki"}
+                  </span>
+                </span>
+                <MaterialRipple variant="none" effect="fade" disableHover />
+              </button>
+            );
+          })
+        )}
+      </div>
+    </div>
+  ) : oneFilesView ? (
     <div className="space-y-2.5">
       <div className="flex items-center gap-2 border-b border-[color:var(--app-separator)] pb-2">
         <button
@@ -526,6 +808,15 @@ export function AgentAttachmentLeadingControls({
         hasSubmenu
         onClick={() => void openOneFilesBrowser()}
       />
+      <AttachSourceRow
+        testId="attach-source-personal-wiki"
+        icon={<BookOpen className="size-[18px]" aria-hidden="true" />}
+        title="Personal Wiki"
+        subtitle="Attach core memory or encrypted wiki notes"
+        disabled={atLimit}
+        hasSubmenu
+        onClick={() => void openPersonalWikiBrowser()}
+      />
     </div>
   );
 
@@ -541,14 +832,20 @@ export function AgentAttachmentLeadingControls({
             onOpenAutoFocus={(event) => event.preventDefault()}
             className="mx-auto gap-2 rounded-t-[26px] border-t border-[color:var(--app-separator)] bg-[color:var(--app-surface-elevated,var(--background))] px-4 pb-6 pt-1 shadow-[0_-18px_48px_-24px_rgba(15,23,42,0.28)] [contain:layout_style_paint] sm:max-w-lg"
           >
-            <SheetHeader className={cn("pb-1.5 text-left", oneFilesView && "sr-only")}>
+            <SheetHeader className={cn("pb-1.5 text-left", inSubmenu && "sr-only")}>
               <SheetTitle className="text-base font-semibold">
-                {oneFilesView ? "Attach from One Files" : "Attach to One"}
+                {wikiView
+                  ? "Attach from Personal Wiki"
+                  : oneFilesView
+                    ? "Attach from One Files"
+                    : "Attach to One"}
               </SheetTitle>
               <SheetDescription className="text-xs text-muted-foreground">
-                {oneFilesView
-                  ? "Encrypted files attach without re-uploading."
-                  : `Up to ${MAX_CHAT_ATTACHMENTS} files (50 MB each, 100 MB per message).`}
+                {wikiView
+                  ? "Core memory files and encrypted wiki notes attach cleanly as Markdown."
+                  : oneFilesView
+                    ? "Encrypted files attach without re-uploading."
+                    : `Up to ${MAX_CHAT_ATTACHMENTS} files (50 MB each, 100 MB per message).`}
               </SheetDescription>
             </SheetHeader>
             <div className="mt-1">{menuBody}</div>

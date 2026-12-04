@@ -15,7 +15,6 @@ import {
   BOOT_STUCK_TEXT,
   BOOT_TITLE,
   BOOT_WAKE_ROTATE_INTERVAL_MS,
-  BOOT_WAKE_ROTATE_START_MS,
   createShuffledWakeOrder,
   isBootSurfaceShown,
   type BootPhase,
@@ -59,11 +58,15 @@ function reload(): void {
   window.location.reload();
 }
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 /**
- * Cycles smoothly through a freshly shuffled deck of witty hussh wake lines
- * whenever a wake-up lasts longer than a quick warm start. Opens on BOOT_TITLE
- * for deterministic SSR/hydration, then pulls without replacement and
- * reshuffles cleanly with zero back-to-back repeats.
+ * Cycles smoothly through a freshly shuffled deck of witty hussh wake lines.
+ * Static HTML stays deterministic on BOOT_TITLE for hydration safety, then the
+ * client immediately draws a randomized witty line before first paint and
+ * pulls without replacement across rotations and wake episodes (never snapping
+ * back to BOOT_TITLE while exiting or paused).
  */
 export function useRotatingWakeMessage(active: boolean): string {
   const [index, setIndex] = useState(0);
@@ -71,9 +74,8 @@ export function useRotatingWakeMessage(active: boolean): string {
   const cursorRef = useRef(0);
   const lastShownRef = useRef<number | undefined>(undefined);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!active) {
-      setIndex(0);
       return;
     }
     const drawNext = (): number => {
@@ -91,12 +93,13 @@ export function useRotatingWakeMessage(active: boolean): string {
       return next;
     };
 
-    // Start each active wake episode with a freshly shuffled deck.
+    // Start each active wake episode directly on a freshly shuffled witty line.
     deckRef.current = createShuffledWakeOrder(
       AGENT_WAKE_MESSAGES.length,
       lastShownRef.current,
     );
     cursorRef.current = 0;
+    setIndex(drawNext());
 
     let cancelled = false;
     let timerId: number | undefined;
@@ -107,7 +110,7 @@ export function useRotatingWakeMessage(active: boolean): string {
         scheduleNext(BOOT_WAKE_ROTATE_INTERVAL_MS);
       }, delayMs);
     };
-    scheduleNext(BOOT_WAKE_ROTATE_START_MS);
+    scheduleNext(BOOT_WAKE_ROTATE_INTERVAL_MS);
 
     return () => {
       cancelled = true;
@@ -130,7 +133,7 @@ export type BootSceneProps = {
 
 /**
  * The surface's contents: mark, breathing blue/accent waves, unified frosted
- * status capsule (matching Chat's top-center pill), and recovery when stuck.
+ * status capsule (text only, zero leading dot), and recovery when stuck.
  */
 export function BootScene({
   stage,
@@ -143,9 +146,27 @@ export function BootScene({
   const wakeMessage = useRotatingWakeMessage(active && !stuck);
   const [displayMessage, setDisplayMessage] = useState(wakeMessage);
   const [messageVisible, setMessageVisible] = useState(true);
+  const hasSnappedInitialRef = useRef(false);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
+    if (!active) {
+      hasSnappedInitialRef.current = false;
+      setMessageVisible(true);
+      return;
+    }
+    if (stuck) {
+      setMessageVisible(true);
+      return;
+    }
     if (wakeMessage === displayMessage) {
+      setMessageVisible(true);
+      return;
+    }
+    // Snap the first randomized witty line before paint (no 110ms fade blink
+    // away from the deterministic SSR placeholder).
+    if (!hasSnappedInitialRef.current) {
+      hasSnappedInitialRef.current = true;
+      setDisplayMessage(wakeMessage);
       setMessageVisible(true);
       return;
     }
@@ -155,7 +176,7 @@ export function BootScene({
       setMessageVisible(true);
     }, 110);
     return () => window.clearTimeout(timer);
-  }, [wakeMessage, displayMessage]);
+  }, [active, stuck, wakeMessage, displayMessage]);
 
   return (
     <section
@@ -176,17 +197,23 @@ export function BootScene({
           className="boot-status-pill"
           data-boot-status-pill=""
         >
-          <span className="boot-status-dot" aria-hidden="true" />
           <p
             id={titleId}
             className={`boot-title transition-opacity duration-150 motion-reduce:transition-none ${messageVisible ? "opacity-100" : "opacity-0"}`}
             data-boot-title=""
+            suppressHydrationWarning
           >
             {displayMessage}
           </p>
         </div>
-        <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {wakeMessage}
+        <p
+          className="sr-only"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          suppressHydrationWarning
+        >
+          {stuck ? displayMessage : wakeMessage}
         </p>
         {stuck ? (
           <div className="boot-stuck" data-boot-stuck-panel="">
@@ -225,9 +252,15 @@ export function BootSurface() {
   const shown = isBootSurfaceShown(state.phase);
   const phase: BootPhase = state.phase;
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (phase !== "exiting") {
-      if (phase === "idle") setExitGlide(null);
+      if (phase === "idle") {
+        setExitGlide(null);
+        if (typeof document !== "undefined") {
+          document.documentElement.removeAttribute("data-boot-guest-entry");
+          document.documentElement.removeAttribute("data-boot-returning-entry");
+        }
+      }
       return;
     }
     if (typeof window === "undefined") return;
