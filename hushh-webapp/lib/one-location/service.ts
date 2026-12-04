@@ -1722,11 +1722,13 @@ export class OneLocationService {
     grant: OneLocationGrant;
     envelope: OneLocationEncryptedEnvelope;
     idempotentReplay: boolean;
+    recipientAlerted?: boolean | null;
   }> {
     const created = await apiJsonWithRetry<{
       grant: OneLocationGrant;
       envelope: OneLocationEncryptedEnvelope;
       idempotentReplay: boolean;
+      recipientAlerted?: boolean | null;
     }>(
       "/api/one/location/grants/with-envelope",
       {

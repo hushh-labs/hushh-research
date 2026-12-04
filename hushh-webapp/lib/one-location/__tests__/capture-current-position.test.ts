@@ -179,6 +179,28 @@ describe("OneLocationService.captureCurrentPosition", () => {
     });
   });
 
+  it("races an urgent fastNetworkFallback capture ahead of a slower non-emergency capture already in flight", async () => {
+    let resolveSlow!: (value: ReturnType<typeof point>) => void;
+    let resolveFast!: (value: ReturnType<typeof point>) => void;
+    getCurrentPosition
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveSlow = resolve; }),
+      )
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveFast = resolve; }),
+      );
+
+    const slow = LocationBus.ensure();
+    const urgent = LocationBus.ensure({ fastNetworkFallback: true });
+    const fastFix = point({ accuracyM: 42 });
+    resolveFast(fastFix);
+
+    await expect(urgent).resolves.toMatchObject({ accuracyM: 42 });
+    resolveSlow(point({ accuracyM: 12 }));
+    await expect(slow).resolves.toMatchObject({ accuracyM: 12 });
+    expect(getCurrentPosition).toHaveBeenCalledTimes(2);
+  });
+
   it("propagates a failure to every coalesced caller", async () => {
     getCurrentPosition.mockRejectedValue(new Error("Could not get your location."));
 

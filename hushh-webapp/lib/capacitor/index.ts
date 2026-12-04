@@ -942,6 +942,8 @@ export interface HushhLocationPlugin {
     timeoutMs?: number;
     /** Let an urgent web capture start its fresh network fallback earlier. */
     fastNetworkFallback?: boolean;
+    /** True when the account has already produced a fix in this browser (e.g. Safari where Permissions API returns "prompt"). */
+    knownGranted?: boolean;
   }): Promise<{
     latitude: number;
     longitude: number;
