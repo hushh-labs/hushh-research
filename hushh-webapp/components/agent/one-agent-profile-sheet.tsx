@@ -9,6 +9,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import headerStyles from "@/components/app-ui/profile-pane-header-controls.module.css";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LiveMirrorPreview } from "@/components/profile/live-mirror-preview";
+import { SettingsGroup } from "@/components/app-ui/settings-ui";
 import { useFeedActionables, type FeedActionable } from "@/lib/feed/use-feed-actionables";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
@@ -990,45 +991,45 @@ function OneApprovalsWorkspace({
 
   return (
     <div className={styles.profile} data-testid="one-approvals-workspace">
-      <section className="flex flex-col gap-2.5" aria-label="Pending approvals">
-        <div className={styles.sectionHeading}>
-          <div className="flex items-center gap-2">
-            <h3 data-app-pane-section-label>Pending approvals</h3>
-            {pendingApprovals.length > 0 ? (
-              <span className="rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
-                {pendingApprovals.length}
-              </span>
-            ) : null}
-          </div>
-          <Link
-            href={ROUTES.CONSENTS}
-            onClick={onNavigate}
-            className="inline-flex min-h-7 items-center rounded-md px-1 text-[12px] font-medium text-[color:var(--app-accent-deep)] hover:underline dark:text-[color:var(--app-accent-bright)]"
-          >
-            Consent Center
-          </Link>
-        </div>
-
-        {loading && pendingApprovals.length === 0 ? (
-          <div className="rounded-2xl border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)] px-4 py-4 text-[13px] text-muted-foreground dark:border-white/[0.09] dark:bg-[#0A0A0C]">
-            Checking pending approvals…
-          </div>
-        ) : pendingApprovals.length > 0 ? (
-          <div className="divide-y divide-[color:var(--app-separator)]/65 overflow-hidden rounded-2xl border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)] dark:border-white/[0.09] dark:bg-[#0A0A0C]">
-            {pendingApprovals.map((entry) => (
+      <section aria-label="Pending approvals" className="min-w-0">
+        <SettingsGroup
+          embedded
+          separatorInset
+          title={
+            pendingApprovals.length > 0
+              ? `Pending approvals (${pendingApprovals.length})`
+              : "Pending approvals"
+          }
+          titleAction={
+            <Link
+              href={ROUTES.CONSENTS}
+              onClick={onNavigate}
+              className="ui-text-trailing-action inline-flex min-h-11 items-center rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Consent Center
+            </Link>
+          }
+          testId="one-approvals-group"
+        >
+          {loading && pendingApprovals.length === 0 ? (
+            <div className="px-4 py-4 text-[13px] text-muted-foreground">
+              Checking pending approvals…
+            </div>
+          ) : pendingApprovals.length > 0 ? (
+            pendingApprovals.map((entry) => (
               <ApprovalActionRow key={entry.id} item={entry} onNavigate={onNavigate} />
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)] px-4 py-5 text-center dark:border-white/[0.09] dark:bg-[#0A0A0C]">
-            <p className="text-[13.5px] font-medium text-foreground">
-              No approvals waiting.
-            </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Background agent actions and access requests needing your sign-off appear here.
-            </p>
-          </div>
-        )}
+            ))
+          ) : (
+            <div className="px-4 py-5 text-center">
+              <p className="text-[13.5px] font-medium text-foreground">
+                No approvals waiting.
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Background agent actions and access requests needing your sign-off appear here.
+              </p>
+            </div>
+          )}
+        </SettingsGroup>
       </section>
 
       <LiveMirrorPreview onNavigate={onNavigate} />

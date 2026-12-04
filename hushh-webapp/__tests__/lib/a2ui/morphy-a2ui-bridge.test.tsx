@@ -312,7 +312,7 @@ describe("Morphy-One A2UI v1.0 catalog and Semantic Agent Bridge", () => {
 
     // Switch to Computer Use journey and run batched act to verify blocked_secret
     fireEvent.click(view.getByTestId("a2ui-journey-computer_use"));
-    expect(view.getByText("Confidential Sandbox Browser · Schwab Portal")).toBeTruthy();
+    expect(view.getByText("Browser · Schwab Portal")).toBeTruthy();
     fireEvent.click(view.getByTestId("a2ui-bridge-act-btn"));
     await waitFor(() => {
       expect(view.getByTestId("a2ui-bridge-result").textContent).toContain("blocked_secret");

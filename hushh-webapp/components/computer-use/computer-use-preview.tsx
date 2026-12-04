@@ -106,18 +106,19 @@ export function ComputerUsePreview({
     const preservePausedFrame =
       Boolean(surface) &&
       visible &&
-      verified &&
-      phase === "needs_owner" &&
       !state.snapshot?.credentialEntryActive &&
-      hasPaintedOnceRef.current;
+      Boolean(phase) &&
+      phase !== "unavailable" &&
+      phase !== "cancelled" &&
+      phase !== "outcome_uncertain" &&
+      hasPaintedOnceRef.current &&
+      (phase === "needs_owner" || !verified);
     if (!surface || !visible || !verified || !activeStreaming) {
       if (surface && !preservePausedFrame) {
         surface.getContext("2d")?.clearRect(0, 0, surface.width, surface.height);
       }
-      if (!preservePausedFrame) {
-        displayed.current = null;
-        setPainted(null);
-      }
+      displayed.current = null;
+      setPainted(null);
       return;
     }
     if (state.controlling) {
@@ -204,7 +205,13 @@ export function ComputerUsePreview({
           magnitude: Math.max(1, Math.min(2000, Math.round(Math.abs(delta)))),
         })
         .catch(() => {
-          void controller.refresh().catch(() => {
+          void controller.refresh().catch((refreshError: unknown) => {
+            if (
+              refreshError instanceof Error &&
+              refreshError.message === "BROWSER_CONTROL_BUSY"
+            ) {
+              return;
+            }
             morphyToast.error("Browser connection interrupted. Reconnect before continuing.");
           });
         });
@@ -242,7 +249,13 @@ export function ComputerUsePreview({
     if (!manual || displayed.current !== painted) return;
     if (publicOnly && (action.operation === "type" || action.operation === "keys")) return;
     void controller.input(action).catch(() => {
-      void controller.refresh().catch(() => {
+      void controller.refresh().catch((refreshError: unknown) => {
+        if (
+          refreshError instanceof Error &&
+          refreshError.message === "BROWSER_CONTROL_BUSY"
+        ) {
+          return;
+        }
         morphyToast.error("Browser connection interrupted. Reconnect before continuing.");
       });
     });

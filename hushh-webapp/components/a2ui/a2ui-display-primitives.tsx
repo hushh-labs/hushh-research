@@ -478,7 +478,7 @@ export function renderA2uiDisplayPrimitive(
             return (
               <div
                 key={item.label}
-                className="min-w-0 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_2px_8px_-6px_rgba(15,23,42,0.08)] transition-colors duration-[140ms] hover:border-[color:var(--app-accent-border)]/70 dark:border-white/[0.09] dark:bg-[#0A0A0C] dark:shadow-none"
+                className="min-w-0 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[linear-gradient(180deg,color-mix(in_srgb,var(--app-accent)_4%,var(--app-card-surface-default-solid)),var(--app-card-surface-default-solid))] p-3.5 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] transition-[border-color,transform] duration-[160ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:border-[color:var(--app-accent-border)]/80 dark:border-white/[0.09] dark:bg-[linear-gradient(180deg,color-mix(in_srgb,var(--app-accent)_8%,#0A0A0C),#0A0A0C)] dark:shadow-none"
               >
                 <SectionLabel className="truncate text-[10.5px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
                   {item.label}
@@ -557,7 +557,7 @@ export function renderA2uiDisplayPrimitive(
       return (
         <div
           data-slot="a2ui-allocation-bar"
-          className="space-y-2.5 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+          className="space-y-2.5 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-white/[0.09] dark:bg-[#0A0A0C] dark:shadow-none"
         >
           {label ? (
             <RowLabel className="text-[13.5px] font-semibold tracking-[-0.01em]">{label}</RowLabel>
