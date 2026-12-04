@@ -116,6 +116,20 @@ def single_turn_processing_scope(agent_id: str) -> str | None:
     return None
 
 
+class _FreeJson:
+    """Marks a caller that wants a JSON object back without a constrained response schema."""
+
+    def __repr__(self) -> str:
+        return "FREE_JSON"
+
+
+# A response schema makes the model deliberate longer about the shape of its answer. A caller whose
+# answer is short and fully validated by its own code can opt out: the model still answers in JSON
+# (the MIME type stays application/json), and the runner decodes it as an object, so a malformed or
+# non-object answer is refused exactly as before. Never the default.
+FREE_JSON = _FreeJson()
+
+
 def build_single_turn_agent(
     manifest_or_subagent: AgentManifestV2 | AgentSubagentConfig,
     *,
@@ -175,7 +189,7 @@ def build_single_turn_agent(
         disallow_transfer_to_parent=True,
         disallow_transfer_to_peers=True,
         tools=[],
-        output_schema=output_schema,
+        output_schema=None if output_schema is FREE_JSON else output_schema,
         generate_content_config=build_generate_content_config(
             types,
             model_name,
@@ -251,6 +265,7 @@ async def run_single_turn(
     thinking_level: str | None = None,
     timeout_seconds: float | None = None,
     message_content: types.Content | None = None,
+    free_json: bool = False,
 ) -> Any:
     """Run one schema-constrained gene and return its validated result.
 
@@ -262,7 +277,11 @@ async def run_single_turn(
     _ = thinking_level
     schema = deepcopy(agent.output_schema)
     if schema is None:
-        raise ValueError("single-turn agent requires an output schema")
+        if not free_json:
+            raise ValueError("single-turn agent requires an output schema")
+        schema = dict  # any JSON object; the caller validates its own fields
+    elif free_json:
+        raise ValueError("free_json cannot be combined with an output schema")
     total_timeout = 90.0 if timeout_seconds is None else float(timeout_seconds)
     if total_timeout <= 0:
         raise ValueError("single-turn timeout must be positive")
@@ -297,6 +316,7 @@ def decode_single_turn_output(text: str, schema: Any) -> Any:
 
 
 __all__ = [
+    "FREE_JSON",
     "bind_single_turn_request_labels",
     "build_single_turn_agent",
     "decode_single_turn_output",

@@ -2762,6 +2762,11 @@ describe("ProfileReceiptsPage", () => {
       person: name, due: null, term: null,
       action: { kind: "draft_reply", sourceId: `ms1.${name.padEnd(24, "x")}`, draft: null },
       evidence: [{ sourceId: `ms1.${name.padEnd(24, "x")}`, from: name, on: "2026-11-20", direction: "received", quote: `Question from ${name} here` }],
+      obligations: [{
+        id: `obl_${name}`, kind: "reply", title: `Reply to ${name}`, reason: "They asked you something.", due: null, term: null,
+        status: "open", resolution: null,
+        evidence: [{ sourceId: `ms1.${name.padEnd(24, "x")}`, from: name, on: "2026-11-20", direction: "received", quote: `Question from ${name} here` }],
+      }],
     });
     const names = ["Asha", "Bela", "Chet", "Dev", "Esha"];
     mocks.mailBrief.mockReturnValue(briefState({ attention: names.map(make) }));
@@ -2797,6 +2802,13 @@ describe("ProfileReceiptsPage", () => {
             term: null,
             action: { kind: "draft_followup", sourceId: SOURCE, draft: "Could you send the signed document when you can?" },
             evidence: [{ sourceId: SOURCE, from: "Maya Rao", on: "2026-11-18", direction: "received", quote: QUOTE }],
+            obligations: [{
+              id: "obl_signed", kind: "follow_up", title: "Get the signed document",
+              reason: "Maya said she would send it by 20 Nov and nothing has arrived.",
+              due: { date: "2026-11-20", role: "promised", label: "Promised 20 November" }, term: null,
+              status: "open", resolution: null,
+              evidence: [{ sourceId: SOURCE, from: "Maya Rao", on: "2026-11-18", direction: "received", quote: QUOTE }],
+            }],
           },
         ],
       }),

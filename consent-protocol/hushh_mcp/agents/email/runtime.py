@@ -16,7 +16,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from hushh_mcp.hushh_adk.manifest import AgentSubagentConfig, ManifestLoader
-from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
+from hushh_mcp.hushh_adk.single_turn import FREE_JSON, build_single_turn_agent, run_single_turn
 from hushh_mcp.runtime_providers.vertex_failover import is_retryable_vertex_error
 
 _MANIFEST_PATH = Path(__file__).with_name("agent.yaml")
@@ -532,6 +532,13 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     },
                     "term": _NS,
                     "draft": _NS,
+                    "status": {"type": "STRING", "enum": ["open", "resolved"]},
+                    "resolution": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {"ref": _S, "quote": _S},
+                        "required": ["ref", "quote"],
+                    },
                 },
                 "required": [
                     "kind",
@@ -543,7 +550,23 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "due",
                     "term",
                     "draft",
+                    "status",
+                    "resolution",
                 ],
+            },
+        },
+        "threads": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "thread": _S,
+                    "verdict": {
+                        "type": "STRING",
+                        "enum": ["needs_owner", "update", "nothing", "need_earlier_messages"],
+                    },
+                },
+                "required": ["thread", "verdict"],
             },
         },
         "updates": {
@@ -582,7 +605,7 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
         },
         "none_reason": _S,
     },
-    "required": ["attention", "updates", "none_reason"],
+    "required": ["attention", "updates", "threads", "none_reason"],
 }
 
 
@@ -674,6 +697,7 @@ async def run_email_gene(
         raise ValueError("Email gene authority is required")
 
     gene = load_email_gene(gene_id)
+    free_json = output_schema is FREE_JSON
     agent = build_single_turn_agent(
         gene,
         output_schema=output_schema,
@@ -693,6 +717,7 @@ async def run_email_gene(
                 user_id=str(user_id),
                 consent_token=str(consent_token),
                 timeout_seconds=request_timeout_seconds,
+                free_json=free_json,
             )
             break
         except Exception as exc:
@@ -708,6 +733,7 @@ async def run_email_gene(
 
 
 __all__ = [
+    "FREE_JSON",
     "EMAIL_DRAFT_SCHEMA",
     "EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA",
     "EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA",

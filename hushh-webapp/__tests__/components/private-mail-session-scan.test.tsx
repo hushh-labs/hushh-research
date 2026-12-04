@@ -117,3 +117,99 @@ describe("a mailbox scan", () => {
     expect(state()).toBe("error");
   });
 });
+
+// -- several connected mailboxes ---------------------------------------------------------------
+
+const second = { ...mailbox, accountId: "b".repeat(32), credentialId: "22222222-2222-4222-8222-222222222222", email: "other@example.com", isDefault: false };
+const evidence = { sourceId: `ms1.${"x".repeat(24)}`, from: "Maya", on: "2026-11-20", direction: "received" as const, quote: "q" };
+const card = (id: string) => ({
+  id, kind: "reply" as const, title: `Task ${id}`, reason: "r", context: null, person: "Maya", due: null, term: null,
+  action: { kind: "draft_reply" as const, sourceId: evidence.sourceId, draft: null }, evidence: [evidence],
+  obligations: [{ id: `o_${id}`, kind: "reply" as const, title: `Task ${id}`, reason: "r", due: null, term: null, status: "open" as const, evidence: [evidence], resolution: null }],
+});
+const briefOf = (box: typeof mailbox, ids: string[]) => ({ ...brief, account: box.accountId, attention: ids.map(card) });
+
+function Switcher() {
+  const session = usePrivateMailSession();
+  return (
+    <>
+      <p data-testid="mailbox">{session?.selected?.accountId.slice(0, 1) ?? "none"}</p>
+      <p data-testid="cards">{session?.brief ? session.brief.attention.map((item) => item.id).join(",") || "none" : "no brief"}</p>
+      <button onClick={() => session?.choose(mailbox.accountId)}>A</button>
+      <button onClick={() => session?.choose(second.accountId)}>B</button>
+    </>
+  );
+}
+const pick = async (name: "A" | "B") => {
+  await act(async () => { screen.getByRole("button", { name }).click(); });
+  await settle(0);
+};
+const cards = () => screen.getByTestId("cards").textContent;
+const defer = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+};
+
+describe("several connected mailboxes", () => {
+  beforeEach(() => {
+    hoisted.accounts.mockReset().mockResolvedValue([mailbox, second]);
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+  const mountBoth = () => render(<PrivateMailSessionProvider><Switcher /></PrivateMailSessionProvider>);
+
+  it("scans each mailbox with its own grant and shows only that mailbox's findings", async () => {
+    hoisted.brief.mockImplementation(async (box: { connection: string }) =>
+      box.connection === mailbox.credentialId ? briefOf(mailbox, ["a1", "a2"]) : briefOf(second, []));
+    mountBoth();
+    await settle(50);
+    expect(cards()).toBe("a1,a2");
+    await pick("B");
+    await settle(50);
+    expect(screen.getByTestId("mailbox").textContent).toBe("b");
+    expect(cards()).toBe("none");
+    // Each scan named the grant of the mailbox being shown, never another.
+    const grants = hoisted.brief.mock.calls.map(([box]) => `${box.account.slice(0, 1)}:${box.connection.slice(0, 1)}`);
+    expect(new Set(grants)).toEqual(new Set(["a:1", "b:2"]));
+  });
+
+  it("never lets a late answer for the mailbox left behind land on the one now shown", async () => {
+    const late = defer<ReturnType<typeof briefOf>>();
+    hoisted.brief.mockImplementation((box: { connection: string }) =>
+      box.connection === mailbox.credentialId ? late.promise : Promise.resolve(briefOf(second, ["b1"])));
+    mountBoth();
+    await settle(50);
+    await pick("B");
+    await settle(50);
+    expect(cards()).toBe("b1");
+    await act(async () => { late.resolve(briefOf(mailbox, ["a-late"])); });
+    await settle(50);
+    expect(screen.getByTestId("mailbox").textContent).toBe("b");
+    expect(cards()).toBe("b1");
+  });
+
+  it("shows a mailbox's saved findings at once when switched back, before it is asked again", async () => {
+    hoisted.brief.mockImplementation(async (box: { connection: string }) =>
+      box.connection === mailbox.credentialId ? briefOf(mailbox, ["a1"]) : briefOf(second, ["b1"]));
+    mountBoth();
+    await settle(50);
+    await pick("B");
+    await settle(50);
+    expect(cards()).toBe("b1");
+    // The next ask for A never answers: what shows is what A already found.
+    hoisted.brief.mockImplementation(() => new Promise(() => undefined));
+    await pick("A");
+    expect(cards()).toBe("a1");
+  });
+
+  it("switches back and forth quickly and ends on the mailbox it was left on", async () => {
+    hoisted.brief.mockImplementation(async (box: { connection: string }) =>
+      box.connection === mailbox.credentialId ? briefOf(mailbox, ["a1"]) : briefOf(second, ["b1", "b2"]));
+    mountBoth();
+    for (const name of ["B", "A", "B", "A", "B"] as const) await pick(name);
+    await settle(100);
+    expect(screen.getByTestId("mailbox").textContent).toBe("b");
+    expect(cards()).toBe("b1,b2");
+  });
+});
