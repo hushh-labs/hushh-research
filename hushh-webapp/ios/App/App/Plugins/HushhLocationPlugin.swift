@@ -4,6 +4,12 @@ import CoreLocation
 import UIKit
 import FirebaseAuth
 
+extension Notification.Name {
+    /// Posted by native Save My Soul hold/countdown controls at press-start so
+    /// CoreLocation warms `manager.location` in parallel with the 2-second hold.
+    static let hushhWarmSosLocation = Notification.Name("hushhWarmSosLocation")
+}
+
 /**
  * HushhLocationPlugin - foreground capture and permission-gated background sharing.
  *
@@ -39,6 +45,7 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     private var pendingWatchStartCall: CAPPluginCall?
     private var backgroundOwnerUid: String?
     private var authListener: AuthStateDidChangeListenerHandle?
+    private var warmLocationObserver: NSObjectProtocol?
     private lazy var backgroundPublisher: BackgroundLocationPublisher = BackgroundLocationPublisher(onStop: { [weak self] in
         self?.stopUpdatingIfIdle()
         DispatchQueue.main.async {
@@ -56,9 +63,43 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
             guard let self, let owner = self.backgroundOwnerUid, user?.uid != owner else { return }
             self.backgroundPublisher.stop()
         }
+        warmLocationObserver = NotificationCenter.default.addObserver(
+            forName: .hushhWarmSosLocation,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.warmLocationIfAuthorized()
+        }
     }
 
-    deinit { if let authListener { HushhFirebaseIdentity.auth.removeStateDidChangeListener(authListener) } }
+    deinit {
+        if let authListener { HushhFirebaseIdentity.auth.removeStateDidChangeListener(authListener) }
+        if let warmLocationObserver { NotificationCenter.default.removeObserver(warmLocationObserver) }
+    }
+
+    /// Quietly asks CoreLocation for a fresh fix while the user holds the native
+    /// Save My Soul control. Never prompts for permission and never clobbers an
+    /// active JS `getCurrentPosition` call; when a fix lands, `manager.location`
+    /// is warm so the post-hold `getCurrentPosition` resolves immediately.
+    private func warmLocationIfAuthorized() {
+        guard CLLocationManager.locationServicesEnabled() else { return }
+        switch manager.authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse:
+            break
+        default:
+            return
+        }
+        guard pendingLocationCall == nil else { return }
+        if
+            let cached = manager.location,
+            cached.horizontalAccuracy >= 0,
+            abs(cached.timestamp.timeIntervalSinceNow) <= 25
+        {
+            return
+        }
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.requestLocation()
+    }
 
     @objc func getPermissionState(_ call: CAPPluginCall) {
         call.resolve(permissionPayload())

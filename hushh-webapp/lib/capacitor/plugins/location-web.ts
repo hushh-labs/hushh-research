@@ -95,6 +95,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     enableHighAccuracy?: boolean;
     timeoutMs?: number;
     fastNetworkFallback?: boolean;
+    knownGranted?: boolean;
   }): Promise<{
     latitude: number;
     longitude: number;
@@ -333,7 +334,9 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
         if (options?.fastNetworkFallback && budgetMs > EARLY_NETWORK_READ_DELAY_MS) {
           networkTimer = setTimeout(() => {
             void this.getPermissionState().then(({ state }) => {
-              if (state === "granted" && !earlyCoarseRead) startNetworkRead(false);
+              const canSpeculate =
+                state === "granted" || (Boolean(options?.knownGranted) && state === "prompt");
+              if (canSpeculate && !earlyCoarseRead) startNetworkRead(false);
             });
           }, EARLY_NETWORK_READ_DELAY_MS);
         }

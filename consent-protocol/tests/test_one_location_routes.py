@@ -1658,3 +1658,61 @@ def test_sos_grant_and_normal_share_coexist_over_the_api(monkeypatch) -> None:
     # stretch it to the emergency lane's eight.
     surviving = next(grant for grant in active if grant["id"] == share_grant["id"])
     assert surviving["expiresAt"] == share_grant["expiresAt"]
+
+
+def test_sms_contacts_and_atomic_sos_avoid_redundant_directory_lookups(monkeypatch) -> None:
+    """SOS roster and atomic grant+envelope must not fan out repeated Firebase lookups."""
+    service = FourUserMemoryService()
+    current_user = {"user_id": "user_a"}
+    client = _client(service, current_user, monkeypatch)
+    _register_key(client, current_user, "user_b")
+    service._seed_connection("user_a", "user_b")
+    current_user["user_id"] = "user_a"
+    assert (
+        client.post(
+            "/api/one/location/sms-contacts", json={"recipientUserId": "user_b"}
+        ).status_code
+        == 200
+    )
+
+    directory_calls: list[tuple[str, ...]] = []
+    original_live_ids = service._live_location_account_ids
+
+    def tracked_live_ids(user_ids):
+        directory_calls.append(tuple(user_ids))
+        return original_live_ids(user_ids)
+
+    roster_list_calls: list[bool] = []
+    original_list_sms_ids = service.list_sms_contact_ids
+
+    def tracked_list_sms_ids(*, owner_user_id: str, verify_directory: bool = True):
+        roster_list_calls.append(verify_directory)
+        return original_list_sms_ids(owner_user_id=owner_user_id, verify_directory=verify_directory)
+
+    monkeypatch.setattr(service, "_live_location_account_ids", tracked_live_ids)
+    monkeypatch.setattr(service, "list_sms_contact_ids", tracked_list_sms_ids)
+
+    roster = client.get("/api/one/location/sms-contacts")
+    assert roster.status_code == 200
+    assert roster.json()["smsContactUserIds"] == ["user_b"]
+    assert len(roster.json()["recipients"]) == 1
+    assert roster_list_calls == [False, True]
+    assert len(directory_calls) == 1
+
+    directory_calls.clear()
+    roster_list_calls.clear()
+
+    grant_response = client.post(
+        "/api/one/location/grants",
+        json={
+            "recipientUserId": "user_b",
+            "recipientKeyId": "key-user_b",
+            "durationHours": 8,
+            "reason": "sos_panic",
+            "shareKind": "sos",
+        },
+    )
+    assert grant_response.status_code == 200, grant_response.text
+    assert grant_response.json()["grant"]["shareKind"] == "sos"
+    assert roster_list_calls == []
+    assert len(directory_calls) == 1

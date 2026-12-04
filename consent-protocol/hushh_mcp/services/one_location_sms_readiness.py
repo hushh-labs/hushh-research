@@ -35,10 +35,21 @@ async def refresh_sms_recipient_identities(
                 )
                 else []
             )
+        elif recipient_user_id is not None:
+            ids = (
+                [recipient_user_id]
+                if service._is_sms_contact(
+                    owner_user_id=owner_user_id, contact_user_id=recipient_user_id
+                )
+                else []
+            )
         else:
-            ids = service.list_sms_contact_ids(owner_user_id=owner_user_id)
-            if recipient_user_id is not None:
-                ids = [uid for uid in ids if uid == recipient_user_id]
+            try:
+                ids = service.list_sms_contact_ids(
+                    owner_user_id=owner_user_id, verify_directory=False
+                )
+            except TypeError:
+                ids = service.list_sms_contact_ids(owner_user_id=owner_user_id)
         missing = []
         for uid in dict.fromkeys(ids):
             if uid == owner_user_id:
