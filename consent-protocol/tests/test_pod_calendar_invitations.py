@@ -199,9 +199,17 @@ def test_the_decision_is_read_for_the_invitation_the_list_named_and_for_no_other
     assert response.status_code == 200
     body = response.json()
     assert served.schedule.decisions == [
-        {"user_id": OWNER, "event_id": "invite-1", "calendar_id": "primary", "time_zone": "UTC"}
+        {
+            "user_id": OWNER,
+            "event_id": "invite-1",
+            "calendar_id": "primary",
+            "time_zone": "UTC",
+            "opening_date": None,
+        }
     ]
     assert body["availability"]["state"] == "busy"
+    # Without a chosen day the answer carries the next openings only and says nothing of a day.
+    assert "openings_date" not in body["availability"]
     assert body["availability"]["suggested_openings"] == [
         {"start_at": f"{DAY}T11:00:00Z", "end_at": f"{DAY}T11:30:00Z"}
     ]
@@ -209,6 +217,43 @@ def test_the_decision_is_read_for_the_invitation_the_list_named_and_for_no_other
     assert "provider-secret" not in response.text and "provider-account" not in response.text
     missing = _post(served, DECISION, {**WINDOW, "id": "f" * 64})
     assert missing.status_code == 404 and len(served.schedule.decisions) == 1
+
+
+def test_a_chosen_day_is_passed_on_and_its_openings_and_coverage_come_back(served):
+    answered = _post(served, DECISION, {**WINDOW, "id": _digest(), "opening_date": DAY})
+    assert answered.status_code == 200
+    assert served.schedule.decisions[-1]["opening_date"] == DAY
+    # The pod keeps only an exact local day; anything else is refused before it reaches Calendar.
+    for bad in ("tomorrow", "2026-12-04T00:00:00", "04/12/2026"):
+        refused = _post(served, DECISION, {**WINDOW, "id": _digest(), "opening_date": bad})
+        assert refused.status_code == 422
+    assert len(served.schedule.decisions) == 1
+
+
+def test_a_days_openings_are_not_cut_to_the_next_three_and_never_claim_coverage_unread():
+    many = [
+        {"start_at": f"{DAY}T{hour:02d}:00:00Z", "end_at": f"{DAY}T{hour:02d}:30:00Z", "secret": 1}
+        for hour in range(9, 17)
+    ]
+    day = doors._availability(
+        {
+            "state": "free",
+            "complete": True,
+            "suggested_openings": many,
+            "openings_date": DAY,
+            "openings_complete": True,
+            "openings_limited": False,
+        }
+    )
+    assert len(day["suggested_openings"]) == 8 and "secret" not in str(day["suggested_openings"])
+    assert (day["openings_date"], day["openings_complete"]) == (DAY, True)
+    # An answer that did not read every calendar for the day says so, so it is never "no openings".
+    unread = doors._availability(
+        {"state": "free", "complete": True, "openings_date": DAY, "openings_complete": False}
+    )
+    assert unread["openings_complete"] is False and unread["suggested_openings"] == []
+    # Without a chosen day the answer stays the next three.
+    assert len(doors._availability({"suggested_openings": many})["suggested_openings"]) == 3
 
 
 async def test_a_reply_changes_only_the_owners_answer_on_the_invitation_the_digest_names(

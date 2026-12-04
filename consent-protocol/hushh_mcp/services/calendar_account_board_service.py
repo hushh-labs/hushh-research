@@ -219,6 +219,14 @@ def _union_busy(groups: list[list[tuple[datetime, datetime]]]) -> list[tuple[dat
     return merged
 
 
+def _next_quarter_hour(moment: datetime) -> datetime:
+    """The first :00, :15, :30 or :45 at or after ``moment``, so offered times read naturally."""
+    moment = moment.replace(second=0, microsecond=0) + (
+        timedelta(minutes=1) if moment.second or moment.microsecond else timedelta()
+    )
+    return moment + timedelta(minutes=(-moment.minute) % 15)
+
+
 def _calendar_label(calendar: dict[str, Any]) -> dict[str, str]:
     return {"id": str(calendar.get("id") or ""), "name": str(calendar.get("name") or "")}
 
@@ -354,24 +362,15 @@ class CalendarAccountBoardService:
         if not windows:
             return []
 
-        async def busy(identity: dict[str, Any]) -> list[tuple[datetime, datetime]]:
-            schedule = account_schedule(identity["account_id"], self.connections)
-            binding = await schedule._read_binding(user_id)
-            calendars, _ = schedule._availability_selection(
-                await schedule._included_calendars(user_id, binding=binding)
-            )
-            intervals = await schedule._busy_intervals(
-                user_id=user_id,
-                start=windows[0][0],
-                end=windows[-1][1],
-                calendar_ids=[item["id"] for item in calendars],
-                binding=binding,
-            )
-            await schedule.calendar._check_read_binding(user_id, binding)
-            return intervals
-
         try:
-            union = _union_busy(await asyncio.gather(*(busy(item) for item in identities)))
+            union = _union_busy(
+                await asyncio.gather(
+                    *(
+                        self._account_busy(item, user_id, windows[0][0], windows[-1][1])
+                        for item in identities
+                    )
+                )
+            )
         except GoogleConnectionError:
             return []
         gaps = [
@@ -388,6 +387,90 @@ class CalendarAccountBoardService:
             )
         ]
         return opening_options(gaps, minutes, limit)["openings"]
+
+    async def _account_busy(
+        self, identity: dict[str, Any], user_id: str, start: datetime, end: datetime
+    ) -> list[tuple[datetime, datetime]]:
+        """One connected account's busy intervals across the calendars it counts for availability."""
+        schedule = account_schedule(identity["account_id"], self.connections)
+        binding = await schedule._read_binding(user_id)
+        calendars, _ = schedule._availability_selection(
+            await schedule._included_calendars(user_id, binding=binding)
+        )
+        intervals = await schedule._busy_intervals(
+            user_id=user_id,
+            start=start,
+            end=end,
+            calendar_ids=[item["id"] for item in calendars],
+            binding=binding,
+        )
+        await schedule.calendar._check_read_binding(user_id, binding)
+        return intervals
+
+    async def day_openings(
+        self,
+        *,
+        user_id: str,
+        focus: dict[str, Any],
+        time_zone: str,
+        date: str,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Openings on one local day that fit the invitation's full length on every connected account.
+
+        This does not depend on whether the original request is free. ``complete`` is true only
+        when every connected account and calendar was read for the whole day, so a read that
+        failed is "not checked", never "no openings". The original requested interval is held
+        back as busy so it is never offered as the alternative, past time is never offered, and
+        the owner's active holds count as busy because each one is an opaque event on the
+        calendar. Nothing is written.
+        """
+        from hushh_mcp.services.calendar_opening_selection import opening_options
+
+        unchecked = {"date": date, "openings": [], "complete": False, "limited": False}
+        start, end = event_bounds(focus, time_zone)
+        minutes = int((end - start).total_seconds() // 60)
+        if not 1 <= minutes <= 1440:
+            return unchecked
+        # A bad date or zone is the caller's mistake and is reported as one, not as "no openings".
+        day_start, day_end = day_window(date, time_zone, "09:00", "17:00")
+        status = await self.connections.calendar_accounts_status(
+            user_id=user_id, include_pictures=False
+        )
+        identities = [item for item in status.get("accounts", []) if isinstance(item, dict)]
+        if (
+            not identities
+            or len(identities) > calendar_account_capacity(status)
+            or not all(item.get("connected") for item in identities)
+        ):
+            return unchecked
+        day_start = max(day_start, _next_quarter_hour(datetime.now(UTC) + timedelta(minutes=1)))
+        if day_end - day_start < end - start:
+            # Nothing left of the day, or the invitation is longer than the day: known, not unread.
+            return {**unchecked, "complete": True}
+        try:
+            groups = await asyncio.gather(
+                *(self._account_busy(item, user_id, day_start, day_end) for item in identities)
+            )
+        except GoogleConnectionError:
+            return unchecked
+        blocked = _union_busy([*groups, [(start, end)]])
+        gaps = CalendarScheduleService._free_gaps(
+            day_start,
+            day_end,
+            [
+                (max(left, day_start), min(right, day_end))
+                for left, right in blocked
+                if left < day_end and right > day_start
+            ],
+        )
+        options = opening_options(gaps, minutes, min(max(limit, 1), 20))
+        return {
+            "date": date,
+            "openings": options["openings"],
+            "complete": True,
+            "limited": options["suggestions_limited"],
+        }
 
     async def availability(
         self, *, user_id: str, date: str, time_zone: str, duration_minutes: int = 30

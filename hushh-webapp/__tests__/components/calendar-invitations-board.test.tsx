@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({
-  readInvitations: vi.fn(), readInvitationCheck: vi.fn(), readInvitationHolds: vi.fn(),
+  readInvitations: vi.fn(), readInvitationCheck: vi.fn(), readInvitationHolds: vi.fn(), readInvitationOpenings: vi.fn(),
   answerPrivately: vi.fn(), withdrawOffer: vi.fn(), declineWithoutEmail: vi.fn(), draftEmail: vi.fn(), sendEmailReply: vi.fn(),
   readEmailMeetings: vi.fn(), dismissEmailMeeting: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
@@ -10,6 +10,7 @@ const mock = vi.hoisted(() => ({
 vi.mock("@/lib/calendar/calendar-invitation-reads", async original => ({
   ...(await original<typeof import("@/lib/calendar/calendar-invitation-reads")>()),
   readInvitations: mock.readInvitations, readInvitationCheck: mock.readInvitationCheck, readInvitationHolds: mock.readInvitationHolds,
+  readInvitationOpenings: mock.readInvitationOpenings,
 }));
 vi.mock("@/lib/calendar/calendar-invitation-replies", async original => ({
   ...(await original<typeof import("@/lib/calendar/calendar-invitation-replies")>()),
@@ -49,8 +50,8 @@ function load(custody: "private" | "shared", events: CalendarInvitation[], check
   mock.readInvitationHolds.mockResolvedValue({ open: holds, offersEnabled });
 }
 const onReview = vi.fn();
-function board(withEmail = false) {
-  return render(<CalendarInvitationsBoard userId="owner" accountId="default" accountEmail="me@example.test" zone="UTC" now={NOW} getIdToken={async () => "token"} onConnect={vi.fn()} onSchedule={onSchedule} {...(withEmail ? { onReviewFollowupMeeting: onReview } : {})} />);
+function board(withEmail = false, zone = "UTC") {
+  return render(<CalendarInvitationsBoard userId="owner" accountId="default" accountEmail="me@example.test" zone={zone} now={NOW} getIdToken={async () => "token"} onConnect={vi.fn()} onSchedule={onSchedule} {...(withEmail ? { onReviewFollowupMeeting: onReview } : {})} />);
 }
 
 beforeEach(() => {
@@ -58,6 +59,8 @@ beforeEach(() => {
   CacheService.getInstance().clear(); vi.clearAllMocks();
   mock.answerPrivately.mockResolvedValue({ calendar: "accepted", email: "not_sent", calendar_error: null, email_error: null });
   mock.readEmailMeetings.mockResolvedValue([]);
+  // Whatever day is asked for, a full read finds one 11:00 opening on it.
+  mock.readInvitationOpenings.mockImplementation(async ({ date }: { date: string }) => ({ date, complete: true, limited: false, openings: [{ start_at: `${date}T11:00:00Z`, end_at: `${date}T11:30:00Z` }] }));
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -69,14 +72,19 @@ describe("Invitations for a private agent's own login", () => {
     expect(screen.getByRole("heading", { name: "Design review" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Original invitation from Maya Desai" })).toHaveTextContent("From Maya Desai");
     expect(screen.getByText("Requested time")).toBeInTheDocument();
-    expect(screen.getByText(/UTC\+00:00|UTC/)).toBeInTheDocument();
+    // Times read naturally in the owner's zone, with no zone suffix anywhere on the card.
+    expect(screen.getByText("Mon · 10:00–10:30 am")).toBeInTheDocument();
+    expect(screen.queryByText(/UTC|IST|GMT/)).not.toBeInTheDocument();
     expect(screen.getByText("Google Meet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Join" })).toBeInTheDocument();
     expect(await screen.findByText("This time works for you")).toBeInTheDocument();
-    expect(screen.getByText("You’re free for all 30 minutes on your connected calendar.")).toBeInTheDocument();
+    expect(screen.getByText("You’re free for all 30 minutes.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "From One" })).toBeInTheDocument();
     fireEvent.click(screen.getByText("Compare times"));
-    expect(screen.getByText("1 calendar checked")).toBeInTheDocument();
+    // Compare times shows the request and what overlaps it, never the calendars that were read.
+    expect(screen.queryByText(/calendars? checked/)).not.toBeInTheDocument();
+    expect(screen.queryByText("me@example.test")).not.toBeInTheDocument();
+    expect(document.querySelector('[data-tone="request"]')).toBeNull();
     // The window and the invitation are asked for exactly as the pod requires; no calendar id exists to send.
     expect(mock.readInvitationCheck.mock.calls[0]![0]).toMatchObject({ custody: "private", event: { id: "a".repeat(64) }, timeZone: "UTC" });
   });
@@ -268,7 +276,9 @@ describe("Email, offered times and holds, for either hosting", () => {
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00 am" }));
     const suggest = await screen.findByRole("dialog", { name: "Suggest a time" });
-    fireEvent.click(within(suggest).getByRole("button", { name: "Review suggestion" }));
+    const reviewButton = within(suggest).getByRole("button", { name: "Review suggestion" });
+    await waitFor(() => expect(reviewButton).toBeEnabled());
+    fireEvent.click(reviewButton);
     const review = await screen.findByRole("dialog", { name: "Review your reply" });
     expect(mock.draftEmail.mock.calls[0]![1].opening).toEqual({ start_at: at("11:00"), end_at: at("11:30") });
     expect((within(review).getByLabelText("Message") as HTMLTextAreaElement).value).toContain("Proposed time: 14 Oct 2030");
@@ -285,7 +295,9 @@ describe("Email, offered times and holds, for either hosting", () => {
     load("private", [invite()], busy, new Map(), true);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00 am" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Suggest a time" })).getByRole("button", { name: "Review suggestion" }));
+    const suggest = await screen.findByRole("dialog", { name: "Suggest a time" });
+    await waitFor(() => expect(within(suggest).getByRole("button", { name: "Review suggestion" })).toBeEnabled());
+    fireEvent.click(within(suggest).getByRole("button", { name: "Review suggestion" }));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Review your reply" })).getByRole("button", { name: "Change time" }));
     expect(await screen.findByRole("dialog", { name: "Suggest a time" })).toBeInTheDocument();
     expect(mock.sendEmailReply).not.toHaveBeenCalled();
@@ -320,11 +332,15 @@ const suggested = (over: object = {}) => ({
   request: { id: "00000000-0000-4000-8000-000000000001", revision: 3, title: "Design sync", source_excerpt: "Could we meet Wednesday at 4pm?" }, ...over,
 });
 
+/** Move the board to a local day, the way the date control does. */
+const openDay = async (date: string) => fireEvent.change(await screen.findByLabelText("Invitation date"), { target: { value: date } });
+
 describe("Found in email", () => {
   it("shows a meeting an email suggested in its own row, apart from the invitations, with the original words", async () => {
     mock.readEmailMeetings.mockResolvedValue([suggested()]);
-    load("shared", [invite({ calendar_id: "primary", id: "evt" })], free, new Map(), true);
+    load("shared", [invite({ calendar_id: "primary", id: "evt", start: { dateTime: at("10:00", "16") }, end: { dateTime: at("10:30", "16") } })], free, new Map(), true);
     board(true);
+    await openDay("2030-10-16");
     const row = await screen.findByRole("region", { name: "Found in email" });
     expect(within(row).getByText("Design sync")).toBeInTheDocument();
     expect(within(row).getByText("From Maya Desai")).toBeInTheDocument();
@@ -340,6 +356,7 @@ describe("Found in email", () => {
     mock.readEmailMeetings.mockResolvedValue([suggested()]);
     load("shared", [], free, new Map(), true);
     board(true);
+    await openDay("2030-10-16");
     fireEvent.click(await screen.findByRole("button", { name: /Design sync/ }));
     const sheet = await screen.findByRole("dialog", { name: "Meeting from email" });
     fireEvent.click(within(sheet).getByRole("button", { name: "Add to Schedule" }));
@@ -354,6 +371,7 @@ describe("Found in email", () => {
     mock.readEmailMeetings.mockResolvedValue([suggested({ durationMinutes: null })]);
     load("shared", [], free, new Map(), true);
     board(true);
+    await openDay("2030-10-16");
     fireEvent.click(await screen.findByRole("button", { name: /Design sync/ }));
     const sheet = await screen.findByRole("dialog", { name: "Meeting from email" });
     expect(within(sheet).getByRole("button", { name: "Add to Schedule" })).toBeDisabled();
@@ -368,6 +386,7 @@ describe("Found in email", () => {
     mock.dismissEmailMeeting.mockResolvedValue(undefined);
     load("shared", [], free, new Map(), true);
     board(true);
+    await openDay("2030-10-16");
     fireEvent.click(await screen.findByRole("button", { name: /Design sync/ }));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Meeting from email" })).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(mock.dismissEmailMeeting).toHaveBeenCalledTimes(1));
@@ -399,5 +418,177 @@ describe("Found in email", () => {
     expect(screen.queryByRole("region", { name: "Found in email" })).not.toBeInTheDocument();
     noConsentAsk();
     expect(screen.queryByRole("button", { name: /connect|allow|grant|enable|reconnect/i })).not.toBeInTheDocument();
+  });
+});
+
+const dayInvite = (id: string, day: string, over: Partial<CalendarInvitation> = {}) =>
+  invite({ calendar_id: "primary", id, title: `Meeting ${id}`, start: { dateTime: at("10:00", day) }, end: { dateTime: at("10:30", day) }, ...over });
+
+describe("Day navigation", () => {
+  it("opens on today and shows only the invitations that occur on the selected day", async () => {
+    load("shared", [dayInvite("today", "14"), dayInvite("next", "15"), dayInvite("later", "17")], free, new Map(), true);
+    board();
+    expect(await screen.findByRole("heading", { name: "Meeting today" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Meeting next" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Today" })).toHaveAttribute("aria-current", "date");
+    fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+    expect(await screen.findByRole("heading", { name: "Meeting next" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Meeting today" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+    expect(await screen.findByRole("heading", { name: "Meeting today" })).toBeInTheDocument();
+    await openDay("2030-10-17");
+    expect(await screen.findByRole("heading", { name: "Meeting later" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to today" }));
+    expect(await screen.findByRole("heading", { name: "Meeting today" })).toBeInTheDocument();
+    // Moving between days inside the loaded window reads nothing more.
+    expect(mock.readInvitations).toHaveBeenCalledTimes(1);
+  });
+
+  it("says plainly that a day has nothing, instead of showing another day's meetings", async () => {
+    load("shared", [dayInvite("today", "14")], free, new Map(), true);
+    board();
+    await screen.findByRole("heading", { name: "Meeting today" });
+    await openDay("2030-10-15");
+    expect(await screen.findByText("No invitations on this day.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Needs your reply" })).not.toBeInTheDocument();
+  });
+
+  it("goes by the meeting's own time in the owner's zone, not the day it was sent", async () => {
+    // 23:30 UTC on the 14th is already the 15th, 05:00, in Kolkata.
+    load("shared", [dayInvite("late", "14", { start: { dateTime: at("23:30", "14") }, end: { dateTime: at("23:59", "14") } })], free, new Map(), true);
+    board(false, "Asia/Kolkata");
+    expect(await screen.findByText("No invitations today.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+    expect(await screen.findByRole("heading", { name: "Meeting late" })).toBeInTheDocument();
+    expect(screen.queryByText(/UTC|IST|GMT/)).not.toBeInTheDocument();
+  });
+
+  it("shows a recurring invitation's instance on the day it occurs", async () => {
+    load("shared", [dayInvite("weekly-1014", "14", { recurring_event_id: "series" }), dayInvite("weekly-1021", "21", { recurring_event_id: "series" })], free, new Map(), true);
+    board();
+    expect(await screen.findByRole("heading", { name: "Meeting weekly-1014" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Meeting weekly-1021" })).not.toBeInTheDocument();
+    await openDay("2030-10-21");
+    expect(await screen.findByRole("heading", { name: "Meeting weekly-1021" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Meeting weekly-1014" })).not.toBeInTheDocument();
+  });
+
+  it("keeps an open offer, and its withdrawal, reachable from every day", async () => {
+    const hold = { holdId: "h".repeat(32), startAt: at("15:00", "18"), endAt: at("15:30", "18"), expiresAt: at("23:00", "17") };
+    load("shared", [dayInvite("offered", "16", { response_status: "declined" })], free, new Map([["primary:offered", hold]]), true);
+    board();
+    expect(await screen.findByRole("heading", { name: "Waiting for Maya" })).toBeInTheDocument();
+    await openDay("2030-10-20");
+    expect(await screen.findByRole("button", { name: "Withdraw offer" })).toBeInTheDocument();
+  });
+
+  it("keeps the chosen day while answering and refreshing", async () => {
+    load("private", [dayInvite("next", "15", { calendar_id: "" })], free, new Map(), true);
+    board();
+    await openDay("2030-10-15");
+    await screen.findByText("This time works for you");
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText("Invitation date")).toHaveValue("2030-10-15");
+    expect(screen.getByRole("heading", { name: "Meeting next" })).toBeInTheDocument();
+  });
+
+  it("reads a window of its own for a day beyond the usual 60, never wider than the server allows", async () => {
+    load("shared", [], free, new Map(), true);
+    board();
+    await screen.findByText("No invitations today.");
+    await openDay("2031-02-01");
+    await waitFor(() => expect(mock.readInvitations).toHaveBeenCalledTimes(2));
+    const { startAt, endAt } = mock.readInvitations.mock.calls[1]![0];
+    expect(startAt).toBe("2031-02-01T00:00:00.000Z");
+    expect(Date.parse(endAt) - Date.parse(startAt)).toBeLessThanOrEqual(93 * 86_400_000);
+  });
+});
+
+describe("Offer another time", () => {
+  const openOffer = async (label = "Offer another time") => {
+    fireEvent.click(await screen.findByRole("button", { name: label }));
+    return screen.findByRole("dialog", { name: "Suggest a time" });
+  };
+
+  it("lists real openings even though the original request is free", async () => {
+    load("shared", [dayInvite("free", "14")], free, new Map(), true);
+    board();
+    const dialog = await openOffer();
+    await waitFor(() => expect(within(dialog).getByLabelText("Time")).toBeEnabled());
+    expect(within(dialog).getByRole("option", { name: "11:00–11:30 am" })).toBeInTheDocument();
+    expect(within(dialog).getByText("Free on your calendars. Maya Desai confirms after you send.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/No openings|Nothing fits/)).not.toBeInTheDocument();
+    expect(mock.readInvitationOpenings.mock.calls[0]![0]).toMatchObject({ custody: "shared", date: "2030-10-14", timeZone: "UTC", event: { id: "free" } });
+    // The original request is never one of the offered times: the server held it back.
+    expect(dialog.textContent).not.toMatch(/UTC|IST|GMT/);
+    expect(within(dialog).getByLabelText("Date")).toHaveValue("2030-10-14");
+  });
+
+  it("never says there are no openings before availability has been read", async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    mock.readInvitationOpenings.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    load("shared", [dayInvite("free", "14")], free, new Map(), true);
+    board();
+    const dialog = await openOffer();
+    expect(within(dialog).getByText("Checking availability…")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Nothing fits|No openings|No time/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Review suggestion" })).toBeDisabled();
+    finish({ date: "2030-10-14", complete: true, limited: false, openings: [{ start_at: at("13:00"), end_at: at("13:30") }] });
+    expect(await within(dialog).findByRole("option", { name: "1:00–1:30 pm" })).toBeInTheDocument();
+  });
+
+  it("reads the day again, on every calendar, whenever the date changes", async () => {
+    load("shared", [dayInvite("free", "14")], free, new Map(), true);
+    board();
+    const dialog = await openOffer();
+    await within(dialog).findByRole("option", { name: "11:00–11:30 am" });
+    mock.readInvitationOpenings.mockImplementationOnce(async ({ date }: { date: string }) => ({ date, complete: true, limited: false, openings: [{ start_at: `${date}T15:00:00Z`, end_at: `${date}T15:30:00Z` }] }));
+    fireEvent.change(within(dialog).getByLabelText("Date"), { target: { value: "2030-10-16" } });
+    expect(await within(dialog).findByRole("option", { name: "3:00–3:30 pm" })).toBeInTheDocument();
+    expect(mock.readInvitationOpenings.mock.calls.at(-1)![0]).toMatchObject({ date: "2030-10-16" });
+    expect(within(dialog).queryByRole("option", { name: "11:00–11:30 am" })).not.toBeInTheDocument();
+  });
+
+  it("says a day is genuinely full, and leaves the date open to change", async () => {
+    mock.readInvitationOpenings.mockImplementationOnce(async ({ date }: { date: string }) => ({ date, complete: true, limited: false, openings: [] }));
+    load("shared", [dayInvite("free", "14")], free, new Map(), true);
+    board();
+    const dialog = await openOffer();
+    expect(await within(dialog).findByText("Nothing fits the full 30 minutes on this day. Choose another date.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Review suggestion" })).toBeDisabled();
+    expect(within(dialog).getByLabelText("Date")).toBeEnabled();
+    expect(within(dialog).queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("keeps an unread day apart from a full one, and can read it again", async () => {
+    mock.readInvitationOpenings.mockImplementationOnce(async ({ date }: { date: string }) => ({ date, complete: false, limited: false, openings: [] }));
+    load("shared", [dayInvite("free", "14")], free, new Map(), true);
+    board();
+    const dialog = await openOffer();
+    expect(await within(dialog).findByText(/Some calendars couldn’t be checked for this day, so no times are suggested\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Nothing fits/)).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(await within(dialog).findByRole("option", { name: "11:00–11:30 am" })).toBeInTheDocument();
+    expect(mock.readInvitationOpenings).toHaveBeenCalledTimes(2);
+  });
+
+  it("says a read that failed failed, instead of calling the day empty", async () => {
+    mock.readInvitationOpenings.mockRejectedValueOnce(new Error("down"));
+    load("shared", [dayInvite("free", "14")], free, new Map(), true);
+    board();
+    const dialog = await openOffer();
+    expect(await within(dialog).findByText(/Availability couldn’t be checked for this day\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Nothing fits|No openings/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("starts on the invitation's own day, and never on a day that has already passed", async () => {
+    load("shared", [dayInvite("tomorrow", "15")], free, new Map(), true);
+    board();
+    await openDay("2030-10-15");
+    const dialog = await openOffer();
+    expect(within(dialog).getByLabelText("Date")).toHaveValue("2030-10-15");
+    expect(within(dialog).getByLabelText("Date")).toHaveAttribute("min", "2030-10-14");
   });
 });
