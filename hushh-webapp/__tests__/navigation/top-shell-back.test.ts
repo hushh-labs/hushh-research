@@ -10,6 +10,10 @@ import { registerBackLayer } from "@/lib/navigation/back-layers";
 import { buildKaiImportRoute, ROUTES } from "@/lib/navigation/routes";
 
 describe("top shell back action", () => {
+  it.each(["action=active-shares", "action=needs-review", "section=approvals", "view=links"])("returns a Feed result to its preserved search after %s", (query) => {
+    expect(resolveTopShellBackAction({ pathname: "/one/location", searchParams: new URLSearchParams(`${query}&from=%2Fone%2Ffeed`) }))
+      .toEqual({ href: "/one/feed", mode: query.startsWith("action=") ? "replace" : "push", transitionMode: "full" });
+  });
   it("retraces profile, mutuals and directory before leaving the Connect section", () => {
     const mutuals = "/one/connect?tab=all&q=Kushal&mutuals=person-kushal";
     expect(resolveTopShellBackAction({ pathname: "/people/person-manish",

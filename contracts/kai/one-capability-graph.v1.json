@@ -62713,12 +62713,29 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:credentials.add",
+      "actions:credentials.cancel",
+      "actions:credentials.edit",
+      "actions:credentials.forget_browser",
+      "actions:credentials.refresh",
+      "actions:credentials.remove",
+      "actions:credentials.save",
+      "actions:credentials.share",
+      "actions:credentials.share_cancel",
+      "actions:credentials.share_confirm",
+      "actions:route.one_pkm_logins",
+      "screens:screen:/one/pkm/logins"
+    ],
     "breaking": [],
-    "changed": [],
+    "changed": [
+      "actions:one.scheduled_tasks.open"
+    ],
     "compatible": [],
-    "deprecated": [],
-    "from_revision": null,
+    "deprecated": [
+      "actions:one.scheduled_tasks.open"
+    ],
+    "from_revision": "43fbab2867244cf5",
     "migrated": [],
     "removed": []
   },

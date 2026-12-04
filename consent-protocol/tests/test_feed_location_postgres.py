@@ -3,12 +3,140 @@
 import json
 import uuid
 
+import pytest
 from sqlalchemy import text
 
 from tests import test_feed_account_session_postgres as support
 
 feed_db = support.feed_db
 session, OWNER, OTHER = support.session, support.OWNER, support.OTHER
+
+
+@pytest.mark.parametrize("people", [2, 20, 100])
+def test_live_sharing_summary_counts_confirmed_people_before_inventory_limits(feed_db, people):
+    from hushh_mcp.services.location_feed_summary import FEED_SUMMARY_SQL, project_feed_summary
+    from tests.feed_fixture_support import install_location_publication
+
+    install_location_publication(feed_db)
+    with feed_db.begin() as conn:
+        conn.execute(
+            text("""CREATE TABLE one_location_access_requests (
+          owner_user_id text,requester_user_id text,status text,expires_at timestamptz,referred_by_user_id text);
+          CREATE TABLE one_location_public_invites(owner_user_id text,status text,expires_at timestamptz);
+          INSERT INTO one_location_share_grants(id,owner_user_id,recipient_user_id,recipient_key_id,status,duration_mode,expires_at,metadata)
+          SELECT md5(person::text||method)::uuid,:owner,'person-'||person,'key','active','timed',
+            now()+person*interval '1 hour',jsonb_build_object('share_kind',method)
+          FROM generate_series(1,:people) person CROSS JOIN (VALUES('share'),('sos')) methods(method);
+          INSERT INTO one_location_envelopes SELECT md5(id::text||'envelope')::uuid,id,owner_user_id,recipient_user_id
+            FROM one_location_share_grants;
+          UPDATE one_location_share_grants SET latest_envelope_id=md5(id::text||'envelope')::uuid;
+          INSERT INTO one_location_public_invites VALUES(:owner,'active',now()+interval '3 hours');
+          INSERT INTO one_location_access_requests VALUES(:owner,'person-1','pending',now()+interval '30 minutes',NULL);
+        """),
+            {"owner": OWNER, "people": people},
+        )
+        rows = conn.execute(text(FEED_SUMMARY_SQL), {"user_id": OWNER}).mappings().all()
+        summary = project_feed_summary(rows, {f"person-{i}" for i in range(1, people + 1)})
+        assert summary["sharingPeopleCount"] == people  # two methods, one stable identity
+        assert summary["publicLinkCount"] == 1
+        assert (
+            summary["pendingRequestCount"] == 0
+        )  # requests use the canonical state payload, not raw nullable expiry
+        assert summary["nextChangeAt"]
+        # Lifecycle filtering and participant-bound envelope checks are both required.
+        assert project_feed_summary(rows, set())["sharingPeopleCount"] == 0
+        conn.execute(
+            text(
+                "UPDATE one_location_envelopes SET recipient_user_id='wrong-person' WHERE recipient_user_id='person-1'"
+            )
+        )
+        rows = conn.execute(text(FEED_SUMMARY_SQL), {"user_id": OWNER}).mappings().all()
+        assert (
+            project_feed_summary(rows, {f"person-{i}" for i in range(1, people + 1)})[
+                "sharingPeopleCount"
+            ]
+            == people - 1
+        )
+        assert (
+            not conn.execute(text(FEED_SUMMARY_SQL), {"user_id": OTHER})
+            .mappings()
+            .all()[0]["count"]
+        )
+
+
+def test_quiet_contact_history_is_searchable_without_reappearing_unread(feed_db):
+    with feed_db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO feed_events(user_id,source_domain,event_type,actor_label,source_row_id,metadata,dismissed_at)
+          VALUES(:owner,'location','location_sms_contact_added','Ankit',:id,'{}',now())"""),
+            {"owner": OWNER, "id": str(uuid.uuid4())},
+        )
+    reader = session(feed_db)
+    assert reader.list_feed(OWNER)["items"] == []
+    found = reader.search_activity(OWNER, query="Ank", scope="location")["items"]
+    assert len(found) == 1 and found[0]["read"] is True
+    assert reader.operation_detail(OWNER, item_id=int(found[0]["id"])) is not None
+    assert reader.operation_detail(OTHER, item_id=int(found[0]["id"])) is None
+    assert reader.search_activity(OTHER, query="Ank", scope="location")["items"] == []
+    assert reader.search_activity(OWNER, scope="location")["items"] == []
+    assert reader.list_feed(OWNER)["items"] == []
+
+
+def test_renewal_suppresses_expiry_only_after_publication_and_keeps_search_receipt(feed_db):
+    from tests.feed_fixture_support import install_location_publication
+
+    install_location_publication(feed_db)
+    old, renewed, envelope = [str(uuid.uuid4()) for _ in range(3)]
+    with feed_db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO one_location_share_grants
+          (id,owner_user_id,recipient_user_id,recipient_key_id,status,duration_mode,created_at,metadata)
+          VALUES(:old,:owner,:other,'key','expired','timed',now()-interval '2 hours','{"share_kind":"share"}'),
+            (:renewed,:owner,:other,'key','active','until_stopped',now(),'{"share_kind":"share"}');
+          INSERT INTO feed_events(user_id,source_domain,event_type,source_row_id,actor_label,metadata)
+          VALUES(:owner,'location','location_share_expired',:old,'Ankit','{}');"""),
+            {"old": old, "renewed": renewed, "owner": OWNER, "other": OTHER},
+        )
+    reader = session(feed_db)
+    assert len(reader.list_feed(OWNER)["items"]) == 1  # unpublished replacement is not sharing
+    with feed_db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO one_location_envelopes VALUES(:envelope,:renewed,:owner,:other);
+          UPDATE one_location_share_grants SET latest_envelope_id=:envelope WHERE id=:renewed"""),
+            {"envelope": envelope, "renewed": renewed, "owner": OWNER, "other": OTHER},
+        )
+    assert session(feed_db).list_feed(OWNER)["items"] == []
+    assert len(session(feed_db).search_activity(OWNER, query="Ank", scope="location")["items"]) == 1
+
+
+def test_pending_requests_form_one_server_queue_and_resolved_actions_leave_browse(feed_db):
+    from tests.feed_fixture_support import install_location_publication
+
+    install_location_publication(feed_db)
+    with feed_db.begin() as conn:
+        conn.execute(
+            text("""CREATE TABLE one_location_access_requests(id uuid PRIMARY KEY,
+          owner_user_id text,requester_user_id text,status text,expires_at timestamptz);
+          INSERT INTO one_location_access_requests
+            SELECT md5('request-'||n)::uuid,:owner,'requester-'||n,'pending',now()+interval '1 hour'
+            FROM generate_series(1,100) n;
+          INSERT INTO feed_events(user_id,source_domain,event_type,actor_label,source_row_id,metadata)
+            SELECT :owner,'location','location_access_request','Ankit',id::text,'{}'
+            FROM one_location_access_requests"""),
+            {"owner": OWNER},
+        )
+    reader = session(feed_db)
+    page = reader.list_feed(OWNER, limit=1)
+    assert len(page["items"]) == 1
+    assert page["items"][0]["activity_group_id"] == f"location-pending-requests:{OWNER}"
+    assert page["next_cursor"] is None and reader.unread_count(OWNER) == 1
+    assert reader.list_feed(OTHER)["items"] == []
+    with feed_db.begin() as conn:
+        conn.execute(text("UPDATE one_location_access_requests SET status='denied'"))
+    assert reader.list_feed(OWNER)["items"] == [] and reader.unread_count(OWNER) == 0
+    history = reader.search_activity(OWNER, query="location request", scope="location", limit=5)
+    assert len(history["items"]) == 5 and history["next_cursor"]
+    assert all(item["read"] for item in history["items"])
 
 
 def _audit_incident(conn, sender, grant, event, envelope=None):
@@ -304,13 +432,15 @@ def test_check_in_grouping_uses_source_operations_only_for_the_owner(feed_db):
                 )
     reader = session(feed_db)
     owner = reader.list_feed(OWNER)["items"]
-    assert len(owner) == 2
+    assert len(owner) == 1  # ordinary current sharing lives in the live summary
     grouped = next(
         item for item in owner if item["activity_group_id"] == f"check-in:{OWNER}:{operation}"
     )
     assert grouped["metadata"]["share_kind"] == "check_in"
     ordinary = next(
-        item for item in owner if item["activity_group_id"] == f"location-grant:{grants[2]}"
+        item
+        for item in reader.search_activity(OWNER, query="location shared")["items"]
+        if item["activity_group_id"] == f"location-grant:{grants[2]}"
     )
     assert ordinary["metadata"]["share_kind"] == "share"
     assert "check_in_operation_id" not in ordinary["metadata"]

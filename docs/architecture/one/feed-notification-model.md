@@ -36,21 +36,38 @@ activity) with a real bottom-nav tab and a dedicated route, `/one/feed`.
 
 ### Location and Connect selection
 
-The scoped presentation policy lives in `feed_location_policy.py` and is applied
-by the canonical list/count query before grouping and pagination. It excludes
-own action confirmations, owner share expiry, routine roster/view receipts and
-ordinary direct/Circle messages. Current incoming requests remain in the
-actionable owner; direct received sharing, relationship outcomes and being added
-to a Circle remain useful history. Current Circle additions are direct; old
-invitation handlers retain only their compatibility purpose. Other domain
-behavior, including wallet message cards, remains with its existing DRI.
+The authored policy is `contracts/feed/activity-policy.v1.json`; source facts in
+`feed_location_facts.py` reconcile it with current grants and requests before
+pagination and unread counting. Outgoing requests, direct emergency-contact
+edits, routine membership confirmations and active owner sharing steps stay out
+of browse. A renewed, published share suppresses the older grant's expiry only
+for the same verified participants and ordinary sharing lane.
 
-Latest SMS selection uses the committed creation receipt and durable server-only
-counterpart identity, before dismissal and short-lived grant cleanup. Only the
-latest confirmed incident per sender/recipient is presented. The existing
-Location state carries recipient-only selection/confirmation flags; it does not
-remove grants from other Location consumers. Clear never reveals a superseded
-incident. No Feed rows or coordinates are copied to device storage.
+The vault-gated Location state supplies an uncapped `feedSummary`. It counts
+distinct active recipients across Location and SMS methods, requires a matching
+published envelope, excludes the owner and checks account lifecycle. Public
+links have a separate count. Feed renders this as one live state row without an
+event timestamp; Manage sharing retains each person's methods and end times.
+The same state request retains every current incoming approval, even beyond the
+ordinary recent-history limit. Multiple requests become one queue in Feed and
+one server unread group; review still addresses each exact request separately.
+
+An explicit person, query or date search can retrieve permitted quiet Location
+receipts, including dismissed ones, without changing their dismissal or global
+unread state. An empty Location scope uses the calm browse rules. Historical
+receipts retain operation-detail access; source access is rechecked before any
+live Location action. Other agents keep their existing search and read behavior.
+
+Received live emergencies use committed publication receipts and verified grant
+identity. Every active incident stays separate, including incidents from the
+same sender, and remains visible across search scopes and Clear. The ordinary
+sharing summary does not replace those alerts. No coordinates enter Feed search.
+
+Current limits: standalone Check-In has no durable frozen audience/result store
+or owner-vault confirmed-place archive. Existing owner grouping uses verified
+atomic client operation IDs; it cannot establish a partial-delivery denominator.
+Sender-wide SOS incident receipts and external contact-change batches also need
+their source contracts. Do not represent those states as qualified UAT behavior.
 
 Opaque read-time group keys reconcile share/membership outcomes in place across
 pages and while scrolling. Quiet share termination updates status without a new

@@ -48,7 +48,11 @@ from hushh_mcp.services.feed_activity_dto import (
     chat_activity_fields,
     snapshot_fields,
 )
-from hushh_mcp.services.feed_activity_policy import POLICY_REVISION
+from hushh_mcp.services.feed_activity_policy import (
+    POLICY_REVISION,
+    browse_admission_sql,
+    location_history_admission_sql,
+)
 from hushh_mcp.services.feed_activity_reader import FeedActivityReader
 from hushh_mcp.services.feed_counterpart_projection import (
     COUNTERPART_PHOTO_KEY as _COUNTERPART_PHOTO_KEY,
@@ -453,11 +457,18 @@ class FeedService:
         return calendar_context.with_calendar_request_context(self._get_db, user_id, rows)
 
     def _activity_reader(
-        self, *, historical: bool = False, include_dismissed: bool = False
+        self,
+        *,
+        historical: bool = False,
+        include_dismissed: bool = False,
+        location_archive: bool = False,
     ) -> FeedActivityReader:
         return FeedActivityReader(
             cte=self._grouped_feed_sql(
-                count=False, historical=historical, include_dismissed=include_dismissed
+                count=False,
+                historical=historical,
+                include_dismissed=include_dismissed,
+                location_archive=location_archive,
             ).removesuffix(_GROUPED_FEED_PAGE_SELECT),
             db=self._get_db(),
             present=self._present_activity_rows,
@@ -471,14 +482,23 @@ class FeedService:
     def search_activity(
         self, user_id: str, **criteria: Unpack[FeedSearchCriteria]
     ) -> dict[str, Any]:
-        return self._activity_reader(historical=True).search_activity(user_id, **criteria)
+        archive = bool(
+            (criteria.get("query") or "").strip()
+            or (criteria.get("person") or "").strip()
+            or criteria.get("person_ref")
+            or criteria.get("from_at")
+            or criteria.get("before_at")
+        )
+        return self._activity_reader(historical=True, location_archive=archive).search_activity(
+            user_id, **criteria
+        )
 
     def operation_detail(
         self, user_id: str, *, item_id: int, before_id: int | None = None
     ) -> dict[str, Any] | None:
-        return self._activity_reader(historical=True, include_dismissed=True).operation_detail(
-            user_id, item_id=item_id, before_id=before_id
-        )
+        return self._activity_reader(
+            historical=True, include_dismissed=True, location_archive=True
+        ).operation_detail(user_id, item_id=item_id, before_id=before_id)
 
     def _with_drive_payment_status(
         self, user_id: str, rows: list[dict[str, Any]]
@@ -681,7 +701,12 @@ class FeedService:
         return cached
 
     def _grouped_feed_sql(
-        self, *, count, historical: bool = False, include_dismissed: bool = False
+        self,
+        *,
+        count,
+        historical: bool = False,
+        include_dismissed: bool = False,
+        location_archive: bool = False,
     ):
         wallet_access = self._wallet_card_access_installed()
         wallet_requests = self._wallet_card_requests_installed()
@@ -702,8 +727,14 @@ class FeedService:
                 self._feed_source_columns(),
                 historical=historical,
                 include_dismissed=include_dismissed,
+                location_archive=location_archive,
             ),
         )
+        if location_archive:
+            cte = cte.replace(
+                browse_admission_sql(),
+                "(" + browse_admission_sql() + " OR " + location_history_admission_sql() + ")",
+            )
         return cte + (_GROUPED_FEED_COUNT_SELECT if count else _GROUPED_FEED_PAGE_SELECT)
 
     def _universal_wallet_installed(self):

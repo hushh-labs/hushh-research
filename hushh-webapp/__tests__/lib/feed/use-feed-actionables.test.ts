@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { latestFeedSmsGrants } from "@/lib/feed/feed-sms-grants";
+import { locationFeedActionables } from "@/lib/feed/location-feed-actionables";
 
 import {
   isDebateSaveActionable,
@@ -165,6 +166,39 @@ function request(
 }
 
 describe("isIncomingLocationRequestActionable", () => {
+  it("projects 100 requests into one queue without granting access, while To-do keeps individual work", () => {
+    const requests = Array.from({ length: 100 }, (_, index) => request({
+      id: `incoming-${index}`, ownerUserId: ME, requesterUserId: `contact-${index}`,
+      requestedAt: "2026-12-04T09:41:00Z",
+    }));
+    const destinations: string[] = [];
+    const ports = { userId: ME, requests, summary: { sharingPeopleCount: 2, publicLinkCount: 0, pendingRequestCount: 100, nextChangeAt: null },
+      allPending: false, firstSeenAt: () => 0, navigate: (href: string) => { destinations.push(href); } };
+    const rows = locationFeedActionables(ports);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ title: "Sharing with 2 people", liveState: true });
+    expect(rows[0]?.displayTimestamp).toBeUndefined();
+    expect(rows[1]?.operationKeys).toHaveLength(100);
+    expect(rows[1]?.title).toBe("100 location requests");
+    expect(rows[1]?.actions.map(action => action.label)).toEqual(["Review"]);
+    rows[1]!.actions[0]!.run();
+    expect(destinations).toEqual(["/one/location?section=approvals"]);
+    const todos = locationFeedActionables({ ...ports, allPending: true });
+    expect(todos).toHaveLength(100);
+    expect(todos.every(row => row.todo?.source === "location" && !row.liveState)).toBe(true);
+  });
+
+  it("opens the exact single request and retires it when the authoritative summary resolves it", () => {
+    const destinations: string[] = [];
+    const ports = { userId: ME, requests: [request({ ownerUserId: ME, requesterUserId: CONTACT, requesterDisplayName: "Ankit", requestedDurationHours: 1 })],
+      summary: { sharingPeopleCount: 0, publicLinkCount: 0, pendingRequestCount: 1, nextChangeAt: null },
+      allPending: false, firstSeenAt: () => 0, navigate: (href: string) => { destinations.push(href); } };
+    const row = locationFeedActionables(ports)[0]!;
+    expect(row.title).toBe("Ankit wants your location · 1 hour");
+    row.onSelect?.();
+    expect(destinations).toEqual(["/one/location?requestId=req-1"]);
+    expect(locationFeedActionables({ ...ports, summary: { ...ports.summary, pendingRequestCount: 0 } })).toEqual([]);
+  });
   it("does NOT surface a request the viewer sent (outgoing) — the reported self-card bug", () => {
     // Viewer asked to see CONTACT's location: owner=contact, requester=me.
     expect(

@@ -71,6 +71,9 @@ def search_history(
     params = {
         **values,
         "user_id": user_id,
+        "include_location_history": bool(
+            values["query"] or values["person"] or person_ref or from_at or before_at
+        ),
         "person_user_id": counterpart,
         "snapshot_id": snapshot,
         "terms": json.dumps(values["query"].split()),

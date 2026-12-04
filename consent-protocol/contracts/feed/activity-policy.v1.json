@@ -124,43 +124,55 @@
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "circle",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "circle_invite_cancelled": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "circle",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "circle_invite_declined": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "circle",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "circle_member_added": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "circle",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true,
+      "metadata": {
+        "actor_is_self": [
+          "false"
+        ]
+      }
     },
     "circle_member_invited": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "circle",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "circle_member_left": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "circle",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "circle_membership_ended": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "circle",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "connected_systems_approved": {
       "agent": "agent_connected_systems",
@@ -586,13 +598,15 @@
       "search_terms": [
         "location shared",
         "request approved"
-      ]
+      ],
+      "history_search": true
     },
     "location_access_denied": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "location_request",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "location_access_request": {
       "agent": "agent_location",
@@ -602,31 +616,46 @@
       "search_terms": [
         "location request",
         "asked location"
-      ]
+      ],
+      "history_search": true
     },
     "location_access_request_withdrawn": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "location_request",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "location_circle_code_joined": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "circle",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true,
+      "metadata": {
+        "actor_is_self": [
+          "true"
+        ]
+      }
     },
     "location_circle_member_invite_accepted": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "circle",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true,
+      "metadata": {
+        "actor_is_self": [
+          "true"
+        ]
+      }
     },
     "location_circle_message": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "circle",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "location_one_network_joined": {
       "agent": "agent_connections",
@@ -654,13 +683,15 @@
       "search_terms": [
         "location shared",
         "share location"
-      ]
+      ],
+      "history_search": true
     },
     "location_share_duration_changed": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "location_grant",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "location_share_expired": {
       "agent": "agent_location",
@@ -669,7 +700,8 @@
       "scope": "location",
       "search_terms": [
         "location expired"
-      ]
+      ],
+      "history_search": true
     },
     "location_share_revoked": {
       "agent": "agent_location",
@@ -679,13 +711,15 @@
       "search_terms": [
         "location stopped",
         "stopped sharing"
-      ]
+      ],
+      "history_search": true
     },
     "location_share_shortened": {
       "agent": "agent_location",
       "kind": "outcome",
       "operation": "location_grant",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "location_share_viewed": {
       "agent": "agent_location",
@@ -695,18 +729,20 @@
     },
     "location_sms_contact_added": {
       "agent": "agent_location",
-      "kind": "outcome",
+      "kind": "routine",
       "operation": "emergency_contact",
       "scope": "location",
       "search_terms": [
         "emergency contact"
-      ]
+      ],
+      "history_search": true
     },
     "location_sms_contact_removed": {
       "agent": "agent_location",
-      "kind": "outcome",
+      "kind": "routine",
       "operation": "emergency_contact",
-      "scope": "location"
+      "scope": "location",
+      "history_search": true
     },
     "mail_connected": {
       "agent": "agent_email",

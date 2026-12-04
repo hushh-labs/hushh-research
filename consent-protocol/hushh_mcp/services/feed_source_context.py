@@ -40,6 +40,7 @@ RELATIONS: dict[str, frozenset[str]] = {
         {"id", "inviter_user_id", "invitee_user_id", "metadata"}
     ),
     "one_location_share_grants": frozenset({"id", "owner_user_id", "recipient_user_id"}),
+    "one_location_envelopes": frozenset({"id", "grant_id", "owner_user_id", "recipient_user_id"}),
     "one_location_access_requests": frozenset({"id", "owner_user_id", "requester_user_id"}),
     "one_location_events": frozenset(
         {"id", "owner_user_id", "recipient_user_id", "event_type", "grant_id", "request_id"}
@@ -235,7 +236,11 @@ def _connector_projection(has: SchemaHas, columns: Mapping[str, Set[str]]) -> Pr
 
 
 def source_events_sql(
-    columns: Mapping[str, Set[str]], *, historical: bool = False, include_dismissed: bool = False
+    columns: Mapping[str, Set[str]],
+    *,
+    historical: bool = False,
+    include_dismissed: bool = False,
+    location_archive: bool = False,
 ) -> str:
     def has(table: str) -> bool:
         return RELATIONS[table].issubset(columns.get(table, set()))
@@ -265,7 +270,7 @@ def source_events_sql(
         patches.extend(source_patches)
         required.update(source_required)
     location_joins, location_patches, location_required = location_facts(
-        has, columns, _uuid, historical=historical
+        has, columns, _uuid, historical=historical and (location_archive or include_dismissed)
     )
     joins.extend(location_joins)
     patches.extend(location_patches)
@@ -313,13 +318,17 @@ def source_events_sql(
         if include_dismissed
         else "f.dismissed_at,f.dismissal_token"
     )
+    read = "f.read_at"
+    if location_archive and not include_dismissed:
+        dismissal = "CASE WHEN f.source_domain='location' THEN NULL ELSE f.dismissed_at END AS dismissed_at,CASE WHEN f.source_domain='location' THEN NULL ELSE f.dismissal_token END AS dismissal_token"
+        read = "CASE WHEN f.source_domain='location' THEN COALESCE(f.read_at,f.created_at) ELSE f.read_at END AS read_at"
     # Closed source/schema fragments only; values remain in execute_raw parameters.
     return f"""SELECT f.id,f.user_id,f.source_domain,f.event_type,f.actor_label,f.source_row_id,
-      f.read_at,f.created_at,{dismissal},
+      {read},f.created_at,{dismissal},
       (CASE WHEN f.source_domain='location' AND f.event_type IN(
         'location_share_created','location_share_revoked','location_share_expired','location_share_shortened',
         'location_share_duration_changed','location_access_request','location_access_approved',
-        'location_access_denied','location_access_request_withdrawn') THEN f.metadata-'grant_id'-'request_id'-'check_in_operation_id'
+        'location_access_denied','location_access_request_withdrawn') THEN f.metadata-'grant_id'-'request_id'-'check_in_operation_id'-'pending_location_queue'
         WHEN f.source_domain='location' THEN f.metadata-'check_in_operation_id'
         WHEN f.event_type IN('mail_information_request_detected','mail_message_sent','mail_message_failed','mail_delivery_unconfirmed')
         THEN f.metadata-'workflow_id'-'send_action_id'-'send_state' ELSE f.metadata END) || ({metadata}) AS metadata, {action_required} AS source_action_required

@@ -1464,6 +1464,10 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
       if (nextTab) {
         setTabState(nextTab);
       }
+      if (!nextTab && searchParams.get("from") === ROUTES.ONE_FEED) {
+        router.replace(ROUTES.ONE_FEED, { scroll: false });
+        return;
+      }
 
       const params = new URLSearchParams(searchParams.toString());
       params.delete(FLOW_ACTION_PARAM);

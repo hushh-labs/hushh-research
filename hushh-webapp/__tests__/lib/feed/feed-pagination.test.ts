@@ -63,7 +63,7 @@ describe("Feed history reading continuity", () => {
     expect(result.current.hasNew).toBe(false);
   });
 
-  it("offers a confirmed outgoing location request as new activity without marking it seen while scrolled", () => {
+  it("offers a confirmed received share as new activity without marking it seen while scrolled", () => {
     const initial = page([3, 2], "older");
     const { result, rerender } = renderHook(
       ({ data }) => useFeedHistoryPresentation("reader", data),
@@ -71,8 +71,8 @@ describe("Feed history reading continuity", () => {
     );
     act(() => { root.scrollTop = 600; root.dispatchEvent(new Event("scroll")); });
     const outgoing: FeedItem = {
-      ...item(4), source_domain: "location", event_type: "location_access_request",
-      metadata: { feed_audience: "requester" },
+      ...item(4), source_domain: "location", event_type: "location_share_created",
+      metadata: { feed_audience: "recipient" },
     };
     rerender({ data: { ...page([], "new-cursor"), items: [outgoing, ...initial.items] } });
     expect(result.current.hasNew).toBe(true);

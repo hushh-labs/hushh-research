@@ -556,6 +556,13 @@ export type OneLocationMyRecipientKey = {
 };
 
 export type OneLocationState = {
+  /** Uncapped, confirmed server state. Absent during an older-backend rollout. */
+  feedSummary?: {
+    sharingPeopleCount: number;
+    publicLinkCount: number;
+    pendingRequestCount: number;
+    nextChangeAt: string | null;
+  };
   recipients: OneLocationRecipient[];
   circles?: OneLocationCircleSummary[];
   /** Server-owned, cross-device standing approval rule. */

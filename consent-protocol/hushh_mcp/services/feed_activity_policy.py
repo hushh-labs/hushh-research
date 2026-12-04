@@ -36,7 +36,7 @@ def policy_case_sql(field: str, alias: str = "f") -> str:
     cases = "\n".join(
         f"WHEN {alias}.event_type = {_literal(event)} THEN {_literal(rule[field])}"
         for event, rule in EVENTS.items()
-        if rule["kind"] != "routine"
+        if field == "agent" or rule["kind"] != "routine"
     )
     default = "agent_one" if field == "agent" else "routine"
     return f"CASE {cases} ELSE '{default}' END"
@@ -72,9 +72,28 @@ def browse_admission_sql(alias: str = "f") -> str:
     return "(" + " OR ".join([f"{alias}.event_type IN ({','.join(simple)})", *conditional]) + ")"
 
 
+def location_history_admission_sql(alias: str = "f") -> str:
+    """Explicit searchable records; quiet rows never enter the browse projection."""
+    if not re.fullmatch(r"[a-z]+", alias):
+        raise ValueError("Invalid Feed source")
+    events = [
+        _literal(event)
+        for event, rule in EVENTS.items()
+        if rule.get("history_search") is True and rule.get("scope") == "location"
+    ]
+    return (
+        f"({alias}.source_domain='location' AND {alias}.event_type IN ({','.join(events)}))"
+        if events
+        else "FALSE"
+    )
+
+
 # Only source-owned IDs form a key. Missing/legacy identities remain separate.
 # Never use a name, query text, date bucket, or provider status as identity.
 GENERAL_OPERATION_KEY_SQL = """CASE
+  WHEN f.source_domain='location' AND f.event_type='location_access_request'
+    AND f.metadata->'pending_location_queue'='true'::jsonb
+    THEN 'location-pending-requests:' || f.user_id
   WHEN f.source_domain='location' AND f.metadata->>'share_kind'='check_in'
     AND f.event_type IN ('location_share_created','location_share_revoked','location_share_shortened',
       'location_share_duration_changed','location_share_expired','location_access_approved')

@@ -28,7 +28,8 @@ describe("Feed admission", () => {
   it("keeps own connection acceptances quiet while preserving incoming shares and Circle additions", () => {
     expect(isFeedItemHidden({ source_domain: "location", event_type: "location_share_created",
       metadata: { feed_audience: "recipient" } }, false)).toBe(false);
-    expect(isFeedItemHidden({ source_domain: "location", event_type: "circle_member_added" }, false)).toBe(false);
+    expect(isFeedItemHidden({ source_domain: "location", event_type: "circle_member_added", metadata: { actor_is_self: false } }, false)).toBe(false);
+    expect(isFeedItemHidden({ source_domain: "location", event_type: "circle_member_added", metadata: { actor_is_self: true } }, false)).toBe(true);
     expect(isFeedItemHidden({ source_domain: "connections", event_type: "connection_accepted",
       metadata: { actor_is_self: true } }, false)).toBe(true);
     expect(isFeedItemHidden({ source_domain: "connections", event_type: "connection_accepted",
@@ -39,7 +40,7 @@ describe("Feed admission", () => {
     expect(isFeedItemHidden({ ...row("funding_transfer_status", "kai"), metadata: { user_facing_status: "pending" } }, true)).toBe(true);
     expect(isFeedItemHidden({ ...row("funding_transfer_status", "kai"), metadata: { user_facing_status: "returned" } }, true)).toBe(false);
     expect(isFeedItemHidden({ ...row("pwm_research", "pwm"), metadata: { pwm_outcome: "attention" } }, true)).toBe(true);
-    expect(isFeedItemHidden({ ...row("location_sms_contact_added", "location"), metadata: { feed_audience: "owner" } }, true)).toBe(false);
+    expect(isFeedItemHidden({ ...row("location_sms_contact_added", "location"), metadata: { feed_audience: "owner" } }, true)).toBe(true);
   });
   it("keeps ordinary Chat quiet while preserving source-backed Card decisions and outcomes", () => {
     const message = row("direct_message_received", "connections");

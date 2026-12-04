@@ -1,6 +1,10 @@
 """Search the admitted owner history before ranking and keyset pagination."""
 
-from hushh_mcp.services.feed_activity_policy import POLICY_REVISION, browse_admission_sql
+from hushh_mcp.services.feed_activity_policy import (
+    POLICY_REVISION,
+    browse_admission_sql,
+    location_history_admission_sql,
+)
 from hushh_mcp.services.feed_location_search import search_label_sql
 from hushh_mcp.services.feed_search_contract import scope_sql, terms_sql
 
@@ -46,7 +50,7 @@ def search_sql(cte: str, *, person_filtered: bool = False) -> str:
           FROM unnest(ARRAY[{",".join(fields)}] || ({terms_sql("m")})) label) AS labels
       FROM classified m JOIN grouped current ON current.thread_key=m.thread_key
       WHERE m.dismissed_at IS NULL AND (current.last_dismissed_id IS NULL OR m.id>current.last_dismissed_id)
-        AND {browse_admission_sql("m")} AND (m.source_action_required OR (
+        AND ({browse_admission_sql("m")} OR (:include_location_history AND {location_history_admission_sql("m")})) AND (m.source_action_required OR (
         m.event_type='mail_information_request_detected' AND m.metadata->>'workflow_id' IS NOT NULL
         AND current.event_type='mail_message_sent' AND current.subagent_id='agent_kyc'))
         AND (CAST(:from_at AS timestamptz) IS NULL OR m.created_at>=CAST(:from_at AS timestamptz))
