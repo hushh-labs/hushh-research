@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   apiGetAccountSessionStatus: vi.fn(),
   apiGetAccountRegistrationStatus: vi.fn(),
   apiStartFreshAccount: vi.fn(),
+  apiNotifyFirstWelcome: vi.fn(),
   apiGetAccountDeletionStatus: vi.fn(),
   apiGetAccountCleanupStatus: vi.fn(),
   apiContinueAccountCleanup: vi.fn(),
@@ -178,6 +179,7 @@ vi.mock("@/lib/services/api-service", () => ({
     getAccountSessionStatus: mocks.apiGetAccountSessionStatus,
     getAccountRegistrationStatus: mocks.apiGetAccountRegistrationStatus,
     startFreshAccount: mocks.apiStartFreshAccount,
+    notifyFirstWelcome: mocks.apiNotifyFirstWelcome,
     getAccountDeletionStatus: mocks.apiGetAccountDeletionStatus,
     getAccountCleanupStatus: mocks.apiGetAccountCleanupStatus,
     continueAccountCleanup: mocks.apiContinueAccountCleanup,
@@ -405,6 +407,7 @@ function resetWebAuthMocks() {
     mocks.apiGetAccountSessionStatus.mockReset().mockImplementation(async () => activeSessionResponse());
     mocks.apiGetAccountRegistrationStatus.mockReset().mockImplementation(async () => new Response(null, { status: 404 }));
     mocks.apiStartFreshAccount.mockReset();
+    mocks.apiNotifyFirstWelcome.mockReset().mockResolvedValue(true);
     mocks.apiGetAccountCleanupStatus.mockReset().mockImplementation(async () => new Response(null, { status: 503 }));
     mocks.apiContinueAccountCleanup.mockReset().mockImplementation(async () => Response.json({}));
     mocks.apiDeleteSession.mockResolvedValue(undefined);

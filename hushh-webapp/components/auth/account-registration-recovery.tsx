@@ -136,6 +136,8 @@ export function AccountRegistrationRecoveryPanel({ user, recovery, onRetry, onSi
           return;
         }
         if (!response.ok) throw new Error("registration_unconfirmed");
+        // Best-effort alternating welcome email for the newly created Start-Fresh generation.
+        void ApiService.notifyFirstWelcome?.({ idToken: token });
       }
       if (isCurrent()) {
         trace(`${step}_completed`, { duration_ms: Math.round(performance.now() - started) });
