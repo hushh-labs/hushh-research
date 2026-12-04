@@ -398,6 +398,43 @@ describe("private product observation lifecycle", () => {
     await vi.waitFor(() => expect(posts()).toHaveLength(2));
     expect(mocks.fetch.mock.calls.filter((call) => call[1].method !== "POST")).toHaveLength(2);
   });
+  it.each(["null-before-login", "same-owner-reauth"] as const)(
+    "does not create discovery email touches for a %s event",
+    async boundary => {
+      const f = await fixture();
+      const { snapshotProductActivityScope } = await import("@/lib/observability/product-activity-scope");
+      const touch = await import("@/lib/observability/subagent-email-touch-client");
+      touch.__resetSubagentEmailTouchForTests();
+      touch.__setSubagentTouchEnabledForTests(true);
+      mocks.fetch.mockImplementation(async url => new Response(JSON.stringify(
+        url === "/api/account/subagent-touch"
+          ? { queued: false, reason: "temporarily_unavailable" }
+          : { enabled: false },
+      )));
+      try {
+        if (boundary === "null-before-login") f.publishValidatedAuthSessionOwner(null);
+        const captured = snapshotProductActivityScope();
+        f.publishValidatedAuthSessionOwner(null);
+        f.publishValidatedAuthSessionOwner("owner-a");
+        f.observeProductEvent("one_memory_action", "detail_edited", "success", captured);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(mocks.token).not.toHaveBeenCalled();
+        expect(mocks.fetch).not.toHaveBeenCalled();
+
+        // A fresh event still reaches the production touch path.
+        f.observeProductEvent("one_memory_action", "detail_edited", "success", snapshotProductActivityScope());
+        await vi.waitFor(() => expect(mocks.fetch.mock.calls.filter(
+          call => call[0] === "/api/account/subagent-touch",
+        )).toHaveLength(1));
+        const request = mocks.fetch.mock.calls.find(call => call[0] === "/api/account/subagent-touch")!;
+        expect(request[1].method).toBe("POST");
+        expect(JSON.parse(request[1].body)).toEqual({ subagent: "memory" });
+      } finally {
+        touch.__setSubagentTouchEnabledForTests(false);
+        touch.__resetSubagentEmailTouchForTests();
+      }
+    },
+  );
   it("drops deferred old-owner events, undeclared action values, and preserves failures", async () => {
     const f = await fixture();
     const { snapshotProductActivityScope } = await import("@/lib/observability/product-activity-scope");

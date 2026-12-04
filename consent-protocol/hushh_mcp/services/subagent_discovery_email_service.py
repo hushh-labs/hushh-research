@@ -495,7 +495,14 @@ async def ensure_default_subagent_email_enrollment(
             return {"enrolled": False, "reason": "opted_out_or_blocked"}
 
         if current is not None and (not current["enabled"] or current["delivery_blocked"]):
-            return {"enrolled": False, "reason": "opted_out_or_blocked"}
+            # Declining discovery does not revoke the existing marketing choice.
+            # Preserve its locked authority for the welcome unsubscribe link.
+            return {
+                "enrolled": False,
+                "reason": "opted_out_or_blocked",
+                "marketing_generation": mkt_row["generation"] if mkt_row is not None else None,
+                "consent_at": mkt_row["consent_at"] if mkt_row is not None else None,
+            }
 
         if has_mkt_table and mkt_row is None:
             mkt_row = await conn.fetchrow(
