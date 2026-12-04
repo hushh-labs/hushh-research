@@ -19,6 +19,13 @@ OWNER = "jhumma@example.test"
 NOW = datetime(2026, 12, 3, 17, 30, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_caches():
+    drafting.forget_voices()
+    drafting.forget_identities()
+    yield
+
+
 def message(sender, day, body, *, to=OWNER, cc="", labels=("INBOX",), files=(), subject="Plan"):
     return {
         "source_ref": f"ref-{day}-{abs(hash(body)) % 1000}",
@@ -987,3 +994,179 @@ def test_a_follow_up_waits_on_the_other_person_and_uses_who_the_owner_wrote_to()
 )
 def test_anything_that_does_not_line_up_falls_back_to_reading_the_email(selection, row, threads):
     assert mail._known_promise(selection, row, _thread_reader(threads), OWNER, lambda i: i) is None
+
+
+# -- the name Gmail itself holds for the mailbox ---------------------------------------------------
+
+
+def _draft_fixture(monkeypatch, *, send_as, rows=None, closing="Best regards,", sent_mail=None):
+    """A draft operation whose Gmail `sendAs` answer and model answer are scripted."""
+    from hushh_mcp.services import gmail_reply_source_service as replies
+
+    rows = rows or [
+        message("Sharu <sharu@example.test>", "11-13", "Please approve the print proof.")
+    ]
+    lookups = SimpleNamespace(count=0)
+
+    async def get_send_as_display_name(address):
+        lookups.count += 1
+        assert address == OWNER
+        if isinstance(send_as, Exception):
+            raise send_as
+        return send_as
+
+    reader = SimpleNamespace(
+        account="c",
+        read_threads=AsyncMock(return_value={"untrusted_external_content": rows}),
+        offered_message_ids=lambda: ("abcd",),
+        reply_source=AsyncMock(return_value={}),
+        require_current=AsyncMock(),
+        read=AsyncMock(return_value={}),
+        get_send_as_display_name=get_send_as_display_name,
+    )
+    monkeypatch.setattr(
+        replies,
+        "reply_source_from_message",
+        lambda **kwargs: SimpleNamespace(
+            recipient_email="sharu@example.test", subject="Re: Plan", cc_list=()
+        ),
+    )
+    gene = AsyncMock(
+        return_value={
+            "greeting": "Hi Sharu,",
+            "body": "Thank you for the proof.",
+            "closing": closing,
+        }
+    )
+    monkeypatch.setattr(mail, "run_email_gene", gene)
+    if sent_mail is not None:
+
+        async def sent(new_reader, owner_email):
+            return sent_mail
+
+        monkeypatch.setattr(drafting, "owner_voice_from_sent_mail", sent)
+
+    async def draft(**over):
+        return await mail.assess_mail(
+            "draft",
+            mail.Track(
+                account="c",
+                connection="slot-c",
+                source=SOURCE,
+                expectation="Reply to this message: approve",
+                **over,
+            ),
+            owner="owner",
+            new_reader=lambda: reader,
+            credential_id="slot-c",
+            key_resolver=lambda: KEY,
+            owner_address=lambda: OWNER,
+            consent_token=None,
+            model_factory=lambda: object(),
+        )
+
+    return draft, reader, gene, lookups
+
+
+@pytest.mark.asyncio
+async def test_gmails_own_name_for_the_mailbox_signs_the_draft_whatever_the_one_account_is(
+    monkeypatch,
+):
+    draft, reader, gene, lookups = _draft_fixture(monkeypatch, send_as="Sharukhan Khan")
+    # The One account says another name entirely; Gmail's own name for this mailbox wins.
+    result = await draft(signer="Someone Else")
+    assert result["body"].endswith("Best regards,\nSharukhan Khan")
+    assert json.loads(gene.await_args.kwargs["prompt"])["sender"]["name"] == "Sharukhan Khan"
+    reader.read.assert_not_awaited()  # nothing verified was missing, so no sent-mail read
+
+
+@pytest.mark.asyncio
+async def test_gmails_name_is_looked_up_once_per_mailbox_and_remembered(monkeypatch):
+    draft, _, _, lookups = _draft_fixture(monkeypatch, send_as="Sharukhan")
+    for _ in range(3):
+        assert (await draft())["body"].endswith("\nSharukhan")
+    assert lookups.count == 1
+
+
+@pytest.mark.asyncio
+async def test_when_gmail_has_no_usable_name_the_accounts_name_is_next_and_the_miss_is_remembered(
+    monkeypatch,
+):
+    draft, _, _, lookups = _draft_fixture(
+        monkeypatch, send_as="sharukhansharukhan926"
+    )  # not a name
+    assert (await draft(signer="Sharukhan"))["body"].endswith("Best regards,\nSharukhan")
+    assert (await draft(signer="Sharukhan"))["body"].endswith("Best regards,\nSharukhan")
+    assert lookups.count == 1  # a refused name is a remembered miss, not a lookup per draft
+
+
+@pytest.mark.asyncio
+async def test_a_gmail_name_lookup_that_fails_never_fails_the_draft(monkeypatch):
+    draft, _, _, lookups = _draft_fixture(monkeypatch, send_as=RuntimeError("provider down"))
+    result = await draft(signer="Sharukhan")
+    assert result["body"].endswith("Best regards,\nSharukhan")
+    await draft(signer="Sharukhan")
+    assert lookups.count == 1  # a failure is not retried on every draft either
+
+
+@pytest.mark.asyncio
+async def test_with_no_verified_name_anywhere_there_is_no_sign_off_and_sent_mail_is_read_once(
+    monkeypatch,
+):
+    draft, _, _, _ = _draft_fixture(
+        monkeypatch,
+        send_as=None,
+        sent_mail={"sender": {"address": OWNER}, "owner_recent_sent_closings": []},
+    )
+    result = await draft()
+    assert result["body"] == "Hi Sharu,\n\nThank you for the proof."
+
+
+@pytest.mark.asyncio
+async def test_a_name_on_the_owners_own_sent_mail_is_the_last_verified_source(monkeypatch):
+    draft, _, _, _ = _draft_fixture(
+        monkeypatch,
+        send_as=None,
+        sent_mail={
+            "sender": {"address": OWNER, "name": "Neha Rao"},
+            "owner_recent_sent_closings": [],
+        },
+    )
+    assert (await draft())["body"].endswith("Best regards,\nNeha Rao")
+
+
+def test_the_gmail_name_cache_forgets_after_its_time_and_keeps_misses_short():
+    drafting.remember_identity(OWNER, "slot-c", "Sharukhan", lasts=100, now=0)
+    assert drafting.remembered_identity(OWNER, "slot-c", now=99) == (True, "Sharukhan")
+    assert drafting.remembered_identity(OWNER, "slot-c", now=101) == (False, None)
+    # Mailboxes never share a name.
+    drafting.remember_identity(OWNER, "slot-c", "Sharukhan", lasts=100, now=0)
+    assert drafting.remembered_identity(OWNER, "slot-d", now=1) == (False, None)
+    assert drafting.remembered_identity("other@example.test", "slot-c", now=1) == (False, None)
+
+
+@pytest.mark.asyncio
+async def test_the_reader_asks_gmail_for_exactly_this_addresses_own_display_name():
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader
+
+    reader = object.__new__(GmailMetadataReader)
+    calls = []
+
+    async def fake_get(client, token, path, params, **kwargs):
+        calls.append((path, params))
+        return {
+            "sendAs": [
+                {"sendAsEmail": "alias@example.test", "displayName": "Work Alias"},
+                {"sendAsEmail": OWNER.upper(), "displayName": "  Sharukhan  "},
+            ]
+        }
+
+    async def fake_session(body, **kwargs):
+        return await body(None, "token")
+
+    reader._get = fake_get  # type: ignore[method-assign]
+    reader._session = fake_session  # type: ignore[method-assign]
+    assert await reader.get_send_as_display_name(OWNER) == "Sharukhan"
+    assert calls == [("/settings/sendAs", {"fields": "sendAs(sendAsEmail,displayName)"})]
+    assert await reader.get_send_as_display_name("missing@example.test") is None
+    assert await reader.get_send_as_display_name("") is None

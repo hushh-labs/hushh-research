@@ -22,6 +22,7 @@ without it rather than invent one.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -408,6 +409,68 @@ async def write_reply(prompt: dict[str, Any], write: Writer, *, name: str | None
     parts.pop("_loose", None)
     parts.pop("problems", None)
     return parts
+
+
+# -- the name Gmail itself holds for the mailbox ---------------------------------------------------
+
+_IDENTITY_TTL_SECONDS = 12 * 3600.0
+_IDENTITY_MISS_SECONDS = (
+    600.0  # Gmail has no name set: look again in a few minutes, not every draft
+)
+_IDENTITY_ERROR_SECONDS = 60.0  # the lookup failed: a drafting burst does not hammer it
+_IDENTITY_MAX = 64
+_identities: OrderedDict[tuple[str, str], tuple[float, str | None]] = OrderedDict()
+
+
+def remembered_identity(
+    owner_email: str, mailbox: str, *, now: float | None = None
+) -> tuple[bool, str | None]:
+    """(known, name): what Gmail said for this mailbox lately, including that it said nothing."""
+    key = (owner_email.casefold(), mailbox)
+    entry = _identities.get(key)
+    moment = time.monotonic() if now is None else now
+    if entry is None or moment >= entry[0]:
+        _identities.pop(key, None)
+        return False, None
+    _identities.move_to_end(key)
+    return True, entry[1]
+
+
+def remember_identity(
+    owner_email: str, mailbox: str, name: str | None, *, lasts: float, now: float | None = None
+) -> None:
+    key = (owner_email.casefold(), mailbox)
+    _identities[key] = ((time.monotonic() if now is None else now) + lasts, name)
+    _identities.move_to_end(key)
+    while len(_identities) > _IDENTITY_MAX:
+        _identities.popitem(last=False)
+
+
+def forget_identities() -> None:
+    _identities.clear()
+
+
+async def gmail_display_name(new_reader: Any, owner_email: str, mailbox: str) -> str | None:
+    """The mailbox's own display name from Gmail's `sendAs` settings, remembered per mailbox.
+
+    The name is Gmail's, never guessed: it is used only if it is a real name (letters, no digits or
+    addresses), and where Gmail has none, or the lookup cannot be made, the answer is simply None.
+    A failed lookup never fails a draft, and logs only what kind of failure it was.
+    """
+    known, name = remembered_identity(owner_email, mailbox)
+    if known:
+        return name
+    try:
+        raw = await asyncio.wait_for(new_reader().get_send_as_display_name(owner_email), 10.0)
+    except Exception as error:
+        _logger.warning("mail_draft_gmail_name_unavailable reason=%s", type(error).__name__)
+        remember_identity(owner_email, mailbox, None, lasts=_IDENTITY_ERROR_SECONDS)
+        return None
+    name = clean_person_name(raw)
+    remember_identity(
+        owner_email, mailbox, name, lasts=_IDENTITY_TTL_SECONDS if name else _IDENTITY_MISS_SECONDS
+    )
+    return name
 
 
 # -- the sender's voice, remembered for a while ----------------------------------------------------

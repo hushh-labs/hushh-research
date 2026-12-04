@@ -422,47 +422,40 @@ async def _draft_reply(
         voice["owner_recent_sent_closings"] = (
             voice["owner_recent_sent_closings"] or known["owner_recent_sent_closings"]
         )
-    # The owner's own account name is already in the request, so nothing about who is writing needs
-    # another mailbox read; the sign-off phrase is the writer's.
-    needs_voice = (
-        known is None
-        and not drafting.clean_person_name(getattr(selection, "signer", None))
-        and ("name" not in voice["sender"] or not voice["owner_recent_sent_closings"])
-    )
 
     async def look_at_sent_mail():
-        # The conversation holds nothing the owner wrote from this address: look at their latest
-        # sent mail, if it can be read. A draft never waits on this beyond the one read it shares.
+        # Only when nothing verified names the sender: the From header of the owner's latest sent mail.
         return await drafting.owner_voice_from_sent_mail(new_reader, owner_email)
 
     fresh = new_reader()
-    message, more = await asyncio.gather(
+    # Gmail's own display name for this mailbox is read alongside the email and remembered per
+    # mailbox, so a burst of drafts makes one lookup. It is used whatever the One account is.
+    message, gmail_name = await asyncio.gather(
         fresh.reply_source(source.message_id, include_cc=True),
-        look_at_sent_mail() if needs_voice else asyncio.sleep(0, result=None),
+        drafting.gmail_display_name(new_reader, owner_email, credential_id),
     )
-    if more:
-        voice["sender"].setdefault("name", more["sender"].get("name"))
-        if voice["sender"].get("name") is None:
-            voice["sender"].pop("name")
-        voice["owner_recent_sent_closings"] = (
-            voice["owner_recent_sent_closings"] or more["owner_recent_sent_closings"]
-        )
+    signer = drafting.clean_person_name(getattr(selection, "signer", None))
+    named = gmail_name or signer or drafting.clean_person_name(voice["sender"].get("name")) or None
+    if named is None and known is None:
+        more = await look_at_sent_mail()
+        if more:
+            voice["sender"].setdefault("name", more["sender"].get("name"))
+            if voice["sender"].get("name") is None:
+                voice["sender"].pop("name")
+            voice["owner_recent_sent_closings"] = (
+                voice["owner_recent_sent_closings"] or more["owner_recent_sent_closings"]
+            )
+            named = drafting.clean_person_name(voice["sender"].get("name"))
     drafting.remember_voice(owner_email, credential_id, voice)
-    # What was remembered stays as the mailbox showed it; this draft's name is decided on a copy.
+    # What was remembered stays as the mailbox's own mail showed it; this draft's name is decided on a
+    # copy: Gmail's name for the mailbox, else the owner's account name, else a name their own sent
+    # mail shows, else none. Never a guess from an address, a participant or a model.
     voice = {
-        "sender": dict(voice["sender"]),
+        "sender": {k: v for k, v in voice["sender"].items() if k != "name"},
         "owner_recent_sent_closings": list(voice["owner_recent_sent_closings"]),
     }
-    # The owner's account name is the one they set themselves; it is used only when it is a real name.
-    signer = drafting.clean_person_name(getattr(selection, "signer", None))
-    if signer:
-        voice["sender"]["name"] = signer
-    else:
-        header_name = drafting.clean_person_name(voice["sender"].get("name"))
-        if header_name:
-            voice["sender"]["name"] = header_name
-        else:
-            voice["sender"].pop("name", None)
+    if named:
+        voice["sender"]["name"] = named
     envelope = reply_source_from_message(
         message=message,
         account=reader.account,
