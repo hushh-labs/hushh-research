@@ -70,7 +70,9 @@ export function GmailWorkspacePanels({
       heightMode="active"
     >
       {OPTIONS.map((option) => (
-        <div key={option.value} className="space-y-4">
+        // Tabs sit side by side in the pager. Each one is cut off at its own edge, so the soft shadow of a
+        // card that reaches the edge never shows as a grey strip inside the tab next to it.
+        <div key={option.value} className="space-y-4 overflow-x-clip">
           {panels[option.value]}
         </div>
       ))}

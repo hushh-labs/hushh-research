@@ -226,6 +226,39 @@ async function openBrief(page: import("@playwright/test").Page, input: { width: 
   return overview;
 }
 
+// The three tabs sit side by side in a pager. A card that reaches a tab's edge has a soft shadow, and the
+// neighbouring tab used to show it as a faint grey strip along the edge of this one.
+test("A neighbouring tab's card shadow never shows as a grey strip at the edge of the Overview", async ({ page }) => {
+  await openOverview(page, { width: 812, height: 1000, shell: true, attrs: REFERENCE_ATTRS });
+  const panel = page.getByRole("tabpanel", { name: "Overview" });
+  await expect(panel.getByTestId("attention-card").first()).toBeVisible();
+  await page.waitForTimeout(400);
+  const edge = (await panel.boundingBox())!;
+  const boxes = await panel.getByTestId("attention-card").evaluateAll(els => els.map(el => { const b = el.getBoundingClientRect(); return { right: b.right, top: b.top, bottom: b.bottom }; }));
+  const alone = boxes[boxes.length - 1]!;
+  // The last card sits alone in its row, so the cell beside it is empty page.
+  expect(alone.right).toBeLessThan(edge.x + edge.width - 100);
+  const worst = await page.evaluate(async ({ png, x0, x1, y0, y1, bgX, bgY }) => {
+    const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + png)).blob());
+    const scale = bitmap.width / window.innerWidth;
+    const canvas = document.createElement("canvas"); canvas.width = bitmap.width; canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d")!; ctx.drawImage(bitmap, 0, 0);
+    const bg = ctx.getImageData(Math.round(bgX * scale), Math.round(bgY * scale), 1, 1).data;
+    let max = 0;
+    for (let x = Math.round(x0 * scale); x < Math.round(x1 * scale); x++)
+      for (let y = Math.round(y0 * scale); y < Math.round(y1 * scale); y++) {
+        const d = ctx.getImageData(x, y, 1, 1).data;
+        max = Math.max(max, Math.abs(d[0]! - bg[0]!), Math.abs(d[1]! - bg[1]!), Math.abs(d[2]! - bg[2]!));
+      }
+    return max;
+  }, {
+    png: (await page.screenshot()).toString("base64"),
+    x0: edge.x + edge.width - 12, x1: edge.x + edge.width - 1, y0: alone.top + 10, y1: alone.bottom - 10,
+    bgX: edge.x + edge.width - 60, bgY: alone.top + 40,
+  });
+  expect(worst).toBeLessThanOrEqual(1);
+});
+
 for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
   test(`Mail Overview lays out the approved brief at ${width}px`, async ({ page }, testInfo) => {
     const errors: string[] = [];
