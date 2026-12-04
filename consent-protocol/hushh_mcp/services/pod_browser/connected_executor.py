@@ -23,6 +23,7 @@ from .contracts import (
     BrowserRequest,
     BrowserResponse,
     BrowserSessionExecutionPort,
+    BrowserTabInfo,
 )
 from .origin import public_origin
 from .session_state import RememberedState
@@ -45,6 +46,10 @@ _RECOVERABLE_CREDENTIAL_CHECK_ERRORS = frozenset(
         "BROWSER_CREDENTIAL_ORIGIN_CHANGED",
         "BROWSER_CREDENTIAL_TARGET_CHANGED",
     }
+)
+_RECOVERABLE_NON_FATAL_OPERATIONS = frozenset({"list_tabs", "session_export"})
+_RECOVERABLE_TAB_ERRORS = frozenset(
+    {"BROWSER_TAB_NOT_FOUND", "BROWSER_NAVIGATION_TIMEOUT", "BROWSER_NO_HISTORY"}
 )
 
 
@@ -85,6 +90,21 @@ class ConnectedBrowserExecutor:
         self._shutdown: asyncio.Task | None = None
         self._requests = 0
         self._scope: BrowserExecutionScope | None = None
+        self._cached_tabs: tuple[BrowserTabInfo, ...] = ()
+
+    def list_tabs(self) -> tuple[BrowserTabInfo, ...]:
+        return self._cached_tabs
+
+    async def refresh_tabs(self) -> tuple[BrowserTabInfo, ...]:
+        result = await self._call("list_tabs", action=None, timeout=5)
+        raw_tabs = result.get("tabs")
+        if not isinstance(raw_tabs, list):
+            raise BrowserRefused("BROWSER_BRIDGE_INVALID")
+        parsed = tuple(
+            BrowserTabInfo.model_validate(item) for item in raw_tabs[:6] if isinstance(item, dict)
+        )
+        self._cached_tabs = parsed
+        return parsed
 
     def bind_scope_validator(self, check: Callable[[BrowserExecutionScope], None]) -> None:
         self._broker.bind_scope_validator(check)
@@ -156,10 +176,12 @@ class ConnectedBrowserExecutor:
                 # Even observation can overlap an autosave network request.
                 raise BrowserRefused("BROWSER_OUTCOME_UNCERTAIN") from None
             await self._broker.check_observation()
-            if (
-                operation in {"credential_verify", "credential_prepare"}
-                and isinstance(result.get("error"), str)
-                and result["error"] in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
+            if isinstance(result.get("error"), str) and (
+                (
+                    operation in {"credential_verify", "credential_prepare"}
+                    and result["error"] in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
+                )
+                or result["error"] in _RECOVERABLE_TAB_ERRORS
             ):
                 raise BrowserRefused(result["error"])
             if "error" in result:
@@ -170,11 +192,18 @@ class ConnectedBrowserExecutor:
                 )
             return dict(result)
         except BaseException as exc:
-            if not (
-                operation in {"credential_verify", "credential_prepare"}
-                and isinstance(exc, BrowserRefused)
-                and exc.code in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
-            ):
+            is_recoverable = isinstance(exc, BrowserRefused) and (
+                (
+                    operation in {"credential_verify", "credential_prepare"}
+                    and exc.code in _RECOVERABLE_CREDENTIAL_CHECK_ERRORS
+                )
+                or exc.code in _RECOVERABLE_TAB_ERRORS
+                or (
+                    operation in _RECOVERABLE_NON_FATAL_OPERATIONS
+                    and exc.code not in {"BROWSER_OUTCOME_UNCERTAIN", "BROWSER_BRIDGE_INVALID"}
+                )
+            )
+            if not is_recoverable:
                 await self.close()
             raise
 
@@ -336,7 +365,9 @@ class ConnectedBrowserWorker:
         from .credential_transient import CredentialLeaseKeys
 
         self._lease_keys = CredentialLeaseKeys(binding)
-        self._network_gate = asyncio.Lock()
+        # Allow bounded concurrent subresource fetches (4 in-flight) instead of
+        # serializing modern SPA asset waterfalls behind a single lock.
+        self._network_gate = asyncio.Semaphore(4)
         self._network_requests = 0
 
     async def fetch(self, request: BrowserRequest, *, credential_proof=None) -> BrowserResponse:
@@ -429,6 +460,10 @@ class ConnectedBrowserWorker:
             case "initialize" if payload["action"] is None:
                 await executor.initialize()
                 return {"initialized": True}
+            case "list_tabs" if payload["action"] is None:
+                fn = getattr(executor, "list_tabs", None)
+                tabs = tuple(fn()) if callable(fn) else ()
+                return {"tabs": [tab.model_dump(mode="json") for tab in tabs[:6]]}
             case "execute":
                 action = BrowserAction.model_validate_json(json.dumps(payload["action"]))
                 scope = (

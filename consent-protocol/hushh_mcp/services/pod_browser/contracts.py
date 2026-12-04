@@ -150,6 +150,7 @@ Operation = Literal[
     "scroll",
     "back",
     "forward",
+    "reload",
     "keys",
     "drag",
     "resize",

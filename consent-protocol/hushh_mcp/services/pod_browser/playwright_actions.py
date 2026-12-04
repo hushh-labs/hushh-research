@@ -53,9 +53,17 @@ async def perform_action(
             }[action.direction]
             await page.mouse.wheel(x, y)
         case "back":
-            await page.go_back(wait_until="domcontentloaded", timeout=timeout_ms)
+            try:
+                await page.go_back(wait_until="domcontentloaded", timeout=timeout_ms)
+            except TimeoutError:
+                pass
         case "forward":
-            await page.go_forward(wait_until="domcontentloaded", timeout=timeout_ms)
+            try:
+                await page.go_forward(wait_until="domcontentloaded", timeout=timeout_ms)
+            except TimeoutError:
+                pass
+        case "reload":
+            await page.reload(wait_until="domcontentloaded", timeout=timeout_ms)
         case "keys":
             await page.keyboard.press("+".join(action.keys))
         case "drag":

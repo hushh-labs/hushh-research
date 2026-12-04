@@ -947,6 +947,9 @@ def create_sandbox_edge_gateway_app(
         auth_header = str(websocket.headers.get("authorization") or "").strip()
         if auth_header:
             forward_headers["Authorization"] = auth_header
+        incarnation_header = str(websocket.headers.get("x-browser-pod-incarnation") or "").strip()
+        if incarnation_header and len(incarnation_header) <= 256:
+            forward_headers["X-Browser-Pod-Incarnation"] = incarnation_header
         if include_voice_headers:
             for hdr_name in ("X-Consent-Token", "X-Hussh-Voice-Session"):
                 hdr_val = str(websocket.headers.get(hdr_name.lower()) or "").strip()
@@ -1044,6 +1047,20 @@ def create_sandbox_edge_gateway_app(
     async def pod_live_direct_voice_bridge(websocket: WebSocket, hushh_id: str) -> None:
         await _bridge_pod_websocket(
             websocket, hushh_id, upstream_path="/api/one/pod/live/ws", include_voice_headers=False
+        )
+
+    @gateway.websocket("/u/{hushh_id}/api/one/pod/browser/tasks/{task_id}/stream")
+    async def pod_browser_task_stream_bridge(
+        websocket: WebSocket, hushh_id: str, task_id: str
+    ) -> None:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", task_id or ""):
+            await websocket.close(code=1008, reason="Invalid task identifier")
+            return
+        await _bridge_pod_websocket(
+            websocket,
+            hushh_id,
+            upstream_path=f"/api/one/pod/browser/tasks/{task_id}/stream",
+            include_voice_headers=False,
         )
 
     def _cors_headers(request: Request) -> dict[str, str]:

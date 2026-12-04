@@ -94,7 +94,8 @@ class NativeAdkBrowserModel:
             self._tasks[task_id] = context
         if context.goal != goal:
             raise BrowserRefused("BROWSER_PROCESSING_TERMS_MISMATCH")
-        if context.control is not control or context.calls >= 60:
+        max_calls = int(getattr(control, "_max_actions", 60) or 60)
+        if context.control is not control or context.calls >= max_calls:
             raise BrowserRefused("BROWSER_CONTINUATION_LIMIT")
         runner, sessions, session_id = context.runner, context.sessions, context.session_id
         retained_agent = runner.agent
@@ -159,7 +160,7 @@ class NativeAdkBrowserModel:
                             invocation_id=invocation_id,
                             new_message=message,
                             run_config=RunConfig(
-                                max_llm_calls=60 - context.calls,
+                                max_llm_calls=max(1, max_calls - context.calls),
                                 telemetry=telemetry,
                                 # ADK 2.14 retains completed tool context, but
                                 # substitutes the handback for the original

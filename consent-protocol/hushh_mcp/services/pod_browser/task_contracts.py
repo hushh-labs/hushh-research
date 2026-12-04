@@ -23,6 +23,7 @@ from .downloads import BrowserDownloadOffer
 from .information import BrowserModelProcessing, InformationField
 from .login_capture import BrowserLoginCaptureOffer
 from .origin import public_origin
+from .pause_classifier import PauseReason
 from .review_contracts import BrowserHubReview
 
 Phase = Literal[
@@ -36,6 +37,7 @@ class BrowserTaskRequest(StrictContract):
     allowed_origins: tuple[str, ...] = Field(default=(), max_length=20, repr=False)
     fields: tuple[InformationField, ...] = Field(default=(), max_length=16)
     start_paused: bool = False
+    linked_request_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{8,128}$")
 
     @model_validator(mode="after")
     def exact_selection(self):
@@ -90,6 +92,8 @@ class BrowserTaskSnapshot(StrictContract):
     credential_entry_active: bool = False
     credential_request: dict | None = Field(default=None, repr=False)
     login_capture: BrowserLoginCaptureOffer | None = Field(default=None, repr=False)
+    pause_reason: PauseReason | None = None
+    linked_request_id: str | None = Field(default=None, max_length=128)
 
     @field_validator("activity_receipt")
     @classmethod
