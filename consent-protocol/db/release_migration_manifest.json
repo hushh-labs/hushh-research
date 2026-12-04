@@ -406,7 +406,8 @@
     "471_one_location_history_privacy.sql",
     "472_one_location_next44.sql",
     "473_calendar_holds.sql",
-    "474_calendar_sync.sql"
+    "474_calendar_sync.sql",
+    "475_open_ended_negotiation_escrow_and_push.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -617,7 +618,8 @@
       "301_pkm_answer_refunds_payouts.sql",
       "305_pkm_answer_payment_recovery.sql",
       "326_answer_scope_resolution_lease.sql",
-      "469_open_ended_fulfillment_and_vault_blob.sql"
+      "469_open_ended_fulfillment_and_vault_blob.sql",
+      "475_open_ended_negotiation_escrow_and_push.sql"
     ],
     "developer": [
       "070_developer_registry.sql",
@@ -867,6 +869,7 @@
     "471_one_location_history_privacy.sql": "rollback/471_one_location_history_privacy.rollback.sql",
     "472_one_location_next44.sql": "rollback/472_one_location_next44.rollback.sql",
     "473_calendar_holds.sql": "rollback/473_calendar_holds.rollback.sql",
-    "474_calendar_sync.sql": "rollback/474_calendar_sync.rollback.sql"
+    "474_calendar_sync.sql": "rollback/474_calendar_sync.rollback.sql",
+    "475_open_ended_negotiation_escrow_and_push.sql": "rollback/475_open_ended_negotiation_escrow_and_push.rollback.sql"
   }
 }
