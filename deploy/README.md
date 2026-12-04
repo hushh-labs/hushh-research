@@ -752,8 +752,9 @@ flag-gated adapter: `_ONE_VOICE_LIVE_ENABLED`, `_VERTEX_LIVE_MODEL_ID` and
 `_VERTEX_LIVE_LOCATION` pin the model and region, and there is still no API key.
 Voice sessions, their child model calls, and the pre-traffic Live probe use the
 environment's project in `consent-protocol/config/managed-ai-runtime.json`
-(UAT: `hushh-vertex-personal54` since 2026-10-15). The per-surface
-`_HUSHH_ONE_VOICE_VERTEX_PROJECT` override is retired.
+(Dev: `hushh-pda-dev`, UAT: `hushh-pda-uat`, Production: `hushh-pda`). The legacy
+`hushh-vertex-personal54` bridge and per-surface `_HUSHH_ONE_VOICE_VERTEX_PROJECT`
+override are retired.
 
 The model-pack publication workflow is retired. Preserve historical release
 records without treating them as current prerequisites. Follow the

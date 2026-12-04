@@ -11,9 +11,11 @@ import {
   type LatLngLiteral,
 } from "@/lib/one-location/marker-interpolation";
 import {
-  googleMapsLocationEmbedUrl,
+  locationCoordinateQuery,
   locationLatLng,
 } from "@/lib/one-location/maps-urls";
+import { MapPin, RefreshCw } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { useGoogleMaps } from "@/lib/one-location/use-google-maps";
 import { createWebAvatarOverlay } from "@/lib/one-location/web-self-avatar-overlay";
 import type { PlainLocationPoint } from "@/lib/one-location/types";
@@ -119,7 +121,7 @@ export function LiveMap({
   avatarUrl,
   displayName,
 }: LiveMapProps) {
-  const { status } = useGoogleMaps();
+  const { status, retry } = useGoogleMaps();
   const { resolvedTheme } = useTheme();
   // Follow the APP theme (next-themes class), not the OS scheme, so the map
   // matches the surrounding surfaces when the user overrides light/dark.
@@ -306,24 +308,74 @@ export function LiveMap({
     map.panTo(resetTarget);
   }, [status, viewportResetKey]);
 
-  // Not ready (loading or error / no key) -> keep today's iframe embed. The
-  // keyless embed has no dark mode, so dark theme applies an invert+hue-rotate
-  // filter (standard technique) to keep the surface from glowing white.
-  if (status !== "ready") {
+  // While Maps JS initializes, hold a calm native placeholder instead of
+  // mounting Google's retired keyless `output=embed` iframe (which browsers
+  // and mobile WebViews frequently block or flash during mount).
+  if (status === "loading") {
     return (
-      <iframe
-        key={`live-map-iframe:${viewportResetKey ?? "initial"}`}
-        title="Live location map preview"
-        src={googleMapsLocationEmbedUrl(iframePoint)}
-        loading="lazy"
-        referrerPolicy="no-referrer-when-downgrade"
-        allowFullScreen
+      <div
+        role="status"
+        aria-label="Loading map preview"
+        data-testid="live-map-loading"
         className={cn(
-          "h-full w-full border-0",
-          "dark:[filter:invert(0.9)_hue-rotate(180deg)_saturate(0.85)]",
+          "flex h-full w-full items-center justify-center bg-muted/40 text-xs text-muted-foreground [contain:layout_style_paint]",
           className,
         )}
-      />
+      >
+        <div className="flex items-center gap-2 rounded-full border border-border/60 bg-background/85 px-3 py-1.5 shadow-xs">
+          <MapPin className="size-3.5 text-[color:var(--app-accent)]" aria-hidden="true" />
+          <span>Loading map...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (status === "error") {
+    const coordLabel = locationCoordinateQuery(iframePoint);
+    const externalUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(coordLabel)}`;
+    return (
+      <div
+        data-testid="live-map-fallback"
+        className={cn(
+          "flex h-full w-full flex-col items-center justify-center gap-3 bg-muted/35 p-4 text-center [contain:layout_style_paint]",
+          className,
+        )}
+      >
+        <div className="flex size-10 items-center justify-center rounded-full bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)]">
+          <MapPin className="size-5" aria-hidden="true" />
+        </div>
+        <div className="space-y-0.5">
+          <p className="text-sm font-medium text-foreground">
+            Interactive map unavailable
+          </p>
+          <p className="text-xs tabular-nums text-muted-foreground">
+            {coordLabel}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={retry}
+            className="h-9 rounded-full px-3 text-xs"
+          >
+            <RefreshCw className="mr-1.5 size-3.5" aria-hidden="true" />
+            Retry
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            asChild
+            className="h-9 rounded-full px-3 text-xs"
+          >
+            <a href={externalUrl} target="_blank" rel="noopener noreferrer">
+              Open in Maps
+            </a>
+          </Button>
+        </div>
+      </div>
     );
   }
 

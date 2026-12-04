@@ -18,7 +18,13 @@ import { AuthService } from "@/lib/services/auth-service";
 import { ApiService } from "@/lib/services/api-service";
 import type { PersonalAgentStatus } from "@/lib/services/personal-agent-status";
 import { ROUTES } from "@/lib/navigation/routes";
-import { snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import { Capacitor } from "@capacitor/core";
+import {
+  snapshotValidatedAuthSessionOwner,
+  snapshotValidatedAuthSessionPrincipal,
+  isValidatedAuthSessionOwnerCurrent,
+  matchesValidatedFirebaseIdentity,
+} from "@/lib/auth/session-owner";
 
 type PuppySurfaceProps = {
   className?: string;
@@ -58,9 +64,15 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
     const request = new AbortController();
     let idleTimer: number | null = null;
     let idleCallbackId: number | null = null;
+    const initialJsUid = AuthService.getCurrentUser()?.uid || undefined;
+    const platform = typeof Capacitor.getPlatform === "function" ? Capacitor.getPlatform() : "web";
+    const isNativePlatform = platform === "ios" || platform === "android";
     const current = () =>
       !request.signal.aborted &&
-      AuthService.getCurrentUser()?.uid === owner.firebaseUid &&
+      matchesValidatedFirebaseIdentity(owner.firebaseUid, AuthService.getCurrentUser()?.uid, {
+        isNative: isNativePlatform,
+        initialJsFirebaseUid: initialJsUid,
+      }) &&
       isValidatedAuthSessionOwnerCurrent(owner);
 
     const runFetch = () => {

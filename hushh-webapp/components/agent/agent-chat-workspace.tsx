@@ -412,6 +412,7 @@ import {
   requestAgentConversationStop,
 } from "@/lib/agent/agent-voice-settings";
 import {
+  isBottomChromeTouchActive,
   onContentScroll as onKaiBottomChromeScroll,
   snapKaiBottomChromeVisible,
 } from "@/lib/navigation/kai-bottom-chrome-visibility";
@@ -914,7 +915,13 @@ export function syncHeaderScrollCompaction(
   options?: { reset?: boolean },
 ) {
   if (!scroller) return;
-  const scrollTop = Math.max(0, scroller.scrollTop);
+  const hasMeasuredBounds = scroller.scrollHeight > 0 && scroller.clientHeight > 0;
+  const maxScrollTop = hasMeasuredBounds
+    ? Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+    : Number.POSITIVE_INFINITY;
+  // Clamp iOS WKWebView elastic top (< 0) and bottom (> maxScrollTop) overscroll
+  // so rubber-band rebound never yanks the header character/pill back out.
+  const scrollTop = Math.min(maxScrollTop, Math.max(0, scroller.scrollTop));
   let state = options?.reset
     ? undefined
     : headerScrollCompactionStates.get(scroller);
@@ -964,7 +971,7 @@ export function syncHeaderScrollCompaction(
       state.identityEl = state.headerEl?.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]') ?? null;
     }
 
-    if (scrollTop <= HEADER_SCROLLED_TOP_PX) {
+    if ((hasMeasuredBounds && maxScrollTop < 48) || scrollTop <= HEADER_SCROLLED_TOP_PX) {
       state.lastScrollTop = scrollTop;
       state.progress = 0;
       state.direction = -1;
@@ -1024,15 +1031,16 @@ export function syncHeaderScrollCompaction(
         }, HEADER_SETTLE_TRANSITION_MS);
       }
       window.clearTimeout(activeState.settleTimer);
-      if (!settling && p > 0.02 && p < 0.98) {
+      if (!settling && !isBottomChromeTouchActive() && p > 0.02 && p < 0.98) {
         activeState.settleTimer = window.setTimeout(() => {
           activeState.settleTimer = 0;
+          if (isBottomChromeTouchActive()) return;
           const cur = activeState.progress;
           if (cur <= 0.02 || cur >= 0.98) return;
           activeState.progress =
             activeState.direction > 0 ? (cur >= 0.25 ? 1 : 0) : (cur <= 0.75 ? 0 : 1);
           flush(true);
-        }, HEADER_SETTLE_IDLE_MS);
+        }, Math.max(HEADER_SETTLE_IDLE_MS, 220));
       }
     }
   };
@@ -12717,7 +12725,8 @@ export function AgentChatWorkspace({
                   // scrolling Chat up/down hides or reveals nav consistently,
                   // without a React render on each frame.
                   if (isCanonicalChatActive) {
-                    onKaiBottomChromeScroll(scrollTop);
+                    const clampedForChrome = Math.min(maxScrollTop, Math.max(0, scrollTop));
+                    onKaiBottomChromeScroll(clampedForChrome, maxScrollTop);
                   }
                 }
               }}
@@ -12730,7 +12739,7 @@ export function AgentChatWorkspace({
                 transcriptUserScrollRef.current = true;
               }}
               className={cn(
-                "h-full w-full touch-pan-y overflow-y-auto px-4 pt-5 [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5",
+                "h-full w-full touch-pan-y overscroll-y-contain overflow-y-auto px-4 pt-5 [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5",
                 "pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(5.5rem,var(--agent-chat-composer-stack-height,0px)+1.75rem)))] scroll-pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(5.5rem,var(--agent-chat-composer-stack-height,0px)+1.75rem)))] lg:px-6",
               )}
               tabIndex={0}

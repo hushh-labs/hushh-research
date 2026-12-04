@@ -161,3 +161,24 @@ export function isValidatedAuthSessionOwnerCurrent(
     browserGeneration === snapshot.generation
   );
 }
+
+/**
+ * Verifies the active Firebase UID against a validated session principal.
+ *
+ * On web, the Firebase JS SDK owns `auth.currentUser`, so a missing UID always
+ * fails closed. On Capacitor iOS/Android, Firebase Auth lives inside the native
+ * SDK and `auth.currentUser` is routinely `null` throughout a valid signed-in
+ * session; when `initialJsFirebaseUid` was absent at start, callers rely on the
+ * validated `browserPrincipal` generation fence instead of falsely emitting
+ * `POD_OWNER_CHANGED`. If JS auth *was* populated at start and disappears later,
+ * this still fails closed immediately.
+ */
+export function matchesValidatedFirebaseIdentity(
+  expectedFirebaseUid: string | null | undefined,
+  liveJsFirebaseUid: string | null | undefined,
+  options: { isNative: boolean; initialJsFirebaseUid?: string | null },
+): boolean {
+  if (!expectedFirebaseUid) return false;
+  if (liveJsFirebaseUid) return liveJsFirebaseUid === expectedFirebaseUid;
+  return options.isNative && !options.initialJsFirebaseUid;
+}
