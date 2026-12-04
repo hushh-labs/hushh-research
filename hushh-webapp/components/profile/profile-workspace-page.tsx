@@ -3652,7 +3652,9 @@ function ProfilePageContent({
       )}
     >
       {presentation === "native-page" && nativeAccountException !== "photo" ? <ProfileAvatarEditor /> : null}
-      <MarketingPreferencePanel model={emailPreference} />
+      <div id="email-updates">
+        <MarketingPreferencePanel model={emailPreference} />
+      </div>
       <SettingsGroup title="Identity">
         <SettingsRow
           icon={PROFILE_ICONS.name}

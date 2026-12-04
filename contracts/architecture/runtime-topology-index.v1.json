@@ -1414,6 +1414,18 @@
       "primary_access_path": "Public browser-bound OTP request/verify and authenticated hushh-mail-api delivery worker. Firebase remains identity authority."
     },
     {
+      "data_class": "personal_encrypted",
+      "exact_tables": [
+        "information_exchange_envelopes",
+        "information_exchange_secret_share_audit",
+        "information_exchange_secret_shares"
+      ],
+      "id": "information_exchange_zero_knowledge",
+      "lifecycle_status": "customer0",
+      "owner": "iam-consent-governance",
+      "primary_access_path": "Unified Zero-Knowledge Information Exchange (/api/one/information-exchange/*): Single-Allow recipient-bound X25519-AES256-GCM envelope escrow ($0 immediate release, >$0 automatic release on verified Stripe settlement) and core Postgres single-item Secrets sharing (attr.secrets.items.<sec_id>) for named connections and client-held #k= fragment links with SHA-256 hash-chained HMAC-signed audit entries."
+    },
+    {
       "data_class": "workflow_state",
       "exact_tables": [
         "marketplace_recipient_keys",
@@ -2831,6 +2843,29 @@
         "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.developers"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "unknown"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": null,
+      "page_file": "app/email/unsubscribe/[token]/page.tsx",
+      "pathname": "/email/unsubscribe/[token]",
+      "route_mode": "hidden",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.email.unsubscribe.token"
       }
     },
     {
@@ -7244,13 +7279,13 @@
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "17cc43ae362a9725a29ff8418d0a3adbb8a9870eaaf0a37ff353168cb26d66a9",
     "agent_registry": "ed6b514d7f08b5c266f9b69a4a3984dce0f3e67fde46f6520bd116fa3d45eeb8",
-    "cache_manifest": "669b3627c54a7f298c9b011b5e7e54681c1d1747ef4ab70728aa5de077dccea6",
-    "data_plane": "0d23b5e45c0b3043887cba4ffce8c837b3484d856d5a67bce430acb3c63818c4",
+    "cache_manifest": "ab2ba4e2d9d40a29f80ceb326bb32e7d10f8c42396f61581f69aac136b29453b",
+    "data_plane": "0acb4bc4eda6b04383f931e15913aab23f5ea06c28f733e04cf21cda6446f2d1",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "291ddf155d6515b0a5f91ca5b216638bbd78e3275ec987182a1d20ffe0a4da66",
-    "route_index": "2f7c319fcc0a0a96b0dee159e1edb50bdd5c23fbaef941b212aae4b44f1d77e7",
-    "route_layout": "3ae691a61a95404ac107e5ed9599b1425acbb35bd8e6960b7b716fc2d3841f15",
-    "surface_map": "dcfae704fef9e4ee4b27f0f8135c9a452862defb42a9ccb950d854daa9028dc7",
+    "route_index": "77eb0e123d807d32e0167d3c6bf71cc4a5f25a481b573eb1aae1b8c1b9b98a6c",
+    "route_layout": "6a91e7d10d43a03d67f4bfb24ddcc2ca5121a0a41693cef84fb555bc72052369",
+    "surface_map": "6b60ca89ee228677f436b453c29c84080a203baa29e30e5ae6bb59a77166492e",
     "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
@@ -7262,8 +7297,8 @@
     "decision_required": 2,
     "in_process_specialists": 7,
     "one_specialist_tools": 6,
-    "physical_routes": 162,
+    "physical_routes": 163,
     "semantic_routes": 17,
-    "table_families": 143
+    "table_families": 144
   }
 }

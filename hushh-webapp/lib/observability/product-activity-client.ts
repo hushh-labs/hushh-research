@@ -6,6 +6,7 @@ import {
   type ProductActivityScope,
 } from "./product-activity-scope";
 import { ApiService } from "@/lib/services/api-service";
+import { touchSubagentFromAction } from "./subagent-email-touch-client";
 
 type Phase = "started" | "returned" | "failed" | "cancelled" | "blocked";
 type Admission = { enabled: boolean; generation?: string };
@@ -53,8 +54,10 @@ async function send(actionId: string, phase: Phase, operationId: string, capture
 
 export function observeProductAction(actionId: string, phase: Phase, operationId?: string): void {
   if (typeof window === "undefined") return;
+  const scope = snapshotProductActivityScope();
+  touchSubagentFromAction(actionId, scope?.owner.userId, scope);
   const id = operationId ?? globalThis.crypto?.randomUUID?.();
-  if (id) void send(actionId, phase, id, observation(snapshotProductActivityScope()));
+  if (id) void send(actionId, phase, id, observation(scope));
 }
 
 export function observeProductEvent(event: string, action: unknown, result: unknown, scope = snapshotProductActivityScope()): void {
@@ -63,6 +66,7 @@ export function observeProductEvent(event: string, action: unknown, result: unkn
   if (!values) return;
   if (values.length && (typeof action !== "string" || !values.includes(action))) return;
   const key = `observation:${event}${values.length ? `:${action}` : ""}`;
+  if (typeof window !== "undefined") touchSubagentFromAction(key, scope?.owner.userId, scope);
   const phase = result === "error" || result === "expected_error" ? "failed"
     : event.endsWith("_started") ? "started" : "returned";
   const id = globalThis.crypto?.randomUUID?.();
@@ -75,7 +79,9 @@ export function observeDispatch<T extends { status: string }>(
 ): Promise<T> {
   const id = globalThis.crypto?.randomUUID?.();
   if (!id) return operation;
-  const captured = observation(snapshotProductActivityScope());
+  const scope = snapshotProductActivityScope();
+  if (typeof window !== "undefined") touchSubagentFromAction(actionId, scope?.owner.userId, scope);
+  const captured = observation(scope);
   if (typeof window !== "undefined") void send(actionId, "started", id, captured);
   return operation.then((result) => {
     const phase = result.status === "succeeded" || result.status === "completed" ? "returned"

@@ -15,7 +15,11 @@ BACKEND_BINDINGS = ROOT / "scripts/deploy/commerce-preview-bindings.sh"
 @pytest.mark.parametrize("lane", ["dev", "uat", "production"])
 def test_owner_bindings_are_project_pinned_without_cross_lane_keys(lane):
     project = "hushh-pda" if lane == "production" else f"hushh-pda-{lane}"
-    common = {"ONE_PLG_ATTEMPT_EMAIL_SECRET", "ONE_PLG_ATTEMPT_EMAIL_ACCOUNT_IDS"}
+    common = {
+        "ONE_PLG_ATTEMPT_EMAIL_SECRET",
+        "ONE_PLG_ATTEMPT_EMAIL_ACCOUNT_IDS",
+        "ONE_PLG_WELCOME_EMAIL_SECRET",
+    }
     allowed = (
         {
             "ONE_PLG_EXPORT_SECRET",

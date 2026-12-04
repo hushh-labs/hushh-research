@@ -373,6 +373,14 @@ const API_TEMPLATE_RULES: Array<{ regex: RegExp; template: string }> = [
     regex: /^\/api\/invites\/[^/?]+\/accept(?:\?.*)?$/i,
     template: "/api/invites/{invite_token}/accept",
   },
+  {
+    regex: /^\/api\/email\/unsubscribe\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/email/unsubscribe/{token}",
+  },
+  {
+    regex: /^\/api\/email\/unsubscribe(?:\?.*)?$/i,
+    template: "/api/email/unsubscribe",
+  },
 ];
 
 export function normalizeApiPathToTemplate(path: string): string {

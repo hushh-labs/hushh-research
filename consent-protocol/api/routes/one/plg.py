@@ -28,10 +28,12 @@ from hushh_mcp.services.plg_customer_cohort import (
 )
 from hushh_mcp.services.plg_evidence import PilotRequest, snapshot
 
+from .attempt_email import router as attempt_email_router
 from .marketing_preferences import router as marketing_preferences_router
 
 router = APIRouter(prefix="/api/one/plg", tags=["One PLG integration"])
 router.include_router(marketing_preferences_router)
+router.include_router(attempt_email_router)
 NO_STORE = {"Cache-Control": "private, no-store", "Pragma": "no-cache"}
 
 
@@ -182,6 +184,13 @@ async def report_activity(request: Request, uid: str = Depends(require_firebase_
         raise HTTPException(400, "Invalid product observation", headers=NO_STORE) from None
     except Exception:
         raise HTTPException(503, "Product observation unavailable", headers=NO_STORE) from None
+    if len(os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) >= 32:
+        try:
+            from hushh_mcp.services.subagent_discovery_email_service import record_subagent_touch
+
+            asyncio.create_task(record_subagent_touch(uid, payload.actionId))
+        except Exception:  # noqa: BLE001
+            pass
     return JSONResponse({"recorded": recorded}, headers=NO_STORE)
 
 

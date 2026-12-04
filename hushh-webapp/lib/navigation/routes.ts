@@ -600,6 +600,8 @@ export function isOnboardingAdmissionExemptRoute(pathname: string): boolean {
     normalizedPathname === ROUTES.PROFILE ||
     normalizedPathname.startsWith(`${ROUTES.PROFILE}/`) ||
     normalizedPathname.startsWith("/people/") ||
+    normalizedPathname === "/email/unsubscribe" ||
+    normalizedPathname.startsWith("/email/unsubscribe/") ||
     normalizedPathname.startsWith(`${ROUTES.ONE_LOCATION}/view/`) ||
     normalizedPathname.startsWith(`${ROUTES.ONE_LOCATION}/request/`) ||
     isInvitationPreviewRoute(normalizedPathname)
@@ -920,6 +922,8 @@ export function isPublicRoute(pathname: string): boolean {
     // that would have taken them to the right page.
     normalizedPathname.startsWith(`${ROUTES.ONE_LOCATION}/view/`) ||
     normalizedPathname.startsWith(`${ROUTES.ONE_LOCATION}/request/`) ||
+    normalizedPathname === "/email/unsubscribe" ||
+    normalizedPathname.startsWith("/email/unsubscribe/") ||
     normalizedPathname === WALLET_CARD_PUBLIC_PREFIX ||
     normalizedPathname.startsWith(`${WALLET_CARD_PUBLIC_PREFIX}/`)
   );
@@ -938,6 +942,8 @@ export function isAnalyticsExemptRoute(pathname: string): boolean {
   return (
     normalizedPathname === ROUTES.CALENDAR_RESCHEDULE ||
     normalizedPathname === ROUTES.WALLET_CARD_OPEN ||
+    normalizedPathname === "/email/unsubscribe" ||
+    normalizedPathname.startsWith("/email/unsubscribe/") ||
     normalizedPathname === WALLET_CARD_PUBLIC_PREFIX ||
     normalizedPathname.startsWith(`${WALLET_CARD_PUBLIC_PREFIX}/`)
   );
