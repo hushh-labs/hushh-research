@@ -619,6 +619,28 @@ describe("a saved draft is never reused behind the owner's back", () => {
     expect(await screen.findByLabelText("Message")).toHaveValue("Thirty days works for us.");
   });
 
+  it("shows an old draft that was saved as one line in paragraphs, and sends exactly the text shown", async () => {
+    const mail = services();
+    await openSaved({ to: saved.to, subject: saved.subject, body: "Hi, Please find the checklist attached. Let me know if you need anything else. Best," }, mail);
+    const shown = "Hi,\n\nPlease find the checklist attached. Let me know if you need anything else.\n\nBest,";
+    expect(screen.getByLabelText("Message")).toHaveValue(shown);
+    expect(mail.draft).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+    expect(mail.sendReply.mock.calls[0]![1].draft.body).toBe(shown);
+  });
+
+  it("sends the paragraphs the owner typed exactly as they are, line breaks and all", async () => {
+    const mail = services();
+    await openSaved({ ...saved, draftedAt: new Date().toISOString() }, mail);
+    const typed = "Hi Morgan,\n\nThirty days works for us.\nPlease confirm.\n\nBest regards,\nSharu Khan";
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: typed } });
+    expect(screen.getByLabelText("Message")).toHaveValue(typed);
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(1));
+    expect(mail.sendReply.mock.calls[0]![1].draft.body).toBe(typed);
+  });
+
   it("keeps a dated draft exactly as the owner left it, even if it has square brackets", async () => {
     const mail = services();
     await openSaved({ ...saved, body: "Re [Mail UAT M29-02]: noted." , draftedAt: new Date().toISOString() }, mail);
