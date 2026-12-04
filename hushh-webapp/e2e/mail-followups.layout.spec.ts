@@ -71,27 +71,47 @@ for (const width of [393, 1280]) {
   });
 }
 
-// The Follow-ups board is independent floating cards: one size, rounded, softly lifted, never clipped.
-for (const width of [360, 393, 768, 1280]) {
+// The Follow-ups board is independent floating cards, each fitted to its own words: titles and reasons take
+// at most two lines and only the lines they use, nothing runs past the card's padding, and there are no gaps.
+for (const width of [360, 393, 768, 812, 1280]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`Follow-ups cards are independent and the same size at ${width}px (${theme})`, async ({ page }, info) => {
+    test(`Follow-ups cards fit their words, with no overflow or gaps, at ${width}px (${theme})`, async ({ page }, info) => {
       await open(page, width, "board", "", theme);
       await expect(page.getByRole("article").first()).toBeVisible();
       const cards = await page.getByRole("article").evaluateAll((elements) =>
         elements.map((element) => {
           const box = element.getBoundingClientRect();
           const style = getComputedStyle(element);
-          return { width: Math.round(box.width), height: Math.round(box.height), radius: style.borderTopLeftRadius, lifted: style.boxShadow !== "none", clipped: element.scrollWidth > element.clientWidth + 1 };
+          const pad = { left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight), bottom: parseFloat(style.paddingBottom) };
+          const parts = Array.from(element.children) as HTMLElement[];
+          const last = parts[parts.length - 1]!.getBoundingClientRect();
+          const title = element.querySelector("h4")!.getBoundingClientRect();
+          const reason = element.querySelector("p")!.getBoundingClientRect();
+          // Every part, and every button inside the action row, stays inside the card's padding.
+          const reach = Math.max(...Array.from(element.querySelectorAll("*")).map((node) => (node as HTMLElement).getBoundingClientRect().right));
+          return {
+            width: Math.round(box.width),
+            radius: style.borderTopLeftRadius,
+            lifted: style.boxShadow !== "none",
+            overflowRight: Math.round(reach - (box.right - pad.right)),
+            titleLines: Math.round(title.height / 22),
+            reasonLines: Math.round(reason.height / 19),
+            gapBetweenTitleAndReason: Math.round(reason.top - title.bottom),
+            emptyBelow: Math.round(box.bottom - last.bottom - pad.bottom - 1),
+          };
         }),
       );
       expect(cards.length).toBeGreaterThan(1);
-      expect(new Set(cards.map((card) => card.height)).size).toBe(1);
-      expect(new Set(cards.map((card) => card.width)).size).toBe(1);
       for (const card of cards) {
         expect(card.radius).toBe("20px");
         expect(card.lifted).toBe(true);
-        expect(card.clipped).toBe(false);
+        expect(card.overflowRight).toBeLessThanOrEqual(1);
+        expect(card.titleLines).toBeLessThanOrEqual(2);
+        expect(card.reasonLines).toBeLessThanOrEqual(2);
+        expect(card.gapBetweenTitleAndReason).toBeLessThanOrEqual(5);
+        expect(Math.abs(card.emptyBelow)).toBeLessThanOrEqual(2);
       }
+      expect(new Set(cards.map((card) => card.width)).size).toBe(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await page.screenshot({ path: info.outputPath(`board-${width}-${theme}.png`), fullPage: true });
     });

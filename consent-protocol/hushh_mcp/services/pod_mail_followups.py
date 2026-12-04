@@ -951,9 +951,11 @@ async def assess_mail(
                 # How the card reads. The person is already named above the card and the reader is
                 # the owner, so neither is repeated in the words.
                 "writing": (
-                    "title: a plain task of at most six words, with no person's name in it. "
-                    "reason: one short sentence on what is needed and why it matters, never "
-                    "starting with a person's name and never calling the reader 'the owner'."
+                    "title: a plain task of at most five words and 40 characters, with no "
+                    "person's name in it. reason: one short sentence of at most 14 words and "
+                    "90 characters on what is needed and why it matters, written to the reader "
+                    "as 'you' where it needs a subject, never starting with a person's name and "
+                    "never calling the reader 'the owner'."
                 ),
                 "owner_expectation": selection.expectation,
                 "tracked_quotes": [
