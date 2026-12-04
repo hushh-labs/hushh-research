@@ -443,7 +443,8 @@ async def test_claim_checks_for_reply_before_confirmed_thread_delivery(
     else:
         assert outcome == "completed"
         token_port.assert_awaited_once_with(user_id="owner", expected_google_sub="subject-c")
-        assert delivery.await_args.args[1] == DRAFT
+        # The approved envelope is sent as approved: the person replied to, and no one added.
+        assert delivery.await_args.args[1] == {**DRAFT, "cc": [], "bcc": []}
         assert delivery.await_args.args[2]["thread_id"] == "cafe"
         assert (
             mail.open_source_id(
@@ -679,7 +680,9 @@ async def test_draft_model_authorization_is_distinct_from_mailbox_access(monkeyp
     monkeypatch.setattr(
         gmail_reply_source_service,
         "reply_source_from_message",
-        lambda **kwargs: SimpleNamespace(recipient_email="lab@example.test", subject="Re: Kit"),
+        lambda **kwargs: SimpleNamespace(
+            recipient_email="lab@example.test", subject="Re: Kit", cc_list=()
+        ),
     )
     refusal = RuntimeError()
     refusal.status_code = 401

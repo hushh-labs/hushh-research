@@ -3,7 +3,7 @@
  * text, and asks for the summary beside it, so a model that is down never hides an email.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrivateMailOverview } from "@/components/gmail/private-mail-overview";
@@ -26,8 +26,12 @@ const session = vi.hoisted(() => ({
   rememberRecent: () => undefined,
 }));
 vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => session }));
+const panel = vi.hoisted(() => ({ props: undefined as undefined | { onDraft: (request: { key: string; sourceId: string; draft: string | null }) => void; onWhy: (target: unknown) => void } }));
 vi.mock("@/components/gmail/mail-brief-panel", () => ({
-  MailBriefPanel: () => <div data-testid="brief-stub" />,
+  MailBriefPanel: (props: NonNullable<typeof panel.props>) => {
+    panel.props = props;
+    return <div data-testid="brief-stub" />;
+  },
 }));
 
 const source = (name: string) => `ms1.${name.padEnd(24, "x")}`;
@@ -46,11 +50,11 @@ const opened = {
 };
 const mailbox = { accountId: "acct", credentialId: "cred", email: "me@example.com" } as unknown as PrivateMailAccount;
 
-function mount() {
+function mount(onDraft = vi.fn()) {
   return render(
     <PrivateMailOverview
       mailbox={mailbox}
-      onDraft={vi.fn()}
+      onDraft={onDraft}
       onOpenFollowups={vi.fn()}
       onOpenReceipt={vi.fn()}
       onReconnect={vi.fn()}
@@ -67,39 +71,27 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("Recent mail", () => {
-  it("is on the Overview without opening anything, and the old toggle is gone", async () => {
+describe("the Overview", () => {
+  it("shows only the brief: no Recent mail list, no Search field, no Updated line, and no mail is listed", async () => {
     mount();
-    expect(await screen.findByText("Estimate for shelving")).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Recent mail" })).toBeVisible();
-    expect(screen.getByRole("textbox", { name: "Search mail" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /search and recent mail/i })).toBeNull();
-    expect(service.recent).toHaveBeenCalledTimes(1);
-  });
-
-  it("tries a dropped read again before it says anything", async () => {
-    service.recent.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce(rows);
-    mount();
-    expect(await screen.findByText("Estimate for shelving", {}, { timeout: 3000 })).toBeVisible();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(service.recent).toHaveBeenCalledTimes(2);
-  });
-
-  it("asks the owner to try again only after the quiet tries are used", async () => {
-    service.recent.mockRejectedValue(new Error("unavailable"));
-    mount();
-    expect(await screen.findByRole("alert", {}, { timeout: 5000 })).toHaveTextContent("Couldn’t load mail.");
-    expect(service.recent).toHaveBeenCalledTimes(3);
-    service.recent.mockResolvedValue(rows);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Estimate for shelving")).toBeVisible();
+    expect(await screen.findByTestId("brief-stub")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Recent mail" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Search mail" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
+    expect(screen.queryByText(/Updated/)).toBeNull();
+    // Nothing reads the mailbox just to fill a list.
+    expect(service.recent).not.toHaveBeenCalled();
+    expect(service.search).not.toHaveBeenCalled();
   });
 });
 
-describe("opening an email", () => {
+describe("opening the email behind a card", () => {
+  const open = () => panel.props!.onWhy({ title: "Estimate for shelving", evidence: [{ sourceId: source("one"), from: "Sharukhan", on: "", direction: "received", quote: "" }], openFirst: true });
+
   it("shows the email and the summary beside it", async () => {
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: /Estimate for shelving/ }));
+    await screen.findByTestId("brief-stub");
+    act(open);
     expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
     expect(await screen.findByTestId("brief-summary")).toHaveTextContent("Sharukhan sent the shelving estimate.");
   });
@@ -107,7 +99,8 @@ describe("opening an email", () => {
   it("still shows the email when the summary fails", async () => {
     service.summary.mockRejectedValue(new Error("model unavailable"));
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: /Estimate for shelving/ }));
+    await screen.findByTestId("brief-stub");
+    act(open);
     expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
     await waitFor(() => expect(service.summary).toHaveBeenCalled(), { timeout: 4000 });
     expect(screen.queryByRole("alert")).toBeNull();
@@ -115,14 +108,53 @@ describe("opening an email", () => {
 
   it("opens the same email again without reading it again", async () => {
     mount();
-    const row = await screen.findByRole("button", { name: /Estimate for shelving/ });
-    fireEvent.click(row);
+    await screen.findByTestId("brief-stub");
+    act(open);
     expect(await screen.findByTestId("brief-message-body")).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name: /close/i }));
     await waitFor(() => expect(screen.queryByTestId("brief-message-body")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: /Estimate for shelving/ }));
+    act(open);
     expect(await screen.findByTestId("brief-message-body")).toBeVisible();
     expect(service.open).toHaveBeenCalledTimes(1);
     expect(service.summary).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("asking for a reply on a card", () => {
+  const evidence = { sourceId: source("ev"), from: "Maya", on: "2026-11-19", direction: "received", quote: "q" };
+  const obligation = (title: string, status: "open" | "resolved", due: string | null) => ({
+    id: `obl_${title}`, kind: "reply", title, reason: "Maya asked.", status, term: null, evidence: [evidence], resolution: null,
+    due: due ? { date: "2026-12-06", role: "needed_by", label: due } : null,
+  });
+
+  it("asks for one reply that covers every request still open, and hands on what One worked out", () => {
+    Object.assign(session, {
+      brief: {
+        attention: [{
+          id: "att_1", kind: "reply", title: "Confirm the quote", reason: "r", context: null, person: "Maya", due: null, term: null,
+          action: { kind: "draft_reply", sourceId: source("lead"), draft: null }, evidence: [evidence],
+          obligations: [
+            obligation("Confirm the quote", "open", null),
+            obligation("Share the photos", "open", "Needed by 6 December"),
+            obligation("Send the signed NDA", "resolved", null),
+          ],
+        }],
+        updates: [],
+      },
+    });
+    const onDraft = vi.fn();
+    mount(onDraft);
+    panel.props!.onDraft({ key: "att_1", sourceId: source("lead"), draft: null });
+    expect(onDraft).toHaveBeenCalledWith({
+      sourceId: source("lead"),
+      title: "Confirm the quote",
+      expectation: "Reply covering these open requests: Confirm the quote; Share the photos",
+      obligations: [
+        { title: "Confirm the quote", reason: "Maya asked.", status: "open" },
+        { title: "Share the photos", reason: "Maya asked.", due: "Needed by 6 December", status: "open" },
+        { title: "Send the signed NDA", reason: "Maya asked.", status: "resolved" },
+      ],
+    });
+    Object.assign(session, { brief: undefined });
   });
 });

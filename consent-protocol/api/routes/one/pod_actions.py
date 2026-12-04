@@ -44,6 +44,7 @@ class GmailReplySelection(BaseModel):
         pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
     )
     source: str = Field(pattern=r"^ms1\.[A-Za-z0-9_-]{16,2044}$")
+    reply_all: bool = False
 
 
 class GmailProposalRequest(BaseModel):
@@ -132,12 +133,23 @@ async def run_gmail_proposal(
             if (
                 mailbox is not None
                 or payload.action != "send_email"
-                or set(payload.draft) != {"body"}
+                or "body" not in payload.draft
+                or not set(payload.draft) <= {"body", "cc", "bcc"}
             ):
                 raise _refused(422, "GMAIL_DELIVERY_INVALID")
             body = payload.draft["body"]
             if not isinstance(body, str) or not body.strip() or len(body) > 12000:
                 raise _refused(422, "GMAIL_DELIVERY_INVALID")
+            extras: dict[str, list[str]] = {}
+            for field in ("cc", "bcc"):
+                value = payload.draft.get(field, [])
+                if (
+                    not isinstance(value, list)
+                    or len(value) > 20
+                    or any(not isinstance(item, str) or not 3 <= len(item) <= 320 for item in value)
+                ):
+                    raise _refused(422, "GMAIL_DELIVERY_INVALID")
+                extras[field] = value
 
             async def require_reply_access() -> None:
                 await _require_reply_runtime()
@@ -146,6 +158,8 @@ async def run_gmail_proposal(
             proposal: dict[str, Any] = await PodGmailMailboxActions(owner).propose_thread_reply(
                 selection=payload.reply,
                 body=body,
+                cc=extras["cc"],
+                bcc=extras["bcc"],
                 require_access=require_reply_access,
             )
             return proposal

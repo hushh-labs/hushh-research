@@ -105,13 +105,13 @@ describe("how the owner sees it", () => {
     render(<MailFollowupsBoard tasks={[waiting]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
     const toDo = screen.getByRole("region", { name: "To Do" });
     expect(within(toDo).getByText("A file arrived. Check it is the right one.")).toBeVisible();
-    expect(within(toDo).getByRole("button", { name: "Review document" })).toBeVisible();
+    expect(within(toDo).getByRole("button", { name: "Review docs" })).toBeVisible();
     expect(within(screen.getByRole("region", { name: "Done" })).queryByText("A file arrived. Check it is the right one.")).toBeNull();
   });
 
-  it("still shows a file that was confirmed by the owner as done", () => {
+  it("says the owner confirmed a file that is in Done, and never that it still needs checking", () => {
     render(<MailFollowupsBoard tasks={[done(true)]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
-    expect(within(screen.getByRole("region", { name: "Done" })).getByText("A file arrived. Check it is the right one.")).toBeVisible();
+    expect(within(screen.getByRole("region", { name: "Done" })).getByText("You confirmed the file is the right one.")).toBeVisible();
   });
 
   it("says the requested document arrived when it was confirmed", () => {

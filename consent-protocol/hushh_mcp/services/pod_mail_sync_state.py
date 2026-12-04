@@ -45,7 +45,7 @@ UPDATE_RETENTION_SECONDS = 14 * 86400
 UNVERIFIED_RETRY_SECONDS = 6 * 3600
 # Bump when the Overview instructions or what verification accepts change: every saved finding
 # was produced under the old rules, so it is assessed again.
-ASSESSMENT_VERSION = 1
+ASSESSMENT_VERSION = 2
 _MAX_MAILBOXES = 8
 
 _logger = logging.getLogger(__name__)
@@ -140,10 +140,13 @@ class MailboxLedger:
         def order(item: dict) -> tuple:
             return tuple(item.get("_sort") or ("9999-12-31", 0))
 
+        # What is due first leads, then the newest request. Updates read newest first, whatever the
+        # order their conversations were first saved in.
+        updates.sort(key=lambda item: str(item.get("on") or ""), reverse=True)
         # Copies, so a caller can never change what is saved. The order key is not sent on.
         return (
             [_shown(item) for item in sorted(attention, key=order)],
-            [_shown(item) for item in sorted(updates, key=order)],
+            [_shown(item) for item in updates],
             unverified,
         )
 
@@ -311,11 +314,13 @@ def _is_recent(item: dict, assessed_at: float, now: float) -> bool:
 
 
 def _shown(item: dict) -> dict:
-    return {key: value for key, value in item.items() if key not in ("_sort", "_thread")}
+    return {key: value for key, value in item.items() if key not in ("_sort", "_thread", "_since")}
 
 
 def _stored(item: dict) -> dict:
-    kept = {key: value for key, value in copy.deepcopy(item).items() if key != "_thread"}
+    kept = {
+        key: value for key, value in copy.deepcopy(item).items() if key not in ("_thread", "_since")
+    }
     if "_sort" in kept:
         kept["_sort"] = list(kept["_sort"])
     return kept

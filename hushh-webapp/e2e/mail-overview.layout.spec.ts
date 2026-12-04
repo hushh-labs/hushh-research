@@ -72,11 +72,12 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
             expect(control.left, control.name).toBeGreaterThanOrEqual(frameBox.x - 1);
             expect(control.height, control.name).toBeGreaterThanOrEqual(36);
           }
-          // Search and Recent mail are on the screen without a tap; there is no Write control.
+          // The brief is the whole Overview: no Recent mail list, no Search mail field, no Updated/Refresh line.
           await expect(overviewPanel.getByTestId("mail-write")).toHaveCount(0);
-          await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeVisible();
-          await expect(page.getByRole("heading", { name: "Recent mail" })).toBeVisible();
-          await expect(page.getByTestId("mail-row")).toHaveCount(5);
+          await expect(page.getByRole("searchbox", { name: "Search mail" })).toHaveCount(0);
+          await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
+          await expect(page.getByTestId("mail-row")).toHaveCount(0);
+          await expect(overviewPanel.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
           await expect(page.getByText("Draft with One.")).toHaveCount(0);
           const chip = page.getByTestId("mail-account-chip");
           await chip.click();
@@ -171,8 +172,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
   }
 }
 
-/** `tools: true` (the default) waits for Recent mail and Search, which are on the screen without a tap. */
-async function openOverview(page: import("@playwright/test").Page, input: { width: number; height: number; scenario?: string; zoom?: number; tools?: boolean; attrs?: string; theme?: "light" | "dark"; shell?: boolean }) {
+async function openOverview(page: import("@playwright/test").Page, input: { width: number; height: number; scenario?: string; zoom?: number; attrs?: string; theme?: "light" | "dark"; shell?: boolean }) {
   await page.setViewportSize({ width: input.width, height: input.height });
   await page.emulateMedia({ colorScheme: input.theme ?? "light", reducedMotion: "reduce" });
   await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
@@ -184,124 +184,32 @@ async function openOverview(page: import("@playwright/test").Page, input: { widt
   await expect(page.getByRole("tablist", { name: "Gmail workspace" })).toBeVisible();
   await awaitProductFont(page);
   if (input.zoom) await page.evaluate(value => { (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(value); }, input.zoom);
-  if (input.tools ?? true) {
-    await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeVisible();
-  }
-}
-
-for (const size of [{ width: 1280, height: 900 }, { width: 393, height: 852 }]) {
-  test(`Mail overview searches, opens an exact email and returns at ${size.width}px`, async ({ page }, testInfo) => {
-    await openOverview(page, size);
-    const rows = page.getByTestId("mail-row");
-    await expect(rows).toHaveCount(5);
-    const field = page.getByRole("searchbox", { name: "Search mail" });
-    await field.fill("invoice");
-    await field.press("Enter");
-    await expect(rows).toHaveCount(3);
-    await expect(page.getByText(/All mail \(Spam and Trash excluded\)/)).toBeVisible();
-    await expect(field).toHaveValue("invoice");
-    // Two rows share a subject; each opens its own message.
-    const second = rows.nth(2);
-    await second.click();
-    const body = page.getByTestId("mail-message-body");
-    await expect(body).toBeVisible();
-    // Mail text is shown as text: the markup in the fixture body stays literal.
-    await expect(body).toContainText("<b>markup</b>");
-    expect(await body.locator("b, a, img").count()).toBe(0);
-    await expect(page.getByRole("button", { name: "Reply", exact: true })).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
-    await page.screenshot({ path: testInfo.outputPath(`mail-overview-open-${size.width}.png`) });
-    await page.getByRole("button", { name: /Search results/ }).click();
-    await expect(rows).toHaveCount(3);
-    await expect(rows.nth(2)).toBeFocused();
-    await page.getByRole("button", { name: /Recent mail/ }).click();
-    await expect(rows).toHaveCount(5);
-    await expect(field).toHaveValue("");
-  });
-}
-
-test("Mail overview keeps its last row clear of the bottom bar, and the search field above the keyboard", async ({ page }, testInfo) => {
-  await openOverview(page, { width: 393, height: 852 });
-  await page.getByRole("button", { name: "View more" }).click();
-  const rows = page.getByTestId("mail-row");
-  await expect(rows).toHaveCount(8);
-  const reachable = async () => {
-    await page.locator("[data-app-scroll-root]").evaluate(element => { element.scrollTop = element.scrollHeight; });
-    const last = (await rows.last().boundingBox())!;
-    const bar = (await page.locator("nav[data-app-bottom-nav]").boundingBox())!;
-    return bar.y - (last.y + last.height);
-  };
-  // The tab pane resizes a frame after rows arrive, so poll until it has settled:
-  // the last row can then always be scrolled fully above the bottom bar.
-  await expect.poll(reachable).toBeGreaterThanOrEqual(0);
-  await page.screenshot({ path: testInfo.outputPath("mail-overview-last-row-393.png") });
-
-  // An open keyboard, as the shell publishes it: the viewport shrinks and --kb-height is set.
-  await page.evaluate(() => document.documentElement.style.setProperty("--kb-height", "336px"));
-  await page.setViewportSize({ width: 393, height: 852 - 336 });
-  await page.locator("[data-app-scroll-root]").evaluate(element => { element.scrollTop = 0; });
-  const field = page.getByRole("searchbox", { name: "Search mail" });
-  await field.focus();
-  await field.scrollIntoViewIfNeeded();
-  const input = (await field.boundingBox())!;
-  const submit = (await page.getByRole("button", { name: "Search", exact: true }).boundingBox())!;
-  expect(input.y).toBeGreaterThanOrEqual(0);
-  expect(input.y + input.height).toBeLessThanOrEqual(852 - 336);
-  expect(submit.y + submit.height).toBeLessThanOrEqual(852 - 336);
-  await page.screenshot({ path: testInfo.outputPath("mail-overview-keyboard-393.png") });
-});
-
-test("Mail overview stays usable at larger text (150% zoom) on a phone", async ({ page }, testInfo) => {
-  await openOverview(page, { width: 393, height: 852, zoom: 1.5 });
-  await expect(page.getByTestId("mail-row")).toHaveCount(5);
-  await expect(page.getByRole("button", { name: "Compose", exact: true })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
-  await page.screenshot({ path: testInfo.outputPath("mail-overview-zoom-393.png") });
-});
-
-for (const [scenario, text, action] of [
-  ["empty", "No mail in your Inbox.", null],
-  ["failed", "Couldn't load your mail. Try again.", "Try again"],
-  ["reconnect", "Your mail connection needs attention. Reconnect to continue.", "Reconnect"],
-] as const) {
-  test(`Mail overview says "${scenario}" truthfully`, async ({ page }) => {
-    await openOverview(page, { width: 393, height: 852, scenario });
-    await expect(page.getByText(text)).toBeVisible();
-    if (action) await expect(page.getByRole("button", { name: action, exact: true })).toBeVisible();
-    await expect(page.getByTestId("mail-row")).toHaveCount(0);
-    // A failed read is never worded as an empty Inbox.
-    if (scenario !== "empty") await expect(page.getByText("No mail in your Inbox.")).toHaveCount(0);
-  });
 }
 
 for (const size of [{ width: 1280, height: 900 }, { width: 393, height: 852 }, { width: 360, height: 780 }]) {
-  test(`Mail overview shows how old the list is, with a reachable Refresh at ${size.width}px`, async ({ page }, testInfo) => {
-    await openOverview(page, size);
-    await expect(page.getByTestId("mail-row")).toHaveCount(5);
-    const tools = page.locator("#mail-tools-panel");
-    const updated = tools.getByText(/^Updated \d{1,2}:\d{2}/);
-    const refresh = tools.getByRole("button", { name: "Refresh", exact: true });
-    await expect(updated).toBeVisible();
-    await expect(refresh).toBeVisible();
-    // A touch-sized target that stays inside the frame and above the first row.
-    const box = await refresh.boundingBox();
-    const firstRow = await page.getByTestId("mail-row").first().boundingBox();
-    expect(box!.height).toBeGreaterThanOrEqual(44);
-    expect(box!.x + box!.width).toBeLessThanOrEqual(size.width);
-    expect(box!.y + box!.height).toBeLessThanOrEqual(firstRow!.y + 1);
+  test(`Mail Overview is the brief alone, with only Compose beside it, at ${size.width}px`, async ({ page }, testInfo) => {
+    await openOverview(page, { ...size, shell: true, attrs: REFERENCE_ATTRS });
+    const overview = page.getByRole("tabpanel", { name: "Overview" });
+    await expect(overview.getByTestId("attention-card").first()).toBeVisible();
+    // Retired by the Overview simplification: the recent-mail list, mail search, and the Updated/Refresh line.
+    await expect(page.getByRole("searchbox", { name: "Search mail" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
+    await expect(page.getByTestId("mail-row")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Refreshing", exact: true })).toHaveCount(0);
+    await expect(page.getByText(/^Updated \d{1,2}:\d{2}/)).toHaveCount(0);
+    await expect(page.getByTestId("brief-updated")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
-    await page.screenshot({ path: testInfo.outputPath(`mail-overview-freshness-${size.width}.png`) });
-    // Refresh reads again and leaves the list as it was when nothing is newer.
-    await refresh.click();
-    await expect(page.getByTestId("mail-row")).toHaveCount(5);
-    await expect(refresh).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath(`mail-overview-simplified-${size.width}.png`) });
   });
 }
 
-test("Mail overview shows loading text while the first read is in flight", async ({ page }) => {
-  await openOverview(page, { width: 393, height: 852, scenario: "slow" });
-  await expect(page.getByText("Loading your mail…")).toBeVisible();
-  await expect(page.getByTestId("mail-row")).toHaveCount(0);
+test("Mail Overview stays usable at larger text (150% zoom) on a phone", async ({ page }, testInfo) => {
+  await openOverview(page, { width: 393, height: 852, zoom: 1.5, shell: true, attrs: REFERENCE_ATTRS });
+  await expect(page.getByRole("tabpanel", { name: "Overview" }).getByTestId("attention-card").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
+  await page.screenshot({ path: testInfo.outputPath("mail-overview-zoom-393.png") });
 });
 
 
@@ -311,7 +219,7 @@ const REFERENCE_ATTRS = 'data-brief-rise="1"';
 
 async function openBrief(page: import("@playwright/test").Page, input: { width: number; height?: number; theme?: "light" | "dark"; attrs?: string }) {
   await page.route("**/api/kai/gmail/receipts/notice*", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: { code: "GMAIL_RECEIPT_NOTICE_UNAVAILABLE" } }) }));
-  await openOverview(page, { width: input.width, height: input.height ?? (input.width >= 768 ? 1000 : 852), tools: false, shell: true, theme: input.theme, attrs: input.attrs ?? REFERENCE_ATTRS });
+  await openOverview(page, { width: input.width, height: input.height ?? (input.width >= 768 ? 1000 : 852), shell: true, theme: input.theme, attrs: input.attrs ?? REFERENCE_ATTRS });
   const overview = page.getByRole("tabpanel", { name: "Overview" });
   await expect(overview.getByTestId("attention-card")).toHaveCount(3);
   await expect(overview.getByTestId("receipt-update-row")).toHaveCount(1);
@@ -376,7 +284,7 @@ for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
     const bar = page.locator("[data-app-bottom-shell]");
     await expect(bar).toBeVisible();
     await page.locator("[data-app-scroll-root]").evaluate(element => { element.scrollTop = element.scrollHeight; });
-    const lastBottom = await overview.getByTestId("brief-updated").evaluate(element => element.getBoundingClientRect().bottom);
+    const lastBottom = await overview.locator("button, [data-testid=attention-card], [data-testid=update-row], [data-testid=receipt-update-row], [data-testid=completed-row]").evaluateAll(elements => Math.max(...elements.filter(element => (element as HTMLElement).offsetParent !== null).map(element => element.getBoundingClientRect().bottom)));
     expect(lastBottom).toBeLessThanOrEqual((await bar.boundingBox())!.y + 1);
     await page.locator("[data-app-scroll-root]").evaluate(element => { element.scrollTop = 0; });
     expect(errors).toEqual([]);
@@ -483,7 +391,7 @@ test("Mail Overview: 'All 4 in Follow-ups' opens those four, and Thank, sent ema
 });
 
 test("Mail Overview: 'All N in Follow-ups' shows the real count and opens those same items", async ({ page }) => {
-  await openOverview(page, { width: 393, height: 852, tools: false, attrs: 'data-brief="many"' });
+  await openOverview(page, { width: 393, height: 852, attrs: 'data-brief="many"' });
   const overview = page.getByRole("tabpanel", { name: "Overview" });
   await expect(overview.getByTestId("attention-card")).toHaveCount(3);
   await expect(page.getByTestId("mail-attention-count")).toHaveText("6");
@@ -499,7 +407,7 @@ for (const [scenario, expectations] of [
   ["failed", ["One couldn't check your mail just now. Try again."]],
 ] as const) {
   test(`Mail Overview says "${scenario}" truthfully, section by section`, async ({ page }) => {
-    await openOverview(page, { width: 393, height: 852, tools: false, attrs: `data-brief="${scenario}"` });
+    await openOverview(page, { width: 393, height: 852, attrs: `data-brief="${scenario}"` });
     const overview = page.getByRole("tabpanel", { name: "Overview" });
     for (const text of expectations) await expect(overview.getByText(text).first()).toBeVisible();
     await expect(overview.getByTestId("attention-card")).toHaveCount(0);
@@ -512,7 +420,7 @@ for (const [scenario, expectations] of [
 }
 
 test("Mail Overview shows loading, not an empty brief, while One is checking", async ({ page }) => {
-  await openOverview(page, { width: 393, height: 852, tools: false, attrs: 'data-brief="slow"' });
+  await openOverview(page, { width: 393, height: 852, attrs: 'data-brief="slow"' });
   const overview = page.getByRole("tabpanel", { name: "Overview" });
   await expect(overview.getByLabel("Checking recent mail")).toBeVisible();
   await expect(overview.getByText(/nothing needs/i)).toHaveCount(0);
