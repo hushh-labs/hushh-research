@@ -362,7 +362,13 @@ export class PodScheduledTasksClient {
     const task = parseTask(await this.request("tasks", {method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({request_id:item.key, title:"Approved Mail follow-up", capability:MAIL_FOLLOWUP_TEMPLATE,
         parameters:{account:box.account,connection:box.connection,address:box.address,source:item.source,quote:item.quote,
-          fulfilment:item.fulfilment,debtor:item.debtor,document:item.document,draft,due},
+          fulfilment:item.fulfilment,debtor:item.debtor,document:item.document,
+          // Exactly what the owner reviewed: the person replied to, and any Cc or Bcc they chose.
+          // Cc, Bcc and Reply all are sent only when the owner chose them, so an older pod that does
+          // not know them still accepts an ordinary reply.
+          draft:{to:draft.to,subject:draft.subject,body:draft.body,
+            ...(draft.cc?.length?{cc:draft.cc}:{}),...(draft.bcc?.length?{bcc:draft.bcc}:{})},
+          ...(draft.replyAll===true?{reply_all:true}:{}),due},
         first_run_at:due,repeat:"once",timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
         authorization_expires_at:due+300,confirmed:true})},signal));
     if (task.capability !== MAIL_FOLLOWUP_TEMPLATE) throw new Error("SCHEDULE_RESPONSE_REFUSED");

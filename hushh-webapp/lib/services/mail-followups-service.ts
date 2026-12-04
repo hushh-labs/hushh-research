@@ -12,6 +12,48 @@ import {
   type MailFollowup,
 } from "@/lib/mail/mail-followup-model";
 
+/** What One already worked out about a conversation, handed to the reply writer as context. */
+export type DraftObligation = {
+  title: string;
+  reason?: string;
+  due?: string;
+  status: "open" | "resolved";
+};
+/** One short ready reply the owner can choose instead of the default. Choosing it asks for nothing more. */
+export type SmartReply = { label: string; body: string };
+/** What the writer and the mailbox want the owner to see beside a draft. */
+export type DraftNotes = {
+  missing: string[];
+  /** The other people on the email, whom Reply all would add. Never added without the owner's choice. */
+  replyAllCc: string[];
+  /** Alternative replies, only when the email asks the owner a question or for a decision. */
+  suggestions: SmartReply[];
+};
+
+/**
+ * A reply that was not sent: Gmail was never asked, or refused. Safe to try again.
+ * `message` is a sentence for the owner, never a code.
+ */
+export class SendRefused extends Error {}
+/** A reply whose outcome is not known: it may have gone out. It must be settled before it is sent again. */
+export class SendUnconfirmed extends Error {}
+
+const SEND_REFUSALS: Readonly<Record<string, string>> = {
+  GMAIL_MODIFY_PERMISSION_REQUIRED: "Allow One to send from this Gmail account, then try again.",
+  GMAIL_MAILBOX_CONNECTION_CHANGED: "This email changed. Open the follow-up again.",
+  MAIL_CONNECTION_CHANGED: "This email changed. Open the follow-up again.",
+  MAIL_SOURCE_CHANGED: "This email changed. Open the follow-up again.",
+  GMAIL_DELIVERY_INVALID: "Review the recipients and try again.",
+  GMAIL_DELIVERY_REFUSED: "Gmail did not accept this reply. Review it and try again.",
+};
+const NOT_SENT = "This reply could not be sent. Nothing was sent. Try again.";
+
+/** The pod answered that it does not know a field this build sent: it is an older revision. */
+class OlderPodRefusedRequest extends Error {}
+/** While a pod is known to be older, drafts are asked for in the shape it knows. */
+let olderPodUntil = 0;
+const OLDER_POD_MEMORY_MS = 10 * 60_000;
+
 function mailFollowupsClient() {
   async function responseFor(
     path: string,
@@ -49,6 +91,8 @@ function mailFollowupsClient() {
         throw new Error("Choose an email that includes the promise, or describe what you’re waiting for.");
       if (code === "MAIL_DRAFT_MODEL_ACCESS_UNAVAILABLE")
         throw new Error("The AI service couldn’t authorize this draft. Try again.");
+      if (path === "draft" && response.status === 422 && code === "INVALID_MAIL_REQUEST")
+        throw new OlderPodRefusedRequest("older pod");
       if (path === "draft")
         throw new Error("Couldn’t prepare this draft. Try again.");
       if (path === "check" || path === "track")
@@ -161,20 +205,132 @@ function mailFollowupsClient() {
         z.object({ content: z.string().min(1) }),
         signal,
       ),
-    draft: (
+    /**
+     * A reply written from the whole conversation, today's date in the owner's time zone, and what One
+     * already worked out. `onNotes` hears anything the writer wants the owner to see beside the draft,
+     * so it never has to travel inside a stored draft.
+     */
+    draft: async (
       box: FollowupMailbox,
       source: string,
       expectation: string,
       signal: AbortSignal,
-    ) =>
-      read(
-        "draft",
-        { ...selection(box), source, expectation },
-        z.object({
-          to: z.string().email(),
-          subject: z.string().max(998),
-          body: z.string().max(12000),
+      extra: { obligations?: DraftObligation[]; onNotes?: (notes: DraftNotes) => void; replyAll?: boolean } = {},
+    ) => {
+      const full = {
+        ...selection(box),
+        source,
+        expectation,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ...(extra.obligations?.length ? { obligations: extra.obligations } : {}),
+        ...(extra.replyAll ? { reply_all: true } : {}),
+      };
+      const answer = z.object({
+        to: z.string().email(),
+        from: z.string().email().optional(),
+        subject: z.string().max(998),
+        body: z.string().max(12000),
+        cc: z.array(z.string().email()).max(20).optional(),
+        reply_all_cc: z.array(z.string().email()).max(20).optional(),
+        suggestions: z.array(z.object({ label: z.string().min(1).max(40), body: z.string().min(1).max(12000) })).max(3).optional(),
+        missing: z.array(z.string().max(240)).max(3).optional(),
+      });
+      let result;
+      try {
+        // An older pod refuses fields it does not know; the draft is then asked for as it always was,
+        // and that is remembered for a while so mixed revisions never cost the owner a failed draft.
+        result = await read("draft", Date.now() < olderPodUntil ? { ...selection(box), source, expectation } : full, answer, signal);
+      } catch (error) {
+        if (!(error instanceof OlderPodRefusedRequest) || Date.now() < olderPodUntil) throw error;
+        olderPodUntil = Date.now() + OLDER_POD_MEMORY_MS;
+        result = await read("draft", { ...selection(box), source, expectation }, answer, signal);
+      }
+      extra.onNotes?.({ missing: result.missing ?? [], replyAllCc: result.reply_all_cc ?? [], suggestions: result.suggestions ?? [] });
+      return {
+        to: result.to,
+        subject: result.subject,
+        body: result.body,
+        ...(extra.replyAll ? { cc: result.cc ?? [], replyAll: true } : {}),
+      };
+    },
+    /**
+     * Sends exactly this reply now, through the pod's own prepare and confirm (the owner's approval is
+     * the click). The recipients are the email's own plus any Cc, Bcc or Reply all the owner chose, and
+     * the prepared message must match what was reviewed or nothing is confirmed. Resolves only once
+     * Gmail has confirmed the send.
+     */
+    sendReply: async (
+      box: FollowupMailbox,
+      input: { source: string; draft: NonNullable<MailFollowup["draft"]> },
+      signal: AbortSignal,
+    ): Promise<{ proposalId: string; source: string | null }> => {
+      const { draft } = input;
+      const prepared = await ApiService.ownerPodRequest("actions/gmail/proposals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          action: "send_email",
+          draft: {
+            body: draft.body,
+            ...(draft.cc?.length ? { cc: draft.cc } : {}),
+            ...(draft.bcc?.length ? { bcc: draft.bcc } : {}),
+          },
+          reply: {
+            account: box.account,
+            connection: box.connection,
+            source: input.source,
+            ...(draft.replyAll ? { reply_all: true } : {}),
+          },
         }),
+      }).catch(() => { throw new SendRefused(NOT_SENT); });
+      if (!prepared.ok) {
+        const code = (await prepared.json().catch(() => null))?.detail?.code;
+        throw new SendRefused(SEND_REFUSALS[String(code)] ?? NOT_SENT);
+      }
+      const review = await prepared.json().catch(() => null);
+      const preview = review?.preview;
+      const proposalId = String(review?.proposal_id ?? "");
+      const list = (value: unknown) => (Array.isArray(value) ? value.map((v) => String(v).toLowerCase()) : []);
+      const same = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
+      if (
+        review?.status !== "confirmation_required" ||
+        !/^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposalId) ||
+        !preview ||
+        !same(list(preview.to), [draft.to.toLowerCase()]) ||
+        !same(list(preview.cc), (draft.cc ?? []).map((a) => a.toLowerCase())) ||
+        !same(list(preview.bcc), (draft.bcc ?? []).map((a) => a.toLowerCase())) ||
+        preview.body !== draft.body
+      ) throw new SendRefused("The prepared reply differs from what you reviewed. Review it and try again.");
+      if (preview.subject !== draft.subject)
+        throw new SendRefused("The subject follows the conversation and cannot be changed here.");
+      signal.throwIfAborted();
+      let confirmed: Response;
+      try {
+        // Not abortable from here: once confirmation is asked for, the answer is waited for.
+        confirmed = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, { method: "POST" });
+      } catch {
+        throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
+      }
+      if (!confirmed.ok) {
+        const code = (await confirmed.json().catch(() => null))?.detail?.code;
+        if (confirmed.status >= 500 || code === "GMAIL_MAILBOX_OUTCOME_UNKNOWN")
+          throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
+        throw new SendRefused(SEND_REFUSALS[String(code)] ?? NOT_SENT);
+      }
+      const value = await confirmed.json().catch(() => null);
+      const result = value?.result;
+      if (value?.proposalId !== proposalId || result?.status !== "sent")
+        throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
+      const sealed = typeof result.source === "string" && /^ms1\.[A-Za-z0-9_-]{16,2044}$/.test(result.source) ? result.source : null;
+      return { proposalId, source: sealed };
+    },
+    /** Did a reply with these words go out after `since`? Reads the owner's own sent mail; never sends. */
+    reconcileSend: (box: FollowupMailbox, input: { source: string; body: string; since: number }, signal: AbortSignal) =>
+      read(
+        "reconcile",
+        { ...selection(box), source: input.source, body: input.body, since: input.since },
+        z.object({ state: z.enum(["sent", "not_found"]), source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/).optional() }),
         signal,
       ),
     track: (

@@ -16,11 +16,12 @@ import type { ReactNode } from "react";
 
 import type {
   AttentionItem,
+  BriefEvidence,
   MailBrief,
+  Obligation,
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
 import {
-  formatUpdatedTime,
   mailBriefFailureCopy,
   type MailFailureCopy,
 } from "@/lib/mail/mail-overview-copy";
@@ -50,6 +51,17 @@ function firstName(name: string): string {
 
 const DRAFT_LABEL = { draft_reply: "Draft reply", draft_followup: "Draft follow-up" } as const;
 
+/** The proof behind some obligations, each message and quote once. A settled one adds what settled it. */
+function obligationEvidence(obligations: Obligation[]): BriefEvidence[] {
+  const seen = new Set<string>();
+  return obligations
+    .flatMap(obligation => [...obligation.evidence, ...(obligation.resolution ? [obligation.resolution] : [])])
+    .filter(row => {
+      const key = `${row.sourceId}\u0000${row.quote}`;
+      return seen.has(key) ? false : (seen.add(key), true);
+    });
+}
+
 export function AttentionCard({
   scope,
   item,
@@ -74,11 +86,20 @@ export function AttentionCard({
     ? `${item.context} · ${item.kind === "follow_up" ? "Follow-up" : "Reply"}`
     : item.person;
   const titleId = `brief-card-${scope}-${item.id}`;
+  // A conversation can hold several independent requests. They share one card; each keeps its own
+  // proof, due date and state, and settling one never removes the others.
+  const several = item.obligations.length > 1;
+  const open = item.obligations.filter(obligation => obligation.status === "open");
   const openMail = () => {
     const source = item.evidence.find(row => row.sourceId === item.action.sourceId);
     onWhy(source ? { title: item.title, evidence: [source], openFirst: true } : { title: item.title, evidence: item.evidence });
   };
-  const why = () => onWhy({ title: item.title, reason: item.reason, evidence: item.evidence });
+  const why = () =>
+    onWhy({
+      title: item.title,
+      reason: several ? `${open.length} of ${item.obligations.length} requests in this conversation still need you.` : item.reason,
+      evidence: several ? obligationEvidence(open) : item.evidence,
+    });
   return (
     <li className={styles.cardItem}>
       <article className={styles.card} aria-labelledby={titleId} data-testid="attention-card">
@@ -88,15 +109,48 @@ export function AttentionCard({
           <button type="button" className={styles.cardOpen} aria-label={`Open email: ${item.title}`} onClick={openMail} />
         </h3>
         <hr className={styles.rule} />
+        {several ? (
+          <ul className={styles.obligations} data-testid="attention-obligations" aria-label="Requests in this conversation">
+            {item.obligations.map(obligation => (
+              <li
+                key={obligation.id}
+                className={styles.obligation}
+                data-status={obligation.status}
+                data-testid="attention-obligation"
+              >
+                <span className={styles.obligationMark} aria-hidden="true">
+                  {obligation.status === "resolved" ? <CheckCircle2 className="size-4" /> : <span className={styles.obligationDot} />}
+                </span>
+                <button
+                  type="button"
+                  className={styles.obligationText}
+                  onClick={() =>
+                    onWhy({
+                      title: obligation.title,
+                      reason: obligation.reason,
+                      evidence: obligationEvidence([obligation]),
+                    })
+                  }
+                  aria-label={`${obligation.status === "resolved" ? "Done" : "Open"}: ${obligation.title}. Why this?`}
+                >
+                  <span className={styles.obligationTitle}>{obligation.title}</span>
+                  <span className={styles.obligationNote}>
+                    {obligation.status === "resolved" ? "Done" : obligation.due?.label ?? obligation.term ?? "Open"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         <div className={styles.meta}>
           <div className={styles.facts}>
-            {item.due ? (
+            {!several && item.due ? (
               <span className={styles.fact} data-testid="attention-due">
                 <FileText aria-hidden="true" className="size-4 shrink-0" />
                 <span>{item.due.label}</span>
               </span>
             ) : null}
-            {item.term ? (
+            {!several && item.term ? (
               <span className={styles.fact} data-testid="attention-term">
                 {!item.due ? <FileText aria-hidden="true" className="size-4 shrink-0" /> : null}
                 <span>{item.term}</span>
@@ -293,6 +347,8 @@ export function scanLine(brief: MailBrief): string {
   const progress = brief.scanProgress;
   if (!progress || progress.checked <= 0) return "Checking…";
   const done = progress.checked.toLocaleString("en-US");
+  // The server sends no total for the whole mailbox: only the recent window is read, and a total
+  // would promise far more than the check will ever reach.
   return progress.total
     ? `Checking… ${done} of about ${progress.total.toLocaleString("en-US")} conversations`
     : `Checking… ${done} conversations read`;
@@ -309,7 +365,6 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const shown = props.inlineSuggestions && expanded ? attention : attention.slice(0, OVERVIEW_ATTENTION_LIMIT);
   const state = { onRetry: props.onRetry, onReconnect: props.onReconnect, onUnlock: props.onUnlock };
   const briefLoading = brief.status === "loading" && !brief.data;
-  const fetchedAt = brief.fetchedAt || Infinity;
 
   return (
     <div className={styles.brief} data-testid="mail-brief">
@@ -410,21 +465,6 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
 
       </div>
 
-      {Number.isFinite(fetchedAt) ? (
-        <p className={styles.updated} data-testid="brief-updated">
-          Updated {formatUpdatedTime(fetchedAt)}
-          {" · "}
-          <button
-            type="button"
-            className={styles.link}
-            onClick={props.onRetry}
-            disabled={brief.refreshing}
-            data-testid="brief-refresh"
-          >
-            {brief.refreshing ? "Refreshing…" : "Refresh"}
-          </button>
-        </p>
-      ) : null}
     </div>
   );
 }

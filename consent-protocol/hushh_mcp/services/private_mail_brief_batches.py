@@ -20,6 +20,11 @@ that cheap.
 Code owns authorization, source verification, signatures and storage. The model reads a few
 conversations at a time and decides what needs the owner; its findings reach the owner only when
 each quote is found in the message it names.
+
+A conversation is recorded as having nothing for the owner only when the model said so about it.
+One the model did not decide about (a short answer, a cut-off answer, a call that failed) is asked
+about again, with the earlier messages it asked for when it said it needed them, and is otherwise
+kept as not yet verified, never as empty.
 """
 
 import asyncio
@@ -34,6 +39,7 @@ from hushh_mcp.services import mail_overview_brief as brief
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.mail_overview import (
     BRIEF_SCAN_QUERY,
+    BRIEF_TEXT_BYTES_NEWEST,
     MailHistoryExpired,
     MailOverviewError,
 )
@@ -57,10 +63,23 @@ SCAN_BUDGET_SECONDS = 35.0
 # what changes is read, and what was found stays until its conversation changes.
 FIRST_SCAN_DAYS = 21
 # A model call reads at most this many messages: what fits in one prompt, not a limit on mail.
-MODEL_BATCH_MESSAGES = 12
-# A conversation is read as its first message and its newest ones. Its signature still covers
-# every message in it.
-THREAD_CONTEXT_MESSAGES = 8
+MODEL_BATCH_MESSAGES = 16
+# A conversation longer than this is read in part: its first message, its newest ones, the owner's
+# own messages and the answers to them. The model is told how many it was not shown. Its
+# signature still covers every message in it.
+THREAD_CONTEXT_MESSAGES = 12
+NEWEST_ALWAYS = 6
+# When the model says it cannot decide without the messages it was not shown, it is given up to this
+# many of the conversation, once.
+FULL_THREAD_MESSAGES = 30
+# A conversation the model did not decide about is asked about again this many times in one run.
+_COVERAGE_ATTEMPTS = 2
+# A call that timed out is split in half this many times in one run before the scan gives up.
+_MAX_HALVINGS = 3
+# Batches asked at the same time. Each is its own model call and its own few Gmail reads; what each
+# finds is written in order once the group is done. Bounded so a scan never meets the provider's
+# rate limit or the private runtime's budget.
+PARALLEL_BATCHES = 3
 FETCH_CHUNK = 6
 THREAD_STATE_CHUNK = 50
 _SAVE_INTERVAL_SECONDS = 2.0
@@ -89,6 +108,18 @@ def _lock(owner: str, credential: str) -> asyncio.Lock:
     return held
 
 
+async def _together(calls: list) -> list:
+    """Run these together. The first failure stops the rest and is raised as itself."""
+    if len(calls) == 1:
+        return [await calls[0]]
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(call) for call in calls]
+    except BaseExceptionGroup as failure:
+        raise failure.exceptions[0] from None
+    return [task.result() for task in tasks]
+
+
 async def _assess_once(prompt, owner, consent, model):
     for attempt in range(1, _MODEL_ATTEMPTS + 1):
         try:
@@ -99,12 +130,26 @@ async def _assess_once(prompt, owner, consent, model):
             await asyncio.sleep(_MODEL_RETRY_PAUSE_SECONDS * attempt)
 
 
-def _context(members: list[dict]) -> list[str]:
-    """The messages the model reads for one conversation: the first, then the newest."""
+def _context(members: list[dict]) -> tuple[list[str], list[str]]:
+    """The messages the model reads for one conversation, and the ones it is not shown.
+
+    A short conversation is read whole. A long one is read as its first message (what began it),
+    its newest messages (where it stands), and the owner's own messages with the answer to each
+    (what was already done about it), so a request settled in the middle is not mistaken for open.
+    """
     ids = [member["id"] for member in members]
     if len(ids) <= THREAD_CONTEXT_MESSAGES:
-        return ids
-    return [ids[0], *ids[-(THREAD_CONTEXT_MESSAGES - 1) :]]
+        return ids, []
+    chosen = {0, *range(len(ids) - NEWEST_ALWAYS, len(ids))}
+    for index in reversed([i for i, member in enumerate(members) if member.get("sent")]):
+        for candidate in (index, index + 1):
+            if candidate < len(ids) and len(chosen) < THREAD_CONTEXT_MESSAGES:
+                chosen.add(candidate)
+    for index in range(len(ids) - 1, -1, -1):
+        if len(chosen) >= THREAD_CONTEXT_MESSAGES:
+            break
+        chosen.add(index)
+    return [ids[i] for i in sorted(chosen)], [ids[i] for i in range(len(ids)) if i not in chosen]
 
 
 def _chunks(items: list, size: int):
@@ -194,13 +239,15 @@ class _Run:
             "generated_at": self.started.isoformat(),
             "coverage": {
                 "messages": len(self.ledger.threads),
-                # 0: no window. The whole mailbox is read.
-                "window_days": 0,
+                # What was read when the mailbox was connected. Older mail is read only if it changes.
+                "window_days": FIRST_SCAN_DAYS,
                 "may_be_partial": not complete,
             },
             "scan": {
                 "checked": scan["seen"],
-                "total": scan["total"],
+                # Gmail counts the whole mailbox, not the window that is read, so a total here would
+                # promise far more than the check will ever reach.
+                "total": None,
                 "complete": complete,
                 "paused": self.paused,
                 "saved": saved,
@@ -231,51 +278,99 @@ class _Run:
         return stale
 
     async def _assess(self, stale: list[tuple]) -> AsyncIterator[None]:
+        batches: list[list[tuple]] = []
         batch: list[tuple] = []
         size = 0
         for thread, members, signature in stale:
-            context = _context(members)
+            context, rest = _context(members)
             if batch and size + len(context) > MODEL_BATCH_MESSAGES:
-                async for _ in self._batch(batch):
-                    yield
+                batches.append(batch)
                 batch, size = [], 0
-                if self._out_of_time():
-                    self.paused = True
-                    return
-            batch.append((thread, context, signature))
+            batch.append((thread, context, signature, rest, members))
             size += len(context)
         if batch:
-            async for _ in self._batch(batch):
+            batches.append(batch)
+        for start in range(0, len(batches), PARALLEL_BATCHES):
+            if start and self._out_of_time():
+                self.paused = True
+                return
+            async for _ in self._batch_group(batches[start : start + PARALLEL_BATCHES]):
                 yield
 
-    async def _batch(self, batch: list[tuple]) -> AsyncIterator[None]:
-        owner_of = {message: thread for thread, context, _ in batch for message in context}
-        order = list(owner_of)
+    async def _fetch(
+        self, ids: list[str], owner_of: dict[str, str], newest: set[str]
+    ) -> list[dict]:
+        """The readable text of these messages. A conversation's newest message is read further."""
         rows: list[dict] = []
-        for chunk in _chunks(order, FETCH_CHUNK):
-            got = await self._read(lambda reader, ids=chunk: reader.brief_batch(ids))
+        for chunk in _chunks(ids, FETCH_CHUNK):
+            budgets = {message: BRIEF_TEXT_BYTES_NEWEST for message in chunk if message in newest}
+            got = await self._read(
+                lambda reader, ids=chunk, budgets=budgets: reader.brief_batch(
+                    ids, text_bytes=budgets
+                )
+            )
             if any(owner_of.get(row["message_id"]) != row["thread_id"] for row in got):
                 raise GmailMetadataError("source_changed")
             rows.extend(got)
-        packet = brief.build_packet(rows, now=self.started, limit=None)
-        await self.check()
-        self._require_selection()
-        verified: dict[str, Any] = {
-            "attention": [],
-            "updates": [],
-            "flagged": set(),
-            "incomplete": [],
-        }
-        if packet.messages:
+        return rows
+
+    async def _decide(
+        self,
+        rows: list[dict],
+        sizes: dict[str, int],
+        rest_of: dict[str, list[tuple[str, int]]],
+        pending: list[str],
+    ) -> tuple[dict[str, tuple[list, list]], dict[str, tuple[str, ...]]]:
+        """What the model decided about each conversation, asking again about any it did not.
+
+        A conversation comes back decided (with or without findings), or marked as not verified.
+        None is ever returned as empty because the model did not get to it.
+        """
+        found: dict[str, tuple[list, list]] = {thread: ([], []) for thread in pending}
+        unverified: dict[str, tuple[str, ...]] = {}
+        everything = ("attention", "updates")
+        pool = list(rows)
+        owner_of = {row["message_id"]: row["thread_id"] for row in pool}
+        widened: set[str] = set()
+        todo = set(pending)
+        # The first ask, then one more for each time a conversation was not decided about. Giving
+        # a conversation the messages it asked for is one extra ask, however many ask for them.
+        allowed, rounds = 1 + _COVERAGE_ATTEMPTS, 0
+        # When a call runs out of time because it was asked about too much at once, it is asked
+        # again about half as many conversations, and then the rest. That is continuation, not a
+        # failed scan; it is tried a few times at most.
+        halves, only = 0, None
+        while todo and rounds < allowed:
+            rounds += 1
+            asking = todo if only is None else todo & only
+            subset = [row for row in pool if row["thread_id"] in asking]
+            packet = brief.build_packet(subset, now=self.started, limit=None, sizes=sizes)
+            thread_of = {message.thread: message.thread_id for message in packet.messages}
+            for thread in asking - set(thread_of.values()):
+                # Nothing readable came back for it: it cannot be said to hold nothing.
+                unverified[thread] = everything
+                todo.discard(thread)
+            if not packet.messages:
+                break
             if self.model is None:
                 self.model = self.model_factory()
                 if self.model is None:
                     raise MailOverviewError(
                         "PRIVATE_MAIL_MODEL_UNAVAILABLE", "Mail analysis unavailable.", 503
                     )
-            raw = await _assess_once(
-                brief.model_prompt(packet), self.owner, self.consent, self.model
-            )
+            try:
+                raw = await _assess_once(
+                    brief.model_prompt(packet), self.owner, self.consent, self.model
+                )
+            except MailOverviewError as exc:
+                asked = sorted(set(thread_of.values()))
+                if exc.code != "BRIEF_TIMEOUT" or len(asked) < 2 or halves >= _MAX_HALVINGS:
+                    raise
+                halves += 1
+                allowed += 1
+                only = set(asked[: len(asked) // 2])
+                continue
+            only = None
             self.model_calls += 1
             verified = brief.verify_items(
                 raw,
@@ -284,33 +379,96 @@ class _Run:
                 account=self.credential,
                 seal=self.seal,
             )
+            await self.check()
+            self._require_selection()
+            reviewed = {thread_of[alias] for alias in verified["reviewed"] if alias in thread_of}
+            earlier = {thread_of[alias] for alias in verified["earlier"] if alias in thread_of}
+            since: dict[str, float] = {}
+            for card in verified["attention"]:
+                thread = thread_of.get(card["_thread"])
+                if thread is None or thread in widened or thread in earlier:
+                    continue
+                # A request that stays open from an early message, in a conversation shown in part,
+                # may have been settled by a message that was not shown. Code does not judge that: it
+                # only makes sure those messages are read once before the request is called open.
+                if any(at > card["_since"] for _, at in rest_of.get(thread, [])):
+                    earlier.add(thread)
+                    since[thread] = card["_since"]
+            reviewed -= earlier
+            for slot, section in ((0, "attention"), (1, "updates")):
+                for item in verified[section]:
+                    owner_thread = thread_of.get(item.get("_thread"))
+                    if owner_thread is not None and owner_thread in reviewed:
+                        found[owner_thread][slot].append(item)
+            # A rejection that names no conversation cannot be told apart: every conversation in
+            # this call is looked at again later, and what did verify is still shown.
+            everyone = None in verified["flagged"]
+            flagged = {thread_of.get(alias) for alias in verified["flagged"] if alias is not None}
+            sections = tuple(verified["incomplete"]) or ("attention",)
+            for thread in reviewed:
+                if everyone or thread in flagged:
+                    unverified[thread] = sections
+            todo -= reviewed
+            for thread in earlier:
+                # The messages not shown, newest last. Those after the open request come first.
+                rest = [
+                    message
+                    for message, at in sorted(rest_of.get(thread, []), key=lambda m: m[1])
+                    if at > since.get(thread, 0)
+                ]
+                room = FULL_THREAD_MESSAGES - (sizes.get(thread, 0) - len(rest_of.get(thread, [])))
+                if thread in widened or not rest or room <= 0:
+                    # It was shown everything there is to show and still cannot tell.
+                    unverified[thread] = everything
+                    todo.discard(thread)
+                    continue
+                if not widened:
+                    allowed += 1
+                widened.add(thread)
+                fresh = rest[-room:]
+                owner_of.update({message: thread for message in fresh})
+                pool.extend(await self._fetch(fresh, owner_of, set()))
+        for thread in todo:
+            unverified[thread] = everything
+        return found, unverified
+
+    async def _decide_batch(
+        self, batch: list[tuple]
+    ) -> tuple[dict[str, tuple[list, list]], dict[str, tuple[str, ...]]]:
+        """Read one batch's mail and have the model decide about its conversations. Writes nothing."""
+        owner_of = {message: thread for thread, context, _, _, _ in batch for message in context}
+        newest = {context[-1] for _, context, _, _, _ in batch if context}
+        rows = await self._fetch(list(owner_of), owner_of, newest)
         await self.check()
         self._require_selection()
+        sizes = {thread: len(context) + len(rest) for thread, context, _, rest, _ in batch}
+        rest_of = {
+            thread: [
+                (member["id"], member["at"]) for member in members if member["id"] in set(rest)
+            ]
+            for thread, _, _, rest, members in batch
+        }
+        return await self._decide(rows, sizes, rest_of, [t for t, *_ in batch])
 
-        thread_of = {message.thread: message.thread_id for message in packet.messages}
-        found: dict[str, tuple[list, list]] = {thread: ([], []) for thread, _, _ in batch}
-        for slot, section in ((0, "attention"), (1, "updates")):
-            for item in verified[section]:
-                thread = thread_of.get(item.get("_thread"))
-                if thread in found:
-                    found[thread][slot].append(item)
-        # A rejection that names no conversation cannot be told apart: every conversation in this
-        # call is looked at again later, and what did verify is still shown.
-        everyone = None in verified["flagged"]
-        flagged = {thread_of.get(alias) for alias in verified["flagged"] if alias is not None}
-        sections = tuple(verified["incomplete"]) or ("attention",)
+    async def _batch_group(self, group: list[list[tuple]]) -> AsyncIterator[None]:
+        """Up to PARALLEL_BATCHES batches at once; what each found is saved in order afterwards."""
+        if self.model is None:
+            self.model = self.model_factory()
+            if self.model is None:
+                raise MailOverviewError(
+                    "PRIVATE_MAIL_MODEL_UNAVAILABLE", "Mail analysis unavailable.", 503
+                )
+        decided = await _together([self._decide_batch(batch) for batch in group])
+        await self.check()
+        self._require_selection()
         now = self.wall()
-        for thread, _, signature in batch:
-            attention, updates = found[thread]
-            self.ledger.put(
-                thread,
-                signature,
-                now,
-                attention,
-                updates,
-                unverified=sections if everyone or thread in flagged else (),
-            )
-            self.assessed += 1
+        for batch, (found, unverified) in zip(group, decided, strict=True):
+            for thread, _, signature, _, _ in batch:
+                cards, updates = found[thread]
+                self.ledger.put(
+                    thread, signature, now, cards, updates, unverified=unverified.get(thread, ())
+                )
+                self.assessed += 1
         yield
 
     # -- the first scan ------------------------------------------------------------------------
@@ -349,7 +507,7 @@ class _Run:
                 return
             page = await self._page()
             if ledger.scan["baseline"] is None and page["baseline"]:
-                ledger.settle_scan(baseline=page["baseline"], total=page["total"])
+                ledger.settle_scan(baseline=page["baseline"], total=None)
             states = {thread: info["members"] for thread, info in page["threads"].items()}
             async for _ in self._assess(self._stale(states)):
                 yield
