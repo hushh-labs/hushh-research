@@ -92,7 +92,7 @@ def location_history_admission_sql(alias: str = "f") -> str:
 # Never use a name, query text, date bucket, or provider status as identity.
 GENERAL_OPERATION_KEY_SQL = """CASE
   WHEN f.source_domain='location' AND f.event_type='location_access_request'
-    AND f.metadata->'pending_location_queue'='true'::jsonb
+    AND CAST(f.metadata->'pending_location_queue' AS TEXT)='true'
     THEN 'location-pending-requests:' || f.user_id
   WHEN f.source_domain='location' AND f.metadata->>'share_kind'='check_in'
     AND f.event_type IN ('location_share_created','location_share_revoked','location_share_shortened',

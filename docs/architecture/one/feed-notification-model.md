@@ -36,7 +36,9 @@ activity) with a real bottom-nav tab and a dedicated route, `/one/feed`.
 
 ### Location and Connect selection
 
-The authored policy is `contracts/feed/activity-policy.v1.json`; source facts in
+The authored policy is the repository-root `contracts/feed/activity-policy.v1.json`.
+`npm run build:feed-policy` reproduces both the backend build-context copy and
+the client projection; `npm run verify:feed-policy` checks both. Source facts in
 `feed_location_facts.py` reconcile it with current grants and requests before
 pagination and unread counting. Outgoing requests, direct emergency-contact
 edits, routine membership confirmations and active owner sharing steps stay out
