@@ -486,6 +486,14 @@ export function createDirectComputerUseTransport(
         },
         body: JSON.stringify({ control_epoch: controlEpoch }),
       });
+      if (response.status === 404 || response.status === 405) {
+        return snapshot(binding, "/control", {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ operation: "resume", control_epoch: controlEpoch }),
+        });
+      }
       if (!response.ok) throw new Error("BROWSER_CONTROL_UNAVAILABLE");
       return parseComputerUseSnapshot(await readComputerUseJson(response), binding);
     },

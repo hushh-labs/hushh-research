@@ -1310,7 +1310,7 @@ export function OpenEndedOwnerFulfillmentCard({
                   }
                 }}
               >
-                Send counter ({Math.max(0, Math.min(500, Math.round(Number(counterDollars) || 0))) * 100} coins)
+                Send counter ({(Math.max(0, Math.min(500, Math.round(Number(counterDollars) || 0))) * 100).toLocaleString()} hussh Coins)
               </Button>
             </div>
           ) : null}

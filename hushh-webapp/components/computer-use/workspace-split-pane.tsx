@@ -536,7 +536,10 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
         {/* Unmistakable Control Ownership Pill + primary controls */}
         <div className="mb-1 flex shrink-0 items-center gap-1.5">
           <span className="sr-only" role="status">
-            {statusMessage} · {subtitle}
+            {statusMessage.replace(/\.$/, "").trim().toLowerCase() ===
+            subtitle.replace(/\.$/, "").trim().toLowerCase()
+              ? statusMessage
+              : `${statusMessage} · ${subtitle}`}
           </span>
           <span
             data-testid="browser-control-ownership-badge"
@@ -864,7 +867,13 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
         {loginCaptureBanner}
         {canPreview ? (
           <>
-            {!activeStreaming && snapshot?.phase === "needs_owner" ? (
+            {!activeStreaming &&
+            snapshot?.phase === "needs_owner" &&
+            !(
+              snapshot.pauseReason &&
+              snapshot.pauseReason !== "owner_requested" &&
+              snapshot.pauseReason !== "review_required"
+            ) ? (
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color:var(--app-separator)] bg-foreground/[0.025] px-3 py-2 text-xs text-muted-foreground">
                 <p role="status">
                   {snapshot.review && onOpenReview
