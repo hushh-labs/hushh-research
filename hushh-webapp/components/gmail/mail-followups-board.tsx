@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
+import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
 import { ChevronRight, MoreVertical, Plus } from "@/components/icons";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import {
@@ -79,6 +80,7 @@ export function MailFollowupsBoard({
   onEvidence,
   onAction,
   onDraft,
+  onRemoveDone,
   sends,
 }: {
   tasks: readonly TodoItem[];
@@ -89,6 +91,11 @@ export function MailFollowupsBoard({
   onEvidence: (item: MailFollowup, explain?: boolean) => void;
   onAction: (task: TodoItem) => void;
   onDraft?: (task: TodoItem) => void;
+  /**
+   * Takes a finished conversation out of Done. Given, the Done list can be swiped like the Feed: remove
+   * takes the row out, keep leaves it exactly as it was.
+   */
+  onRemoveDone?: (task: TodoItem) => void | Promise<void>;
 }) {
   const cards = mailboxTasks(tasks, mailboxes, sends);
   // The two lists the column buttons open: every conversation in a column, or all of them; and the
@@ -102,17 +109,38 @@ export function MailFollowupsBoard({
     cards.filter((card) => card.column === column).length;
   const listed = list ? cards.filter((card) => list === "all" || card.column === list) : [];
   const plannable = cards.filter((card) => card.column !== "Done");
+  const rowText = (card: Card) => (
+    <>
+      <span className={styles.listTitle}>{card.task.title}</span>
+      <span className={styles.listLine}>
+        {card.column === "In Progress" ? `Waiting on ${card.item.participant}` : card.item.participant}
+        {" · "}
+        {card.column}
+      </span>
+    </>
+  );
   const row = (card: Card, onPick: () => void) => (
     <li key={card.task.id}>
       <button type="button" className={styles.listRow} onClick={onPick}>
-        <span className={styles.listTitle}>{card.task.title}</span>
-        <span className={styles.listLine}>
-          {card.column === "In Progress" ? `Waiting on ${card.item.participant}` : card.item.participant}
-          {" · "}
-          {card.column}
-        </span>
+        {rowText(card)}
       </button>
     </li>
+  );
+  // Only the Done list swipes: a finished conversation can be kept as it is or removed from Done.
+  const doneRow = (card: Card, remove: (task: TodoItem) => void | Promise<void>) => (
+    <SwipeKeepRemoveRow
+      key={card.task.id}
+      label={card.task.title}
+      confirmTitle="Remove from Done?"
+      surfaceClassName={styles.listRow}
+      onOpen={() => {
+        setList(null);
+        onEvidence(card.item);
+      }}
+      onRemove={() => remove(card.task)}
+    >
+      {rowText(card)}
+    </SwipeKeepRemoveRow>
   );
   return (
     <section className={styles.board} aria-label="Follow-ups">
@@ -209,11 +237,16 @@ export function MailFollowupsBoard({
         open={list !== null}
         onOpenChange={(open) => { if (!open) setList(null); }}
         title={list === "all" || list === null ? "Tracked conversations" : list}
-        mobilePresentation="sheet"
+        // The three-dot list opens as a dialog in the middle of the screen on a phone, not up from the bottom.
+        mobilePresentation="dialog"
       >
         {listed.length ? (
           <ul className={styles.listRows}>
-            {listed.map((card) => row(card, () => { setList(null); onEvidence(card.item); }))}
+            {listed.map((card) =>
+              list === "Done" && onRemoveDone
+                ? doneRow(card, onRemoveDone)
+                : row(card, () => { setList(null); onEvidence(card.item); }),
+            )}
           </ul>
         ) : (
           <p className={styles.empty}>No conversations here.</p>
