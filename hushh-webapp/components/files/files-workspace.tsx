@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { Button } from "@/components/ui/button";
@@ -30,8 +30,13 @@ import {
   FilesMarkdownDocumentSheet,
   type FilesMarkdownDocumentTarget,
 } from "./files-markdown-document-sheet";
+import {
+  FilesMediaPreviewSheet,
+  classifyMediaPreviewKind,
+  type FilesMediaPreviewTarget,
+} from "./files-media-preview-sheet";
 import { PersonalWikiPanel } from "./personal-wiki-panel";
-import { FolderLock } from "@/components/icons";
+import { BookOpen, Check, CheckCircle2, Loader2, Trash2, X } from "@/components/icons";
 import {
   FilesEntryRow,
   FilesFolderDraft,
@@ -49,6 +54,7 @@ import {
   peekFilesListCache,
   peekFilesSettingsCache,
   peekFilesTextCache,
+  peekFilesWikiOverviewCache,
 } from "@/lib/files/files-cache";
 
 const PERSONAL_WIKI_FOLDER_ID = "__personal_wiki__";
@@ -95,6 +101,19 @@ export function FilesWorkspace({
   const [panel, setPanel] = useState<"activity" | "settings" | null>(null);
   const [previewTarget, setPreviewTarget] =
     useState<FilesMarkdownDocumentTarget | null>(null);
+  const [mediaPreview, setMediaPreview] =
+    useState<FilesMediaPreviewTarget | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [uploadDock, setUploadDock] = useState<{
+    name: string;
+    percent: number;
+    state: "uploading" | "organizing" | "done" | "error";
+    statusText: string;
+    destinationFolderId?: string;
+    destinationFolderName?: string;
+  } | null>(null);
+  const [selectedWikiPageFromSearch, setSelectedWikiPageFromSearch] = useState<string | null>(null);
   const [settings, setSettings] = useState<FilesSettings | null>(() =>
     userId ? peekFilesSettingsCache(userId) : null,
   );
@@ -116,15 +135,32 @@ export function FilesWorkspace({
   const actionPending = useRef(false);
   const parent = folders[folders.length - 1]?.id ?? "root";
   const inWikiFolder = parent === PERSONAL_WIKI_FOLDER_ID && !trash;
-  const showRootWikiFolder =
-    parent === "root" &&
-    !trash &&
-    (!query || "personal wiki".includes(query.toLocaleLowerCase()));
   const vaultUnlocked = Boolean(userId && vaultKey && vaultOwnerToken);
   const available = Boolean(vaultUnlocked && hosting);
+  const trimmedQuery = query.trim().toLocaleLowerCase();
   const visibleEntries = entries.filter((entry) =>
-    entry.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
+    entry.name.toLocaleLowerCase().includes(trimmedQuery),
   );
+  const wikiSearchHits = useMemo(() => {
+    if (!trimmedQuery || !userId || inWikiFolder || trash) return [];
+    const overview = peekFilesWikiOverviewCache(userId);
+    if (!overview?.pages?.length) return [];
+    return overview.pages
+      .filter((page) =>
+        `${page.title} ${page.tldr ?? ""}`
+          .toLocaleLowerCase()
+          .includes(trimmedQuery),
+      )
+      .slice(0, 5);
+  }, [inWikiFolder, trash, trimmedQuery, userId]);
+  const filesSectionPointerRef = useRef(0);
+  const switchFilesSection = useCallback((value: "files" | "wiki") => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setTrash(false);
+    setSelectedWikiPageFromSearch(null);
+    setFolders(value === "wiki" ? WIKI_FOLDERS : ROOT_FOLDERS);
+  }, []);
 
   const load = useCallback(
     async (next = "") => {
@@ -517,25 +553,97 @@ export function FilesWorkspace({
                   </div>
                 </div>
               ) : null}
+              <div
+                data-testid="files-section-switcher"
+                data-top-chrome-collapse-consumer=""
+                className="sticky top-[var(--top-shell-mask-solid-height,0px)] z-20 -mx-[var(--page-inline-gutter-standard)] mb-2 bg-background px-[var(--page-inline-gutter-standard)] pb-2 pt-1 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-4 after:bg-gradient-to-b after:from-background after:to-transparent"
+              >
+                <div
+                  role="tablist"
+                  aria-label="Files sections navigation"
+                  className="relative grid h-9 w-full grid-cols-2 items-center rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0.5 left-0.5 z-0 w-[calc(50%-2px)] rounded-[8px] bg-[color:var(--app-card-surface-default-solid)] shadow-[0_1px_2px_rgba(0,0,0,0.10)] transition-transform duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none dark:bg-white/[0.13]"
+                    style={{
+                      transform: `translate3d(${inWikiFolder ? "100%" : "0%"}, 0, 0)`,
+                    }}
+                  />
+                  {(
+                    [
+                      ["files", "Files"],
+                      ["wiki", "Personal wiki"],
+                    ] as const
+                  ).map(([value, label]) => {
+                    const active = (value === "wiki") === inWikiFolder;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        disabled={busy || Boolean(edit)}
+                        onPointerDown={(event) => {
+                          if (event.button !== 0 || (event.pointerType && !event.isPrimary)) return;
+                          filesSectionPointerRef.current =
+                            typeof performance !== "undefined" ? performance.now() : Date.now();
+                          switchFilesSection(value);
+                        }}
+                        onClick={(event) => {
+                          const now =
+                            typeof performance !== "undefined" ? performance.now() : Date.now();
+                          if (
+                            event.detail > 0 &&
+                            filesSectionPointerRef.current > 0 &&
+                            now - filesSectionPointerRef.current < 450
+                          ) {
+                            return;
+                          }
+                          switchFilesSection(value);
+                        }}
+                        className={`relative z-10 flex h-full items-center justify-center rounded-[8px] px-3 text-[13px] transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] ${
+                          active
+                            ? "font-semibold text-[color:var(--app-accent)]"
+                            : "font-medium text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {!inWikiFolder ? (
               <FilesToolbar
                 folders={folders}
                 trash={trash}
                 query={query}
                 loading={loading}
                 locked={busy || Boolean(edit)}
-                blocked={Boolean(message) || inWikiFolder}
+                blocked={Boolean(message)}
+                selectMode={selectMode}
+                canSelect={visibleEntries.length > 0 && !message}
+                onToggleSelectMode={() => {
+                  setSelectMode((current) => {
+                    if (current) setSelectedIds(new Set());
+                    return !current;
+                  });
+                }}
                 onUp={goUp}
                 onFolder={(index) => {
+                  setSelectMode(false);
+                  setSelectedIds(new Set());
                   setTrash(false);
                   setFolders(folders.slice(0, index + 1));
                 }}
-                onTrash={() => setTrash(!trash)}
+                onTrash={() => {
+                  setSelectMode(false);
+                  setSelectedIds(new Set());
+                  setTrash(!trash);
+                }}
                 onSettings={() => setPanel("settings")}
                 onActivity={() => setPanel("activity")}
-                onWiki={() => {
-                  setTrash(false);
-                  setFolders(WIKI_FOLDERS);
-                }}
                 onQuery={setQuery}
                 onRefresh={() =>
                   void act(() => load(), "Files refreshed", false)
@@ -546,6 +654,7 @@ export function FilesWorkspace({
                 }}
                 onNewFolder={() => setEdit({ operation: "create", value: "" })}
               />
+              ) : null}
               <input
                 ref={input}
                 type="file"
@@ -555,7 +664,18 @@ export function FilesWorkspace({
                   const file = event.target.files?.[0];
                   event.target.value = "";
                   if (!file) return;
+                  const destinationFolderId = parent;
+                  const destinationFolderName =
+                    folders[folders.length - 1]?.name || "Files";
                   let uploadOutcome = "Upload complete";
+                  setUploadDock({
+                    name: file.name,
+                    percent: 0,
+                    state: "uploading",
+                    statusText: "Uploading…",
+                    destinationFolderId,
+                    destinationFolderName,
+                  });
                   void act(
                     async () => {
                       const signal = work.current.signal;
@@ -566,12 +686,23 @@ export function FilesWorkspace({
                           file,
                           parent,
                           (received) => {
-                            if (!signal.aborted)
-                              setProgress(
-                                file.size
-                                  ? Math.round((received / file.size) * 100)
-                                  : 100,
-                              );
+                            if (!signal.aborted) {
+                              const pct = file.size
+                                ? Math.round((received / file.size) * 100)
+                                : 100;
+                              setProgress(pct);
+                              setUploadDock({
+                                name: file.name,
+                                percent: pct,
+                                state: pct >= 100 && settings?.automatic ? "organizing" : "uploading",
+                                statusText:
+                                  pct >= 100 && settings?.automatic
+                                    ? "Organizing into library…"
+                                    : `Uploading ${pct}%`,
+                                destinationFolderId,
+                                destinationFolderName,
+                              });
+                            }
                           },
                           signal,
                           resume,
@@ -581,17 +712,35 @@ export function FilesWorkspace({
                           uploaded.size === file.size && uploaded.received === file.size) {
                           attempt?.settled("returned");
                         }
-                        if (uploaded?.organization?.state === "unconfirmed")
+                        if (uploaded?.organization?.state === "unconfirmed") {
                           uploadOutcome =
                             "Upload complete; organization could not be confirmed";
-                        else if (
+                        } else if (
                           uploaded?.organization?.state === "pending_delivery"
-                        )
+                        ) {
                           uploadOutcome =
                             "Upload complete; organization is awaiting delivery";
+                        }
+                        setUploadDock({
+                          name: file.name,
+                          percent: 100,
+                          state: "done",
+                          statusText:
+                            uploaded?.organization?.state === "pending_delivery"
+                              ? "Uploaded · organizing in background"
+                              : `Saved in ${destinationFolderName}`,
+                          destinationFolderId: uploaded?.parent || destinationFolderId,
+                          destinationFolderName,
+                        });
                       } catch (error) {
-                        // Creation may have committed before a chunk failed. Discover
-                        // that retained entry so Resume reuses its identity and bytes.
+                        setUploadDock({
+                          name: file.name,
+                          percent: progress ?? 0,
+                          state: "error",
+                          statusText: "Upload paused or failed",
+                          destinationFolderId,
+                          destinationFolderName,
+                        });
                         if (!signal.aborted)
                           await load().catch(() => undefined);
                         throw error;
@@ -604,12 +753,72 @@ export function FilesWorkspace({
                   );
                 }}
               />
-              {progress !== null ? (
-                <div role="status" className="space-y-2">
-                  <progress className="w-full" max={100} value={progress} />
-                  <p className="text-sm text-muted-foreground">
-                    Upload {progress}%
-                  </p>
+              {uploadDock ? (
+                <div
+                  role="status"
+                  data-testid="files-upload-dock"
+                  className="fixed bottom-[calc(var(--app-bottom-content-clearance,8rem)+0.5rem)] right-4 z-30 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] dark:border-white/[0.12] dark:shadow-[0_14px_36px_-8px_rgba(0,0,0,0.6)]"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <span className="mt-0.5 shrink-0">
+                      {uploadDock.state === "done" ? (
+                        <CheckCircle2 className="size-4 text-emerald-600" aria-hidden="true" />
+                      ) : uploadDock.state === "error" ? (
+                        <X className="size-4 text-destructive" aria-hidden="true" />
+                      ) : (
+                        <Loader2 className="size-4 animate-spin text-[color:var(--app-accent)]" aria-hidden="true" />
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px] font-semibold leading-4 text-foreground">
+                        {uploadDock.name}
+                      </p>
+                      <p className="mt-1 text-[11.5px] text-muted-foreground">
+                        {uploadDock.statusText}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Dismiss upload status"
+                      className="size-7 shrink-0 rounded-full"
+                      onClick={() => setUploadDock(null)}
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  </div>
+                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]">
+                    <div
+                      className="h-full w-full origin-left rounded-full bg-[color:var(--app-accent)] transition-transform duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))]"
+                      style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, uploadDock.percent / 100))})` }}
+                    />
+                  </div>
+                  {uploadDock.state === "done" && uploadDock.destinationFolderId ? (
+                    <div className="mt-2 flex justify-end">
+                      <button
+                        type="button"
+                        className="text-[12px] font-medium text-[color:var(--app-accent-deep)] hover:underline dark:text-[color:var(--app-accent-bright)]"
+                        onClick={() => {
+                          setTrash(false);
+                          if (uploadDock.destinationFolderId === "root") {
+                            setFolders(ROOT_FOLDERS);
+                          } else {
+                            setFolders([
+                              { id: "root", name: "Files" },
+                              {
+                                id: uploadDock.destinationFolderId!,
+                                name: uploadDock.destinationFolderName || "Folder",
+                              },
+                            ]);
+                          }
+                          setUploadDock(null);
+                        }}
+                      >
+                        Open {uploadDock.destinationFolderName || "folder"}
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
               {loading && !hydratingCache && entries.length === 0 && !inWikiFolder ? (
@@ -648,8 +857,11 @@ export function FilesWorkspace({
                     unavailable={!available || Boolean(message)}
                     act={act}
                     initialDocId={routeDoc}
-                    initialPageId={routePage}
+                    initialPageId={selectedWikiPageFromSearch ?? routePage}
                     onInitialSelectionConsumed={() => {
+                      if (selectedWikiPageFromSearch) {
+                        setSelectedWikiPageFromSearch(null);
+                      }
                       if (routeDoc || routePage) {
                         onInitialSelectionConsumed?.();
                       }
@@ -678,45 +890,42 @@ export function FilesWorkspace({
                     onCancel={() => setEdit(null)}
                   />
                 ) : null}
-                {showRootWikiFolder && !message && !loading ? (
-                  <div
-                    data-testid="files-personal-wiki-folder"
-                    className="flex min-w-0 items-center gap-3 px-3.5 py-3 transition-colors hover:bg-foreground/[0.025] sm:grid sm:grid-cols-[minmax(0,1fr)_6.5rem_5.75rem] sm:px-4"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <span
-                        className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.045] text-muted-foreground"
-                        aria-hidden="true"
-                      >
-                        <FolderLock className="size-[18px]" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <button
-                          type="button"
-                          className="block max-w-full truncate text-left text-[14.5px] font-semibold leading-5 text-foreground hover:underline"
-                          disabled={busy || Boolean(edit)}
-                          onClick={() => {
-                            setTrash(false);
-                            setFolders([
-                              { id: "root", name: "Files" },
-                              { id: PERSONAL_WIKI_FOLDER_ID, name: "Personal wiki" },
-                            ]);
-                          }}
-                        >
-                          Personal wiki
-                        </button>
-                        <p className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground">
-                          wiki/ · Nested domain folders and markdown files
-                        </p>
-                      </div>
+                {wikiSearchHits.length > 0 ? (
+                  <div className="bg-foreground/[0.015]" data-testid="files-wiki-search-hits">
+                    <div className="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground sm:px-4">
+                      Personal wiki matches
                     </div>
-                    <span className="hidden text-right text-[12.5px] font-medium tabular-nums text-muted-foreground sm:block">
-                      Folder
-                    </span>
-                    <span className="hidden sm:block" aria-hidden="true" />
+                    {wikiSearchHits.map((page) => (
+                      <button
+                        key={`wiki-hit:${page.pageId}`}
+                        type="button"
+                        className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-foreground/[0.03] sm:px-4"
+                        onClick={() => {
+                          setSelectedWikiPageFromSearch(page.pageId);
+                          setQuery("");
+                          setFolders(WIKI_FOLDERS);
+                        }}
+                      >
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+                          <BookOpen className="size-4" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13.5px] font-medium text-foreground">
+                            {page.title}
+                          </span>
+                          {page.tldr ? (
+                            <span className="block truncate text-[12px] text-muted-foreground">
+                              {page.tldr}
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 ) : null}
-                {visibleEntries.map((entry) => (
+                {visibleEntries.map((entry) => {
+                  const isSelected = selectedIds.has(entry.id);
+                  const rowNode = (
                   <FilesEntryRow
                     key={`${userId}:${parent}:${entry.id}`}
                     entry={entry}
@@ -755,6 +964,15 @@ export function FilesWorkspace({
                       setEdit(next);
                     }}
                     onOpen={(entryItem) => {
+                      if (selectMode) {
+                        setSelectedIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(entryItem.id)) next.delete(entryItem.id);
+                          else next.add(entryItem.id);
+                          return next;
+                        });
+                        return;
+                      }
                       if (entryItem.kind === "folder") {
                         setFolders([
                           ...folders,
@@ -784,8 +1002,9 @@ export function FilesWorkspace({
                           return;
                         }
                         const activeSignal = work.current.signal;
-                        void act(
-                          async () => {
+                        // Silent read-only open: never spam "Updating Files…" on reads.
+                        void (async () => {
+                          try {
                             const text = await FilesService.readText(
                               entryItem,
                               activeSignal,
@@ -796,10 +1015,45 @@ export function FilesWorkspace({
                               entry: entryItem,
                               text,
                             });
-                          },
-                          "Document opened",
-                          false,
-                        );
+                          } catch (error) {
+                            if (!activeSignal.aborted) {
+                              morphyToast.error(
+                                error instanceof FilesLocalError
+                                  ? error.message
+                                  : "Could not open document.",
+                              );
+                            }
+                          }
+                        })();
+                        return;
+                      }
+                      const mediaKind =
+                        entryItem.kind === "file" && entryItem.state === "ready"
+                          ? classifyMediaPreviewKind(entryItem.name)
+                          : null;
+                      if (mediaKind && typeof FilesService.readBytes === "function") {
+                        const activeSignal = work.current.signal;
+                        void (async () => {
+                          try {
+                            const maxBytes =
+                              mediaKind === "video" ? 32 * 1024 * 1024 : 16 * 1024 * 1024;
+                            const bytes = await FilesService.readBytes(
+                              entryItem,
+                              activeSignal,
+                              maxBytes,
+                            );
+                            activeSignal.throwIfAborted();
+                            setMediaPreview({ entry: entryItem, kind: mediaKind, bytes });
+                          } catch (error) {
+                            if (!activeSignal.aborted) {
+                              morphyToast.error(
+                                error instanceof FilesLocalError
+                                  ? error.message
+                                  : "Could not preview file.",
+                              );
+                            }
+                          }
+                        })();
                       }
                     }}
                     onResume={(file) => {
@@ -807,11 +1061,39 @@ export function FilesWorkspace({
                       input.current?.click();
                     }}
                   />
-                ))}
-                {!visibleEntries.length && !showRootWikiFolder && !message && !loading ? (
+                  );
+                  if (!selectMode) return rowNode;
+                  return (
+                    <div
+                      key={`sel:${userId}:${parent}:${entry.id}`}
+                      className="flex min-w-0 items-center"
+                    >
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        aria-label={`Select ${entry.name}`}
+                        onClick={() => {
+                          setSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(entry.id)) next.delete(entry.id);
+                            else next.add(entry.id);
+                            return next;
+                          });
+                        }}
+                        className="ml-3 flex size-6 shrink-0 items-center justify-center rounded-full border border-[color:var(--app-card-border-standard)] transition-colors data-[selected=true]:border-[color:var(--app-accent)] data-[selected=true]:bg-[color:var(--app-accent)] data-[selected=true]:text-white"
+                        data-selected={isSelected ? "true" : undefined}
+                      >
+                        {isSelected ? <Check className="size-3.5" aria-hidden="true" /> : null}
+                      </button>
+                      <div className="min-w-0 flex-1">{rowNode}</div>
+                    </div>
+                  );
+                })}
+                {!visibleEntries.length && !wikiSearchHits.length && !message && !loading ? (
                   <p className="p-6 text-sm text-muted-foreground">
                     {query
-                      ? "No matches on this page. Load more files to search another page."
+                      ? "No matching files or wiki notes found."
                       : trash
                         ? "No trashed files in this folder."
                         : "Upload a file or create your first folder."}
@@ -819,6 +1101,57 @@ export function FilesWorkspace({
                 ) : null}
               </div>
               )}
+              {selectMode && selectedIds.size > 0 && !inWikiFolder ? (
+                <div
+                  data-testid="files-bulk-action-bar"
+                  className="sticky bottom-[calc(var(--app-bottom-content-clearance,8rem)+0.5rem)] z-20 flex items-center justify-between gap-3 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-4 py-2.5 shadow-[0_8px_24px_-8px_rgba(15,23,42,0.16)]"
+                >
+                  <span className="text-[13px] font-semibold tabular-nums text-foreground">
+                    {selectedIds.size} selected
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="compact"
+                      disabled={busy}
+                      onClick={() => {
+                        setSelectedIds(new Set());
+                        setSelectMode(false);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="compact"
+                      disabled={busy}
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => {
+                        const targets = entries.filter((item) => selectedIds.has(item.id));
+                        if (!targets.length) return;
+                        const op = trash ? "restore" : "trash";
+                        void act(
+                          async () => {
+                            for (const item of targets) {
+                              await FilesService.mutate(item, op, {}, work.current.signal);
+                            }
+                            setSelectedIds(new Set());
+                            setSelectMode(false);
+                          },
+                          op === "trash"
+                            ? `Moved ${targets.length} item${targets.length === 1 ? "" : "s"} to Trash`
+                            : `Restored ${targets.length} item${targets.length === 1 ? "" : "s"}`,
+                        );
+                      }}
+                    >
+                      <Trash2 className="mr-1.5 size-3.5" aria-hidden="true" />
+                      {trash ? "Restore" : "Trash"}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
               {cursor ? (
                 <Button
                   variant="outline"
@@ -867,6 +1200,13 @@ export function FilesWorkspace({
           busy={busy}
           initialMode="preview"
           onClose={() => setPreviewTarget(null)}
+        />
+        <FilesMediaPreviewSheet
+          target={available ? mediaPreview : null}
+          onClose={() => setMediaPreview(null)}
+          onDownload={(entryItem) => {
+            void FilesService.download(entryItem, work.current.signal).catch(() => undefined);
+          }}
         />
       </AppPageContentRegion>
     </AppPageShell>

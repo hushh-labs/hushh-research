@@ -15,7 +15,7 @@ export function PuppyControlRibbon({ children, accessory }: {
 }) {
   return (
     <div role="group" aria-label="Puppy controls" data-puppy-controls
-      className={`mx-auto ${BOTTOM_CHROME_COLUMN_CLASSNAME} grid min-h-14 min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] content-center items-start gap-2 border-b border-border/40 py-1`}>
+      className={`mx-auto ${BOTTOM_CHROME_COLUMN_CLASSNAME} grid min-h-11 min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-2 py-0.5`}>
       <div className="flex min-w-0 flex-1 items-center">{children}</div>
       {accessory ? <div className="contents">{accessory}</div> : null}
     </div>
@@ -28,8 +28,8 @@ export const PuppyMachineTrigger = forwardRef<HTMLButtonElement, ComponentProps<
   function PuppyMachineTrigger(props, ref) {
     return (
       <ShellActionSurface {...props} ref={ref} type="button" variant="pill"
-        title="Resources and scheduled work" className="h-11 px-3 text-xs font-medium sm:px-3 sm:text-sm">
-        <Cpu className="size-4 shrink-0" aria-hidden />
+        title="Resources and scheduled work" className="h-9 px-2.5 text-xs font-medium sm:px-3">
+        <Cpu className="size-3.5 shrink-0" aria-hidden />
         {PUPPY_MACHINE_LABEL}
       </ShellActionSurface>
     );

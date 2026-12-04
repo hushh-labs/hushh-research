@@ -266,7 +266,7 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
     </SettingsGroup>
     {handoff && <GoogleConnectorPhoneHandoff handoff={handoff} />}
     {message && <p role="status" className="px-1 text-xs text-muted-foreground">{message}</p>}
-    {handoff && <Button variant="outline" size="compact" onClick={() => void refresh({ force: true })}>Check connection</Button>}
+    {handoff && <Button variant="outline" size="compact" onClick={() => void refresh({ force: true })}>Refresh</Button>}
     {transitionDialog}
   </section>;
 }

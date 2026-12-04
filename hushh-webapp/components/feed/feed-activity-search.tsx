@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useRouter } from "next/navigation";
-import { X, CalendarDays } from "@/components/icons";
+import { Search, X, CalendarDays } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
@@ -64,6 +64,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     const [financeItems, setFinanceItems] = useState(initial?.financeItems);
     const [driveCount, setDriveCount] = useState<number | null>(null);
     const scrollFrame = useRef<number | null>(null);
+    const inputRef = useRef<HTMLInputElement | null>(null);
     const financeScrollRestored = useRef(false);
     const restoreScroll = useCallback(() => {
         if (!initial?.scrollTop)
@@ -115,7 +116,12 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
         setFinanceCount(0);
         onModeChange(false);
     }, [onModeChange]);
-    const activate = useCallback(() => { onModeChange(true); immediate.current = true; setOpen(true); }, [onModeChange]);
+    const activate = useCallback(() => {
+        onModeChange(true);
+        immediate.current = true;
+        setOpen(true);
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    }, [onModeChange]);
     useEffect(() => { window.addEventListener(FEED_SEARCH_OPEN_EVENT, activate); window.addEventListener(FEED_SEARCH_RESET_EVENT, clear); return () => { window.removeEventListener(FEED_SEARCH_OPEN_EVENT, activate); window.removeEventListener(FEED_SEARCH_RESET_EVENT, clear); }; }, [activate, clear]);
     useLayoutEffect(() => {
         restoreScroll();
@@ -243,16 +249,84 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     }
     const showFinance = !named && (!scope || scope === "finance" || scope === "advisor");
     const showFiles = Boolean(query.trim() && submitted?.query === query && (!scope || scope === "drive"));
+    const stickySearchBar = (
+      <div
+        data-testid="feed-sticky-search"
+        data-top-chrome-collapse-consumer=""
+        className="sticky top-[var(--top-shell-mask-solid-height,0px)] z-20 -mx-[var(--page-inline-gutter-standard)] mb-2 bg-background px-[var(--page-inline-gutter-standard)] pb-2.5 pt-1 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-5 after:bg-gradient-to-b after:from-background after:to-transparent"
+      >
+        <form
+          role="search"
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            if (!open) activate();
+            submitCurrent();
+          }}
+          className="flex min-w-0 items-center gap-2"
+        >
+          <div className="relative min-w-0 flex-1">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              ref={inputRef}
+              inputMode="search"
+              enterKeyHint="search"
+              aria-label="Search Feed"
+              placeholder="Search Feed"
+              value={query}
+              maxLength={120}
+              onFocus={() => {
+                if (!open && (query || scope || from || through)) {
+                  activate();
+                }
+              }}
+              onChange={event => {
+                const next = event.target.value;
+                if (!open && next.trim().length > 0) {
+                  onModeChange(true);
+                  setOpen(true);
+                }
+                changeQuery(next);
+              }}
+              className="h-10 min-w-0 w-full rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:h-9 sm:text-[14px] [&::-webkit-search-cancel-button]:appearance-none"
+              data-voice-control-id="feed.search.query"
+            />
+          </div>
+          {open ? (
+            <>
+              <select
+                aria-label="Agent scope"
+                value={scope}
+                onChange={event => selectScope(event.target.value)}
+                className="h-10 min-w-0 max-w-[136px] rounded-full border border-[color:var(--app-card-border-standard)] bg-background px-2.5 text-sm sm:h-9"
+                data-voice-control-id="feed.search.scope"
+              >
+                <option value="">All agents</option>
+                {availableFeedScopes.map(([id, item]) => (
+                  <option key={id} value={id}>{item.label}</option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Close search"
+                onClick={clear}
+                className="size-9 shrink-0 rounded-full"
+              >
+                <X className="size-4" />
+              </Button>
+            </>
+          ) : null}
+        </form>
+      </div>
+    );
     if (!open)
-        return null;
+        return stickySearchBar;
     return <section aria-label="Search activity" className="space-y-3 pb-3">
-    <form role="search" onSubmit={(event: FormEvent) => { event.preventDefault(); submitCurrent(); }} className="flex min-w-0 items-center gap-2">
-      <Input autoFocus aria-label="Search Feed" placeholder="Search Feed" value={query} maxLength={120} onChange={event => changeQuery(event.target.value)} className="min-w-0 flex-1" data-voice-control-id="feed.search.query"/>
-      <select aria-label="Agent scope" value={scope} onChange={event => selectScope(event.target.value)} className="h-11 min-w-0 max-w-[142px] rounded-[var(--app-input-radius)] border bg-background px-2 text-sm" data-voice-control-id="feed.search.scope">
-        <option value="">All agents</option>{availableFeedScopes.map(([id, item]) => <option key={id} value={id}>{item.label}</option>)}
-      </select>
-      <Button type="button" variant="ghost" size="icon" aria-label="Close search" onClick={clear}><X className="size-5"/></Button>
-    </form>
+    {stickySearchBar}
     <div className="flex items-center gap-2">
       {scope ? <Button variant="ghost" className="min-h-11 px-2 text-xs" onClick={() => selectScope("")} aria-label={`Remove ${feedScopeLabel(scope)} scope`}>{feedScopeLabel(scope)} ×</Button> : null}
       {query ? <Button variant="ghost" className="min-h-11 px-2 text-xs" onClick={() => changeQuery("")}>Clear search</Button> : null}

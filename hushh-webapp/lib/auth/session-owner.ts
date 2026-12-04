@@ -81,6 +81,57 @@ export function getAuthSessionGeneration(): number | null {
   return typeof window === "undefined" ? null : browserGeneration;
 }
 
+export const PRIOR_AUTH_SESSION_HINT_KEY = "hushh.auth.session_hint.v1";
+const BOOT_GUEST_ENTRY_ATTR = "data-boot-guest-entry";
+const BOOT_RETURNING_ENTRY_ATTR = "data-boot-returning-entry";
+
+export function syncPriorWebAuthSessionHint(hasSession: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (hasSession) {
+      window.localStorage.setItem(PRIOR_AUTH_SESSION_HINT_KEY, "1");
+      document.documentElement.removeAttribute(BOOT_GUEST_ENTRY_ATTR);
+    } else {
+      window.localStorage.removeItem(PRIOR_AUTH_SESSION_HINT_KEY);
+      document.documentElement.removeAttribute(BOOT_RETURNING_ENTRY_ATTR);
+    }
+  } catch {
+    // Restricted browser storage must never block auth publication.
+  }
+}
+
+/**
+ * Boolean-only, zero-PII hint indicating whether this browser is likely
+ * restoring an existing signed-in session (or running inside a native shell
+ * whose OS splash hands off into the boot surface). Never stores user IDs,
+ * emails, or tokens; authoritative access still comes exclusively from auth.
+ */
+export function hasPriorWebAuthSessionHint(): boolean {
+  if (typeof window === "undefined") return false;
+  if (browserUserId !== null || browserFirebaseUid !== null) return true;
+  const root = document.documentElement;
+  if (
+    root.classList.contains("native-ios") ||
+    root.classList.contains("native-android")
+  ) {
+    return true;
+  }
+  try {
+    if (window.localStorage.getItem(PRIOR_AUTH_SESSION_HINT_KEY) === "1") {
+      return true;
+    }
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith("firebase:authUser:")) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function publishValidatedAuthSessionOwner(userId: string | null): void {
   if (typeof window === "undefined") return;
   const normalizedUserId = String(userId || "").trim() || null;
@@ -160,4 +211,25 @@ export function isValidatedAuthSessionOwnerCurrent(
     browserUserId === snapshot.userId &&
     browserGeneration === snapshot.generation
   );
+}
+
+/**
+ * Verifies the active Firebase UID against a validated session principal.
+ *
+ * On web, the Firebase JS SDK owns `auth.currentUser`, so a missing UID always
+ * fails closed. On Capacitor iOS/Android, Firebase Auth lives inside the native
+ * SDK and `auth.currentUser` is routinely `null` throughout a valid signed-in
+ * session; when `initialJsFirebaseUid` was absent at start, callers rely on the
+ * validated `browserPrincipal` generation fence instead of falsely emitting
+ * `POD_OWNER_CHANGED`. If JS auth *was* populated at start and disappears later,
+ * this still fails closed immediately.
+ */
+export function matchesValidatedFirebaseIdentity(
+  expectedFirebaseUid: string | null | undefined,
+  liveJsFirebaseUid: string | null | undefined,
+  options: { isNative: boolean; initialJsFirebaseUid?: string | null },
+): boolean {
+  if (!expectedFirebaseUid) return false;
+  if (liveJsFirebaseUid) return liveJsFirebaseUid === expectedFirebaseUid;
+  return options.isNative && !options.initialJsFirebaseUid;
 }

@@ -4,19 +4,50 @@ import * as React from "react"
 import { Popover as PopoverPrimitive } from "radix-ui"
 
 import { useTypographyScope } from "@/lib/morphy-ux/ui/typography-scope"
+import { useSwipeToDismiss, type SwipeDismissDirection } from "@/lib/motion/use-swipe-to-dismiss"
 import { cn } from "@/lib/utils"
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation"
 import { useNativeOverlayCollisionPadding } from "@/lib/capacitor/native-presentation-regions"
 
 const ModalPopoverContext = React.createContext(false)
+const PopoverDismissContext = React.createContext<(() => void) | null>(null)
 
 function Popover({
   modal = false,
+  open: controlledOpen,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false)
+  const isControlled = typeof controlledOpen === "boolean"
+  const open = isControlled ? controlledOpen : uncontrolledOpen
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (!isControlled) {
+        setUncontrolledOpen(nextOpen)
+      }
+      onOpenChange?.(nextOpen)
+    },
+    [isControlled, onOpenChange],
+  )
+
+  const dismiss = React.useCallback(() => {
+    handleOpenChange(false)
+  }, [handleOpenChange])
+
   return (
     <ModalPopoverContext.Provider value={modal}>
-      <PopoverPrimitive.Root data-slot="popover" modal={modal} {...props} />
+      <PopoverDismissContext.Provider value={dismiss}>
+        <PopoverPrimitive.Root
+          data-slot="popover"
+          modal={modal}
+          open={open}
+          onOpenChange={handleOpenChange}
+          {...props}
+        />
+      </PopoverDismissContext.Provider>
     </ModalPopoverContext.Provider>
   )
 }
@@ -36,6 +67,12 @@ function PopoverContent({
   sideOffset = 4,
   withBackdrop,
   collisionPadding,
+  swipeToDismiss = true,
+  swipeDirection,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content> & {
   /**
@@ -43,13 +80,22 @@ function PopoverContent({
    * flat. Override only when the interaction deliberately differs.
    */
   withBackdrop?: boolean
+  /** Enable real-time 1:1 120fps GPU swipe-to-dismiss along the popover's anchor axis. */
+  swipeToDismiss?: boolean
+  swipeDirection?: SwipeDismissDirection
 }) {
   const typographyScope = useTypographyScope()
   const modal = React.useContext(ModalPopoverContext)
+  const dismiss = React.useContext(PopoverDismissContext)
   const showBackdrop = withBackdrop ?? modal
   const overlayRef = useNativeNavigationOverlayRef<HTMLDivElement>()
   const contentRef = useNativeNavigationOverlayRef<HTMLDivElement>(ref)
   const nativePadding = useNativeOverlayCollisionPadding(collisionPadding)
+  const swipeHandlers = useSwipeToDismiss<HTMLDivElement>({
+    enabled: swipeToDismiss && dismiss !== null,
+    direction: swipeDirection,
+    onDismiss: () => dismiss?.(),
+  })
   return (
     <>
       {/* Each portal needs a DOM-backed child so Radix Presence can observe
@@ -72,6 +118,22 @@ function PopoverContent({
           align={align}
           sideOffset={sideOffset}
           collisionPadding={nativePadding}
+          onPointerDown={(event) => {
+            onPointerDown?.(event)
+            if (!event.defaultPrevented) swipeHandlers.onPointerDown(event)
+          }}
+          onPointerMove={(event) => {
+            onPointerMove?.(event)
+            swipeHandlers.onPointerMove(event)
+          }}
+          onPointerUp={(event) => {
+            onPointerUp?.(event)
+            swipeHandlers.onPointerUp(event)
+          }}
+          onPointerCancel={(event) => {
+            onPointerCancel?.(event)
+            swipeHandlers.onPointerCancel(event)
+          }}
           className={cn(
             typographyScope,
             "bg-popover text-popover-foreground transform-gpu data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:zoom-in-[0.97] data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 data-[side=bottom]:data-[state=closed]:slide-out-to-top-1 data-[side=left]:data-[state=closed]:slide-out-to-right-1 data-[side=right]:data-[state=closed]:slide-out-to-left-1 data-[side=top]:data-[state=closed]:slide-out-to-bottom-1 data-[state=open]:duration-(--motion-popover-enter-duration) data-[state=closed]:duration-(--motion-popover-exit-duration) data-[state=open]:ease-(--motion-curve-enter) data-[state=closed]:ease-(--motion-curve-exit) motion-reduce:animate-none z-(--z-transient) max-h-[min(82dvh,var(--radix-popover-content-available-height,44rem))] w-80 origin-(--radix-popover-content-transform-origin) overflow-y-auto overscroll-contain rounded-xl border border-[color:var(--app-separator)] p-4 shadow-lg outline-hidden",

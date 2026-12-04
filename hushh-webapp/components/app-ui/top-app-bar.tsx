@@ -21,11 +21,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import { TopBarRouteAccessoryHost } from "./top-bar-route-accessory";
 import { visitFeedSearchRoute } from "@/lib/feed/feed-search-memory";
-import { openFeedSearch } from "@/lib/feed/feed-search-events";
 import { OnboardingRouteActions } from "@/components/onboarding/onboarding-route-actions";
 import { useNativePresentationRegions } from "@/lib/capacitor/native-presentation-regions";
 import {
-  Search,
   BriefcaseBusiness,
   Code2,
   AccentedKeyIcon,
@@ -1268,7 +1266,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       <OnboardingRouteActions key={userId ?? "signed-out"} />
                     ) : (
                       <>
-                        {pathname === "/one/feed" && !["funding_event", "statement_id", "institution_id", "analysis_id"].some(key => searchParams?.has(key)) ? <ShellActionSurface variant="icon" aria-label="Search Feed" data-voice-control-id="feed.search.open" onClick={openFeedSearch}><Search className="h-5 w-5" /></ShellActionSurface> : null}
+                        {/* Feed owns a sticky top search bar inline above the rolling list (26.12.2). */}
                         {showVaultUnlockAction ? (
                           <ShellActionSurface
                             variant="icon"

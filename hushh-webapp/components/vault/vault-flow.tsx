@@ -608,12 +608,16 @@ function OwnerVaultFlow({
     showVaultKeyAlternative ||
     showPasskeyFallbackAlternative ||
     (showRecoveryAlternative && !onSignOut);
-  const finalizeUnlock = useCallback(async (decryptedKey: string, attempt: VaultUnlockAttempt): Promise<boolean> => {
+  const finalizeUnlock = useCallback(async (
+    decryptedKey: string,
+    attempt: VaultUnlockAttempt,
+    prefetchedTokenPromise?: Promise<{ token: string; expiresAt: number }>,
+  ): Promise<boolean> => {
     if (!isCurrentAttempt(attempt)) {
       return false;
     }
     try {
-      const { token, expiresAt } = await VaultService.getOrIssueVaultOwnerToken(ownerId);
+      const { token, expiresAt } = await (prefetchedTokenPromise ?? VaultService.getOrIssueVaultOwnerToken(ownerId));
       if (!isCurrentAttempt(attempt)) {
         return false;
       }
@@ -945,18 +949,30 @@ function OwnerVaultFlow({
     setIsUnlocking(true);
     try {
       setError(null);
-      // An unlock decision must never run against a cached, possibly stale
-      // wrapper: force a fresh read so a passphrase change elsewhere cannot
-      // make a correct current passphrase look wrong.
-      const vaultData = await VaultService.getVaultState(ownerId, { forceFresh: true });
-      const decryptedKey = await VaultService.unlockWithMethod({
+      // Try the warm vault snapshot first to avoid paying a redundant serial
+      // round-trip on happy-path unlock; on mismatch, fall back to a forced
+      // fresh fetch so a passphrase rotated on another device always works.
+      let vaultData = await VaultService.getVaultState(ownerId);
+      let decryptedKey = await VaultService.unlockWithMethod({
         state: vaultData,
         method: "passphrase",
         secretMaterial: passphraseValue,
       });
+      if (!decryptedKey) {
+        vaultData = await VaultService.getVaultState(ownerId, { forceFresh: true });
+        decryptedKey = await VaultService.unlockWithMethod({
+          state: vaultData,
+          method: "passphrase",
+          secretMaterial: passphraseValue,
+        });
+      }
 
       if (decryptedKey) {
         if (!isCurrentAttempt(attempt)) return;
+        // Overlap owner-token issuance with optional capability discovery so
+        // unlock completes in one RTT instead of two sequential waits.
+        const ownerTokenPromise = VaultService.getOrIssueVaultOwnerToken(ownerId);
+        ownerTokenPromise.catch(() => undefined);
         trackEvent("vault_unlock_result", { method: "passphrase", result: "success" });
         if (enableGeneratedDefault) {
           try {
@@ -994,7 +1010,7 @@ function OwnerVaultFlow({
             if (!isCurrentAttempt(attempt)) return;
           }
         }
-        await finalizeUnlock(decryptedKey, attempt);
+        await finalizeUnlock(decryptedKey, attempt, ownerTokenPromise);
       } else {
         if (!isCurrentAttempt(attempt)) return;
         trackEvent("vault_unlock_result", {
@@ -2026,6 +2042,7 @@ function OwnerVaultFlow({
 
     return (
       <HushhLoader
+        stage="vault"
         label={
           isRestoringSession
             ? "Restoring your session…"

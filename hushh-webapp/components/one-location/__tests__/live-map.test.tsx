@@ -46,31 +46,34 @@ afterEach(() => {
 });
 
 describe("LiveMap", () => {
-  it("falls back to the iframe embed when Maps is not ready", () => {
+  it("falls back to the native interactive fallback card when Maps is not ready", () => {
     mockStatus.current = "error";
     render(<LiveMap point={point} />);
-    const iframe = screen.getByTitle(
-      "Live location map preview",
-    ) as HTMLIFrameElement;
-    expect(iframe.src).toContain("output=embed");
-    expect(iframe.src).toContain(encodeURIComponent("12.971600,77.594600"));
+    const fallback = screen.getByTitle("Live location map preview");
+    expect(fallback).toHaveAttribute("data-testid", "live-map-fallback");
+    expect(fallback).toHaveAttribute("data-map-query", "12.971600,77.594600");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    const externalLink = screen.getByRole("link", { name: "Open in Maps" });
+    expect(externalLink.getAttribute("href")).toContain(
+      encodeURIComponent("12.971600,77.594600"),
+    );
   });
 
-  it("keeps the iframe centered until the point moves past the recenter threshold", () => {
+  it("keeps the fallback coordinates centered until the point moves past the recenter threshold", () => {
     mockStatus.current = "error";
-    const iframeSrc = () =>
-      (screen.getByTitle("Live location map preview") as HTMLIFrameElement).src;
+    const externalHref = () =>
+      screen.getByRole("link", { name: "Open in Maps" }).getAttribute("href") ?? "";
 
     const { rerender } = render(<LiveMap point={point} />);
-    expect(iframeSrc()).toContain(encodeURIComponent("12.971600,77.594600"));
+    expect(externalHref()).toContain(encodeURIComponent("12.971600,77.594600"));
 
-    // ~11 m north — below the 50 m threshold, embed stays put (no reload).
+    // ~11 m north — below the 50 m threshold, fallback coordinates stay put.
     rerender(<LiveMap point={{ ...point, latitude: 12.9717 }} />);
-    expect(iframeSrc()).toContain(encodeURIComponent("12.971600,77.594600"));
+    expect(externalHref()).toContain(encodeURIComponent("12.971600,77.594600"));
 
-    // ~111 m north — past the threshold, embed recenters.
+    // ~111 m north — past the threshold, fallback recenters.
     rerender(<LiveMap point={{ ...point, latitude: 12.9726 }} />);
-    expect(iframeSrc()).toContain(encodeURIComponent("12.972600,77.594600"));
+    expect(externalHref()).toContain(encodeURIComponent("12.972600,77.594600"));
   });
 
   it("creates an interactive map + marker when ready", () => {
@@ -235,11 +238,11 @@ describe("LiveMap", () => {
     });
   });
 
-  it("applies a dark filter to the iframe fallback so it cannot glow white", () => {
+  it("uses dark-mode surface styling on the fallback card so it cannot glow white", () => {
     mockStatus.current = "error";
     render(<LiveMap point={point} />);
-    const iframe = screen.getByTitle("Live location map preview");
-    expect(iframe.className).toContain("dark:[filter:");
+    const fallback = screen.getByTitle("Live location map preview");
+    expect(fallback.className).toContain("dark:bg-muted/");
   });
 
   describe("marker animation", () => {

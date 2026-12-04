@@ -199,16 +199,16 @@ export function SegmentedControl({
       {isSliding ? (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 inset-y-1 rounded-full bg-black/[0.045] ring-1 ring-inset ring-black/[0.05] dark:bg-white/[0.07] dark:ring-white/[0.08]"
+          className="pointer-events-none absolute inset-x-0 inset-y-1 rounded-full bg-black/[0.05] ring-1 ring-inset ring-black/[0.06] dark:bg-white/[0.08] dark:ring-white/[0.09]"
         />
       ) : null}
       {isSliding && activeIndex >= 0 ? (
         <span
           aria-hidden="true"
           data-slot="segmented-selection"
-          className="pointer-events-none absolute inset-y-[7px] left-[3px] rounded-full bg-white shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:bg-white/[0.16] dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.38),inset_0_0.5px_0_rgba(255,255,255,0.12)]"
+          className="pointer-events-none absolute inset-y-[6px] left-[2px] rounded-full bg-white shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] will-change-transform transition-transform duration-[200ms] ease-(--motion-curve-enter) motion-reduce:transition-none dark:bg-white/[0.17] dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.38),inset_0_0.5px_0_rgba(255,255,255,0.12)]"
           style={{
-            width: `calc((100% - 6px) / ${options.length})`,
+            width: `calc((100% - 4px) / ${options.length})`,
             transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
           }}
         />
@@ -233,15 +233,28 @@ export function SegmentedControl({
             // move within it.
             tabIndex={!disabled && index === focusIndex ? 0 : -1}
             onKeyDown={(event) => handleKeyDown(event, index)}
-            onClick={() => moveTo(index)}
+            onPointerDown={(event) => {
+              if (disabled) return;
+              if (event.pointerType === "mouse" && event.button !== 0) return;
+              if (event.button > 0) return;
+              event.currentTarget.dataset.pointerActivatedAt = String(Date.now());
+              moveTo(index);
+            }}
+            onClick={(event) => {
+              const last = Number(event.currentTarget.dataset.pointerActivatedAt ?? "0");
+              if (event.detail > 0 && last > 0 && Date.now() - last < 450) {
+                return;
+              }
+              moveTo(index);
+            }}
             className={cn(
               // Base styles
               "group/segment relative flex items-center justify-center rounded-full select-none",
               isSliding ? "gap-1" : "gap-1.5",
               // Critically damped color/shadow transitions; Dual-Envelope keeps
-              // the 44pt hit area on `sliding` while clipping paint & ripples
-              // strictly inside the 30pt inner capsule (`inset-y-[7px]`).
-              "transition-[color,background-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
+              // the 44pt hit area on `sliding` while painting the balanced 36pt
+              // optical track (`inset-y-1`) and 32pt inner capsule (`inset-y-[6px]`).
+              "transition-[color,background-color,box-shadow] duration-[160ms] ease-(--motion-curve-enter)",
               isSliding ? "z-10 h-full min-w-0 overflow-visible px-0.5 focus-visible:outline-none" : config.segment,
               !isSliding && "overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
               "font-normal tracking-tight",

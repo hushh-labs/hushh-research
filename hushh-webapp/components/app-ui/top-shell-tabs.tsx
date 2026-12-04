@@ -113,6 +113,7 @@ export function TopShellTabs({
   const shouldResetScrollOnSelection = tabSet.id === "finance";
 
   const textRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const lastPointerActivateAtRef = useRef(0);
   // The underline arm is a full-cell bar scaled on X to the label's width, so
   // a tab change animates on the compositor instead of relayouting the strip
   // through a width transition. Measured before paint so the first frame
@@ -263,7 +264,6 @@ export function TopShellTabs({
               // side by side.
               "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
-          tabSet.id === "consent" && "h-12",
         )}
         role="tablist"
       >
@@ -295,7 +295,25 @@ export function TopShellTabs({
                 tabSet.id === "calendar" && "px-1 sm:px-3",
                 tabSet.id === "connect-views" && "px-1 text-[11.5px] tracking-[-0.015em] sm:px-3 sm:text-[13px] sm:tracking-normal",
               )}
-              onClick={() => selectIndex(index, false)}
+              onPointerDown={(event) => {
+                if (disabled || event.button !== 0 || (event.pointerType && !event.isPrimary)) {
+                  return;
+                }
+                lastPointerActivateAtRef.current =
+                  typeof performance !== "undefined" ? performance.now() : Date.now();
+                selectIndex(index, false);
+              }}
+              onClick={(event) => {
+                const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+                if (
+                  event.detail > 0 &&
+                  lastPointerActivateAtRef.current > 0 &&
+                  now - lastPointerActivateAtRef.current < 450
+                ) {
+                  return;
+                }
+                selectIndex(index, false);
+              }}
               onKeyDown={(event) => {
                 let nextIndex: number | null = null;
                 if (event.key === "ArrowRight") {
@@ -363,7 +381,7 @@ export function TopShellTabs({
               // second animation chasing the first, retargeted every frame.
               tabSwipeState.pagerOwned
                 ? "transition-none"
-                : "transition-transform duration-[150ms] ease-[cubic-bezier(0.32,0.72,0,1)]",
+                : "transition-transform duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))]",
             )}
             style={{
               transform: indicatorTransform,

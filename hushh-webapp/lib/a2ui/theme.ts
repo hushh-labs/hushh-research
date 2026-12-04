@@ -103,7 +103,7 @@ export function resolveMorphySurfaceTone(
 export function resolveSurfaceToneClass(tone: A2uiSurfaceTone | undefined): string {
   switch (tone) {
     case "glass":
-      return "bg-[color:var(--app-card-surface-hero)] backdrop-blur-md";
+      return "border-[color:var(--app-accent)]/20 bg-[linear-gradient(180deg,color-mix(in_srgb,var(--app-accent)_6%,var(--app-card-surface-hero)),var(--app-card-surface-hero))] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))]";
     case "inset":
       return "bg-[color:var(--app-card-surface-compact)] shadow-none";
     default:
@@ -116,25 +116,25 @@ export function resolveCapabilityStripeClass(
 ): string {
   switch (accent) {
     case "finance":
-      return "border-l-2 border-l-emerald-500/70";
+      return "border-t-2 border-t-emerald-500/60 bg-[linear-gradient(180deg,rgb(16_185_129/0.045),transparent_36%)]";
     case "ria":
-      return "border-l-2 border-l-violet-500/70";
+      return "border-t-2 border-t-violet-500/60 bg-[linear-gradient(180deg,rgb(139_92_246/0.045),transparent_36%)]";
     case "consent":
-      return "border-l-2 border-l-orange-500/70";
+      return "border-t-2 border-t-orange-500/60 bg-[linear-gradient(180deg,rgb(249_115_22/0.045),transparent_36%)]";
     case "mail":
-      return "border-l-2 border-l-rose-500/70";
+      return "border-t-2 border-t-rose-500/60 bg-[linear-gradient(180deg,rgb(244_63_94/0.045),transparent_36%)]";
     case "calendar":
-      return "border-l-2 border-l-sky-500/70";
+      return "border-t-2 border-t-sky-500/60 bg-[linear-gradient(180deg,rgb(14_165_233/0.045),transparent_36%)]";
     case "wallet":
-      return "border-l-2 border-l-amber-500/70";
+      return "border-t-2 border-t-amber-500/60 bg-[linear-gradient(180deg,rgb(245_158_11/0.045),transparent_36%)]";
     case "location":
-      return "border-l-2 border-l-[color:var(--app-accent)]";
+      return "border-t-2 border-t-[color:var(--app-accent)]/70 bg-[linear-gradient(180deg,color-mix(in_srgb,var(--app-accent)_6%,transparent),transparent_36%)]";
     case "pkm":
-      return "border-l-2 border-l-indigo-500/70";
+      return "border-t-2 border-t-indigo-500/60 bg-[linear-gradient(180deg,rgb(99_102_241/0.045),transparent_36%)]";
     case "marketplace":
-      return "border-l-2 border-l-emerald-600/70";
+      return "border-t-2 border-t-emerald-600/60 bg-[linear-gradient(180deg,rgb(5_150_105/0.045),transparent_36%)]";
     case "browser":
-      return "border-l-2 border-l-cyan-500/70";
+      return "border-t-2 border-t-cyan-500/60 bg-[linear-gradient(180deg,rgb(6_182_212/0.045),transparent_36%)]";
     case "neutral":
     default:
       return "";
