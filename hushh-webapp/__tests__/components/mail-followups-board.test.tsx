@@ -82,6 +82,49 @@ describe("Follow-ups board", () => {
     expect(onEvidence).toHaveBeenCalledOnce();
   });
 
+  it("lets the Done list be swiped: remove takes a conversation out, keep leaves it as it was", async () => {
+    const onRemoveDone = vi.fn().mockResolvedValue(undefined);
+    const handlers = { onTrack: vi.fn(), onEvidence: vi.fn(), onAction: vi.fn(), onDraft: vi.fn() };
+    render(<MailFollowupsBoard tasks={tasks} mailboxes={[box]} {...handlers} onRemoveDone={onRemoveDone} />);
+    fireEvent.click(screen.getByRole("button", { name: "View Done conversations" }));
+    const dialog = screen.getByRole("dialog", { name: "Done" });
+    const row = within(dialog).getByRole("button", { name: "Send the pricing sheet" });
+    const swipe = (from: number, to: number, id: number) => {
+      const fire = (type: string, x: number) => {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 60 });
+        Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: "touch" }, isPrimary: { value: true } });
+        fireEvent(row, event);
+      };
+      fire("pointerdown", from);
+      fire("pointermove", to);
+      fire("pointerup", to);
+    };
+    // Keep: nothing is removed, and the row is still in the list.
+    swipe(100, 200, 1);
+    expect(onRemoveDone).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("button", { name: "Send the pricing sheet" })).toBeVisible();
+    // Remove: the board hands the task to its owner and does not open it.
+    swipe(200, 100, 2);
+    await vi.waitFor(() => expect(onRemoveDone).toHaveBeenCalledOnce());
+    expect(onRemoveDone).toHaveBeenCalledWith(tasks[2]);
+    expect(handlers.onEvidence).not.toHaveBeenCalled();
+  });
+
+  it("swipes only the Done list: the other lists and the all list stay plain rows", () => {
+    const onRemoveDone = vi.fn();
+    const handlers = { onTrack: vi.fn(), onEvidence: vi.fn(), onAction: vi.fn(), onDraft: vi.fn() };
+    render(<MailFollowupsBoard tasks={tasks} mailboxes={[box]} {...handlers} onRemoveDone={onRemoveDone} />);
+    fireEvent.click(screen.getByRole("button", { name: "View To Do conversations" }));
+    expect(within(screen.getByRole("dialog", { name: "To Do" })).getByRole("button", { name: /Choose the payment term/ })).not.toHaveAttribute("aria-keyshortcuts");
+    fireEvent.keyDown(document, { key: "Escape" });
+  });
+
+  it("keeps the Done list plain when nothing can remove a conversation", () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "View Done conversations" }));
+    expect(within(screen.getByRole("dialog", { name: "Done" })).getByRole("button", { name: /Send the pricing sheet/ })).not.toHaveAttribute("aria-keyshortcuts");
+  });
+
   it("lists every tracked conversation from the heading", () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: "View all 3 tracked conversations" }));

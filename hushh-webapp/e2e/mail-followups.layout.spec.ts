@@ -73,11 +73,13 @@ for (const width of [393, 1280]) {
 
 // The Follow-ups board is independent floating cards, each fitted to its own words: titles and reasons take
 // at most two lines and only the lines they use, nothing runs past the card's padding, and there are no gaps.
-for (const width of [360, 393, 768, 812, 1280]) {
+for (const width of [360, 393, 744, 760, 768, 812, 1280]) {
   for (const theme of ["light", "dark"] as const) {
     test(`Follow-ups cards fit their words, with no overflow or gaps, at ${width}px (${theme})`, async ({ page }, info) => {
       await open(page, width, "board", "", theme);
       await expect(page.getByRole("article").first()).toBeVisible();
+      // The longest action label there is ("Review draft"), so the check holds for every card state.
+      await page.locator("article footer button:first-child").evaluateAll((buttons) => buttons.forEach((button) => { button.textContent = "Review draft"; }));
       const cards = await page.getByRole("article").evaluateAll((elements) =>
         elements.map((element) => {
           const box = element.getBoundingClientRect();
@@ -98,6 +100,15 @@ for (const width of [360, 393, 768, 812, 1280]) {
             reasonLines: Math.round(reason.height / 19),
             gapBetweenTitleAndReason: Math.round(reason.top - title.bottom),
             emptyBelow: Math.round(box.bottom - last.bottom - pad.bottom - 1),
+            // The card's action and "Why this?" sit on one line: their centres match, and neither is cut off.
+            actionRowSpread: (() => {
+              const centres = Array.from(element.querySelectorAll("footer button")).map((button) => {
+                const rect = (button as HTMLElement).getBoundingClientRect();
+                return rect.top + rect.height / 2;
+              });
+              return Math.round(Math.max(...centres) - Math.min(...centres));
+            })(),
+            actionClipped: Array.from(element.querySelectorAll("footer button")).some((button) => (button as HTMLElement).scrollWidth > (button as HTMLElement).clientWidth + 1),
           };
         }),
       );
@@ -110,10 +121,63 @@ for (const width of [360, 393, 768, 812, 1280]) {
         expect(card.reasonLines).toBeLessThanOrEqual(2);
         expect(card.gapBetweenTitleAndReason).toBeLessThanOrEqual(5);
         expect(Math.abs(card.emptyBelow)).toBeLessThanOrEqual(2);
+        expect(card.actionRowSpread).toBeLessThanOrEqual(1);
+        expect(card.actionClipped).toBe(false);
       }
       expect(new Set(cards.map((card) => card.width)).size).toBe(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await page.screenshot({ path: info.outputPath(`board-${width}-${theme}.png`), fullPage: true });
+    });
+  }
+}
+
+// The Done list swipes like the Feed: right keeps the conversation exactly as it was, left removes it.
+for (const width of [393, 1280]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Done list swipes to keep or remove at ${width}px (${theme})`, async ({ page }, info) => {
+      await open(page, width, "board", "", theme);
+      await page.getByRole("button", { name: "View Done conversations" }).click();
+      const dialog = page.getByRole("dialog", { name: "Done" });
+      await expect(dialog).toBeVisible();
+      const rows = dialog.getByRole("listitem");
+      await expect(rows).toHaveCount(1);
+      const row = dialog.getByRole("button", { name: "Pricing sheet sent to Priya" });
+      // A dialog in the middle of the screen at every width, never a sheet rising from the bottom edge.
+      await expect(page.locator('[data-task-surface="sheet"]')).toHaveCount(0);
+      await expect.poll(async () => {
+        const frame = (await dialog.boundingBox())!;
+        return Math.round(900 - (frame.y + frame.height) - frame.y) / 900;
+      }, { message: "dialog is vertically centred, not anchored to the bottom" }).toBeLessThan(0.05);
+      // The dialog opens with a short zoom: measure the row once it has stopped moving.
+      let previous = "";
+      await expect.poll(async () => {
+        const now = JSON.stringify(await row.boundingBox());
+        const still = now === previous;
+        previous = now;
+        return still;
+      }).toBe(true);
+      const box = (await row.boundingBox())!;
+      const y = box.y + box.height / 2;
+      const drag = async (from: number, to: number, shot: string) => {
+        await page.mouse.move(from, y);
+        await page.mouse.down();
+        await page.mouse.move((from + to) / 2, y + 1, { steps: 4 });
+        await page.mouse.move(to, y + 1, { steps: 4 });
+        await page.screenshot({ path: info.outputPath(`${shot}-${width}-${theme}.png`) });
+      };
+      // Keep: a right swipe moves the row, shows Keep, and leaves the row where it was.
+      await drag(box.x + 24, box.x + 124, "done-keep");
+      expect(await row.evaluate((el) => (el as HTMLElement).style.transform)).toMatch(/translate3d\(1\d\dpx/);
+      await page.mouse.up();
+      await expect(rows).toHaveCount(1);
+      await expect.poll(async () => Math.round((await row.boundingBox())!.x)).toBe(Math.round(box.x));
+      // Remove: a left swipe shows Remove, and the conversation leaves Done.
+      await drag(box.x + box.width - 24, box.x + box.width - 124, "done-remove");
+      expect(await row.evaluate((el) => (el as HTMLElement).style.transform)).toMatch(/translate3d\(-1\d\dpx/);
+      await page.mouse.up();
+      await expect(dialog.getByText("Pricing sheet sent to Priya")).toHaveCount(0);
+      await expect(dialog.getByText("No conversations here.")).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     });
   }
 }

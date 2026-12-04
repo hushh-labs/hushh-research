@@ -961,7 +961,8 @@ export type AdaptiveDetailSurfaceProps = {
   /** Shared token classes applied inside the Drawer/Dialog portal. */
   surfaceClassName?: string;
   contentClassName?: string;
-  mobilePresentation?: "fullscreen" | "sheet";
+  /** On a phone: a full-screen drawer, a bottom sheet, or the same centred dialog as on a wide screen. */
+  mobilePresentation?: "fullscreen" | "sheet" | "dialog";
   /** Guided tasks retain one bottom sheet across responsive breakpoints. */
   presentation?: "adaptive" | "sheet";
   /** Direct-decision sheets may omit a redundant visual X. */
@@ -1035,7 +1036,7 @@ export function AdaptiveDetailSurface({
     </button>
   );
 
-  if (isMobile || presentation === "sheet") {
+  if (presentation === "sheet" || (isMobile && mobilePresentation !== "dialog")) {
     if (mobilePresentation === "sheet" || presentation === "sheet") {
       return (
         <Sheet open={open} onOpenChange={onOpenChange} modal>
