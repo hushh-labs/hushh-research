@@ -1819,7 +1819,7 @@ export function AgentChatWorkspace({
   const [appActionBusy, setAppActionBusy] = useState(false);
   const [pendingMcpReviews, setPendingMcpReviews] = useState<McpChatReview[]>([]);
   const [browserTasksRefresh, setBrowserTasksRefresh] = useState(0);
-  const [browserLaunchSignal] = useState(0);
+  const [browserLaunchSignal, setBrowserLaunchSignal] = useState(0);
   const [browserTaskAnchors, setBrowserTaskAnchors] = useState<Record<string, string>>({});
   const [appActionAnchorHost, setAppActionAnchorHost] = useState<HTMLDivElement | null>(null);
   const [specialistAnchorHost, setSpecialistAnchorHost] = useState<HTMLDivElement | null>(null);
@@ -11207,6 +11207,10 @@ export function AgentChatWorkspace({
     const drain = () => {
       const queued = consumePendingChatLaunch();
       if (!queued?.prompt) return;
+      if (queued.openBrowser) {
+        setBrowserTasksRefresh((n) => n + 1);
+        setBrowserLaunchSignal((n) => n + 1);
+      }
       welcomePromptRef.current(queued.prompt);
     };
     drain();

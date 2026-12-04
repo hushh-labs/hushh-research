@@ -42,6 +42,7 @@ import {
   type ComputerUseSnapshot,
 } from "@/lib/computer-use/contracts";
 import type { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
+import { PAUSE_REASON_COPY } from "@/lib/computer-use/ws-frame-stream";
 import { ComputerUsePreview } from "./computer-use-preview";
 import {
   BROWSER_VIEWPORT_PRESETS,
@@ -325,10 +326,19 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
     (op: "back" | "forward" | "reload") => {
       if (!ownerCanInteract) return;
       if (op === "reload") {
-        const target = urlDraft.trim() || activeTabUrl || (domain ? `https://${domain}` : "");
-        if (!target) return;
-        const normalized = /^https?:\/\//i.test(target) ? target : `https://${target}`;
-        void controller.input({ operation: "navigate", url: normalized }).catch(() => undefined);
+        const typed = urlDraft.trim();
+        if (typed && typed !== activeTabUrl) {
+          const normalized = /^https?:\/\//i.test(typed) ? typed : `https://${typed}`;
+          setUrlDraft("");
+          void controller.input({ operation: "navigate", url: normalized }).catch(() => undefined);
+          return;
+        }
+        void controller.input({ operation: "reload" }).catch(() => {
+          const target = activeTabUrl || (domain ? `https://${domain}` : "");
+          if (!target) return;
+          const normalized = /^https?:\/\//i.test(target) ? target : `https://${target}`;
+          void controller.input({ operation: "navigate", url: normalized }).catch(() => undefined);
+        });
         return;
       }
       void controller.input({ operation: op }).catch(() => undefined);
@@ -543,6 +553,22 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
             />
             {stateLabel}
           </span>
+          {ownerCanInteract && !snapshot?.goalCompleted && snapshot?.phase === "needs_owner" ? (
+            <button
+              type="button"
+              data-testid="browser-release-control-button"
+              onClick={() => {
+                const release =
+                  typeof controller.releaseControl === "function"
+                    ? controller.releaseControl()
+                    : controller.control("resume");
+                void release.catch(() => undefined);
+              }}
+              className="inline-flex h-6 items-center rounded-full border border-[color:var(--app-separator)] bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors duration-[120ms] hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Release control
+            </button>
+          ) : null}
           {controls}
         </div>
       </div>
@@ -717,6 +743,27 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
                   Saved logins
                 </Link>
               </DropdownMenuItem>
+              {domain && snapshot?.rememberedSessionsAvailable && typeof controller.exportSiteSession === "function" ? (
+                <DropdownMenuItem
+                  data-testid="browser-remember-site-session-item"
+                  onSelect={() => {
+                    const origin = activeTabUrl
+                      ? (() => {
+                          try {
+                            return new URL(activeTabUrl).origin;
+                          } catch {
+                            return `https://${domain}`;
+                          }
+                        })()
+                      : `https://${domain}`;
+                    void controller
+                      .exportSiteSession(domain, { remember: true, origin })
+                      .catch(() => undefined);
+                  }}
+                >
+                  Remember session for {domain}
+                </DropdownMenuItem>
+              ) : null}
               {sessionsSlot ? (
                 <>
                   <DropdownMenuSeparator />
@@ -776,6 +823,32 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
           ) : null}
         </div>
       </div>
+
+      {/* Calm typed human-takeover banner for mandatory gates (login, MFA, CAPTCHA, payment) */}
+      {snapshot?.pauseReason &&
+      snapshot.phase === "needs_owner" &&
+      snapshot.pauseReason !== "owner_requested" &&
+      snapshot.pauseReason !== "review_required" ? (
+        <div
+          role="status"
+          data-testid={`browser-pause-banner-${snapshot.pauseReason}`}
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color:var(--app-separator)] bg-amber-500/[0.08] px-3 py-1.5 text-xs"
+        >
+          <div className="min-w-0">
+            <span className="font-medium text-foreground">
+              {PAUSE_REASON_COPY[snapshot.pauseReason].title}:{" "}
+            </span>
+            <span className="text-muted-foreground">
+              {PAUSE_REASON_COPY[snapshot.pauseReason].detail}
+            </span>
+          </div>
+          {snapshot.linkedRequestId ? (
+            <span className="shrink-0 rounded-full border border-[color:var(--app-separator)] bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+              Linked to request
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Main edge-to-edge Browser Viewport (kept mounted across view switches for 0ms return) */}
       <div
