@@ -10599,6 +10599,21 @@ html.native-android .boot-surface[data-boot-phase="launch"] {
   animation: none;
 }
 
+/* Fresh signed-out web visitors on `/` or `/login` have no agent pod to wake
+   yet: never paint the cold launch surface over the public welcome screen. */
+html[data-boot-guest-entry="1"] .boot-surface[data-boot-origin="launch"] {
+  display: none !important;
+  animation: none !important;
+  transition: none !important;
+}
+
+/* Returning signed-in visitors keep the public fallback hidden before the
+   session check claims the boot surface (prevents any 0-200 ms intro flash). */
+html[data-boot-returning-entry="1"] [data-guest-entry-fallback],
+html[data-boot-returning-entry="1"] [data-guest-entry-fallback] > * {
+  visibility: hidden;
+}
+
 .boot-scene {
   position: absolute;
   inset: 0;

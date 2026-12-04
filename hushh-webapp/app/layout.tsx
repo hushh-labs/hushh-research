@@ -131,6 +131,16 @@ export default function RootLayout({
             __html: `try{var c=window.Capacitor;if(c&&typeof c.getPlatform==="function"&&c.getPlatform()==="ios"){document.documentElement.classList.add("native-ios");}else if(c&&typeof c.getPlatform==="function"&&c.getPlatform()==="android"){document.documentElement.classList.add("native-android");}}catch(e){}`,
           }}
         />
+        {/* Fresh web visitor boot bypass: avoid showing an agent wake splash
+            to first-time signed-out visitors on `/` or `/login`, while keeping
+            returning signed-in visitors protected from a pre-hydration guest flash. */}
+        <Script
+          id="guest-boot-bypass"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{
+            __html: `try{var r=document.documentElement;if(!r.classList.contains("native-ios")&&!r.classList.contains("native-android")){var p=window.location.pathname.replace(/\\/+$/,"")||"/";var s=window.location.search||"";if((p==="/"||p==="/login")&&!s){var h=localStorage.getItem("hushh.auth.session_hint.v1")==="1";if(!h){for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf("firebase:authUser:")===0){h=true;break;}}}r.setAttribute(h?"data-boot-returning-entry":"data-boot-guest-entry","1");}}}catch(e){}`,
+          }}
+        />
         {nativeRuntimeAttestation ? (
           <Script
             id="hushh-native-runtime-attestation"

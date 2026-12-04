@@ -81,9 +81,61 @@ export function getAuthSessionGeneration(): number | null {
   return typeof window === "undefined" ? null : browserGeneration;
 }
 
+export const PRIOR_AUTH_SESSION_HINT_KEY = "hushh.auth.session_hint.v1";
+const BOOT_GUEST_ENTRY_ATTR = "data-boot-guest-entry";
+const BOOT_RETURNING_ENTRY_ATTR = "data-boot-returning-entry";
+
+function syncPriorWebAuthSessionHint(hasSession: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (hasSession) {
+      window.localStorage.setItem(PRIOR_AUTH_SESSION_HINT_KEY, "1");
+      document.documentElement.removeAttribute(BOOT_GUEST_ENTRY_ATTR);
+    } else {
+      window.localStorage.removeItem(PRIOR_AUTH_SESSION_HINT_KEY);
+      document.documentElement.removeAttribute(BOOT_RETURNING_ENTRY_ATTR);
+    }
+  } catch {
+    // Restricted browser storage must never block auth publication.
+  }
+}
+
+/**
+ * Boolean-only, zero-PII hint indicating whether this browser is likely
+ * restoring an existing signed-in session (or running inside a native shell
+ * whose OS splash hands off into the boot surface). Never stores user IDs,
+ * emails, or tokens; authoritative access still comes exclusively from auth.
+ */
+export function hasPriorWebAuthSessionHint(): boolean {
+  if (typeof window === "undefined") return false;
+  if (browserUserId !== null || browserFirebaseUid !== null) return true;
+  const root = document.documentElement;
+  if (
+    root.classList.contains("native-ios") ||
+    root.classList.contains("native-android")
+  ) {
+    return true;
+  }
+  try {
+    if (window.localStorage.getItem(PRIOR_AUTH_SESSION_HINT_KEY) === "1") {
+      return true;
+    }
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith("firebase:authUser:")) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function publishValidatedAuthSessionOwner(userId: string | null): void {
   if (typeof window === "undefined") return;
   const normalizedUserId = String(userId || "").trim() || null;
+  syncPriorWebAuthSessionHint(normalizedUserId !== null);
   if (browserUserId === normalizedUserId && browserPrincipal === null && browserFirebaseUid === normalizedUserId) return;
   if (lastAdmittedPrincipal?.firebaseUid !== normalizedUserId) lastAdmittedPrincipal = null;
   browserPrincipal = null;
@@ -108,6 +160,7 @@ export function publishPendingAuthSessionIdentity(firebaseUid: string, forceNewE
 export function publishValidatedAuthSessionPrincipal(principal: AccountPrincipalBinding | null): void {
   if (typeof window === "undefined") return;
   if (!principal) { publishValidatedAuthSessionOwner(null); return; }
+  syncPriorWebAuthSessionHint(true);
   if (browserPrincipal?.firebaseUid === principal.firebaseUid
       && browserPrincipal.ownerId === principal.ownerId
       && browserPrincipal.accountGeneration === principal.accountGeneration) return;

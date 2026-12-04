@@ -2728,7 +2728,7 @@ export function AgentChatWorkspace({
       return null;
     }
     if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.livePresence === "waking") {
-      return "waking" as const;
+      return null;
     }
     if (chatWake.livePresence === "gone") {
       return "warning" as const;
