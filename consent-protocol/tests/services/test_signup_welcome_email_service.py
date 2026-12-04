@@ -958,3 +958,168 @@ def test_welcome_enrollment_unsubscribe_revokes_subsecond_signup_and_protects_la
     assert stale_replay == {"version": 1, "unsubscribed": True, "revoked": False}
     assert state["mkt"]["enabled"] is True
     assert state["attempt"]["enabled"] is True
+
+
+def test_start_fresh_replacement_generation_sends_alternating_welcome_on_retained_firebase_uid(
+    monkeypatch,
+):
+    from firebase_admin import auth as firebase_auth
+
+    from api.routes import account
+    from hushh_mcp.services import signup_welcome_email_service as welcome_mod
+
+    _configure_lane_authority(monkeypatch, lane="uat")
+    monkeypatch.setenv("SUPPORT_EMAIL_MODE", "test")
+    monkeypatch.setenv("SUPPORT_EMAIL_TEST_TO", "qa-sink@hushh.ai")
+    monkeypatch.setenv("ONE_EMAIL_DELEGATED_USER", "one@hushh.ai")
+    monkeypatch.setenv(
+        "GOOGLE_SERVICE_ACCOUNT_EMAIL", "mailer@hushh-pda-uat.iam.gserviceaccount.com"
+    )
+    monkeypatch.setenv(
+        "GOOGLE_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----"
+    )
+    monkeypatch.setattr(
+        welcome_mod,
+        "get_signup_welcome_email_service",
+        lambda: SignupWelcomeEmailService(
+            token_provider=SimpleNamespace(_get=lambda: "delegated-one-token")
+        ),
+    )
+
+    now_ms = 1_796_400_000_000
+    old_fb_created_ms = now_ms - (90 * 24 * 60 * 60 * 1000)  # 90 days old retained Firebase UID
+    firebase_uid = "firebase-uid-retained-start-fresh"
+    # Previous deleted generation 0 already stamped hushhWelcomeMailAt 30 days ago
+    claims: dict[str, object] = {
+        "hushhWelcomeMailAt": (now_ms // 1000) - (30 * 24 * 60 * 60),
+        "hushhWelcomeVariant": "A",
+    }
+
+    gen1_owner = "acct_55555555555555555555555555555555"
+    gen2_owner = "acct_66666666666666666666666666666666"
+    expired_owner = "acct_77777777777777777777777777777777"
+
+    enrollment_times_ms = {
+        gen1_owner: now_ms - 5_000,  # 5s ago -> eligible
+        gen2_owner: now_ms + 20_000,  # enrolled after gen1 was deleted -> eligible
+        expired_owner: now_ms - (20 * 60 * 1000),  # 20 min ago -> outside 15 min window
+    }
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_owner_admission.firebase_uid_for_owner_read",
+        lambda _owner: firebase_uid,
+    )
+    monkeypatch.setattr(
+        firebase_auth,
+        "get_user",
+        lambda uid, **_kw: SimpleNamespace(
+            uid=uid,
+            disabled=False,
+            user_metadata=SimpleNamespace(
+                creation_timestamp=old_fb_created_ms,
+                last_sign_in_timestamp=now_ms - 6_000,
+            ),
+            custom_claims=dict(claims),
+            email_verified=True,
+            email="neeleshhushh@gmail.com",
+            display_name="Neelesh Hushh",
+            provider_data=[],
+        ),
+    )
+
+    sent_variants: list[str] = []
+
+    class _FakeResp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"id": "gmail-start-fresh-msg"}
+
+    def _fake_post(_self, _url, *, json=None, **_kw):
+        sent_variants.append(str((json or {}).get("raw", "")))
+        return _FakeResp()
+
+    monkeypatch.setattr(welcome_mod.requests.Session, "post", _fake_post)
+
+    async def fake_enroll(_owner_id, *, verified_email=None):
+        return None
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.subagent_discovery_email_service.ensure_default_subagent_email_enrollment",
+        fake_enroll,
+    )
+
+    claimed_owners: set[str] = set()
+    claim_counter = {"count": 0}
+
+    async def fake_mutation_runner(target_owner: str, *, operation, **_kwargs):
+        if target_owner in claimed_owners:
+            raise account.account_firebase_mutations.FirebaseMutationRejected(
+                "welcome_already_claimed"
+            )
+        variant = "welcome_option_a" if claim_counter["count"] % 2 == 0 else "welcome_option_b"
+        tok = account.account_firebase_mutations._CURRENT_WELCOME_VARIANT.set(variant)
+        try:
+            res = operation(firebase_uid)
+        finally:
+            account.account_firebase_mutations._CURRENT_WELCOME_VARIANT.reset(tok)
+        claimed_owners.add(target_owner)
+        claim_counter["count"] += 1
+        return account.account_firebase_mutations.FirebaseMutationResult(res, settled=True)
+
+    fake_app = SimpleNamespace(project_id="hushh-pda-uat")
+
+    # 1. Start-Fresh generation 1 on old retained Firebase UID receives Welcome Option A
+    gen1_res = asyncio.run(
+        deliver_first_account_welcome(
+            gen1_owner,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms,
+            generation_created_ms_lookup=enrollment_times_ms.get,
+        )
+    )
+    assert gen1_res == {"status": "sent", "kind": "welcome", "variant": "welcome_option_a"}
+    assert int(claims["hushhWelcomeMailAt"]) >= enrollment_times_ms[gen1_owner] // 1000
+
+    # 2. Repeat call for the SAME Start-Fresh generation 1 is skipped (zero duplicates)
+    gen1_dup = asyncio.run(
+        deliver_first_account_welcome(
+            gen1_owner,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms + 2_000,
+            generation_created_ms_lookup=enrollment_times_ms.get,
+        )
+    )
+    assert gen1_dup == {"status": "skipped", "reason": "not_first_sign_in"}
+
+    # 3. Expired Start-Fresh generation (>15 min old) is skipped
+    expired_res = asyncio.run(
+        deliver_first_account_welcome(
+            expired_owner,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms,
+            generation_created_ms_lookup=enrollment_times_ms.get,
+        )
+    )
+    assert expired_res == {"status": "skipped", "reason": "not_first_sign_in"}
+
+    # 4. Subsequent Start-Fresh generation 2 alternates to Welcome Option B
+    gen2_res = asyncio.run(
+        deliver_first_account_welcome(
+            gen2_owner,
+            app=fake_app,
+            mutation_runner=fake_mutation_runner,
+            set_welcome_claims_fn=lambda _app, _uid, val: claims.update(val),
+            now_ms_fn=lambda: now_ms + 25_000,
+            generation_created_ms_lookup=enrollment_times_ms.get,
+        )
+    )
+    assert gen2_res == {"status": "sent", "kind": "welcome", "variant": "welcome_option_b"}
+    assert len(sent_variants) == 2

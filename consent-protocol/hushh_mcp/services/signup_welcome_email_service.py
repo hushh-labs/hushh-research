@@ -19,7 +19,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -697,12 +697,78 @@ def _owner_lock(owner_id: str) -> asyncio.Lock:
     return lock
 
 
-def _eligibility_failure_reason(user: Any, *, now_ms: int, max_window_ms: int) -> str | None:
+def _read_active_replacement_generation_created_ms(owner_id: str) -> int | None:
+    """Return active Start-Fresh replacement generation (`generation >= 1`) created_at in ms."""
+    from sqlalchemy import text
+
+    from db.db_client import get_db_connection
+
+    with get_db_connection() as conn:
+        conn.execute(text("SET LOCAL statement_timeout='5000ms'"))
+        conn.execute(text("SET LOCAL lock_timeout='3000ms'"))
+        installed = conn.execute(
+            text("SELECT to_regclass('public.account_generations') IS NOT NULL")
+        ).scalar_one()
+        if installed is not True:
+            return None
+        row = (
+            conn.execute(
+                text(
+                    """SELECT generation,
+                              FLOOR(EXTRACT(EPOCH FROM created_at) * 1000)::bigint AS created_ms
+                       FROM public.account_generations
+                       WHERE owner_id = :owner_id
+                         AND retired_at IS NULL
+                       LIMIT 1"""
+                ),
+                {"owner_id": owner_id},
+            )
+            .mappings()
+            .first()
+        )
+        if not row or int(row["generation"] or 0) < 1 or row["created_ms"] is None:
+            return None
+        return int(row["created_ms"])
+
+
+def _welcome_already_marked_in_claims(
+    claims: Mapping[str, Any],
+    *,
+    replacement_created_ms: int | None = None,
+) -> bool:
+    marked_at = claims.get("hushhWelcomeMailAt")
+    if not marked_at:
+        return False
+    if replacement_created_ms is None:
+        return True
+    try:
+        marked_s = int(marked_at)
+    except (TypeError, ValueError):
+        return True
+    replacement_created_s = max(1, int(replacement_created_ms) // 1000)
+    return marked_s >= replacement_created_s
+
+
+def _eligibility_failure_reason(
+    user: Any,
+    *,
+    now_ms: int,
+    max_window_ms: int,
+    replacement_created_ms: int | None = None,
+) -> str | None:
     if getattr(user, "disabled", False):
         return "account_disabled"
     claims = getattr(user, "custom_claims", None) or {}
-    if claims.get("hushhWelcomeMailAt"):
+    if _welcome_already_marked_in_claims(claims, replacement_created_ms=replacement_created_ms):
         return "not_first_sign_in"
+    if replacement_created_ms is not None:
+        if (
+            replacement_created_ms <= 0
+            or now_ms - replacement_created_ms > max_window_ms
+            or replacement_created_ms - now_ms > _MAX_FUTURE_CLOCK_SKEW_MS
+        ):
+            return "not_first_sign_in"
+        return None
     metadata = getattr(user, "user_metadata", None)
     created = getattr(metadata, "creation_timestamp", None)
     signed_in = getattr(metadata, "last_sign_in_timestamp", None)
@@ -726,6 +792,7 @@ async def deliver_first_account_welcome(
     mutation_runner: Callable[..., Any] | None = None,
     set_welcome_claims_fn: Callable[[Any, str, dict[str, Any]], None] | None = None,
     now_ms_fn: Callable[[], int] | None = None,
+    generation_created_ms_lookup: Callable[[str], int | None] | None = None,
 ) -> dict[str, str]:
     """Claim `welcome_marker` durably first, then deliver once per application owner."""
     from firebase_admin import auth as firebase_auth
@@ -742,9 +809,22 @@ async def deliver_first_account_welcome(
     effective_runner = mutation_runner or account_firebase_mutations.run
     effective_set_claims = set_welcome_claims_fn or account_firebase_mutations.set_welcome_claims
     uses_canonical_db_runner = effective_runner is _CANONICAL_DB_MUTATION_RUNNER
+    replacement_created_ms: int | None = None
 
     if re.fullmatch(r"acct_[0-9a-f]{32}", cleaned_owner):
         identity_uid = await run_in_threadpool(firebase_uid_for_owner_read, cleaned_owner)
+        if generation_created_ms_lookup is not None:
+            replacement_created_ms = await run_in_threadpool(
+                generation_created_ms_lookup, cleaned_owner
+            )
+        elif uses_canonical_db_runner:
+            try:
+                replacement_created_ms = await run_in_threadpool(
+                    _read_active_replacement_generation_created_ms, cleaned_owner
+                )
+            except Exception:
+                logger.warning("account_welcome.generation_lookup_failed")
+                return {"status": "uncertain"}
     elif legacy_notice_sender is None and (
         os.getenv("ACCOUNT_GENERATION_ADMISSION_ENABLED", "").strip().lower() == "true"
     ):
@@ -771,7 +851,10 @@ async def deliver_first_account_welcome(
             )
         )
         ineligible = _eligibility_failure_reason(
-            user, now_ms=current_now_ms, max_window_ms=max_window_ms
+            user,
+            now_ms=current_now_ms,
+            max_window_ms=max_window_ms,
+            replacement_created_ms=replacement_created_ms,
         )
         if ineligible:
             return {"status": "skipped", "reason": ineligible}
@@ -807,18 +890,23 @@ async def deliver_first_account_welcome(
             if getattr(current, "disabled", False):
                 raise account_firebase_mutations.FirebaseMutationRejected("account_disabled")
             current_claims = getattr(current, "custom_claims", None) or {}
-            if current_claims.get("hushhWelcomeMailAt"):
+            if _welcome_already_marked_in_claims(
+                current_claims, replacement_created_ms=replacement_created_ms
+            ):
                 raise account_firebase_mutations.FirebaseMutationRejected("welcome_already_claimed")
             db_variant = account_firebase_mutations.current_welcome_variant()
             chosen_variant = (
                 db_variant if db_variant is not None else _next_fallback_welcome_variant()
             )
+            marked_at_s = max(1, current_now_ms // 1000)
+            if replacement_created_ms is not None:
+                marked_at_s = max(marked_at_s, max(1, replacement_created_ms // 1000))
             effective_set_claims(
                 app,
                 target_uid,
                 {
                     **current_claims,
-                    "hushhWelcomeMailAt": max(1, current_now_ms // 1000),
+                    "hushhWelcomeMailAt": marked_at_s,
                     "hushhWelcomeVariant": "A" if chosen_variant == "welcome_option_a" else "B",
                 },
             )

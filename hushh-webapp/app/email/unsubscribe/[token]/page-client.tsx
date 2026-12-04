@@ -10,6 +10,7 @@ import {
 } from "@/components/app-ui/app-page-shell";
 import { AlertTriangle, Check, Mail, RefreshCw } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
 import {
   EmailUnsubscribeService,
   manageHrefForCategory,
@@ -144,191 +145,232 @@ export default function EmailUnsubscribePageClient() {
   }, []);
 
   const copy = CATEGORY_COPY[category];
+  const actionButtonClass =
+    "h-auto min-h-11 w-full whitespace-normal rounded-full px-5 py-2.5 text-center leading-5";
 
   return (
-    <main className="min-h-[100dvh] bg-background text-foreground">
+    <main className="flex min-h-[100dvh] flex-col justify-center bg-background text-foreground">
       <AppPageShell
         as="div"
-        width="agent"
+        width="narrow"
         fitContent
-        className="pt-[max(env(safe-area-inset-top),var(--page-inline-gutter-standard))] pb-12"
+        className="pt-[max(env(safe-area-inset-top),2.5rem)] pb-[max(env(safe-area-inset-bottom),2.5rem)]"
       >
         <AppPageContentRegion>
-          <div className="mx-auto w-full max-w-lg space-y-5 rounded-[var(--app-card-radius-standard)] border border-border/70 bg-[color:var(--app-card-surface-default-solid)] p-6 shadow-[var(--shadow-xs)] sm:p-8">
-            {status === "loading" ? (
-              <div className="space-y-3 py-4 text-center" role="status">
-                <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
-                  <Mail className="size-5" aria-hidden="true" />
-                </div>
-                <h1 className="font-[family-name:var(--font-app-display)] text-2xl font-semibold tracking-tight">
-                  Checking your email link…
-                </h1>
-                <p className="text-sm leading-6 text-[color:var(--app-secondary-label)]">
-                  One moment while we load your Hussh One email preference.
-                </p>
-              </div>
-            ) : null}
+          <div className="mx-auto flex w-full max-w-[460px] flex-col items-center">
+            <Link
+              href="/one"
+              className="mb-6 inline-flex items-center gap-2.5 rounded-full px-2 py-1 text-foreground transition-opacity hover:opacity-80"
+            >
+              <HushhMark aria-hidden="true" className="size-7" />
+              <span className="font-[family-name:var(--font-app-display)] text-sm font-semibold tracking-tight">
+                Hussh One
+              </span>
+            </Link>
 
-            {(status === "ready" || status === "submitting") ? (
-              <div className="space-y-5">
-                <div className="flex items-center gap-3">
+            <section
+              aria-live="polite"
+              className="w-full overflow-hidden rounded-3xl border border-border/70 bg-[color:var(--app-card-surface-default-solid)] p-6 shadow-[var(--shadow-sm)] sm:p-8"
+            >
+              {status === "loading" ? (
+                <div className="flex flex-col items-center space-y-3 py-4 text-center" role="status">
+                  <div className="flex size-12 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+                    <Mail className="size-5" aria-hidden="true" />
+                  </div>
+                  <h1 className="font-[family-name:var(--font-app-display)] text-xl font-semibold tracking-tight text-balance sm:text-2xl">
+                    Checking your email link…
+                  </h1>
+                  <p className="max-w-xs text-sm leading-6 text-[color:var(--app-secondary-label)] text-pretty">
+                    One moment while we load your Hussh One email preference.
+                  </p>
+                </div>
+              ) : null}
+
+              {(status === "ready" || status === "submitting") ? (
+                <div className="flex flex-col items-center space-y-5 text-center">
+                  <div className="flex flex-col items-center gap-3">
+                    <div
+                      className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
+                      aria-hidden="true"
+                    >
+                      <Mail className="size-5" />
+                    </div>
+                    <span className="inline-flex items-center rounded-full border border-border/70 bg-muted/40 px-3 py-1 text-xs font-medium text-[color:var(--app-secondary-label)]">
+                      {copy.badge}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h1 className="font-[family-name:var(--font-app-display)] text-[22px] font-semibold leading-snug tracking-tight text-balance sm:text-2xl">
+                      {copy.heading}
+                    </h1>
+                    <p className="text-sm leading-6 text-[color:var(--app-secondary-label)] text-pretty">
+                      {copy.description}
+                    </p>
+                  </div>
+
+                  <div className="flex w-full flex-col gap-2.5 pt-2">
+                    <Button
+                      type="button"
+                      className={actionButtonClass}
+                      disabled={status === "submitting"}
+                      onClick={() => void handleConfirm()}
+                    >
+                      {status === "submitting"
+                        ? "Updating preference…"
+                        : "Unsubscribe in one click"}
+                    </Button>
+                    <Button
+                      asChild
+                      variant="outline"
+                      className={actionButtonClass}
+                    >
+                      <Link href={manageHref}>{copy.manageLabel}</Link>
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
+              {status === "done" ? (
+                <div className="flex flex-col items-center space-y-5 text-center">
+                  <div className="flex flex-col items-center gap-3">
+                    <div
+                      className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                      aria-hidden="true"
+                    >
+                      <Check className="size-5" />
+                    </div>
+                    <span className="inline-flex items-center rounded-full border border-border/70 bg-muted/40 px-3 py-1 text-xs font-medium text-[color:var(--app-secondary-label)]">
+                      {copy.badge}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h1 className="font-[family-name:var(--font-app-display)] text-[22px] font-semibold leading-snug tracking-tight text-balance sm:text-2xl">
+                      {copy.doneHeading}
+                    </h1>
+                    <p className="text-sm leading-6 text-[color:var(--app-secondary-label)] text-pretty">
+                      {copy.doneDescription}
+                    </p>
+                  </div>
+
+                  <div className="flex w-full flex-col gap-2.5 pt-2">
+                    <Button asChild className={actionButtonClass}>
+                      <Link href={manageHref}>{copy.manageLabel}</Link>
+                    </Button>
+                    <Button
+                      asChild
+                      variant="outline"
+                      className={actionButtonClass}
+                    >
+                      <Link href="/one">Open Hussh One</Link>
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
+              {status === "legacy" ? (
+                <div className="flex flex-col items-center space-y-5 text-center">
                   <div
-                    className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
+                    className="flex size-12 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
                     aria-hidden="true"
                   >
                     <Mail className="size-5" />
                   </div>
-                  <span className="inline-flex items-center rounded-full border border-border/70 px-3 py-1 text-xs font-medium text-[color:var(--app-secondary-label)]">
-                    {copy.badge}
-                  </span>
+                  <div className="space-y-2">
+                    <h1 className="font-[family-name:var(--font-app-display)] text-[22px] font-semibold leading-snug tracking-tight text-balance sm:text-2xl">
+                      Manage email updates in your account
+                    </h1>
+                    <p className="text-sm leading-6 text-[color:var(--app-secondary-label)] text-pretty">
+                      This older email link needs an account check. Sign in to review or turn off your current email updates.
+                    </p>
+                  </div>
+                  <div className="w-full pt-2">
+                    <Button asChild className={actionButtonClass}>
+                      <Link href={manageHref}>
+                        Manage email preferences in Hussh One
+                      </Link>
+                    </Button>
+                  </div>
                 </div>
+              ) : null}
 
-                <div className="space-y-2">
-                  <h1 className="font-[family-name:var(--font-app-display)] text-2xl font-semibold leading-8 tracking-tight sm:text-[28px] sm:leading-9">
-                    {copy.heading}
-                  </h1>
-                  <p className="text-sm leading-6 text-[color:var(--app-secondary-label)]">
-                    {copy.description}
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
-                  <Button
-                    type="button"
-                    className="min-h-11 w-full sm:w-auto sm:px-6"
-                    disabled={status === "submitting"}
-                    onClick={() => void handleConfirm()}
-                  >
-                    {status === "submitting"
-                      ? "Updating preference…"
-                      : "Unsubscribe in one click"}
-                  </Button>
-                  <Button
-                    asChild
-                    variant="outline"
-                    className="min-h-11 w-full sm:w-auto"
-                  >
-                    <Link href={manageHref}>{copy.manageLabel}</Link>
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-
-            {status === "done" ? (
-              <div className="space-y-5">
-                <div className="flex items-center gap-3">
+              {status === "invalid" ? (
+                <div className="flex flex-col items-center space-y-5 text-center">
                   <div
-                    className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
+                    className="flex size-12 items-center justify-center rounded-2xl bg-amber-500/12 text-amber-600 dark:text-amber-400"
                     aria-hidden="true"
                   >
-                    <Check className="size-5" />
+                    <AlertTriangle className="size-5" />
                   </div>
-                  <span className="inline-flex items-center rounded-full border border-border/70 px-3 py-1 text-xs font-medium text-[color:var(--app-secondary-label)]">
-                    {copy.badge}
-                  </span>
+                  <div className="space-y-2">
+                    <h1 className="font-[family-name:var(--font-app-display)] text-[22px] font-semibold leading-snug tracking-tight text-balance sm:text-2xl">
+                      This unsubscribe link is invalid or expired
+                    </h1>
+                    <p className="text-sm leading-6 text-[color:var(--app-secondary-label)] text-pretty">
+                      You can still review, subscribe, or turn off email updates anytime inside your Hussh One account settings.
+                    </p>
+                  </div>
+                  <div className="w-full pt-2">
+                    <Button asChild className={actionButtonClass}>
+                      <Link href="/one/profile/account#email-updates">
+                        Manage email preferences in Hussh One
+                      </Link>
+                    </Button>
+                  </div>
                 </div>
+              ) : null}
 
-                <div className="space-y-2">
-                  <h1 className="font-[family-name:var(--font-app-display)] text-2xl font-semibold leading-8 tracking-tight sm:text-[28px] sm:leading-9">
-                    {copy.doneHeading}
-                  </h1>
-                  <p className="text-sm leading-6 text-[color:var(--app-secondary-label)]">
-                    {copy.doneDescription}
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
-                  <Button asChild className="min-h-11 w-full sm:w-auto sm:px-6">
-                    <Link href={manageHref}>{copy.manageLabel}</Link>
-                  </Button>
-                  <Button
-                    asChild
-                    variant="outline"
-                    className="min-h-11 w-full sm:w-auto"
+              {status === "error" ? (
+                <div className="flex flex-col items-center space-y-5 text-center">
+                  <div
+                    className="flex size-12 items-center justify-center rounded-2xl bg-amber-500/12 text-amber-600 dark:text-amber-400"
+                    aria-hidden="true"
                   >
-                    <Link href="/one">Open Hussh One</Link>
-                  </Button>
+                    <AlertTriangle className="size-5" />
+                  </div>
+                  <div className="space-y-2">
+                    <h1 className="font-[family-name:var(--font-app-display)] text-[22px] font-semibold leading-snug tracking-tight text-balance sm:text-2xl">
+                      We could not update your preference right now
+                    </h1>
+                    <p className="text-sm leading-6 text-[color:var(--app-secondary-label)] text-pretty">
+                      Please try again in a moment, or open your Hussh One account settings directly.
+                    </p>
+                  </div>
+                  <div className="flex w-full flex-col gap-2.5 pt-2">
+                    <Button
+                      type="button"
+                      className={actionButtonClass}
+                      onClick={handleRetry}
+                    >
+                      <RefreshCw className="mr-2 size-4 shrink-0" aria-hidden="true" />
+                      Try again
+                    </Button>
+                    <Button asChild variant="outline" className={actionButtonClass}>
+                      <Link href={manageHref}>Open Hussh One settings</Link>
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ) : null}
+              ) : null}
+            </section>
 
-            {status === "legacy" ? (
-              <div className="space-y-4 text-center">
-                <div
-                  className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
-                  aria-hidden="true"
-                >
-                  <Mail className="size-5" />
-                </div>
-                <h1 className="font-[family-name:var(--font-app-display)] text-2xl font-semibold tracking-tight">
-                  Manage email updates in your account
-                </h1>
-                <p className="text-sm leading-6 text-[color:var(--app-secondary-label)]">
-                  This older email link needs an account check. Sign in to review or turn off your current email updates.
-                </p>
-                <div className="pt-1">
-                  <Button asChild className="min-h-11 px-6">
-                    <Link href={manageHref}>
-                      Manage email preferences in Hussh One
-                    </Link>
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-
-            {status === "invalid" ? (
-              <div className="space-y-4 text-center">
-                <div
-                  className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
-                  aria-hidden="true"
-                >
-                  <AlertTriangle className="size-5" />
-                </div>
-                <h1 className="font-[family-name:var(--font-app-display)] text-2xl font-semibold tracking-tight">
-                  This unsubscribe link is invalid or expired
-                </h1>
-                <p className="text-sm leading-6 text-[color:var(--app-secondary-label)]">
-                  You can still review, subscribe, or turn off email updates anytime inside your Hussh One account settings.
-                </p>
-                <div className="pt-1">
-                  <Button asChild className="min-h-11 px-6">
-                    <Link href="/one/profile/account#email-updates">
-                      Manage email preferences in Hussh One
-                    </Link>
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-
-            {status === "error" ? (
-              <div className="space-y-4 text-center">
-                <div
-                  className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
-                  aria-hidden="true"
-                >
-                  <AlertTriangle className="size-5" />
-                </div>
-                <h1 className="font-[family-name:var(--font-app-display)] text-2xl font-semibold tracking-tight">
-                  We could not update your preference right now
-                </h1>
-                <p className="text-sm leading-6 text-[color:var(--app-secondary-label)]">
-                  Please try again in a moment, or open your Hussh One account settings directly.
-                </p>
-                <div className="flex flex-col justify-center gap-3 pt-1 sm:flex-row">
-                  <Button
-                    type="button"
-                    className="min-h-11 px-5"
-                    onClick={handleRetry}
-                  >
-                    <RefreshCw className="mr-2 size-4" aria-hidden="true" />
-                    Try again
-                  </Button>
-                  <Button asChild variant="outline" className="min-h-11 px-5">
-                    <Link href={manageHref}>Open Hussh One settings</Link>
-                  </Button>
-                </div>
-              </div>
-            ) : null}
+            <footer className="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-[color:var(--app-secondary-label)]">
+              <span>Hussh One</span>
+              <span aria-hidden="true">·</span>
+              <Link
+                href="/privacy"
+                className="transition-colors hover:text-foreground"
+              >
+                Privacy
+              </Link>
+              <span aria-hidden="true">·</span>
+              <Link
+                href="/one"
+                className="transition-colors hover:text-foreground"
+              >
+                Open app
+              </Link>
+            </footer>
           </div>
         </AppPageContentRegion>
       </AppPageShell>
