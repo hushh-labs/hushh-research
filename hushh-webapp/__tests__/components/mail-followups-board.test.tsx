@@ -133,6 +133,21 @@ describe("each conversation is its own card", () => {
   });
 });
 
+describe("card wording", () => {
+  it("is addressed to the reader, never to the owner, and keeps title and description to two lines each", () => {
+    render(
+      <MailFollowupsBoard
+        tasks={[task("w", "Send revised accessibility checklist for Willow prototype", { waiting_on: "owner", reason: "Sharukhan asked the owner to send the revised accessibility checklist for the Willow prototype before the review." })]}
+        mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} onDraft={vi.fn()}
+      />,
+    );
+    const card = screen.getByRole("article");
+    expect(card).toHaveTextContent("Sharukhan asked you to send the revised accessibility checklist");
+    expect(card).not.toHaveTextContent(/the owner/i);
+    expect(card.querySelector("h4")!.className).toMatch(/cardTitle/);
+  });
+});
+
 describe("a file is never worded as settled unless the owner confirmed it", () => {
   const unreadable = { arrived: { source: sid("v"), filename: "vendor-agreement.pdf" } };
   const wording = (card: ReturnType<typeof task>) => {

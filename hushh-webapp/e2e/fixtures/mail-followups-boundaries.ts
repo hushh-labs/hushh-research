@@ -79,7 +79,7 @@ if (fixture.journey === "board") {
     "Priya Shah",
   ];
   const titles = [
-    "Get the signed document",
+    "Send revised accessibility checklist for Willow prototype",
     "Get the final brand assets",
     "Review the project brief",
     "Confirm delivery",
@@ -106,7 +106,7 @@ if (fixture.journey === "board") {
           null,
         ][index] ?? null,
       reason: [
-        "The lab promised the signed copy by 20 November.",
+        "Sharukhan asked the owner to send the revised accessibility checklist for the Willow prototype before the Friday review so the team can sign it off.",
         "Maya promised the logo and banners.",
         "The team asked you to review their brief.",
         "The designer needs your delivery date.",

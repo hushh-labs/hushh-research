@@ -13,6 +13,7 @@ import {
 } from "@/lib/mail/mail-followup-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import styles from "./mail-followups-board.module.css";
+import { readerWording } from "@/lib/mail/mail-card-text";
 
 const columns = ["To Do", "In Progress", "Done"] as const;
 const emptyCopy = {
@@ -68,7 +69,7 @@ function reasonOf(task: TodoItem, item: MailFollowup) {
     if (item.reviewed) return "You confirmed the file is the right one.";
     return task.status === "done" ? "Marked done before the file was checked." : "A file arrived. Check it is the right one.";
   }
-  return item.reason || item.fulfilment;
+  return readerWording(item.reason || item.fulfilment);
 }
 
 export function MailFollowupsBoard({
