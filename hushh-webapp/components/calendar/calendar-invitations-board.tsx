@@ -6,7 +6,8 @@ import { CalendarLoading } from "./calendar-loading";
 import { EmailMeetingRow, InvitationCard } from "./calendar-invitation-card";
 import { AcceptSheet, DeclineReasonSheet, DraftReplySheet, EmailMeetingSheet, OriginalSheet, OverlapSheet, SuggestSheet, WithdrawSheet } from "./calendar-invitation-sheets";
 import { invitationDateParts } from "./calendar-invitation-detail";
-import { NativeCalendarLayer, useNativeCalendarEnabled, type CalendarNativeRow, type CalendarNativeSection } from "./native-calendar-workspace";
+import { CalendarDateNavigation } from "./calendar-date-navigation";
+import { calendarNativeDayControls, NativeCalendarLayer, useNativeCalendarEnabled, type CalendarNativeRow, type CalendarNativeSection } from "./native-calendar-workspace";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -20,17 +21,17 @@ import {
   GoogleCalendarError, type CalendarAttendanceResult, type CalendarAttendanceReview, type CalendarInvitation, type CalendarInvitationsResponse,
 } from "@/lib/services/google-calendar-service";
 import {
-  invitationKey, readInvitationCheck, readInvitationHolds, readInvitations, type InvitationWindow,
+  invitationKey, readInvitationCheck, readInvitationHolds, readInvitationOpenings, readInvitations, type InvitationWindow,
 } from "@/lib/calendar/calendar-invitation-reads";
 import {
   answerPrivately, confirmReview, declineWithoutEmail, draftEmail, MAIL_UNAVAILABLE, mailCannotSend, offerReason, outcomeNotice, reviewAccept, sendEmailReply, withdrawOffer,
   type EmailPlan, type ReplyContext,
 } from "@/lib/calendar/calendar-invitation-replies";
 import {
-  compactRange, dayLabel, intervalOf, invitationStatus, organizerFirstName, organizerName,
+  civilDate, compactRange, dayLabel, intervalOf, invitationStatus, occursOnDay, organizerFirstName, organizerName,
   type InvitationCheck, type InvitationClash, type InvitationHold, type InvitationOpening, type InvitationStatus,
 } from "@/lib/calendar/calendar-invitation-model";
-import { dayBounds, todayIn } from "@/lib/calendar/calendar-schedule-model";
+import { dayBounds, shiftDate, todayIn } from "@/lib/calendar/calendar-schedule-model";
 
 type Props = {
   userId: string; accountId?: string; accountEmail?: string | null; zone: string; now: number; getIdToken: () => Promise<string>;
@@ -54,6 +55,8 @@ type Offers = { open: Map<string, InvitationHold>; offersEnabled: boolean };
 type Snapshot = { data: Loaded; offers: Offers; checks: Record<string, InvitationCheck | "failed">; email: EmailMeeting[] };
 const SNAPSHOT_TTL = 60_000;
 const WINDOW_DAYS = 60;
+/** What the server reads in one go is at most 93 days; stay well inside it. */
+const MAX_WINDOW_MS = 90 * 86_400_000;
 const CHECKS_AT_ONCE = 3;
 const RESPONDED_PAGE = 10;
 const FINAL = ["accepted", "declined", "tentative"];
@@ -62,9 +65,19 @@ export function CalendarInvitationsBoard(props: Props) {
   const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, onConnect, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
   const nativeEnabled = useNativeCalendarEnabled();
   const today = todayIn(now, zone);
+  // The day on screen. It starts on today and is kept through replies, refreshes and every sheet.
+  const [date, setDate] = useState(today);
+  // One read covers the next 60 days, so moving between those days is instant. A day outside it
+  // (an earlier day, or one far ahead) reads its own window, never more than the server allows.
+  const window_ = useMemo<InvitationWindow>(() => {
+    const first = dayBounds(today, zone).start, chosen = dayBounds(date, zone);
+    let start = Math.min(first, chosen.start), end = Math.max(first + WINDOW_DAYS * 86_400_000, chosen.end);
+    if (end - start > MAX_WINDOW_MS) { start = chosen.start; end = start + WINDOW_DAYS * 86_400_000; }
+    return { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString() };
+  }, [today, date, zone]);
   // A short-lived, memory-only snapshot: coming back to the tab shows what was read a moment ago
   // instead of a spinner, and a confirmed Calendar change drops it so the next read is live.
-  const resourceKey = invitationResourceKey(userId, ["board", accountId, accountEmail?.toLowerCase(), zone, today, props.connectionRevision]);
+  const resourceKey = invitationResourceKey(userId, ["board", accountId, accountEmail?.toLowerCase(), zone, window_.startAt, window_.endAt, props.connectionRevision]);
   const [seed] = useState(() => CacheService.getInstance().peek<Snapshot>(resourceKey)?.data ?? null);
   const [data, setData] = useState<Loaded | null>(seed?.data ?? null);
   const [offers, setOffers] = useState<Offers>(seed?.offers ?? { open: new Map(), offersEnabled: false });
@@ -83,10 +96,7 @@ export function CalendarInvitationsBoard(props: Props) {
   const tokenGetter = useRef(getIdToken); tokenGetter.current = getIdToken;
   const nowRef = useRef(now); nowRef.current = now;
 
-  const window_ = useMemo<InvitationWindow>(() => {
-    const start = dayBounds(today, zone).start;
-    return { startAt: new Date(start).toISOString(), endAt: new Date(start + WINDOW_DAYS * 86_400_000).toISOString() };
-  }, [today, zone]);
+  useEffect(() => { setShown(RESPONDED_PAGE); }, [date]);
 
   const load = useCallback(async (force = false) => {
     controller.current?.abort();
@@ -125,12 +135,13 @@ export function CalendarInvitationsBoard(props: Props) {
   useEffect(() => { if (data) CacheService.getInstance().set<Snapshot>(resourceKey, { data, offers, checks, email }, SNAPSHOT_TTL); }, [resourceKey, data, offers, checks, email]);
 
   const emailOf = data?.account_email || accountEmail;
-  // Check every invitation that still needs a reply, a few at a time, against every connected calendar.
+  // Check the day's invitations that still need a reply, a few at a time, against every connected
+  // calendar. Other days are checked when they are opened, so a long list costs nothing up front.
   useEffect(() => {
     if (!data) return;
     const wanted = data.events.filter(event => {
       const span = intervalOf(event.start, event.end);
-      return event.response_status === "needsAction" && event.can_respond && span && span.start > nowRef.current && !checks[invitationKey(event.calendar_id, event.id!)];
+      return event.response_status === "needsAction" && event.can_respond && span && span.start > nowRef.current && occursOnDay(event, date, zone) && !checks[invitationKey(event.calendar_id, event.id!)];
     });
     if (!wanted.length) return;
     let cancelled = false;
@@ -149,7 +160,7 @@ export function CalendarInvitationsBoard(props: Props) {
     return () => { cancelled = true; };
     // `checks` is read only to skip finished invitations; a result must not restart the queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, zone, accountId, emailOf, checkRun]);
+  }, [data, date, zone, accountId, emailOf, checkRun]);
 
   const rows = useMemo(() => (data?.events ?? []).map(event => {
     const key = invitationKey(event.calendar_id, event.id!);
@@ -158,11 +169,19 @@ export function CalendarInvitationsBoard(props: Props) {
     return { event, key, check, hold, failed: entry === "failed", status };
   }).sort((a, b) => (intervalOf(a.event.start, a.event.end)?.start ?? 0) - (intervalOf(b.event.start, b.event.end)?.start ?? 0)), [data, checks, offers, now]);
 
-  const needs = rows.filter(row => !row.hold && row.event.response_status === "needsAction");
+  // The day on screen shows the invitations whose own occurrence falls on it. An open offer is the
+  // one exception: it is waiting on someone else and has a hold to withdraw, so it stays reachable
+  // from every day instead of hiding on the day of the original meeting.
+  const dayRows = rows.filter(row => occursOnDay(row.event, date, zone));
+  const needs = dayRows.filter(row => !row.hold && row.event.response_status === "needsAction");
   const waiting = rows.filter(row => row.status === "waiting" || (row.hold && row.status === "expired"));
-  const responded = rows.filter(row => !row.hold && FINAL.includes(row.event.response_status));
+  const responded = dayRows.filter(row => !row.hold && FINAL.includes(row.event.response_status));
   const waitingNames = new Set(waiting.map(row => organizerFirstName(row.event.organizer)));
   const waitingTitle = waitingNames.size === 1 ? `Waiting for ${[...waitingNames][0]}` : "Waiting for a reply";
+  // Meetings an email suggested belong to the day they are suggested for.
+  const dayEmail = email.filter(meeting => civilDate(Date.parse(meeting.startAt), zone) === date);
+  // A window read for another day is still arriving: say so instead of calling the day empty.
+  const reading = !data || data.window.startAt !== window_.startAt || data.window.endAt !== window_.endAt;
 
   const reply = useMemo<(event: CalendarInvitation) => ReplyContext>(() => (event) => ({
     event, custody: data?.custody ?? "shared", zone, startAt: data?.window.startAt ?? window_.startAt, endAt: data?.window.endAt ?? window_.endAt,
@@ -266,8 +285,14 @@ export function CalendarInvitationsBoard(props: Props) {
         onDraft={reason => void draft(event, reason)} onDeclineOnly={reason => void decline(event, reason)} onClose={close} />;
       case "draft": return <DraftReplySheet draft={sheet.plan.draft} offer={Boolean(sheet.plan.opening)} organizerFirst={first} busy={working} notice={notice} onSend={body => void send(event, sheet.plan, body)}
         onBack={() => { setNotice(null); setSheet(sheet.plan.opening ? { kind: "suggest", event } : { kind: "decline", event, reason: sheet.plan.reason }); }} onClose={close} />;
-      case "suggest": return <SuggestSheet title={event.title} organizer={name} when={when} openings={active?.check?.openings ?? []} zone={zone} busy={working} notice={notice}
-        onSend={opening => void draft(event, offerReason(event.title), opening)} onClose={close} />;
+      case "suggest": {
+        // Times are read for the day the owner picks, on every connected calendar, so the original
+        // request being free (or busy) does not decide whether there is anything to offer.
+        const minutes = span ? Math.max(1, Math.round((span.end - span.start) / 60_000)) : 30;
+        return <SuggestSheet title={event.title} organizer={name} when={when} zone={zone} today={today} initialDate={span ? civilDate(span.start, zone) : today} minutes={minutes}
+          load={async day => readInvitationOpenings({ firebaseIdToken: await tokenGetter.current(), ...(data?.window ?? window_), event, timeZone: zone, custody: data?.custody ?? "shared", accountId, expectedAccountEmail: emailOf, date: day })}
+          busy={working} notice={notice} onSend={opening => void draft(event, offerReason(event.title), opening)} onClose={close} />;
+      }
       case "withdraw": return active?.hold ? <WithdrawSheet organizerFirst={first} label={`${event.title} · ${dayLabel(Date.parse(active.hold.startAt), zone)} · ${compactRange({ start: Date.parse(active.hold.startAt), end: Date.parse(active.hold.endAt) }, zone)}`} busy={working} onWithdraw={() => void withdraw(event, active.hold!)} onClose={close} /> : null;
     }
   })();
@@ -277,24 +302,29 @@ export function CalendarInvitationsBoard(props: Props) {
 
   const content = <section className={styles.board} aria-label="Invitations" aria-busy={loading}>
     <h1 className="sr-only">Invitations</h1>
-    {failure ?? (!data ? <CalendarLoading label="Invitations loading" /> : <>
-      {data.unreadable_calendars.length ? <p className={styles.notice}>Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked.</p> : null}
-      {!rows.length && !email.length ? <p className={styles.empty}>No invitations in the next {WINDOW_DAYS} days.</p> : null}
-      {group("Needs your reply", needs)}
-      {group(waitingTitle, waiting)}
-      {group("Responded", responded.slice(0, shown), responded.length > shown ? <button type="button" className={styles.more} onClick={() => setShown(value => value + RESPONDED_PAGE)}>Show more</button> : null)}
-      {email.length ? <section className={styles.group} aria-label="Found in email"><h2 className={`${styles.groupTitle} ${styles.mailTitle}`}>Found in email</h2>
-        <ul className={styles.list}>{email.map(meeting => <li key={meeting.key}><EmailMeetingRow meeting={meeting} onOpen={() => setSheet({ kind: "email", meeting })} /></li>)}</ul></section> : null}
-      {emailFailed ? <p className={styles.notice} role="status">Meetings suggested by email couldn’t be checked right now.</p> : null}
-    </>)}
+    {failure ?? <>
+      {/* The same compact day control as Schedule: Today by default, a day at a time, or a date picked. */}
+      <div className={styles.dateNav}><CalendarDateNavigation date={date} today={today} disabled={working || Boolean(busy)} onChange={setDate} label="Invitation date" /></div>
+      {!data || reading ? <CalendarLoading label="Invitations loading" /> : <>
+        {data.unreadable_calendars.length ? <p className={styles.notice}>Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked.</p> : null}
+        {!dayRows.length && !waiting.length && !dayEmail.length ? <p className={styles.empty}>No invitations {date === today ? "today" : "on this day"}.</p> : null}
+        {group("Needs your reply", needs)}
+        {group(waitingTitle, waiting)}
+        {group("Responded", responded.slice(0, shown), responded.length > shown ? <button type="button" className={styles.more} onClick={() => setShown(value => value + RESPONDED_PAGE)}>Show more</button> : null)}
+        {dayEmail.length ? <section className={styles.group} aria-label="Found in email"><h2 className={`${styles.groupTitle} ${styles.mailTitle}`}>Found in email</h2>
+          <ul className={styles.list}>{dayEmail.map(meeting => <li key={meeting.key}><EmailMeetingRow meeting={meeting} zone={zone} onOpen={() => setSheet({ kind: "email", meeting })} /></li>)}</ul></section> : null}
+        {emailFailed ? <p className={styles.notice} role="status">Meetings suggested by email couldn’t be checked right now.</p> : null}
+      </>}
+    </>}
     {sheetView}
   </section>;
 
   if (!nativeEnabled) return content;
   const sections: CalendarNativeSection[] = [];
   if (error) sections.push({ key: "invitation-error", rows: [{ key: "error", label: "Invitations could not be loaded.", detail: error.message }, error instanceof GoogleCalendarError && error.recovery !== "retry" ? { key: "access", label: "Allow Calendar access", enabled: !busy, web: true, run: recover } : { key: "retry", label: "Retry", run: () => load() }] });
-  else if (!data) sections.push({ key: "invitation-loading", rows: [{ key: "loading", label: "Invitations loading", pending: true }] });
+  else if (!data || reading) sections.push(calendarNativeDayControls({ previous: () => setDate(shiftDate(date, -1)), today: () => setDate(today), next: () => setDate(shiftDate(date, 1)), enabled: !working }), { key: "invitation-loading", rows: [{ key: "loading", label: "Invitations loading", pending: true }] });
   else {
+    sections.push(calendarNativeDayControls({ previous: () => setDate(shiftDate(date, -1)), today: () => setDate(today), next: () => setDate(shiftDate(date, 1)), enabled: !working }));
     const nativeRows = (items: typeof rows): CalendarNativeRow[] => items.map(row => {
       const parts = invitationDateParts(row.event, zone), name = organizerName(row.event.organizer), span = intervalOf(row.event.start, row.event.end);
       const label = row.event.response_status === "needsAction" ? (row.status === "waiting" ? "Waiting" : undefined) : row.event.response_status === "accepted" ? "Accepted" : row.event.response_status === "declined" ? "Declined" : "Maybe";
@@ -304,10 +334,10 @@ export function CalendarInvitationsBoard(props: Props) {
     if (data.unreadable_calendars.length) sections.push({ key: "invitation-coverage", rows: [{ key: "coverage", label: "Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked." }] });
     const add = (key: string, title: string, items: typeof rows) => { if (items.length) sections.push({ key, title, layout: "cards", rows: nativeRows(items) }); };
     add("invitation-needs", "Needs your reply", needs); add("invitation-waiting", waitingTitle, waiting); add("invitation-responded", "Responded", responded.slice(0, shown));
-    if (email.length) sections.push({ key: "invitation-email", title: "Found in email", layout: "cards", rows: email.map(meeting => ({
-      key: `email:${meeting.key}`, label: meeting.request.title || meeting.subject, detail: [`${dayLabel(Date.parse(meeting.startAt), meeting.timeZone)}`, `From ${senderName(meeting.sender)}`].join("\n"),
+    if (dayEmail.length) sections.push({ key: "invitation-email", title: "Found in email", layout: "cards", rows: dayEmail.map(meeting => ({
+      key: `email:${meeting.key}`, label: meeting.request.title || meeting.subject, detail: [`${dayLabel(Date.parse(meeting.startAt), zone)}`, `From ${senderName(meeting.sender)}`].join("\n"),
       trailing: "Review", enabled: !working, web: true, run: () => setSheet({ kind: "email", meeting }) })) });
-    if (!rows.length && !email.length) sections.push({ key: "invitation-empty", rows: [{ key: "empty", label: `No invitations in the next ${WINDOW_DAYS} days.` }] });
+    if (!dayRows.length && !waiting.length && !dayEmail.length) sections.push({ key: "invitation-empty", rows: [{ key: "empty", label: `No invitations ${date === today ? "today" : "on this day"}.` }] });
   }
   return <NativeCalendarLayer active title="Invitations" sections={sections} webChild={Boolean(sheet)} fallback={content} />;
 }

@@ -6,7 +6,7 @@ import {
 import { ApiService } from "@/lib/services/api-service";
 import { calendarError, scheduleRead } from "@/lib/services/google-calendar-transport";
 import type { CalendarEventTime } from "@/lib/calendar/calendar-event-types";
-import type { InvitationCheck, InvitationClash, InvitationHold } from "./calendar-invitation-model";
+import type { InvitationCheck, InvitationClash, InvitationDayOpenings, InvitationHold } from "./calendar-invitation-model";
 
 /**
  * One typed read per Invitations question, whichever cloud holds the owner's Google login. The
@@ -54,7 +54,39 @@ export async function readInvitations(params: ReadAuth & InvitationWindow & { ti
 }
 
 type DecisionConflict = { title?: string; start?: CalendarEventTime; end?: CalendarEventTime; account_email?: string | null };
-type DecisionResponse = { account_email?: string | null; conflicts: DecisionConflict[]; availability: CalendarInvitationAvailability };
+type DecisionResponse = {
+  account_email?: string | null; conflicts: DecisionConflict[];
+  availability: CalendarInvitationAvailability & { openings_date?: string; openings_complete?: boolean; openings_limited?: boolean };
+};
+
+/**
+ * The times on one local day that fit the invitation's full length on every connected calendar. It
+ * is answered by the same decision door as the card's check, for the day asked, so it does not
+ * depend on whether the original request is free. A day that could not be fully read comes back
+ * `complete: false`; the board never turns that into "no openings".
+ */
+export async function readInvitationOpenings(params: ReadAuth & InvitationWindow & {
+  event: CalendarInvitation; timeZone: string; custody: "private" | "shared"; accountId?: string; expectedAccountEmail?: string | null; date: string;
+}): Promise<InvitationDayOpenings> {
+  const { event, date } = params;
+  const result = params.custody === "private"
+    ? await privateScheduleRead<DecisionResponse>("calendar/invitations/decision", { id: event.id, time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, opening_date: date }, params)
+    : await scheduleRead<DecisionResponse>("invitations/decision", {
+      event_id: event.id, calendar_id: event.calendar_id, time_zone: params.timeZone, opening_date: date,
+      ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
+      ...(params.expectedAccountEmail ? { expected_account_email: params.expectedAccountEmail } : {}),
+    }, params);
+  const availability = result?.availability;
+  // An answer that does not name this day was not computed for it (an older server): never read it as "none".
+  if (!availability || availability.openings_date !== date || typeof availability.openings_complete !== "boolean" || !Array.isArray(availability.suggested_openings)
+    || availability.suggested_openings.some(opening => typeof opening?.start_at !== "string" || typeof opening?.end_at !== "string")) {
+    throw invalid("Availability for this day could not be checked.");
+  }
+  return {
+    date, complete: availability.openings_complete, limited: availability.openings_limited === true,
+    openings: availability.suggested_openings.map(opening => ({ start_at: opening.start_at, end_at: opening.end_at })),
+  };
+}
 
 /** The whole requested interval, read on every connected calendar. Unreadable is never free. */
 export async function readInvitationCheck(params: ReadAuth & InvitationWindow & {

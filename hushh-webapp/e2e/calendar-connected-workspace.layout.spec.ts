@@ -385,7 +385,10 @@ for (const width of [320, 390, 1440]) {
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Needs your reply" })).toBeVisible();
     await expect(page.getByRole("tablist", { name: "Invitation filters" })).toHaveCount(0);
-    await expect(page.getByLabel("Invitation date")).toHaveCount(0);
+    // The Schedule's own day control, on Today; the account is the top bar's, with no picker of its own here.
+    await expect(page.getByLabel("Invitation date")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Today" })).toHaveAttribute("aria-current", "date");
+    await expect(page.getByRole("button", { name: /^Calendar account:/ })).toHaveCount(0);
     const invitationBounds = (await cta.boundingBox())!;
     expect(invitationBounds.width).toBe(scheduleBounds.width);
     expect(invitationBounds.height).toBe(scheduleBounds.height);
@@ -393,12 +396,12 @@ for (const width of [320, 390, 1440]) {
     await expect(card.getByRole("heading", { name: "From One" })).toBeVisible();
     await expect(card.getByText("You’re booked for all 30 minutes")).toBeVisible();
     await expect(card.getByText("QA Existing meeting overlaps this request.")).toBeVisible();
-    await expect(card.getByText(/UTC\+05:30/)).toBeVisible();
+    await expect(card.getByText(/UTC|IST|GMT/)).toHaveCount(0);
     await expect(card.getByRole("link", { name: "Join" })).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=qa-owner%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Dqa-owner%2540example.com");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-list-${testInfo.project.name}-${width}.png`) });
     await card.getByText("Compare times").click();
-    await expect(card.getByText("2 calendars checked")).toBeVisible();
+    await expect(card.getByText(/calendars? checked/)).toHaveCount(0);
     await card.getByRole("button", { name: "1 overlap" }).click();
     const overlaps = page.getByRole("dialog", { name: "Overlapping meetings" });
     await expect(overlaps.getByText("QA Existing meeting")).toBeVisible();
@@ -411,6 +414,9 @@ for (const width of [320, 390, 1440]) {
     await card.getByRole("button", { name: "Offer 11:30 am" }).click();
     const suggest = page.getByRole("dialog", { name: "Suggest a time" });
     await expect(suggest.getByRole("button", { name: "Review suggestion" })).toBeEnabled();
+    await expect(suggest.getByLabel("Date")).toBeVisible();
+    await expect(suggest.getByLabel("Time")).toBeVisible();
+    await expect(suggest).not.toContainText(/UTC|IST|GMT/);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-detail-${testInfo.project.name}-${width}.png`) });
     await page.keyboard.press("Escape");
     await expect(suggest).toBeHidden();
