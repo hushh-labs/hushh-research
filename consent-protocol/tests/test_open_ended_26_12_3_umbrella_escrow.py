@@ -312,7 +312,8 @@ async def test_consent_center_contributor_routes_deferred_counter_offers_and_not
     assert len(owner_buckets["outgoing_requests"]) == 2
     assert any(
         item["metadata"]["answer_staged"] is True
-        and item["metadata"]["source_kind"] == "unified_reply"
+        and item["metadata"]["question"] == "Share trip itinerary"
+        and "linked_browser_task_id" not in item["metadata"]
         for item in owner_buckets["outgoing_requests"]
     )
     assert len(owner_buckets["history"]) == 1

@@ -65,6 +65,11 @@ MIGRATIONS.append(
     / "db/migrations/469_open_ended_fulfillment_and_vault_blob.sql"
 )
 
+MIGRATIONS.append(
+    Path(__file__).resolve().parents[2]
+    / "db/migrations/475_open_ended_negotiation_escrow_and_push.sql"
+)
+
 # The owner's registry. attr.financial.holdings is deliberately present so a
 # resolver over-reach can be distinguished from a legitimate narrow answer.
 OWNER_SCOPES = [
@@ -1226,7 +1231,7 @@ class TestVaultBlobOpenEndedEscrow:
         assert requester_state["answerSourceKind"] == "vault_blob"
         assert requester_state["coverage"]["included"] == [
             {
-                "scope": "attr.financial.statements",
+                "scope": "attr.one.shared_artifact",
                 "label": "Brokerage Statements - Fidelity (schwab-nov-2026.pdf)",
             }
         ]

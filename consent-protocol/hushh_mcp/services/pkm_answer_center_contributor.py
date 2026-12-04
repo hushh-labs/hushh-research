@@ -22,9 +22,7 @@ class PkmAnswerCenterContributor:
                 connection.execute(
                     text("""SELECT r.request_id,r.owner_user_id,r.requester_user_id,
                 r.status,r.created_at,r.question,r.terms_digest,r.composer_consent_digest,
-                r.engagement_mode,r.negotiation_state,r.negotiation_round,
-                r.offered_amount_cents,r.agreed_amount_cents,
-                r.linked_browser_task_id,r.not_found_reason,
+                r.negotiation_state,
                 d.source_revisions, d.source_kind, d.vault_blob_ref,
                 o.status AS payment_status,
                 COALESCE(o.amount_cents, r.amount_cents, r.agreed_amount_cents, r.offered_amount_cents) AS amount_cents,
@@ -134,14 +132,6 @@ class PkmAnswerCenterContributor:
                                 if row["answer_has_content"] is None
                                 else bool(row["answer_has_content"])
                             ),
-                            "engagement_mode": row.get("engagement_mode") or "immediate",
-                            "source_kind": source_kind,
-                            "negotiation_state": negotiation_state,
-                            "negotiation_round": int(row.get("negotiation_round") or 0),
-                            "offered_amount_cents": row.get("offered_amount_cents"),
-                            "agreed_amount_cents": row.get("agreed_amount_cents"),
-                            "linked_browser_task_id": row.get("linked_browser_task_id"),
-                            "not_found_reason": row.get("not_found_reason"),
                         },
                     }
                 )
