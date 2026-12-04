@@ -28,7 +28,12 @@ async def perform_action(
         case "navigate":
             await navigate(page, action, timeout_ms)
         case "click":
-            await page.mouse.click(_argument(action.x), _argument(action.y))
+            await page.mouse.click(
+                _argument(action.x),
+                _argument(action.y),
+                button=action.button or "left",
+                click_count=action.click_count or 1,
+            )
         case "hover":
             await page.mouse.move(_argument(action.x), _argument(action.y))
         case "type":

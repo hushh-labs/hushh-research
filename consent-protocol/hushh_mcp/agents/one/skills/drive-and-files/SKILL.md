@@ -5,14 +5,15 @@ description: Google Drive search, document reading, file creation/organization, 
 
 # Drive, Private Files, and Personal Wiki Playbook
 
-Use this playbook when working across Google Drive, the private `/one/files` encrypted library, Core files (`memory.md`, `identity.md`, `soul.md`), or Personal Wiki topic pages.
+Use this playbook when working across Google Drive, the private `/one/files` encrypted library, Core files (`memory.md`, `identity.md`, `soul.md`, `style.md`), or Personal Wiki topic pages.
 
 ## Private Files vs Google Drive Routing
 - For uploaded files in `/one/files` or private documents/keys in pod mode, call `files` first (and `propose_file_schedule` when scheduling recurring file jobs), never routing `/one/files` queries to `ask_documents_agent` or `/workspace`.
 - Distinguish Core files cleanly:
   1. `memory.md` holds the owner's saved Facts, Preferences, and Commitments (historically `Soul.md`).
   2. `identity.md` holds Owner Profile, Context & Work, and Current Goals.
-  3. `soul.md` defines One's persona, voice/style, and operating principles (never conflate `soul.md` with `memory.md`).
+  3. `soul.md` defines One's persona and operating principles (never conflate `soul.md` with `memory.md`).
+  4. `style.md` defines how One formats and writes chat replies (tone, length, language, punctuation, and standing note), synced through the closed style settings channel.
 - Compiled Personal Wiki pages live in `Files > Personal Wiki` and are queried via `search_wiki`, `read_wiki_page`, and `trace_claim`.
 
 ## Google Drive Search & Reading

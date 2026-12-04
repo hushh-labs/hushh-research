@@ -102,13 +102,6 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
       : "Your connection";
   const safeRequestId = String(request?.requestId ?? "");
   const offeredCents = request.offeredAmountCents ?? 0;
-  const fmt = request.formatPreference ?? "either";
-  const formatLabel =
-    fmt === "pdf"
-      ? "File or PDF"
-      : fmt === "structured"
-        ? "Written summary"
-        : "Note, summary, or file";
   return parseA2uiCreateMessage({
     version: "1.0",
     createSurface: {
@@ -120,7 +113,7 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
           component: "SurfaceCard",
           title: `Request from ${requester}`,
           subtitle:
-            "Your agent stayed asleep on arrival. Tap Check with One to search your wiki, files, and connectors.",
+            "Your agent stayed asleep on arrival. Tap Check with One to inspect your sources, or reply directly.",
           capabilityAccent: "consent",
           semanticRole: "warning",
           children: ["requester", "badges", "details", "actions"],
@@ -149,7 +142,7 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
         {
           id: "vault_badge",
           component: "StatusBadge",
-          label: "0 LLM tokens used",
+          label: "0 AI tokens used",
           semanticRole: "neutral",
         },
         {
@@ -166,7 +159,6 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
           component: "KeyValueList",
           rows: [
             { label: "Asked for", value: request.question },
-            { label: "Format", value: formatLabel },
           ],
         },
         {
@@ -214,9 +206,9 @@ function buildFallbackFulfillmentSurface(
         {
           id: "root",
           component: "SurfaceCard",
-          title: `Choose how to fulfill for ${requester}`,
+          title: `Respond to ${requester}`,
           subtitle:
-            "Select a file from Private Files above, upload any file from this device, or fetch one with the Browser.",
+            "Nothing is shared until you approve. Write a private reply, share from your wiki, files, or connected sources, attach a file, or check in Browser.",
           capabilityAccent: "consent",
           children: ["details", "actions"],
         },
@@ -226,7 +218,7 @@ function buildFallbackFulfillmentSurface(
           rows: [
             { label: "Asked for", value: request.question },
             ...(request.offeredAmountCents && request.offeredAmountCents > 0
-              ? [{ label: "Offer", value: `$${(request.offeredAmountCents / 100).toFixed(2)}` }]
+              ? [{ label: "Offer", value: formatHusshCoinAmount(request.offeredAmountCents) }]
               : []),
           ],
         },
@@ -236,23 +228,22 @@ function buildFallbackFulfillmentSurface(
           align: "end",
           actions: [
             {
-              label: "Upload file from device",
-              intent: "open_statement_upload",
-              variant: "primary",
-              semanticRole: "action",
-              density: "default",
-            },
-            {
-              label: "Fetch in Sandbox Browser",
+              label: "Check in Browser",
               intent: "open_confidential_browser_task",
               variant: "outline",
               density: "compact",
             },
             {
-              label: "Decline",
-              intent: "decline_open_ended_request",
+              label: "Attach file",
+              intent: "open_statement_upload",
+              variant: "outline",
+              semanticRole: "action",
+              density: "compact",
+            },
+            {
+              label: "Mark not found ($0)",
+              intent: "mark_open_ended_not_found",
               variant: "ghost",
-              semanticRole: "danger",
               density: "compact",
             },
           ],
@@ -288,44 +279,28 @@ function buildClientReleaseSurface(
             "Verified file will be saved in your Vault and sealed directly to the requester's device key.",
           capabilityAccent: "consent",
           semanticRole: "success",
-          children: ["doc_tile", "price_field", "monthly_toggle", "actions"],
+          children: ["doc_tile", "price_field", "actions"],
         },
         {
           id: "doc_tile",
           component: "DocumentPreviewTile",
           fileName: blob.fileName,
-          subtitle: `${blob.scopeLabel || "Vault Documents"} · ${Math.max(1, Math.round(blob.bytes / 1024))} KB · SHA-256 verified`,
-          badge: "Vault Blob",
-          ...(blob.institution
-            ? {
-                institutionBadge: {
-                  name: String(blob.institution),
-                  monogram: String(blob.institution).slice(0, 2).toUpperCase(),
-                },
-              }
-            : {}),
+          subtitle: `${blob.scopeLabel || "Vault File"} · ${Math.max(1, Math.round(blob.bytes / 1024))} KB · SHA-256 verified`,
+          badge: "Encrypted file",
         },
         {
           id: "price_field",
           component: "CurrencyField",
           fieldName: "releasePriceUsd",
-          label: "Release price (USD)",
+          label: "Release price (USD / hussh Coins)",
           description:
             offeredCents > 0
-              ? `${requester} offered $${(offeredCents / 100).toFixed(2)}. Accept, counter-price, or set $0 to share free.`
-              : "Set $0 for free sharing, or enter a whole-dollar amount to stage paid checkout.",
+              ? `${requester} offered ${formatHusshCoinAmount(offeredCents)}. Accept, counter-price, or set $0 to share free.`
+              : "Set $0 for free sharing, or enter $1 to $500 (100 hussh Coins = $1) for escrow release.",
           currency: "USD",
           defaultAmount: Math.round(offeredCents) / 100,
           min: 0,
           max: 500,
-        },
-        {
-          id: "monthly_toggle",
-          component: "SwitchRow",
-          fieldName: "remindMonthly",
-          label: `Remind me monthly for ${requester}`,
-          description: "Creates an encrypted monthly Goal and task in Goals & Tasks.",
-          defaultChecked: Boolean(request.remindMonthly),
         },
         {
           id: "actions",
@@ -440,7 +415,7 @@ export function OpenEndedAskA2uiView({
         if (!token) throw new Error("Sign in to send this request.");
         if (userId && !isVaultUnlocked) {
           throw new Error(
-            "Unlock your Vault first so this device can receive the encrypted statement.",
+            "Unlock your Vault first so this device can receive the encrypted reply.",
           );
         }
         if (userId && vaultOwnerToken) {
@@ -873,19 +848,17 @@ export function OpenEndedOwnerFulfillmentCard({
 
       if (intent === "open_confidential_browser_task") {
         setBrowserFetchLaunched(true);
-        const steerText = steeringPrompt.trim() ? ` Guidance: ${steeringPrompt.trim()}.` : "";
-        const sourceHint = isNamedFinancialInstitution(institution)
-          ? ` on ${institution}`
-          : "";
+        const steerText = steeringPrompt.trim() ? ` Look here: ${steeringPrompt.trim()}.` : "";
+        const senderLabel = request.requesterDisplayName?.trim() || "my connection";
         onLaunchBrowserPrompt?.(
-          `Open the Sandbox Browser to help me find "${request.question}"${sourceHint} (request ${request.requestId.slice(0, 8)}).${steerText} Save any downloaded file into my Private Files and summarize what you find so I can review before sharing.`,
+          `Help me look up "${request.question}" in the browser for ${senderLabel}.${steerText} Save any relevant file to my Private Files and summarize what you find so I can review before sharing.`,
         );
         return;
       }
 
       if (intent === "open_plaid_link") {
         onLaunchBrowserPrompt?.(
-          `Help me connect my ${institution} account with Plaid to fulfill "${request.question}".`,
+          `Help me check which connected sources or capabilities can answer "${request.question}".`,
         );
         return;
       }
@@ -902,7 +875,7 @@ export function OpenEndedOwnerFulfillmentCard({
         setBusy(true);
         try {
           const token = await AuthService.getIdToken();
-          if (!token) throw new Error("Sign in to release this statement.");
+          if (!token) throw new Error("Sign in to share this file.");
 
           let pdfToSeal = verifiedPdf;
           if (!pdfToSeal) {
@@ -1037,7 +1010,6 @@ export function OpenEndedOwnerFulfillmentCard({
     },
     [
       busy,
-      institution,
       isVaultUnlocked,
       onCompleted,
       onEngaged,
@@ -1243,10 +1215,9 @@ export function OpenEndedOwnerFulfillmentCard({
                   const guidance = steeringPrompt.trim();
                   const useBrowser = shouldSuggestBrowserForRequest(request.question, guidance);
                   if (useBrowser) setBrowserFetchLaunched(true);
+                  const senderLabel = request.requesterDisplayName?.trim() || "my connection";
                   onLaunchBrowserPrompt(
-                    useBrowser
-                      ? `Check my wiki, files, connectors, and Sandbox Browser if needed to resolve "${request.question}" (request ${request.requestId.slice(0, 8)}).${guidance ? ` Owner directions: ${guidance}.` : ""}`
-                      : `Check my Personal Wiki, Private Files, and connected apps (Gmail, Calendar, Drive, MCP) for "${request.question}" (request ${request.requestId.slice(0, 8)}).${guidance ? ` Owner directions: ${guidance}.` : ""} If it lives on a website or portal, suggest checking in the Sandbox Browser.`,
+                    `Help me answer ${senderLabel}'s request: "${request.question}".${guidance ? ` Look here: ${guidance}.` : ""} Check my available sources${useBrowser ? " and the browser" : " (and suggest the browser if it lives on a website)"}, then summarize what you find so I can review before sharing.`,
                   );
                 }}
               >
@@ -1427,28 +1398,32 @@ export function OpenEndedOwnerFulfillmentCard({
                     disabled={busy}
                     onClick={() => {
                       setBrowserFetchLaunched(true);
+                      const steer = steeringPrompt.trim();
+                      const senderLabel = request.requesterDisplayName?.trim() || "my connection";
                       onLaunchBrowserPrompt(
-                        `Open Sandbox Browser to find "${request.question}" (request ${request.requestId.slice(0, 8)}).${steeringPrompt.trim() ? ` Guidance: ${steeringPrompt.trim()}.` : ""} Save any file to Private Files.`,
+                        `Help me look up "${request.question}" in the browser for ${senderLabel}.${steer ? ` Look here: ${steer}.` : ""} Save any relevant file to my Private Files and summarize what you find so I can review before sharing.`,
                       );
                     }}
                   >
                     Check in Browser
                   </Button>
                 ) : null}
-                <Button
-                  type="button"
-                  size="compact"
-                  variant="ghost"
-                  disabled={busy}
-                  data-testid="owner-mark-not-found-btn"
-                  onClick={() =>
-                    void handleSurfaceAction(activeSurface.id, "mark_open_ended_not_found", {
-                      fieldValues: {},
-                    })
-                  }
-                >
-                  Not found ($0)
-                </Button>
+                {!JSON.stringify(activeSurface.surface).includes('"mark_open_ended_not_found"') ? (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    disabled={busy}
+                    data-testid="owner-mark-not-found-btn"
+                    onClick={() =>
+                      void handleSurfaceAction(activeSurface.id, "mark_open_ended_not_found", {
+                        fieldValues: {},
+                      })
+                    }
+                  >
+                    Not found ($0)
+                  </Button>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -1604,8 +1579,6 @@ export function DocumentRequestA2uiBridgeCard({
   const [sentRequestId, setSentRequestId] = useState<string | null>(null);
 
   const parsedSurface = useMemo(() => {
-    const periodText =
-      periodStart && periodEnd ? `${periodStart} to ${periodEnd}` : "Flexible / latest";
     return parseA2uiCreateMessage({
       version: "1.0",
       createSurface: {
@@ -1615,37 +1588,33 @@ export function DocumentRequestA2uiBridgeCard({
           {
             id: "root",
             component: "SurfaceCard",
-            title: `Encrypted Vault file request for ${personName}`,
+            title: `Ask ${personName}`,
             subtitle:
-              "Send directly to their One chat to share any file from Private Files, Sandbox Browser, or Plaid.",
+              "Send a private open-ended request directly to their One workspace. Nothing wakes their agent until they tap Check with One.",
             capabilityAccent: "consent",
-            children: ["summary", "bounty_offer", "remind_monthly", "actions"],
+            children: ["summary", "bounty_offer", "actions"],
           },
           {
             id: "summary",
             component: "KeyValueList",
             rows: [
-              { label: "Document purpose", value: purpose },
-              { label: "Period", value: periodText },
+              { label: "Request", value: purpose },
+              ...(periodStart && periodEnd
+                ? [{ label: "Period", value: `${periodStart} to ${periodEnd}` }]
+                : []),
             ],
           },
           {
             id: "bounty_offer",
             component: "CurrencyField",
             fieldName: "offeredAmountUsd",
-            label: "Optional offer (USD)",
+            label: "Optional offer (USD / hussh Coins)",
+            description:
+              "Leave at $0 for free sharing, or propose $1 to $500 (100 hussh Coins = $1).",
             currency: "USD",
             defaultAmount: 0,
             min: 0,
             max: 500,
-          },
-          {
-            id: "remind_monthly",
-            component: "SwitchRow",
-            fieldName: "remindMonthly",
-            label: "Request monthly updates",
-            description: "Suggest a recurring monthly statement reminder once approved.",
-            defaultChecked: false,
           },
           {
             id: "actions",
@@ -1653,7 +1622,7 @@ export function DocumentRequestA2uiBridgeCard({
             align: "end",
             actions: [
               {
-                label: `Send to ${personName}'s One Chat`,
+                label: `Send to ${personName}`,
                 intent: "send_open_ended_vault_pdf_request",
                 variant: "outline",
                 semanticRole: "action",

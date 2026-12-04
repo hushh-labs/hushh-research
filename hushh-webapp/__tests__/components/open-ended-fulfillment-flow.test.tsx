@@ -442,17 +442,9 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     )?.statements;
     expect(savedStatements?.scopeLabel).toBe("Brokerage Statements - Charles Schwab");
 
-    // Verify monthly Finance goal created in Goals & Tasks
-    expect(goalCreateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Monthly Charles Schwab statement refresh",
-        category: "Finance",
-      }),
-      expect.objectContaining({
-        userId: "manish_uid",
-        confirmedByUser: true,
-      }),
-    );
+    // Hardcoded monthly reminder toggle is removed from the release surface, so
+    // releasing a file does not silently inject an unrequested recurring Finance goal.
+    expect(goalCreateSpy).not.toHaveBeenCalled();
 
     // Verify real ECDH-P256-AES256-GCM round-trip decryption on Chris's device!
     expect(capturedReleaseBody?.releasePriceCents).toBe(2500);
@@ -584,9 +576,9 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
 
     const surfaceEl = view.container.querySelector("[data-a2ui-surface]");
     expect(surfaceEl?.getAttribute("data-capability-accent")).toBe("consent");
-    expect(view.getByText("Request monthly updates")).toBeTruthy();
+    expect(view.queryByText("Request monthly updates")).toBeNull();
 
-    fireEvent.click(view.getByRole("button", { name: "Send to Manish Kumar's One Chat" }));
+    fireEvent.click(view.getByRole("button", { name: "Send to Manish Kumar" }));
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     expect(createSpy).toHaveBeenCalledWith(
       "mock-firebase-token",
@@ -629,9 +621,9 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     );
 
     await waitFor(() => {
-      expect(view.getByText("Choose how to fulfill for Chris Mercer")).toBeTruthy();
-      expect(view.getByRole("button", { name: "Upload file from device" })).toBeTruthy();
-      expect(view.getByRole("button", { name: "Fetch in Sandbox Browser" })).toBeTruthy();
+      expect(view.getByText("Respond to Chris Mercer")).toBeTruthy();
+      expect(view.getByRole("button", { name: "Attach file" })).toBeTruthy();
+      expect(view.getByRole("button", { name: "Check in Browser" })).toBeTruthy();
     });
     expect(engageSpy).not.toHaveBeenCalled();
     view.unmount();
@@ -716,7 +708,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
 
     const view = render(<OpenEndedArrivalStack enabled />);
     await waitFor(() => {
-      expect(view.getByText("Choose how to fulfill for Chris Mercer")).toBeTruthy();
+      expect(view.getByText("Respond to Chris Mercer")).toBeTruthy();
     });
     view.unmount();
   });

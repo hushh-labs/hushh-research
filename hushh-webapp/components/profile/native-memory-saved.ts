@@ -77,7 +77,14 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
   group("core-docs", CORE_AGENT_MARKDOWN_IDS.map((docId) => {
     const meta = CORE_AGENT_MARKDOWN_META[docId];
     const warm = model.ownerId ? peekCoreAgentMarkdownFile(model.ownerId, docId) : null;
-    const key = docId === "memory.md" ? "soul-edit" : docId === "identity.md" ? "identity-doc" : "soul-doc";
+    const key =
+      docId === "memory.md"
+        ? "soul-edit"
+        : docId === "identity.md"
+          ? "identity-doc"
+          : docId === "style.md"
+            ? "style-doc"
+            : "soul-doc";
     return row(
       key,
       meta.title,

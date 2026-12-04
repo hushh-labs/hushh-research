@@ -218,16 +218,18 @@ async def test_propose_document_request_succeeds_in_private_pod_mode_and_ask_sur
     from hushh_mcp.one_adk.morphy_a2ui import build_open_ended_ask_surface
     from hushh_mcp.services import pod_information_discovery
 
-    # 1. Verify build_open_ended_ask_surface includes remindMonthly SwitchRow
+    # 1. Verify build_open_ended_ask_surface stays minimal without hardcoded format/period/monthly chrome
     ask_msg = build_open_ended_ask_surface(
         recipient_name="Manish Kumar",
-        question="Latest Charles Schwab brokerage statement PDF",
-        purpose="Quarterly portfolio review",
+        question="What is your university degree?",
+        purpose="Alumni directory verification",
         institution_name="Charles Schwab",
     )
     validate_surface_message(ask_msg)
     comp_ids = {c["id"] for c in ask_msg["createSurface"]["components"]}
-    assert "remind_monthly" in comp_ids
+    assert {"recipient", "request_summary", "bounty_offer", "actions"} <= comp_ids
+    assert not ({"format_choice", "period_range", "remind_monthly"} & comp_ids)
+    assert "institutionBadge" not in ask_msg["createSurface"]["components"][0]
 
     # 2. Verify propose_document_request works inside Private Pod mode (pod_mode() == True)
     prompt = "Request 2025 brokerage and tax statement PDFs from Manish Kumar's Google Drive from 2025-01-01 to 2025-12-31"

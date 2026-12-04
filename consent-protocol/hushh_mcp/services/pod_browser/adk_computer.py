@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Literal
+from typing import Literal, cast
 from urllib.parse import urlsplit
 
 from google.adk.tools.computer_use.base_computer import (
@@ -16,6 +16,75 @@ from google.adk.tools.computer_use.base_computer import (
 from .contracts import BrowserAction, BrowserRefused, Operation
 from .control import BrowserControl
 from .origin import public_origin
+
+_KEY_ALIASES: dict[str, str] = {
+    "enter": "Enter",
+    "return": "Enter",
+    "kp_enter": "Enter",
+    "esc": "Escape",
+    "escape": "Escape",
+    "tab": "Tab",
+    "backspace": "Backspace",
+    "back_space": "Backspace",
+    "delete": "Delete",
+    "del": "Delete",
+    "space": "Space",
+    " ": "Space",
+    "spacebar": "Space",
+    "ctrl": "Control",
+    "control": "Control",
+    "control_l": "Control",
+    "control_r": "Control",
+    "cmd": "Meta",
+    "command": "Meta",
+    "meta": "Meta",
+    "super": "Meta",
+    "super_l": "Meta",
+    "alt": "Alt",
+    "option": "Alt",
+    "alt_l": "Alt",
+    "shift": "Shift",
+    "shift_l": "Shift",
+    "up": "ArrowUp",
+    "arrowup": "ArrowUp",
+    "arrow_up": "ArrowUp",
+    "down": "ArrowDown",
+    "arrowdown": "ArrowDown",
+    "arrow_down": "ArrowDown",
+    "left": "ArrowLeft",
+    "arrowleft": "ArrowLeft",
+    "arrow_left": "ArrowLeft",
+    "right": "ArrowRight",
+    "arrowright": "ArrowRight",
+    "arrow_right": "ArrowRight",
+    "pageup": "PageUp",
+    "page_up": "PageUp",
+    "prior": "PageUp",
+    "pagedown": "PageDown",
+    "page_down": "PageDown",
+    "next": "PageDown",
+    "home": "Home",
+    "end": "End",
+    "insert": "Insert",
+}
+
+
+def normalize_browser_key(raw: str) -> str:
+    """Normalize provider key names onto canonical Playwright key tokens."""
+    if not isinstance(raw, str):
+        raise BrowserRefused("BROWSER_ACTION_INVALID")
+    if raw == " ":
+        return "Space"
+    cleaned = raw.strip()
+    if not cleaned:
+        raise BrowserRefused("BROWSER_ACTION_INVALID")
+    return _KEY_ALIASES.get(cleaned.lower(), cleaned)
+
+
+def _validate_mouse_button(button: str) -> Literal["left", "right", "middle"]:
+    if button not in {"left", "right", "middle"}:
+        raise BrowserRefused("BROWSER_ACTION_INVALID")
+    return cast(Literal["left", "right", "middle"], button)
 
 
 class PodComputer(BaseComputer):
@@ -59,7 +128,9 @@ class PodComputer(BaseComputer):
     async def environment(self) -> ComputerEnvironment:
         return ComputerEnvironment.ENVIRONMENT_BROWSER
 
-    async def _act(self, operation: Operation, **values) -> ComputerState:
+    async def _act(
+        self, operation: Operation, *, native_focus: bool = False, **values
+    ) -> ComputerState:
         epoch = await self._control.require_model_observation()
         await self._processing_check()
         await self._control.require_model_observation(expected_epoch=epoch)
@@ -72,7 +143,7 @@ class PodComputer(BaseComputer):
             )
         except ValueError:
             raise BrowserRefused("BROWSER_ACTION_INVALID") from None
-        frame = await self._control.execute(action)
+        frame = await self._control.execute(action, native_focus=native_focus)
         await self._control.require_model_observation()
         await self._processing_check()
         await self._control.require_model_observation(expected_epoch=epoch)
@@ -100,8 +171,55 @@ class PodComputer(BaseComputer):
     async def click_at(self, x: int, y: int) -> ComputerState:
         return await self._act("click", x=x, y=y)
 
+    async def click(self, x: int, y: int, button: str = "left") -> ComputerState:
+        """Modern ADK 2.15 click action auto-discovered by ComputerUseToolset."""
+        return await self.click_with(x, y, button=_validate_mouse_button(button), click_count=1)
+
+    async def double_click(self, x: int, y: int, button: str = "left") -> ComputerState:
+        """Modern ADK 2.15 optional mouse action auto-discovered by ComputerUseToolset."""
+        return await self.click_with(x, y, button=_validate_mouse_button(button), click_count=2)
+
+    async def triple_click(self, x: int, y: int, button: str = "left") -> ComputerState:
+        """Modern ADK 2.15 optional mouse action auto-discovered by ComputerUseToolset."""
+        return await self.click_with(x, y, button=_validate_mouse_button(button), click_count=3)
+
+    async def right_click(self, x: int, y: int) -> ComputerState:
+        """Modern ADK 2.15 optional mouse action auto-discovered by ComputerUseToolset."""
+        return await self.click_with(x, y, button="right", click_count=1)
+
+    async def middle_click(self, x: int, y: int) -> ComputerState:
+        """Modern ADK 2.15 optional mouse action auto-discovered by ComputerUseToolset."""
+        return await self.click_with(x, y, button="middle", click_count=1)
+
+    async def click_with(
+        self,
+        x: int,
+        y: int,
+        *,
+        button: Literal["left", "right", "middle"] = "left",
+        click_count: int = 1,
+    ) -> ComputerState:
+        if button == "left" and click_count == 1:
+            return await self._act("click", x=x, y=y)
+        return await self._act("click", x=x, y=y, button=button, click_count=click_count)
+
     async def hover_at(self, x: int, y: int) -> ComputerState:
         return await self._act("hover", x=x, y=y)
+
+    async def type_text(
+        self,
+        text: str,
+        press_enter: bool = False,
+        clear_before_typing: bool = False,
+    ) -> ComputerState:
+        return await self._act(
+            "type",
+            native_focus=True,
+            text=text,
+            press_enter=press_enter,
+            clear_before_typing=clear_before_typing,
+            focus_existing=True,
+        )
 
     async def type_text_at(
         self,
@@ -127,11 +245,13 @@ class PodComputer(BaseComputer):
 
     async def scroll_at(
         self,
-        x: int,
-        y: int,
+        x: int | None,
+        y: int | None,
         direction: Literal["up", "down", "left", "right"],
         magnitude: int,
     ) -> ComputerState:
+        if x is None and y is None:
+            return await self._act("scroll", direction=direction, magnitude=magnitude)
         return await self._act("scroll", x=x, y=y, direction=direction, magnitude=magnitude)
 
     async def wait(self, seconds: int) -> ComputerState:
@@ -157,7 +277,10 @@ class PodComputer(BaseComputer):
         return await self._act("navigate", url=url)
 
     async def key_combination(self, keys: list[str]) -> ComputerState:
-        return await self._act("keys", keys=tuple(keys))
+        if not isinstance(keys, list) or not keys:
+            raise BrowserRefused("BROWSER_ACTION_INVALID")
+        normalized = tuple(normalize_browser_key(key) for key in keys)
+        return await self._act("keys", keys=normalized)
 
     async def drag_and_drop(
         self, x: int, y: int, destination_x: int, destination_y: int

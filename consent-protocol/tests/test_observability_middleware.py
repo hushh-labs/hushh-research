@@ -183,6 +183,12 @@ def test_unhandled_exception_returns_request_id_header():
 
 def test_expected_status_bucket_classification():
     assert _status_bucket("POST", "/api/kai/analyze/run/start", 409) == "4xx_expected"
+    assert (
+        _status_bucket("GET", "/api/one/pod/browser/tasks/{task_id}/frame", 409) == "4xx_expected"
+    )
+    assert (
+        _status_bucket("GET", "/api/one/pod/browser/tasks/{task_id}/frame", 410) == "4xx_expected"
+    )
     assert _status_bucket("GET", "/api/kai/analyze/run/active", 404) == "4xx_expected"
     assert _status_bucket("GET", "/api/kai/analyze/run/active", 401) == "4xx_unexpected"
     assert _status_bucket("GET", "/health", 200) == "2xx"

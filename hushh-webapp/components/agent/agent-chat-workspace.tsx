@@ -1219,9 +1219,12 @@ export function AgentChatWorkspace({
   const locationChatScreenActive = useRef(false);
   locationChatScreenActive.current = locationChatReviewEnabled && isCanonicalChatActive && isVaultUnlocked;
   const puppyLiveOnBuild = isPuppyLiveOnBuild();
+  // Start waking an existing returning user's microVM in parallel while they
+  // complete the Vault unlock step (fresh users without an active pod are
+  // skipped inside useChatAgentWake/shouldWakePod).
   const chatWake = useChatAgentWake(
     applicationOwnerId ?? null,
-    isCanonicalChatActive && isVaultUnlocked && !authLoading && !sessionVerificationRequired,
+    isCanonicalChatActive && !authLoading && !sessionVerificationRequired,
   );
   const [isTurnWaking, setIsTurnWaking] = useState(false);
   const [isQueueWarmingWait, setIsQueueWarmingWait] = useState(false);
@@ -2640,6 +2643,7 @@ export function AgentChatWorkspace({
     (isQueueWarmingWait ||
       isTurnWaking ||
       chatWake.isWaking ||
+      chatWake.isWarmingUp ||
       chatWake.livePresence === "waking");
   const rotatingWakeStatus = useRotatingWakeMessage(isAgentWaking);
 
@@ -2693,7 +2697,7 @@ export function AgentChatWorkspace({
     if (queuedPrompts.length > 0 && isQueueWarmingWait)
       return `${rotatingWakeStatus} · ${queuedPrompts.length} queued`;
     if (queuedPrompts.length > 0) return `${queuedPrompts.length} queued`;
-    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.livePresence === "waking")
+    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking")
       return rotatingWakeStatus;
     if (isChatLoading) return "Thinking";
     if (isStreaming) return "Streaming";
@@ -2704,6 +2708,7 @@ export function AgentChatWorkspace({
     activeActionRun,
     agentVoiceEnabled,
     chatWake.isWaking,
+    chatWake.isWarmingUp,
     chatWake.livePresence,
     isChatLoading,
     isQueueWarmingWait,
@@ -2728,7 +2733,7 @@ export function AgentChatWorkspace({
     if (isPuppySurface || authLoading || !applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken || !tokenIsFresh) {
       return null;
     }
-    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.livePresence === "waking") {
+    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking") {
       return null;
     }
     if (chatWake.livePresence === "gone") {
@@ -2746,6 +2751,7 @@ export function AgentChatWorkspace({
     applicationOwnerId,
     authLoading,
     chatWake.isWaking,
+    chatWake.isWarmingUp,
     chatWake.livePresence,
     isChatLoading,
     isPuppySurface,
