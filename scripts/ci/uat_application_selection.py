@@ -52,6 +52,7 @@ PRE_MUTATION_STEPS = frozenset({
     'Validate deployment SHA in selected protected history',
     'Preserve current release tooling',
     'Checkout deployment SHA',
+    'Enforce active YY.M.N release cycle alignment',
     'Decide account generation admission before the deletion fence',
     'Validate Google Cloud workload identity configuration',
     'Authenticate to Google Cloud',
