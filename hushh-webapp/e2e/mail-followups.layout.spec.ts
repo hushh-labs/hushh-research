@@ -106,6 +106,18 @@ for (const width of [393, 1280]) {
     await page.getByRole("dialog").getByRole("button", { name: "Draft reply", exact: true }).click();
     const message = page.getByLabel("Message");
     await expect(message).toContainText("I will confirm shortly");
+    // Cc and Bcc are one compact control at the top right of the To line until asked for.
+    await expect(page.getByLabel("Add Cc")).toHaveCount(0);
+    await expect(page.getByLabel("Add Bcc")).toHaveCount(0);
+    await expect(page.getByText("Saving links this reply to a follow-up.")).toHaveCount(0);
+    const reveal = page.getByRole("button", { name: "Cc Bcc" });
+    await expect(reveal).toBeVisible();
+    const toLine = await page.getByText("To", { exact: true }).locator("xpath=ancestor::dl[1]").boundingBox();
+    const control = (await reveal.boundingBox())!;
+    expect(control.height).toBeGreaterThanOrEqual(44);
+    expect(control.x + control.width).toBeLessThanOrEqual(toLine!.x + toLine!.width + 9);
+    expect(control.y).toBeLessThan(toLine!.y + 30);
+    await page.screenshot({ path: info.outputPath(`draft-compact-${width}.png`), fullPage: true });
     const chips = page.getByTestId("smart-replies");
     await expect(chips.getByRole("button")).toHaveCount(2);
     await chips.getByRole("button", { name: "Ask for another day" }).click();
@@ -122,6 +134,7 @@ for (const width of [393, 1280]) {
     await expect(send).toBeVisible();
     await send.dblclick();
     await expect(page.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    await expect(page.getByText(/did not finish/i)).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`draft-sending-${width}.png`), fullPage: true });
     await page.clock.fastForward(2000);
     await expect(page.locator("html")).toHaveAttribute("data-sends", "1");
@@ -130,3 +143,19 @@ for (const width of [393, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
+
+test("Cc and Bcc open from the compact control and keep what the owner typed", async ({ page }, info) => {
+  await open(page, 393, "board", 'data-smart="1"');
+  await page.getByRole("button", { name: "Draft reply", exact: true }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Draft reply", exact: true }).click();
+  await page.getByRole("button", { name: "Cc Bcc" }).click();
+  const cc = page.getByLabel("Add Cc");
+  await expect(cc).toBeFocused();
+  await expect(page.getByLabel("Add Bcc")).toBeVisible();
+  await cc.fill("lead@example.test");
+  await cc.press("Enter");
+  await expect(page.getByRole("list", { name: "Cc recipients" })).toContainText("lead@example.test");
+  await expect(page.getByRole("button", { name: "Cc Bcc" })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
+  await page.screenshot({ path: info.outputPath("draft-cc-open-393.png"), fullPage: true });
+});

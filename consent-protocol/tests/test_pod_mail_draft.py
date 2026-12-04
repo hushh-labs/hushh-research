@@ -19,6 +19,13 @@ OWNER = "jhumma@example.test"
 NOW = datetime(2026, 12, 3, 17, 30, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_caches():
+    drafting.forget_voices()
+    drafting.forget_identities()
+    yield
+
+
 def message(sender, day, body, *, to=OWNER, cc="", labels=("INBOX",), files=(), subject="Plan"):
     return {
         "source_ref": f"ref-{day}-{abs(hash(body)) % 1000}",
@@ -268,17 +275,13 @@ async def test_the_draft_operation_sends_the_verified_context_and_keeps_recipien
         "to": "sharu@example.test",
         "from": OWNER,
         "subject": "Re: Plan",
-        "body": "Hi Sharu,\n\nNoted, thank you.\n\nBest regards,\nJhumma",
+        "body": "Hi Sharu,\n\nNoted, thank you.",
         "cc": ["ankit@example.test"],
         "reply_all_cc": ["ankit@example.test"],
-        # Each suggestion is a whole reply with the same greeting and sign-off; one that repeats the
-        # default or carries a bracketed placeholder is left out.
-        "suggestions": [
-            {
-                "label": "Approve",
-                "body": "Hi Sharu,\n\nApproved for that period.\n\nBest regards,\nJhumma",
-            }
-        ],
+        # Each suggestion is a whole reply with the same greeting; one that repeats the default or
+        # carries a bracketed placeholder is left out. No verified name is known here, so the model's
+        # "Jhumma" is never used and nothing hangs under the sign-off.
+        "suggestions": [{"label": "Approve", "body": "Hi Sharu,\n\nApproved for that period."}],
         "missing": ["Should the dates change?"],
     }
     sent = json.loads(gene.await_args.kwargs["prompt"])
@@ -494,11 +497,11 @@ def test_the_reply_is_greeting_body_and_closing_with_proper_paragraph_spacing():
     assert drafting.assemble("", "Just the body.", "") == "Just the body."
 
 
-def test_a_default_with_a_bracketed_placeholder_is_refused_and_a_suggestion_with_one_is_dropped():
-    with pytest.raises(ValueError):
-        drafting.reply_parts(
-            {"greeting": "Hi,", "body": "Approved until [date].", "closing": "Thanks"}
-        )
+def test_a_default_with_a_bracketed_placeholder_is_flagged_and_a_suggestion_with_one_is_dropped():
+    flagged = drafting.reply_parts(
+        {"greeting": "Hi,", "body": "Approved until [date].", "closing": "Thanks"}, name="Neha"
+    )
+    assert flagged["problems"] == ["placeholder"]
     parts = drafting.reply_parts(
         {
             "greeting": "Hi,",
@@ -509,8 +512,10 @@ def test_a_default_with_a_bracketed_placeholder_is_refused_and_a_suggestion_with
                 {"label": "B", "body": "Fine by me."},  # repeats another
                 {"label": "C", "body": "Please call [Name]."},  # placeholder
             ],
-        }
+        },
+        name="Neha",
     )
+    assert parts["problems"] == []
     assert [item["label"] for item in parts["suggestions"]] == ["A"]
 
 
@@ -706,3 +711,462 @@ async def test_a_lost_send_answer_is_settled_from_the_owners_own_sent_mail_and_n
     assert (await ask([mine], "Different words."))["state"] == "not_found"
     received = {**mine, "headers_metadata": {**mine["headers_metadata"], "labels": ["INBOX"]}}
     assert (await ask([received]))["state"] == "not_found"
+
+
+# -- the name, the sign-off, and the checks that keep a draft honest -----------------------------
+
+
+def test_only_a_real_name_is_ever_signed_and_never_an_address_or_an_id():
+    assert drafting.clean_person_name("Sharukhan") == "Sharukhan"
+    assert drafting.clean_person_name("sharukhan") == "Sharukhan"  # typed in lower case
+    assert drafting.clean_person_name("SHARUKHAN KHAN") == "Sharukhan Khan"
+    assert drafting.clean_person_name("Mary-Jane O'Neil") == "Mary-Jane O'Neil"
+    for refused in ("sharukhansharukhan926", "neha@example.test", "", "Neha 2", "x" * 80, None):
+        assert drafting.clean_person_name(refused) is None
+
+
+def test_the_sign_off_is_the_models_phrase_plus_the_verified_name_and_nothing_else():
+    assert drafting.sign_off("Best regards,\nJhumma", "Sharukhan") == "Best regards,\nSharukhan"
+    assert drafting.sign_off("Thanks", "Sharukhan") == "Thanks,\nSharukhan"
+    # A name, a long line or digits where the phrase belongs fall back to a plain phrase.
+    assert drafting.sign_off("Sharukhan", "Sharukhan") == "Best regards,\nSharukhan"
+    assert drafting.sign_off("Kind regards, Neha", "Sharukhan") == "Best regards,\nSharukhan"
+    assert drafting.sign_off("Cheers 2", "Sharukhan") == "Best regards,\nSharukhan"
+    # No verified name: no sign-off, rather than "Best regards," hanging over nothing.
+    assert drafting.sign_off("Best regards,", None) == ""
+
+
+def test_a_number_address_or_link_the_conversation_does_not_hold_is_flagged():
+    known = 'Print proof "Winter Field Notes" (40 copies). Meet at 10:00 on 2026-12-04. a@b.test'
+    assert drafting.ungrounded("Thanks for the proof (40 copies).", known) == []
+    assert drafting.ungrounded("See you at 10.", known) == []  # a part of 10:00
+    assert drafting.ungrounded("Call 555-1234 or write c@d.test", known) == [
+        "1234",
+        "555",
+        "c@d.test",
+    ]
+    assert drafting.ungrounded("Pay 45,000 at https://pay.example/x", known) == [
+        "45,000",
+        "https://pay.example/x",
+    ]
+
+
+class _Writer:
+    """A stand-in for the model that answers from a script and remembers what it was asked."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.asked = []
+
+    async def __call__(self, prompt):
+        self.asked.append(prompt)
+        return self.answers.pop(0)
+
+
+GOOD = {"greeting": "Hi Sharu,", "body": "Thank you for the proof.", "closing": "Thanks"}
+
+
+@pytest.mark.asyncio
+async def test_a_clean_answer_costs_one_model_call_and_is_signed_with_the_verified_name():
+    writer = _Writer(GOOD)
+    parts = await drafting.write_reply({"mode": "reply"}, writer, name="Sharukhan")
+    assert parts["body"] == "Hi Sharu,\n\nThank you for the proof.\n\nThanks,\nSharukhan"
+    assert len(writer.asked) == 1 and "revision" not in writer.asked[0]
+
+
+@pytest.mark.asyncio
+async def test_a_placeholder_is_sent_back_once_with_what_to_fix_and_the_second_answer_is_used():
+    writer = _Writer(
+        {**GOOD, "body": "Please see my response below: [specify approval or corrections]."}, GOOD
+    )
+    parts = await drafting.write_reply({"mode": "reply"}, writer, name="Sharukhan")
+    assert "[" not in parts["body"] and parts["body"].startswith("Hi Sharu,")
+    assert len(writer.asked) == 2
+    assert writer.asked[1]["revision"]["problems"] == ["placeholder"]
+    assert "specify approval" in writer.asked[1]["revision"]["previous_body"]
+
+
+@pytest.mark.asyncio
+async def test_a_placeholder_that_survives_the_second_try_is_refused_never_shown():
+    bad = {**GOOD, "body": "Approved until [date]."}
+    writer = _Writer(bad, bad)
+    with pytest.raises(ValueError):
+        await drafting.write_reply({"mode": "reply"}, writer, name="Sharukhan")
+    assert len(writer.asked) == 2  # one retry, never a loop
+
+
+@pytest.mark.asyncio
+async def test_a_made_up_figure_is_repaired_and_if_it_stays_only_that_sentence_is_removed():
+    prompt = {"mode": "reply", "untrusted_thread": [{"text": "Please approve the 40 copy proof."}]}
+    invented = {
+        **GOOD,
+        "body": "Thank you for the 40 copy proof. I will pay 90,000 on Friday.",
+    }
+    writer = _Writer(invented, invented)
+    parts = await drafting.write_reply(prompt, writer, name="Sharukhan")
+    assert parts["body"] == "Hi Sharu,\n\nThank you for the 40 copy proof.\n\nThanks,\nSharukhan"
+    assert writer.asked[1]["revision"]["problems"][0].startswith("ungrounded:")
+    # Nothing left once the unsupported sentence is gone: refused rather than shown empty.
+    only = {**GOOD, "body": "I will pay 90,000 on Friday."}
+    with pytest.raises(ValueError):
+        await drafting.write_reply(prompt, _Writer(only, only), name="Sharukhan")
+
+
+@pytest.mark.asyncio
+async def test_a_long_reply_is_asked_to_be_shorter_once_and_kept_if_it_is_still_long():
+    long = {**GOOD, "body": "Thank you. " * 80}
+    writer = _Writer(long, long)
+    parts = await drafting.write_reply({"mode": "reply"}, writer, name=None)
+    assert writer.asked[1]["revision"]["problems"] == ["too_long"]
+    assert parts["body"].startswith("Hi Sharu,") and not parts["body"].endswith("Thanks,")
+
+
+@pytest.mark.asyncio
+async def test_the_owners_account_name_signs_the_draft_and_no_sent_mail_is_read_for_it(monkeypatch):
+    from hushh_mcp.services import gmail_reply_source_service as replies
+
+    drafting.forget_voices()
+    rows = [message("Sharu <sharu@example.test>", "11-13", "Please approve the print proof.")]
+    reader = SimpleNamespace(
+        account="c",
+        read_threads=AsyncMock(return_value={"untrusted_external_content": rows}),
+        offered_message_ids=lambda: ("abcd",),
+        reply_source=AsyncMock(return_value={}),
+        require_current=AsyncMock(),
+        read=AsyncMock(return_value={}),
+    )
+    monkeypatch.setattr(
+        replies,
+        "reply_source_from_message",
+        lambda **kwargs: SimpleNamespace(
+            recipient_email="sharu@example.test", subject="Re: Plan", cc_list=()
+        ),
+    )
+    gene = AsyncMock(
+        return_value={
+            "greeting": "Hi Sharu,",
+            "body": "Thank you for the print proof.",
+            "closing": "Best regards,\nsharuk",  # the model's own idea of a name is never used
+        }
+    )
+    monkeypatch.setattr(mail, "run_email_gene", gene)
+    result = await mail.assess_mail(
+        "draft",
+        mail.Track(
+            account="c",
+            connection="slot-c",
+            source=SOURCE,
+            expectation="Reply to this message: approve",
+            signer="sharukhan",
+        ),
+        owner="owner",
+        new_reader=lambda: reader,
+        credential_id="slot-c",
+        key_resolver=lambda: KEY,
+        owner_address=lambda: OWNER,
+        consent_token=None,
+        model_factory=lambda: object(),
+    )
+    assert (
+        result["body"] == "Hi Sharu,\n\nThank you for the print proof.\n\nBest regards,\nSharukhan"
+    )
+    reader.read.assert_not_awaited()  # the name was supplied, so no second mailbox read
+    assert gene.await_count == 1
+    assert json.loads(gene.await_args.kwargs["prompt"])["sender"]["name"] == "Sharukhan"
+
+
+@pytest.mark.asyncio
+async def test_a_signer_that_is_not_a_name_is_ignored_rather_than_signed(monkeypatch):
+    from hushh_mcp.services import gmail_reply_source_service as replies
+
+    drafting.forget_voices()
+    rows = [message("Sharu <sharu@example.test>", "11-13", "Please approve the print proof.")]
+    reader = SimpleNamespace(
+        account="c",
+        read_threads=AsyncMock(return_value={"untrusted_external_content": rows}),
+        offered_message_ids=lambda: ("abcd",),
+        reply_source=AsyncMock(return_value={}),
+        require_current=AsyncMock(),
+        read=AsyncMock(return_value={}),
+    )
+    monkeypatch.setattr(
+        replies,
+        "reply_source_from_message",
+        lambda **kwargs: SimpleNamespace(
+            recipient_email="sharu@example.test", subject="Re: Plan", cc_list=()
+        ),
+    )
+    monkeypatch.setattr(
+        mail,
+        "run_email_gene",
+        AsyncMock(return_value={"greeting": "Hi,", "body": "Thanks.", "closing": "Best regards,"}),
+    )
+    result = await mail.assess_mail(
+        "draft",
+        mail.Track(
+            account="c",
+            connection="slot-c",
+            source=SOURCE,
+            expectation="Reply to this message: approve",
+            signer="sharukhansharukhan926",
+        ),
+        owner="owner",
+        new_reader=lambda: reader,
+        credential_id="slot-c",
+        key_resolver=lambda: KEY,
+        owner_address=lambda: OWNER,
+        consent_token=None,
+        model_factory=lambda: object(),
+    )
+    assert result["body"] == "Hi,\n\nThanks."  # no name known, so no sign-off
+
+
+# -- recording a sent reply without asking a model ------------------------------------------------
+
+
+def _known(**over):
+    base = dict(
+        kind="reply",
+        title="Approve the print proof",
+        reason="The printer needs a decision by Friday.",
+        quote="Please approve it or send corrections",
+        due_date="2026-12-05",
+    )
+    return mail.KnownPromise(**{**base, **over})
+
+
+def _track_row(body="Hi,\nPlease approve it or send corrections by Friday.", **headers):
+    return {
+        "body": body,
+        "headers_metadata": {
+            "from": "Print Desk <print@cedar.example>",
+            "to": OWNER,
+            "labels": ["INBOX"],
+            **headers,
+        },
+    }
+
+
+def _selection(**over):
+    return SimpleNamespace(account="c", connection="slot-c", source=SOURCE, known=_known(**over))
+
+
+def _thread_reader(count=1):
+    return SimpleNamespace(offered_thread_ids=lambda: tuple(f"t{i}" for i in range(count)))
+
+
+def test_a_card_the_brief_verified_is_recorded_from_the_email_itself_with_no_model():
+    record = mail._known_promise(
+        _selection(), _track_row(), _thread_reader(), OWNER, lambda identity: f"ms1.{identity}"
+    )
+    assert record["waiting_on"] == "owner" and record["debtor"] == OWNER
+    assert record["participant"] == "Print Desk"  # the other person, from the header
+    assert record["title"] == "Approve the print proof" and record["due_date"] == "2026-12-05"
+    assert record["quote"] == "Please approve it or send corrections"
+    assert record["thread"] == "ms1.t0" and record["source"] == SOURCE
+    assert len(record["key"]) == 64
+
+
+def test_a_follow_up_waits_on_the_other_person_and_uses_who_the_owner_wrote_to():
+    row = _track_row(
+        "I will send the signed NDA by 25 Nov.",
+        **{"from": OWNER, "to": "Sam Cole <sam@example.test>", "labels": ["SENT"]},
+    )
+    record = mail._known_promise(
+        _selection(kind="follow_up", quote="send the signed NDA"),
+        row,
+        _thread_reader(),
+        OWNER,
+        lambda identity: identity,
+    )
+    assert record["waiting_on"] == "participant" and record["debtor"] == "sam@example.test"
+    assert record["participant"] == "Sam Cole"
+
+
+@pytest.mark.parametrize(
+    "selection,row,threads",
+    [
+        (_selection(quote="words that are not in the email"), _track_row(), 1),  # unverified quote
+        (_selection(), _track_row(**{"to": "someone@else.test"}), 1),  # the owner is not on it
+        (_selection(), _track_row(), 2),  # not exactly one conversation
+        (_selection(), _track_row(**{"from": OWNER}), 1),  # nobody else to wait on
+    ],
+)
+def test_anything_that_does_not_line_up_falls_back_to_reading_the_email(selection, row, threads):
+    assert mail._known_promise(selection, row, _thread_reader(threads), OWNER, lambda i: i) is None
+
+
+# -- the name Gmail itself holds for the mailbox ---------------------------------------------------
+
+
+def _draft_fixture(monkeypatch, *, send_as, rows=None, closing="Best regards,", sent_mail=None):
+    """A draft operation whose Gmail `sendAs` answer and model answer are scripted."""
+    from hushh_mcp.services import gmail_reply_source_service as replies
+
+    rows = rows or [
+        message("Sharu <sharu@example.test>", "11-13", "Please approve the print proof.")
+    ]
+    lookups = SimpleNamespace(count=0)
+
+    async def get_send_as_display_name(address):
+        lookups.count += 1
+        assert address == OWNER
+        if isinstance(send_as, Exception):
+            raise send_as
+        return send_as
+
+    reader = SimpleNamespace(
+        account="c",
+        read_threads=AsyncMock(return_value={"untrusted_external_content": rows}),
+        offered_message_ids=lambda: ("abcd",),
+        reply_source=AsyncMock(return_value={}),
+        require_current=AsyncMock(),
+        read=AsyncMock(return_value={}),
+        get_send_as_display_name=get_send_as_display_name,
+    )
+    monkeypatch.setattr(
+        replies,
+        "reply_source_from_message",
+        lambda **kwargs: SimpleNamespace(
+            recipient_email="sharu@example.test", subject="Re: Plan", cc_list=()
+        ),
+    )
+    gene = AsyncMock(
+        return_value={
+            "greeting": "Hi Sharu,",
+            "body": "Thank you for the proof.",
+            "closing": closing,
+        }
+    )
+    monkeypatch.setattr(mail, "run_email_gene", gene)
+    if sent_mail is not None:
+
+        async def sent(new_reader, owner_email):
+            return sent_mail
+
+        monkeypatch.setattr(drafting, "owner_voice_from_sent_mail", sent)
+
+    async def draft(**over):
+        return await mail.assess_mail(
+            "draft",
+            mail.Track(
+                account="c",
+                connection="slot-c",
+                source=SOURCE,
+                expectation="Reply to this message: approve",
+                **over,
+            ),
+            owner="owner",
+            new_reader=lambda: reader,
+            credential_id="slot-c",
+            key_resolver=lambda: KEY,
+            owner_address=lambda: OWNER,
+            consent_token=None,
+            model_factory=lambda: object(),
+        )
+
+    return draft, reader, gene, lookups
+
+
+@pytest.mark.asyncio
+async def test_gmails_own_name_for_the_mailbox_signs_the_draft_whatever_the_one_account_is(
+    monkeypatch,
+):
+    draft, reader, gene, lookups = _draft_fixture(monkeypatch, send_as="Sharukhan Khan")
+    # The One account says another name entirely; Gmail's own name for this mailbox wins.
+    result = await draft(signer="Someone Else")
+    assert result["body"].endswith("Best regards,\nSharukhan Khan")
+    assert json.loads(gene.await_args.kwargs["prompt"])["sender"]["name"] == "Sharukhan Khan"
+    reader.read.assert_not_awaited()  # nothing verified was missing, so no sent-mail read
+
+
+@pytest.mark.asyncio
+async def test_gmails_name_is_looked_up_once_per_mailbox_and_remembered(monkeypatch):
+    draft, _, _, lookups = _draft_fixture(monkeypatch, send_as="Sharukhan")
+    for _ in range(3):
+        assert (await draft())["body"].endswith("\nSharukhan")
+    assert lookups.count == 1
+
+
+@pytest.mark.asyncio
+async def test_when_gmail_has_no_usable_name_the_accounts_name_is_next_and_the_miss_is_remembered(
+    monkeypatch,
+):
+    draft, _, _, lookups = _draft_fixture(
+        monkeypatch, send_as="sharukhansharukhan926"
+    )  # not a name
+    assert (await draft(signer="Sharukhan"))["body"].endswith("Best regards,\nSharukhan")
+    assert (await draft(signer="Sharukhan"))["body"].endswith("Best regards,\nSharukhan")
+    assert lookups.count == 1  # a refused name is a remembered miss, not a lookup per draft
+
+
+@pytest.mark.asyncio
+async def test_a_gmail_name_lookup_that_fails_never_fails_the_draft(monkeypatch):
+    draft, _, _, lookups = _draft_fixture(monkeypatch, send_as=RuntimeError("provider down"))
+    result = await draft(signer="Sharukhan")
+    assert result["body"].endswith("Best regards,\nSharukhan")
+    await draft(signer="Sharukhan")
+    assert lookups.count == 1  # a failure is not retried on every draft either
+
+
+@pytest.mark.asyncio
+async def test_with_no_verified_name_anywhere_there_is_no_sign_off_and_sent_mail_is_read_once(
+    monkeypatch,
+):
+    draft, _, _, _ = _draft_fixture(
+        monkeypatch,
+        send_as=None,
+        sent_mail={"sender": {"address": OWNER}, "owner_recent_sent_closings": []},
+    )
+    result = await draft()
+    assert result["body"] == "Hi Sharu,\n\nThank you for the proof."
+
+
+@pytest.mark.asyncio
+async def test_a_name_on_the_owners_own_sent_mail_is_the_last_verified_source(monkeypatch):
+    draft, _, _, _ = _draft_fixture(
+        monkeypatch,
+        send_as=None,
+        sent_mail={
+            "sender": {"address": OWNER, "name": "Neha Rao"},
+            "owner_recent_sent_closings": [],
+        },
+    )
+    assert (await draft())["body"].endswith("Best regards,\nNeha Rao")
+
+
+def test_the_gmail_name_cache_forgets_after_its_time_and_keeps_misses_short():
+    drafting.remember_identity(OWNER, "slot-c", "Sharukhan", lasts=100, now=0)
+    assert drafting.remembered_identity(OWNER, "slot-c", now=99) == (True, "Sharukhan")
+    assert drafting.remembered_identity(OWNER, "slot-c", now=101) == (False, None)
+    # Mailboxes never share a name.
+    drafting.remember_identity(OWNER, "slot-c", "Sharukhan", lasts=100, now=0)
+    assert drafting.remembered_identity(OWNER, "slot-d", now=1) == (False, None)
+    assert drafting.remembered_identity("other@example.test", "slot-c", now=1) == (False, None)
+
+
+@pytest.mark.asyncio
+async def test_the_reader_asks_gmail_for_exactly_this_addresses_own_display_name():
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader
+
+    reader = object.__new__(GmailMetadataReader)
+    calls = []
+
+    async def fake_get(client, token, path, params, **kwargs):
+        calls.append((path, params))
+        return {
+            "sendAs": [
+                {"sendAsEmail": "alias@example.test", "displayName": "Work Alias"},
+                {"sendAsEmail": OWNER.upper(), "displayName": "  Sharukhan  "},
+            ]
+        }
+
+    async def fake_session(body, **kwargs):
+        return await body(None, "token")
+
+    reader._get = fake_get  # type: ignore[method-assign]
+    reader._session = fake_session  # type: ignore[method-assign]
+    assert await reader.get_send_as_display_name(OWNER) == "Sharukhan"
+    assert calls == [("/settings/sendAs", {"fields": "sendAs(sendAsEmail,displayName)"})]
+    assert await reader.get_send_as_display_name("missing@example.test") is None
+    assert await reader.get_send_as_display_name("") is None

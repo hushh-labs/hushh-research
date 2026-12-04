@@ -1048,6 +1048,36 @@ class GmailMetadataReader:
 
         return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=25.0)
 
+    async def get_send_as_display_name(self, address: str) -> str | None:
+        """The display name Gmail itself holds for this mailbox's own sending address.
+
+        Read from `users.settings.sendAs`, which the read-only Gmail grant already allows. Only the
+        entry for exactly this address counts; nothing is inferred from the address or from mail.
+        """
+        wanted = str(address or "").strip().casefold()
+        if not wanted:
+            return None
+
+        async def body(client: httpx.AsyncClient, token: str) -> str | None:
+            data = await self._get(
+                client,
+                token,
+                "/settings/sendAs",
+                {"fields": "sendAs(sendAsEmail,displayName)"},
+                recheck=False,
+                max_attempts=2,
+            )
+            for row in data.get("sendAs") or []:
+                if (
+                    isinstance(row, dict)
+                    and str(row.get("sendAsEmail") or "").strip().casefold() == wanted
+                ):
+                    name = row.get("displayName")
+                    return name.strip() if isinstance(name, str) and name.strip() else None
+            return None
+
+        return await self._session(body, reads_bodies=False, budget=_BODY_BUDGET, deadline=8.0)
+
     async def resolve_thread_message_ids(
         self,
         thread_ids: Sequence[str],

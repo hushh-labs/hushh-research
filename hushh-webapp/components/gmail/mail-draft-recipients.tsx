@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
@@ -30,17 +30,25 @@ export function MailDraftRecipients({
   draft,
   replyAllCc,
   onChange,
+  children,
 }: {
   draft: Draft;
   /** The others on the email, as the mailbox reads them. Empty when the email had no one else. */
   replyAllCc: string[];
   onChange: (next: Draft) => void;
+  /** The To and From lines. The compact Cc Bcc control sits at their top right. */
+  children?: ReactNode;
 }) {
+  const [revealed, setRevealed] = useState(false);
+  const firstField = useRef<HTMLInputElement>(null);
   const [cc, setCc] = useState("");
   const [bcc, setBcc] = useState("");
   const [problem, setProblem] = useState("");
   const current = { cc: draft.cc ?? [], bcc: draft.bcc ?? [] };
   const total = current.cc.length + current.bcc.length;
+  // Cc and Bcc stay out of the way until asked for; people already chosen are never hidden.
+  const open = revealed || total > 0 || draft.replyAll === true;
+  useEffect(() => { if (revealed) firstField.current?.focus(); }, [revealed]);
 
   function commit(kind: "cc" | "bcc", text: string, clear: () => void) {
     if (!text.trim()) return;
@@ -68,48 +76,61 @@ export function MailDraftRecipients({
 
   return (
     <div className={styles.wrap} data-testid="draft-recipients">
-      {replyAllCc.length > 0 && (
-        <label className={styles.toggle}>
-          <input type="checkbox" checked={draft.replyAll === true} onChange={(event) => toggleReplyAll(event.target.checked)} />
-          <span>
-            Reply all
-            <span className={styles.toggleNote}>Also sends to {replyAllCc.join(", ")}</span>
-          </span>
-        </label>
-      )}
-      {(["cc", "bcc"] as const).map((kind) => (
-        <div key={kind} className={styles.row}>
-          <label className={styles.label} htmlFor={`draft-${kind}`}>{kind === "cc" ? "Cc" : "Bcc"}</label>
-          {current[kind].length > 0 && (
-            <ul className={styles.chips} aria-label={kind === "cc" ? "Cc recipients" : "Bcc recipients"}>
-              {current[kind].map((address) => (
-                <li key={address} className={styles.chip}>
-                  <span>{address}</span>
-                  <button type="button" aria-label={`Remove ${address} from ${kind === "cc" ? "Cc" : "Bcc"}`} onClick={() => remove(kind, address)}>×</button>
-                </li>
-              ))}
-            </ul>
+      <div className={styles.head}>
+        {children}
+        {!open && (
+          <button type="button" className={styles.reveal} aria-expanded={false} aria-controls="draft-cc-bcc" onClick={() => setRevealed(true)}>
+            Cc Bcc
+          </button>
+        )}
+      </div>
+      {open && (
+        <div id="draft-cc-bcc" className={styles.panel}>
+          {replyAllCc.length > 0 && (
+            <label className={styles.toggle}>
+              <input type="checkbox" checked={draft.replyAll === true} onChange={(event) => toggleReplyAll(event.target.checked)} />
+              <span>
+                Reply all
+                <span className={styles.toggleNote}>Also sends to {replyAllCc.join(", ")}</span>
+              </span>
+            </label>
           )}
-          <input
-            id={`draft-${kind}`}
-            className={styles.input}
-            type="text"
-            inputMode="email"
-            autoComplete="off"
-            placeholder={kind === "cc" ? "Add Cc" : "Add Bcc"}
-            aria-label={kind === "cc" ? "Add Cc" : "Add Bcc"}
-            value={kind === "cc" ? cc : bcc}
-            onChange={(event) => (kind === "cc" ? setCc : setBcc)(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return;
-              event.preventDefault();
-              commit(kind, kind === "cc" ? cc : bcc, () => (kind === "cc" ? setCc : setBcc)(""));
-            }}
-            onBlur={() => commit(kind, kind === "cc" ? cc : bcc, () => (kind === "cc" ? setCc : setBcc)(""))}
-          />
+          {(["cc", "bcc"] as const).map((kind) => (
+            <div key={kind} className={styles.row}>
+              <label className={styles.label} htmlFor={`draft-${kind}`}>{kind === "cc" ? "Cc" : "Bcc"}</label>
+              {current[kind].length > 0 && (
+                <ul className={styles.chips} aria-label={kind === "cc" ? "Cc recipients" : "Bcc recipients"}>
+                  {current[kind].map((address) => (
+                    <li key={address} className={styles.chip}>
+                      <span>{address}</span>
+                      <button type="button" aria-label={`Remove ${address} from ${kind === "cc" ? "Cc" : "Bcc"}`} onClick={() => remove(kind, address)}>×</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <input
+                id={`draft-${kind}`}
+                ref={kind === "cc" ? firstField : undefined}
+                className={styles.input}
+                type="text"
+                inputMode="email"
+                autoComplete="off"
+                placeholder={kind === "cc" ? "Add Cc" : "Add Bcc"}
+                aria-label={kind === "cc" ? "Add Cc" : "Add Bcc"}
+                value={kind === "cc" ? cc : bcc}
+                onChange={(event) => (kind === "cc" ? setCc : setBcc)(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  commit(kind, kind === "cc" ? cc : bcc, () => (kind === "cc" ? setCc : setBcc)(""));
+                }}
+                onBlur={() => commit(kind, kind === "cc" ? cc : bcc, () => (kind === "cc" ? setCc : setBcc)(""))}
+              />
+            </div>
+          ))}
+          {problem && <p className={styles.problem} role="alert">{problem}</p>}
         </div>
-      ))}
-      {problem && <p className={styles.problem} role="alert">{problem}</p>}
+      )}
     </div>
   );
 }

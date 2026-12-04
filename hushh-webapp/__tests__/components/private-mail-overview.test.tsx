@@ -121,7 +121,7 @@ describe("opening the email behind a card", () => {
 });
 
 describe("asking for a reply on a card", () => {
-  const evidence = { sourceId: source("ev"), from: "Maya", on: "2026-11-19", direction: "received", quote: "q" };
+  const evidence = { sourceId: source("ev"), from: "Maya", on: "2026-11-19", direction: "received", quote: "Please confirm the quote by Friday." };
   const obligation = (title: string, status: "open" | "resolved", due: string | null) => ({
     id: `obl_${title}`, kind: "reply", title, reason: "Maya asked.", status, term: null, evidence: [evidence], resolution: null,
     due: due ? { date: "2026-12-06", role: "needed_by", label: due } : null,
@@ -154,7 +154,38 @@ describe("asking for a reply on a card", () => {
         { title: "Share the photos", reason: "Maya asked.", due: "Needed by 6 December", status: "open" },
         { title: "Send the signed NDA", reason: "Maya asked.", status: "resolved" },
       ],
+      // What the brief already checked against the email, so recording the follow-up asks no model.
+      known: { kind: "reply", title: "Confirm the quote", reason: "Maya asked.", quote: "Please confirm the quote by Friday." },
     });
+    Object.assign(session, { brief: undefined });
+  });
+
+  it("carries the lead open request's date, and nothing for a card or update with no quoted evidence", () => {
+    Object.assign(session, {
+      brief: {
+        attention: [{
+          id: "att_2", kind: "reply", title: "Share the photos", reason: "r", context: null, person: "Maya", due: null, term: null,
+          action: { kind: "draft_reply", sourceId: source("lead2"), draft: null }, evidence: [evidence],
+          obligations: [obligation("Send the signed NDA", "resolved", null), obligation("Share the photos", "open", "Needed by 6 December")],
+        }, {
+          id: "att_3", kind: "reply", title: "No quote", reason: "r", context: null, person: "Maya", due: null, term: null,
+          action: { kind: "draft_reply", sourceId: source("lead3"), draft: null }, evidence: [],
+          obligations: [{ ...obligation("No quote", "open", null), evidence: [] }],
+        }],
+        updates: [{ id: "upd_1", title: "Cedar print order confirmed" }],
+      },
+    });
+    const onDraft = vi.fn();
+    mount(onDraft);
+    panel.props!.onDraft({ key: "att_2", sourceId: source("lead2"), draft: null });
+    expect(onDraft.mock.calls[0]![0].known).toEqual({
+      kind: "reply", title: "Share the photos", reason: "Maya asked.", quote: "Please confirm the quote by Friday.", due_date: "2026-12-06",
+    });
+    panel.props!.onDraft({ key: "att_3", sourceId: source("lead3"), draft: null });
+    expect(onDraft.mock.calls[1]![0]).not.toHaveProperty("known");
+    panel.props!.onDraft({ key: "upd_1", sourceId: source("upd"), draft: null });
+    expect(onDraft.mock.calls[2]![0]).not.toHaveProperty("known");
+    expect(onDraft.mock.calls[2]![0].expectation).toBe("Thank them: Cedar print order confirmed");
     Object.assign(session, { brief: undefined });
   });
 });

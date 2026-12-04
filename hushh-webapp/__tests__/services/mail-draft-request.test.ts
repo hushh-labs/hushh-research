@@ -1,0 +1,117 @@
+/**
+ * What a draft costs and what it carries: the owner's own name goes with the request, a draft written a
+ * moment ago is reused without another model call, an older pod that does not know a new field is still
+ * answered, and recording a card's follow-up can be done without a model.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { KnownPromise } from "@/lib/services/mail-followups-service";
+
+vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: vi.fn(), apiFetch: vi.fn() } }));
+vi.mock("@/lib/services/private-agent-specialist-chat", () => ({ ownerContentIsPrivate: async () => true }));
+vi.mock("@/lib/services/owner-connector-wake", () => ({ readOwnerConnectorWithWake: async (request: () => Promise<Response>) => request() }));
+
+/** A fresh copy of the client for each test: it remembers which pod revision answered, so it must not carry over. */
+let pod: ReturnType<typeof vi.fn>;
+let MailFollowupsService: (typeof import("@/lib/services/mail-followups-service"))["MailFollowupsService"];
+const sid = (name: string) => `ms1.${name.padEnd(24, "x")}`;
+let n = 0;
+const fresh = () => ({ account: "a".repeat(32), connection: `11111111-1111-4111-8111-${String(++n).padStart(12, "0")}`, address: "me@example.test" });
+const signal = () => new AbortController().signal;
+const written = (body = "Thank you for the proof.") =>
+  Response.json({ to: "print@example.test", subject: "Re: Proof", body, suggestions: [{ label: "Approve", body: "Approved." }], reply_all_cc: [] });
+const known: KnownPromise = { kind: "reply", title: "Approve the print proof", reason: "A decision is needed.", quote: "Please approve it", due_date: "2026-12-05" };
+const KEY = "c".repeat(64);
+const followup = (box: ReturnType<typeof fresh>) => Response.json({
+  account: box.account, connection: box.connection, source_kind: "mail_thread", key: KEY, thread: sid("thread"), source: sid("proof"),
+  title: "Approve the print proof", reason: "A decision is needed.", participant: "Print Desk", debtor: box.address, waiting_on: "owner",
+  fulfilment: "Approve the print proof", quote: "Please approve it", promised_wording: null, document: null,
+});
+
+beforeEach(async () => {
+  vi.resetModules();
+  const api = await import("@/lib/services/api-service");
+  pod = vi.mocked(api.ApiService.ownerPodRequest) as unknown as ReturnType<typeof vi.fn>;
+  ({ MailFollowupsService } = await import("@/lib/services/mail-followups-service"));
+});
+
+describe("who signs the draft", () => {
+  it("sends the owner's own account name with the request, and nothing when there is none", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => written());
+    await MailFollowupsService.draft(box, sid("a"), "Reply", signal(), { signer: "  Sharukhan " });
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body)).signer).toBe("Sharukhan");
+    pod.mockClear();
+    await MailFollowupsService.draft(box, sid("b"), "Reply", signal(), {});
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).not.toHaveProperty("signer");
+  });
+
+  it("asks an older pod the way it always asked, with no signer or other new field", async () => {
+    const box = fresh();
+    pod.mockResolvedValueOnce(Response.json({ detail: { code: "INVALID_MAIL_REQUEST" } }, { status: 422 })).mockResolvedValueOnce(written());
+    const result = await MailFollowupsService.draft(box, sid("c"), "Reply", signal(), { signer: "Sharukhan", obligations: [{ title: "x" }] as never });
+    expect(result.body).toBe("Thank you for the proof.");
+    expect(Object.keys(JSON.parse(String(pod.mock.calls[1]![1]!.body))).sort()).toEqual(["account", "connection", "expectation", "source"]);
+  });
+});
+
+describe("a draft written a moment ago", () => {
+  it("is reused for the same email and ask, with its notes, and costs no second model call", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => written());
+    const notes = vi.fn();
+    const first = await MailFollowupsService.draft(box, sid("d"), "Reply", signal(), { onNotes: notes });
+    const again = await MailFollowupsService.draft(box, sid("d"), "Reply", signal(), { onNotes: notes });
+    expect(again).toEqual(first);
+    expect(pod).toHaveBeenCalledTimes(1);
+    expect(notes).toHaveBeenCalledTimes(2);
+    expect(notes.mock.calls[1]![0].suggestions).toEqual([{ label: "Approve", body: "Approved." }]);
+  });
+
+  it("is written again when asked for fresh, for a different ask, for another mailbox, and after a send", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => written());
+    await MailFollowupsService.draft(box, sid("e"), "Reply", signal());
+    await MailFollowupsService.draft(box, sid("e"), "Reply", signal(), { fresh: true });
+    await MailFollowupsService.draft(box, sid("e"), "Thank them", signal());
+    await MailFollowupsService.draft(fresh(), sid("e"), "Reply", signal());
+    expect(pod).toHaveBeenCalledTimes(4);
+    MailFollowupsService.forgetDrafts(sid("e"));
+    await MailFollowupsService.draft(box, sid("e"), "Reply", signal());
+    expect(pod).toHaveBeenCalledTimes(5);
+  });
+
+  it("is never kept for ever", async () => {
+    const box = fresh();
+    pod.mockImplementation(async () => written());
+    vi.useFakeTimers();
+    try {
+      await MailFollowupsService.draft(box, sid("f"), "Reply", signal());
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      await MailFollowupsService.draft(box, sid("f"), "Reply", signal());
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(pod).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("recording a card's follow-up", () => {
+  it("carries the card's own finding, so the pod needs no model for it", async () => {
+    const box = fresh();
+    pod.mockResolvedValueOnce(followup(box));
+    await MailFollowupsService.track(box, sid("proof"), "Reply", signal(), [], known);
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body)).known).toEqual(known);
+  });
+
+  it("falls back to reading the email on a pod that does not know the field, and remembers that", async () => {
+    const box = fresh();
+    pod.mockResolvedValueOnce(Response.json({ detail: { code: "INVALID_MAIL_REQUEST" } }, { status: 422 })).mockImplementation(async () => followup(box));
+    await MailFollowupsService.track(box, sid("proof"), "Reply", signal(), [], known);
+    expect(JSON.parse(String(pod.mock.calls[1]![1]!.body))).not.toHaveProperty("known");
+    pod.mockClear();
+    await MailFollowupsService.track(box, sid("proof"), "Reply", signal(), [], known);
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).not.toHaveProperty("known");
+  });
+});

@@ -235,6 +235,7 @@ export const MailFollowupsService = {
       body: fixture.smart === "1" ? "Hi,\n\nThanks for the note. I will confirm shortly.\n\nThanks,\nNeha" : "Draft for " + box.address,
     };
   },
+  forgetDrafts: () => undefined,
   sendReply: async (box: FollowupMailbox, input: { source: string }) => {
     verify(box, input.source);
     await new Promise((resolve) => window.setTimeout(resolve, Number(fixture.sendMs || 0)));
