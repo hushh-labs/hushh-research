@@ -7,12 +7,14 @@
  */
 
 import { OneLocationService } from "@/lib/one-location/service";
+import { ApiError, apiErrorCode } from "@/lib/services/api-client";
 import {
   saveSosIncident,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";
 import type {
+  OneLocationEncryptedEnvelope,
   OneLocationGrant,
   OneLocationNetworkConnection,
   OneLocationRecipient,
@@ -182,6 +184,16 @@ export interface RunSosPanicParams {
   /** The original confirmation, including time spent preparing the roster/fix. */
   sendIntent?: SosSendIntent;
   /**
+   * Optional envelope builder enabling the single-round-trip atomic
+   * `POST /api/one/location/grants/with-envelope` fast path for fresh SOS fixes.
+   * When omitted, or when sending a stale last-known fallback fix, `runSosPanic`
+   * falls back cleanly to two-step `createGrant` + `publish`.
+   */
+  prepareEnvelope?: (
+    recipient: SosShareReadyRecipient,
+    point: PlainLocationPoint,
+  ) => Promise<OneLocationEncryptedEnvelope>;
+  /**
    * Caller-supplied publish function so the core stays decoupled from the
    * encrypt+store implementation (and is therefore easy to unit-test).
    */
@@ -270,11 +282,69 @@ export async function runSosPanic(
   });
 
   let firstError: unknown;
+  const atomicMaxPointAgeMs = 45_000;
+  const capturedMs = Date.parse(point.capturedAt);
+  const confirmedMs = Date.parse(startedAt);
+  const pointFreshForAtomic =
+    Number.isFinite(capturedMs) &&
+    Number.isFinite(confirmedMs) &&
+    confirmedMs - capturedMs >= -15_000 &&
+    confirmedMs - capturedMs <= atomicMaxPointAgeMs;
+  const canTryAtomic =
+    Boolean(params.prepareEnvelope) &&
+    pointFreshForAtomic &&
+    typeof OneLocationService.createGrantWithEnvelope === "function";
+  const operationPrefix =
+    typeof globalThis.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
   // A slow device/push for one contact must not hold up the rest of the Circle.
   // Bound fan-out while retaining each grant before its first publication.
   let nextRecipient = 0;
   const deliver = async (recipient: SosShareReadyRecipient, index: number) => {
     try {
+      assertSendIntent();
+      if (canTryAtomic && params.prepareEnvelope) {
+        const envelope = await params.prepareEnvelope(recipient, point);
+        if (params.isStale?.()) throw new Error("The signed-in account changed.");
+        assertSendIntent();
+        try {
+          const created = await OneLocationService.createGrantWithEnvelope({
+            vaultOwnerToken,
+            recipientUserId: recipient.userId,
+            recipientKeyId: recipient.keyId,
+            durationHours: 8,
+            reason: normalizedNote || "sos_panic",
+            shareKind: "sos",
+            clientOperationId: `sos_${operationPrefix}_${index}`,
+            confirmedAt: startedAt,
+            envelope,
+            isEffectCurrent,
+          });
+          if (created?.grant?.id) {
+            grantIds.push(created.grant.id);
+            if (params.isStale?.()) throw new Error("The signed-in account changed.");
+            saveSosIncident(incidentSoFar());
+            delivery[index] = {
+              userId: recipient.userId,
+              displayName: recipient.displayName,
+              alerted:
+                typeof created.recipientAlerted === "boolean"
+                  ? created.recipientAlerted
+                  : null,
+            };
+            return;
+          }
+        } catch (atomicError) {
+          const fallbackToTwoStep =
+            apiErrorCode(atomicError) === "LOCATION_STALE_POSITION" ||
+            (atomicError instanceof ApiError &&
+              [404, 405, 501].includes(atomicError.status));
+          if (!fallbackToTwoStep) throw atomicError;
+        }
+      }
+
       assertSendIntent();
       const grant = await OneLocationService.createGrant({
         vaultOwnerToken,

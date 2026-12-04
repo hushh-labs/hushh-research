@@ -175,6 +175,7 @@ import { withDeadline } from "@/lib/utils/with-deadline";
 import { apiErrorCode } from "@/lib/services/api-client";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { isLocationRequestPending } from "@/lib/one-location/request-expiry";
+import { readLocationGrant } from "@/lib/one-location/location-grant-memory";
 import { LocationBus } from "@/lib/one-location/location-bus";
 import { executePrivateCheckIn } from "@/lib/one-location/command-private-check-in";
 import { shouldWarnOnPublishFailure } from "@/lib/one-location/live-publish-decision";
@@ -5953,8 +5954,15 @@ export function OneLocationAgentPageContent({
 
     // The hold can warm the existing device capture. The confirmation path
     // still checks permission, the measured fix and the authoritative Circle.
+    // On Safari/iOS WebKit, `permissions.query` cannot inspect geolocation and
+    // returns `"prompt"` even after the user already granted access; allow the
+    // warm-up when we have a remembered grant for this account so the hold still
+    // hides GPS acquisition latency without triggering a surprise prompt.
     void OneLocationService.getPermissionState().then((currentPermission) => {
-      if (!canPrepare() || currentPermission.state !== "granted" || locationBlockReason(currentPermission)) return;
+      const canWarm =
+        currentPermission.state === "granted" ||
+        (currentPermission.state === "prompt" && Boolean(readLocationGrant(owner)));
+      if (!canPrepare() || !canWarm || locationBlockReason(currentPermission)) return;
       return LocationBus.ensure({
         maxAgeMs: SMS_HOLD_FIX_MAX_AGE_MS,
         requireMeasurement: true,
@@ -6028,6 +6036,15 @@ export function OneLocationAgentPageContent({
           note,
           isStale,
           sendIntent,
+          prepareEnvelope: async (recipient, pt) => {
+            const envelope = await encryptLocationForRecipient({
+              point: pt,
+              recipientPublicKeyJwk: recipient.publicKeyJwk,
+              recipientKeyId: recipient.keyId,
+            });
+            envelope.publicationContext = "foreground_map_visible";
+            return envelope;
+          },
           publish: (grant, recipient, pt) =>
             publishEnvelopeWithRetry(grant, recipient, "manual", pt,
               isStale, sendIntent.isCurrent),

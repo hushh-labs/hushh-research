@@ -4616,6 +4616,8 @@ class OneLocationAgentService:
         owner_user_id: str,
         limit: int = 50,
         user_ids: Sequence[str] | None = None,
+        _preverified_active_ids: frozenset[str] | None = None,
+        include_recommendations: bool = True,
     ) -> list[dict[str, Any]]:
         # ``user_ids`` narrows the same eligibility predicate to a known set
         # (the SMS roster, at most a handful of people) so a caller that must
@@ -4756,9 +4758,14 @@ class OneLocationAgentService:
             """  # nosec B608 # Static fragments only; all inputs remain bound.
         params = {"owner_user_id": owner_user_id, "limit": None, **id_params}
         candidates = self._execute_many(statement, params)
-        active_ids = self._live_location_account_ids(
-            [str(row["user_id"]) for row in candidates if row.get("user_id")]
-        )
+        candidate_ids = [str(row["user_id"]) for row in candidates if row.get("user_id")]
+        if _preverified_active_ids is not None:
+            unverified_ids = [uid for uid in candidate_ids if uid not in _preverified_active_ids]
+            active_ids = set(_preverified_active_ids)
+            if unverified_ids:
+                active_ids |= self._live_location_account_ids(unverified_ids)
+        else:
+            active_ids = self._live_location_account_ids(candidate_ids)
         bounded_limit = max(1, min(int(limit), 100))
         rows = [row for row in candidates if str(row.get("user_id") or "") in active_ids][
             :bounded_limit
@@ -4772,6 +4779,8 @@ class OneLocationAgentService:
             for row in rows
             if (payload := self._recipient_payload(row, allow_email_handle=True))
         ]
+        if not include_recommendations:
+            return recipients
         return self._apply_kai_circle_recommendations(
             owner_user_id=owner_user_id,
             recipients=recipients,
@@ -5772,7 +5781,7 @@ class OneLocationAgentService:
             return False
         return row is not None
 
-    def list_sms_contact_ids(self, *, owner_user_id: str) -> list[str]:
+    def _list_raw_sms_contact_ids(self, *, owner_user_id: str) -> list[str]:
         rows = self._execute_many(
             """
             SELECT sms.contact_user_id AS contact_user_id
@@ -5870,7 +5879,14 @@ class OneLocationAgentService:
             """,
             {"owner_user_id": owner_user_id},
         )
-        ids = [str(row["contact_user_id"]) for row in rows if row.get("contact_user_id")]
+        return [str(row["contact_user_id"]) for row in rows if row.get("contact_user_id")]
+
+    def list_sms_contact_ids(
+        self, *, owner_user_id: str, verify_directory: bool = True
+    ) -> list[str]:
+        ids = self._list_raw_sms_contact_ids(owner_user_id=owner_user_id)
+        if not ids or not verify_directory:
+            return ids
         active_ids = self._live_location_account_ids(ids)
         return [user_id for user_id in ids if user_id in active_ids]
 
@@ -7541,8 +7557,9 @@ class OneLocationAgentService:
                     generation=value_epoch,
                 )
             )
+        recipient_alerted: bool | None = None
         if not idempotent_replay:
-            self._send_location_share_created_notification(
+            alerted = self._send_location_share_created_notification(
                 grant=grant,
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
@@ -7550,11 +7567,26 @@ class OneLocationAgentService:
                 reason=stored_reason,
                 resolved_kind=resolved_kind,
             )
-        return {
+            if resolved_kind == "sos":
+                recipient_alerted = bool(alerted)
+        elif resolved_kind == "sos":
+            from hushh_mcp.services.system_push_delivery import durable_push_receipt
+
+            receipt = durable_push_receipt(
+                recipient_user_id,
+                "location_share_created",
+                {"grant_id": str(grant["id"])},
+            )
+            if receipt is not None:
+                recipient_alerted = receipt > 0
+        result: dict[str, Any] = {
             "grant": grant,
             "envelope": envelope_payload,
             "idempotentReplay": idempotent_replay,
         }
+        if recipient_alerted is not None:
+            result["recipientAlerted"] = recipient_alerted
+        return result
 
     def store_encrypted_envelope(
         self,
