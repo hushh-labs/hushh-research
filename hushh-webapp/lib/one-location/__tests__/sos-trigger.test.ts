@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/one-location/service", () => ({
   OneLocationService: {
     createGrant: vi.fn(),
+    createGrantWithEnvelope: vi.fn(),
   },
 }));
 
@@ -740,5 +741,89 @@ describe("runSosPanic", () => {
     // startedAt must be a valid ISO string (not two different clock readings)
     expect(typeof partial!.startedAt).toBe("string");
     expect(new Date(partial!.startedAt).toString()).not.toBe("Invalid Date");
+  });
+
+  it("uses the single-round-trip atomic grant+envelope path when prepareEnvelope and a fresh point are provided", async () => {
+    const createGrantWithEnvelopeMock = vi.mocked(
+      OneLocationService.createGrantWithEnvelope,
+    );
+    const rA = makeRecipient("userA");
+    const freshPoint: PlainLocationPoint = {
+      latitude: 37.77,
+      longitude: -122.41,
+      capturedAt: new Date().toISOString(),
+      sourcePlatform: "web",
+    };
+    createGrantWithEnvelopeMock.mockResolvedValueOnce({
+      grant: makeGrant("g-atomic", "userA"),
+      envelope: {
+        algorithm: "ECDH-P256-AES256-GCM",
+        ciphertext: "ct",
+        iv: "iv",
+        senderEphemeralPublicKeyJwk: { kty: "EC" } as JsonWebKey,
+        recipientKeyId: "key-userA",
+        capturedAt: freshPoint.capturedAt,
+        sourcePlatform: "web",
+      },
+      idempotentReplay: false,
+      recipientAlerted: true,
+    });
+    const publish = vi.fn();
+    const prepareEnvelope = vi.fn().mockResolvedValue({
+      algorithm: "ECDH-P256-AES256-GCM",
+      ciphertext: "ct",
+      iv: "iv",
+      senderEphemeralPublicKeyJwk: { kty: "EC" } as JsonWebKey,
+      recipientKeyId: "key-userA",
+      capturedAt: freshPoint.capturedAt,
+      sourcePlatform: "web",
+    });
+
+    const result = await runSosPanic({
+      vaultOwnerToken: "tok",
+      ownerUserId: "owner",
+      recipients: [rA],
+      point: freshPoint,
+      prepareEnvelope,
+      publish,
+    });
+
+    expect(createGrantWithEnvelopeMock).toHaveBeenCalledTimes(1);
+    expect(createGrantMock).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    expect(result.grantIds).toEqual(["g-atomic"]);
+    expect(result.delivery).toEqual([
+      { userId: "userA", displayName: "User userA", alerted: true },
+    ]);
+  });
+
+  it("falls back to two-step createGrant + publish when sending a stale last-known SOS fix", async () => {
+    const createGrantWithEnvelopeMock = vi.mocked(
+      OneLocationService.createGrantWithEnvelope,
+    );
+    const rA = makeRecipient("userA");
+    const stalePoint: PlainLocationPoint = {
+      latitude: 37.77,
+      longitude: -122.41,
+      capturedAt: new Date(Date.now() - 120_000).toISOString(),
+      sourcePlatform: "web",
+    };
+    createGrantMock.mockResolvedValueOnce(makeGrant("g-stale", "userA"));
+    const publish = vi.fn().mockResolvedValue(true);
+    const prepareEnvelope = vi.fn();
+
+    const result = await runSosPanic({
+      vaultOwnerToken: "tok",
+      recipients: [rA],
+      point: stalePoint,
+      prepareEnvelope,
+      publish,
+    });
+
+    expect(createGrantWithEnvelopeMock).not.toHaveBeenCalled();
+    expect(prepareEnvelope).not.toHaveBeenCalled();
+    expect(createGrantMock).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(result.grantIds).toEqual(["g-stale"]);
   });
 });

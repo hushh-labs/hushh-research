@@ -1064,6 +1064,7 @@ struct NativeWorkspaceAction: Equatable {
         guard enabled, !fired else { return }
         if started != nil { cancel(); return }
         started = .now; armedRevision = revision()
+        NotificationCenter.default.post(name: .hushhWarmSosLocation, object: nil)
         countdown = Task { @MainActor in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             guard !Task.isCancelled else { return }; complete()
@@ -1082,7 +1083,10 @@ struct NativeWorkspaceAction: Equatable {
             }
             .onLongPressGesture(minimumDuration: 2, maximumDistance: 28, pressing: { pressing in
                 guard mode == "hold" else { return }
-                if pressing && enabled && !fired { started = .now; armedRevision = revision() } else { started = nil }
+                if pressing && enabled && !fired {
+                    started = .now; armedRevision = revision()
+                    NotificationCenter.default.post(name: .hushhWarmSosLocation, object: nil)
+                } else { started = nil }
             }) { if mode == "hold" { complete() } }
             .onTapGesture { if mode == "countdown" { beginCountdown() } }
             .accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityAddTraits(.isButton)

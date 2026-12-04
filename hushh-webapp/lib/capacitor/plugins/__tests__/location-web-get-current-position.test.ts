@@ -329,6 +329,21 @@ describe("HushhLocationWeb.getCurrentPosition", () => {
     expect(getCurrentPositionCalls).toHaveLength(0);
   });
 
+  it("allows early network fallback on Safari/WebKit when permission is remembered as knownGranted", async () => {
+    const web = new HushhLocationWeb();
+    const point = web.getCurrentPosition({
+      fastNetworkFallback: true,
+      knownGranted: true,
+    });
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getCurrentPositionCalls).toHaveLength(1);
+    getCurrentPositionCalls[0].success(makePosition(55));
+    await vi.advanceTimersByTimeAsync(1_200);
+
+    await expect(point).resolves.toMatchObject({ accuracyM: 55 });
+  });
+
   it("retries at low accuracy when high-accuracy sampling times out", async () => {
     // Desktops without GPS fail high-accuracy but answer a coarse request.
     const web = new HushhLocationWeb();
