@@ -90,7 +90,7 @@ export type HashcoinRedemption = {
   createdAt?: string;
 };
 export type HashcoinWallet = {
-  coinName: "Hussh Coins"; coinsPerDollar: 100; currency: "USD";
+  coinName: "Hussh Coins" | "hussh Coins"; coinsPerDollar: 100; currency: "USD";
   live: HashcoinBalance; sandbox: HashcoinBalance;
   payoutMode: "test" | "live"; testPayouts: boolean; liveRedemptionEnabled: boolean;
   maxRedeemCoins: number;
@@ -282,7 +282,7 @@ export class DocumentPayoutService {
     });
     const invalid = (field: string) => new PayoutContractError("Invalid Hussh Coins wallet", field);
     if (!isObject(body)) throw invalid("wallet");
-    if (body.coinName !== "Hussh Coins") throw invalid("coinName");
+    if (body.coinName !== "Hussh Coins" && body.coinName !== "hussh Coins") throw invalid("coinName");
     if (body.coinsPerDollar !== 100) throw invalid("coinsPerDollar");
     if (body.currency !== "USD") throw invalid("currency");
     if (body.payoutMode !== "test" && body.payoutMode !== "live") throw invalid("payoutMode");
@@ -294,7 +294,7 @@ export class DocumentPayoutService {
     const mode = body.payoutMode;
     const live = coinBalance(body.live, "live");
     const latestRedemption = body.latestRedemption == null ? null : walletRedemption(body.latestRedemption, mode);
-    return { coinName: "Hussh Coins", coinsPerDollar: 100, currency: "USD",
+    return { coinName: body.coinName, coinsPerDollar: 100, currency: "USD",
       live: body.liveRedemptionEnabled ? { ...live, nextRedeemCoins: live.nextRedeemCoins ?? 0 } : live,
       sandbox: coinBalance(body.sandbox, "sandbox"), payoutMode: mode, testPayouts: body.testPayouts,
       liveRedemptionEnabled: body.liveRedemptionEnabled,

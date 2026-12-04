@@ -55,6 +55,7 @@ from hushh_mcp.services.pkm_answer_receiving_queries import (
 logger = logging.getLogger(__name__)
 
 PAYMENT_KIND = "pkm_answer"
+VAULT_ARTIFACT_SOURCE_KINDS = frozenset({"vault_blob", "unified_reply"})
 
 MIN_ANSWER_PRICE_CENTS = 100
 MAX_ANSWER_PRICE_CENTS = 50_000
@@ -118,9 +119,28 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
             .mappings()
             .first()
         )
+        if row is None:
+            if request_row.get("escrow_id") is not None:
+                escrow_row = (
+                    connection.execute(
+                        text(
+                            """SELECT status, terms_digest
+                               FROM hussh_coin_escrows
+                               WHERE request_id = :request AND status = 'released'
+                               FOR SHARE"""
+                        ),
+                        {"request": str(request_row["request_id"])},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if escrow_row is not None:
+                    if escrow_row["terms_digest"] != request_row["terms_digest"]:
+                        raise AnswerPaymentError("terms_changed")
+                    return
+            raise AnswerPaymentError("payment_required")
         if (
-            row is None
-            or row["status"] != "paid"
+            row["status"] != "paid"
             or row["paid_at"] is None
             or row["reconciliation_required"]
             or row.get("stripe_mode") not in {"test", "live"}
@@ -129,6 +149,29 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
         # The answer must be produced under the terms that were paid for.
         if row["terms_digest"] != request_row["terms_digest"]:
             raise AnswerPaymentError("terms_changed")
+
+    async def has_vault_artifact_stage(self, *, requester_user_id: str, request_id: str) -> bool:
+        """Return True when the request has an active staged vault_blob or unified_reply."""
+
+        def read(connection):
+            row = (
+                connection.execute(
+                    text(
+                        """SELECT d.source_kind
+                           FROM pkm_answer_deliveries d
+                           JOIN pkm_answer_requests r ON r.request_id = d.request_id
+                           WHERE d.request_id = :request
+                             AND r.requester_user_id = :requester
+                             AND d.has_content = TRUE"""
+                    ),
+                    {"request": request_id, "requester": requester_user_id},
+                )
+                .mappings()
+                .first()
+            )
+            return bool(row and row.get("source_kind") in VAULT_ARTIFACT_SOURCE_KINDS)
+
+        return await self._transaction(read)
 
     # --------------------------------------------------------------- reading
 
@@ -144,7 +187,7 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
             return row
 
         row = await self._transaction(read)
-        is_vault_blob = row.get("staged_source_kind") == "vault_blob"
+        is_vault_blob = row.get("staged_source_kind") in VAULT_ARTIFACT_SOURCE_KINDS
         prepared = bool(
             row["staged_has_content"]
             and row["staged_recipient_active"]
@@ -210,7 +253,9 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
 
     @staticmethod
     def _has_prepared_vault_blob(staged, request) -> bool:
-        if staged.get("source_kind") != "vault_blob" or not staged.get("has_content"):
+        if staged.get("source_kind") not in VAULT_ARTIFACT_SOURCE_KINDS or not staged.get(
+            "has_content"
+        ):
             return False
         blob = staged.get("vault_blob_ref")
         revisions = staged.get("source_revisions") or {}
@@ -225,7 +270,7 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
 
     @classmethod
     def _has_prepared_stage(cls, staged, request) -> bool:
-        if staged.get("source_kind") == "vault_blob":
+        if staged.get("source_kind") in VAULT_ARTIFACT_SOURCE_KINDS:
             return cls._has_prepared_vault_blob(staged, request)
         return cls._has_composed_answer(staged, request)
 
@@ -240,7 +285,7 @@ class PkmAnswerPaymentService(ExternalConnectorLifecycleStore):
             .first()
         )
         if (
-            staged is None or staged.get("source_kind") != "vault_blob"
+            staged is None or staged.get("source_kind") not in VAULT_ARTIFACT_SOURCE_KINDS
         ) and not answer_composer_enabled():
             raise AnswerPaymentError("composer_not_enabled")
         if staged is None:

@@ -5,6 +5,7 @@ import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, par
 import { directLocationShareTerms, ownsLocationTranscript, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
 import { beginLocationChatSetup, consumeLocationChatSetup, getPendingLocationChatSetupId } from "@/lib/agent/location-chat-setup-handoff";
+import { consumePendingChatLaunch, subscribePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
 import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-check-in-availability";
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { calendarProposalReviewError, calendarProposalReviewExtras, legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
@@ -1818,7 +1819,7 @@ export function AgentChatWorkspace({
   const [appActionBusy, setAppActionBusy] = useState(false);
   const [pendingMcpReviews, setPendingMcpReviews] = useState<McpChatReview[]>([]);
   const [browserTasksRefresh, setBrowserTasksRefresh] = useState(0);
-  const [browserLaunchSignal] = useState(0);
+  const [browserLaunchSignal, setBrowserLaunchSignal] = useState(0);
   const [browserTaskAnchors, setBrowserTaskAnchors] = useState<Record<string, string>>({});
   const [appActionAnchorHost, setAppActionAnchorHost] = useState<HTMLDivElement | null>(null);
   const [specialistAnchorHost, setSpecialistAnchorHost] = useState<HTMLDivElement | null>(null);
@@ -11197,6 +11198,24 @@ export function AgentChatWorkspace({
     });
   };
   const handleWelcomePromptSelect = submitSuggestedPrompt;
+  const welcomePromptRef = useRef(handleWelcomePromptSelect);
+  useEffect(() => {
+    welcomePromptRef.current = handleWelcomePromptSelect;
+  }, [handleWelcomePromptSelect]);
+  useEffect(() => {
+    if (!applicationOwnerId || !isVaultUnlocked || !rootChatReady) return;
+    const drain = () => {
+      const queued = consumePendingChatLaunch();
+      if (!queued?.prompt) return;
+      if (queued.openBrowser) {
+        setBrowserTasksRefresh((n) => n + 1);
+        setBrowserLaunchSignal((n) => n + 1);
+      }
+      welcomePromptRef.current(queued.prompt);
+    };
+    drain();
+    return subscribePendingChatLaunch(drain);
+  }, [applicationOwnerId, isVaultUnlocked, rootChatReady]);
   const renderChatWelcome = (briefPrompt: string | null) => (
     <AgentWelcomePanel
       name={displayName}

@@ -189,6 +189,21 @@ function OwnerBrowserTasks({
     const controller = new AbortController();
     const requestId = `ui_${crypto.randomUUID().replaceAll("-", "")}`;
     const operation = (async () => {
+      // Discover any server-active task first so Launch resumes an in-flight
+      // or paused browser session instead of spawning a blank duplicate tab.
+      const discovered = await client.tasks(controller.signal).catch(() => []);
+      if (!isValidatedAuthSessionOwnerCurrent(currentOwner)) return null;
+      const remoteActive = discovered.find(
+        (task) => task.current && ["running", "needs_owner"].includes(task.phase),
+      );
+      if (remoteActive) {
+        setTasks({ owner: ownerId, rows: discovered });
+        setAutoOpenState((prev) => ({
+          taskId: remoteActive.binding.taskId,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+        return null;
+      }
       const cap = await client.capability(controller.signal);
       if (!cap.available) throw new Error(cap.code);
       const created = await client.start(

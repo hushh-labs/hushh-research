@@ -59,27 +59,70 @@ def validate_surface_message(message: dict[str, Any]) -> dict[str, Any]:
     return message
 
 
+_BROWSER_PORTAL_HINTS: tuple[str, ...] = (
+    "http://",
+    "https://",
+    ".com",
+    ".org",
+    ".gov",
+    "website",
+    "browser",
+    "portal",
+    "log in",
+    "login",
+    "download",
+    "statement",
+    "invoice",
+    "receipt",
+    "order history",
+    "tracking",
+    "booking",
+    "reservation",
+    "schwab",
+    "fidelity",
+    "vanguard",
+    "chase",
+    "robinhood",
+    "amazon",
+    "utility bill",
+    "tax transcript",
+    "irs",
+)
+
+
+def suggest_browser_for_request(question: str, steering_prompt: str | None = None) -> bool:
+    """Heuristically flag requests that can likely be resolved via Sandbox Browser."""
+    hay = f"{question or ''} {steering_prompt or ''}".lower()
+    return any(hint in hay for hint in _BROWSER_PORTAL_HINTS)
+
+
+def _format_offer_label(amount_cents: int) -> str:
+    if amount_cents <= 0:
+        return "No fee ($0)"
+    return f"{amount_cents:,} hussh Coins (${amount_cents / 100:,.2f}) offered"
+
+
 def build_open_ended_ask_surface(
     *,
     recipient_name: str,
     question: str,
     purpose: str,
-    format_preference: FormatPreference = "pdf",
+    format_preference: FormatPreference = "either",
     period_start: str | None = None,
     period_end: str | None = None,
     offered_amount_cents: int = 0,
     institution_name: str | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose Chris's Main Chat open-ended ask card when target scopes are not yet discovered."""
+    """Compose a requester's open-ended ask card when target scopes are not yet discovered."""
     sid = surface_id or f"ask_{uuid4().hex[:16]}"
     components: list[dict[str, Any]] = [
         {
             "id": "root",
             "component": "SurfaceCard",
             "title": f"Ask {recipient_name}",
-            "subtitle": "Send a private request directly to their One chat. Nothing is sent until you tap Send.",
-            "capabilityAccent": "ria",
+            "subtitle": "Send a private request directly to their One workspace. Nothing wakes their agent until they tap Check with One.",
+            "capabilityAccent": "consent",
             "surfaceTone": "default",
             **(
                 {
@@ -89,6 +132,7 @@ def build_open_ended_ask_surface(
                     }
                 }
                 if institution_name
+                and institution_name.lower() not in {"your records", "brokerage"}
                 else {}
             ),
             "children": [
@@ -105,9 +149,9 @@ def build_open_ended_ask_surface(
             "id": "recipient",
             "component": "PersonBadge",
             "name": recipient_name,
-            "subtitle": "Connected in One · Zero-token arrival until they accept",
+            "subtitle": "Connected in One · Zero-wake arrival until they respond",
             "initials": "".join(part[0].upper() for part in recipient_name.split()[:2]) or "ON",
-            "roleLabel": "Client",
+            "roleLabel": "Connection",
             "semanticRole": "people",
         },
         {
@@ -122,11 +166,11 @@ def build_open_ended_ask_surface(
             "id": "format_choice",
             "component": "SegmentedFilter",
             "fieldName": "formatPreference",
-            "label": "Format needed",
+            "label": "Reply format",
             "defaultValue": format_preference,
             "options": [
-                {"value": "pdf", "label": "Official PDF"},
-                {"value": "structured", "label": "Live holdings"},
+                {"value": "pdf", "label": "File / PDF"},
+                {"value": "structured", "label": "Text / summary"},
                 {"value": "either", "label": "Either"},
             ],
         },
@@ -134,7 +178,7 @@ def build_open_ended_ask_surface(
             "id": "period_range",
             "component": "DateRangeField",
             "fieldName": "statementPeriod",
-            "label": "Statement period (optional)",
+            "label": "Time range (optional)",
             **({"defaultStart": period_start} if period_start else {}),
             **({"defaultEnd": period_end} if period_end else {}),
         },
@@ -142,19 +186,19 @@ def build_open_ended_ask_surface(
             "id": "bounty_offer",
             "component": "CurrencyField",
             "fieldName": "offeredAmountUsd",
-            "label": "Optional offer (USD)",
-            "description": "Leave at $0 for trusted client sharing, or attach an upfront offer.",
+            "label": "Optional offer (USD / hussh Coins)",
+            "description": "Leave at $0 for free sharing, or propose $1 to $500 (100 hussh Coins = $1). Counter-offers stay open before release.",
             "currency": "USD",
-            "defaultAmount": round(max(0, offered_amount_cents) / 100, 2),
+            "defaultAmount": round(max(0, min(50_000, offered_amount_cents)) / 100, 2),
             "min": 0,
-            "max": 10000,
+            "max": 500,
         },
         {
             "id": "remind_monthly",
             "component": "SwitchRow",
             "fieldName": "remindMonthly",
             "label": "Request monthly updates",
-            "description": "Suggest a recurring monthly statement reminder once approved.",
+            "description": "Suggest a recurring monthly refresh once approved.",
             "defaultChecked": False,
         },
         {
@@ -189,7 +233,7 @@ def build_open_ended_ask_surface(
                 "dataModel": {
                     "recipientName": recipient_name,
                     "formatPreference": format_preference,
-                    "offeredAmountCents": max(0, offered_amount_cents),
+                    "offeredAmountCents": max(0, min(50_000, offered_amount_cents)),
                 },
             },
         }
@@ -201,27 +245,25 @@ def build_owner_arrival_surface(
     request_id: str,
     requester_name: str,
     question: str,
-    format_preference: FormatPreference = "pdf",
+    format_preference: FormatPreference = "either",
     offered_amount_cents: int = 0,
-    local_vault_hint: str = "Not in Vault yet",
+    local_vault_hint: str = "0 AI tokens used",
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose Manish's zero-token incoming request card inside Main Chat."""
+    """Compose the recipient's zero-wake incoming request card."""
     sid = surface_id or f"incoming_{request_id[:16]}"
     format_label = {
-        "pdf": "Official PDF statement",
-        "structured": "Live structured holdings",
-        "either": "PDF or live holdings",
+        "pdf": "File or PDF",
+        "structured": "Written summary",
+        "either": "Note, summary, or file",
     }[format_preference]
-    bounty_label = (
-        f"${offered_amount_cents / 100:,.2f} offered" if offered_amount_cents > 0 else "No fee ($0)"
-    )
+    bounty_label = _format_offer_label(max(0, offered_amount_cents))
     components: list[dict[str, Any]] = [
         {
             "id": "root",
             "component": "SurfaceCard",
             "title": f"Request from {requester_name}",
-            "subtitle": "No AI compute has run yet. Tap Check with One to review fulfillment options.",
+            "subtitle": "Your agent stayed asleep on arrival. Tap Check with One to search your wiki, files, and connectors, or reply directly.",
             "capabilityAccent": "consent",
             "semanticRole": "warning",
             "children": ["requester", "badges", "details", "actions"],
@@ -232,7 +274,7 @@ def build_owner_arrival_surface(
             "name": requester_name,
             "subtitle": "Active connection",
             "initials": "".join(part[0].upper() for part in requester_name.split()[:2]) or "ON",
-            "roleLabel": "Advisor",
+            "roleLabel": "Connection",
             "semanticRole": "people",
         },
         {
@@ -305,24 +347,69 @@ def build_fulfillment_choice_surface(
     *,
     request_id: str,
     requester_name: str,
-    institution_name: str = "Charles Schwab",
-    format_preference: FormatPreference = "pdf",
+    institution_name: str = "Your records",
+    format_preference: FormatPreference = "either",
+    suggest_browser: bool = False,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose Manish's post-check fulfillment router card (Confidential Browser / Plaid / Upload)."""
+    """Compose the recipient's post-check fulfillment router card."""
     sid = surface_id or f"fulfill_{request_id[:16]}"
+    has_named_portal = bool(
+        institution_name and institution_name.strip().lower() not in {"your records", "brokerage"}
+    )
+    actions: list[dict[str, Any]] = [
+        {
+            "label": "Check in Browser"
+            if suggest_browser or has_named_portal
+            else "Fetch in Sandbox Browser",
+            "intent": "open_confidential_browser_task",
+            "variant": "primary" if (suggest_browser or has_named_portal) else "outline",
+            "semanticRole": "action",
+            "density": "default" if (suggest_browser or has_named_portal) else "compact",
+        },
+        {
+            "label": "Upload file from device",
+            "intent": "open_statement_upload",
+            "variant": "outline" if (suggest_browser or has_named_portal) else "primary",
+            "semanticRole": "action",
+            "density": "compact" if (suggest_browser or has_named_portal) else "default",
+        },
+    ]
+    if has_named_portal:
+        actions.append(
+            {
+                "label": "Link via Plaid",
+                "intent": "open_plaid_link",
+                "variant": "secondary",
+                "density": "compact",
+            }
+        )
+    actions.append(
+        {
+            "label": "Mark not found ($0)",
+            "intent": "mark_open_ended_not_found",
+            "variant": "ghost",
+            "density": "compact",
+        }
+    )
     components: list[dict[str, Any]] = [
         {
             "id": "root",
             "component": "SurfaceCard",
             "title": f"Choose how to fulfill for {requester_name}",
-            "subtitle": "Files save encrypted in your Vault Blob Store first; nothing is shared until you approve release.",
-            "capabilityAccent": "finance",
-            "institutionBadge": {
-                "name": institution_name,
-                "subtitle": "Not linked in your Vault yet",
-                "monogram": institution_name[:2].upper(),
-            },
+            "subtitle": "Nothing is shared until you approve. Write a private reply, pick a saved file or wiki note, upload from this device, or check in Browser.",
+            "capabilityAccent": "consent",
+            **(
+                {
+                    "institutionBadge": {
+                        "name": institution_name,
+                        "subtitle": "Suggested source",
+                        "monogram": institution_name[:2].upper(),
+                    }
+                }
+                if has_named_portal
+                else {}
+            ),
             "children": ["steps", "notice", "monthly_toggle", "actions"],
         },
         {
@@ -330,7 +417,7 @@ def build_fulfillment_choice_surface(
             "component": "StepTracker",
             "steps": [
                 {"label": "Request received", "status": "completed"},
-                {"label": "Fetch into Vault", "status": "active"},
+                {"label": "Check sources", "status": "active"},
                 {"label": "Seal & release", "status": "pending"},
             ],
         },
@@ -338,12 +425,14 @@ def build_fulfillment_choice_surface(
             "id": "notice",
             "component": "AlertBanner",
             "title": (
-                "Official PDF statement requested"
+                "File or PDF requested"
                 if format_preference == "pdf"
-                else "Choose live holdings or official PDF"
+                else "Written reply, summary, or file"
             ),
             "description": (
-                "Plaid provides live positions and balances. Confidential Browser pulls the official custodian PDF directly into your encrypted Vault."
+                "Sandbox Browser can sign in with your takeover when a website or portal holds the record, and save verified downloads straight into Private Files."
+                if (suggest_browser or has_named_portal)
+                else "Pick any matching Private File or wiki note, write a reply below, upload a file, or close honestly as not found with zero charge."
             ),
             "semanticRole": "action",
         },
@@ -359,27 +448,7 @@ def build_fulfillment_choice_surface(
             "id": "actions",
             "component": "ActionRow",
             "align": "start",
-            "actions": [
-                {
-                    "label": "Fetch PDF in Browser",
-                    "intent": "open_confidential_browser_task",
-                    "variant": "primary",
-                    "semanticRole": "action",
-                    "density": "default",
-                },
-                {
-                    "label": "Link via Plaid",
-                    "intent": "open_plaid_link",
-                    "variant": "secondary",
-                    "density": "compact",
-                },
-                {
-                    "label": "Upload PDF",
-                    "intent": "open_statement_upload",
-                    "variant": "outline",
-                    "density": "compact",
-                },
-            ],
+            "actions": actions,
         },
     ]
     return validate_surface_message(
@@ -393,6 +462,7 @@ def build_fulfillment_choice_surface(
                     "requestId": request_id,
                     "institutionName": institution_name,
                     "formatPreference": format_preference,
+                    "suggestBrowser": bool(suggest_browser or has_named_portal),
                 },
             },
         }
@@ -404,18 +474,21 @@ def build_vault_blob_release_surface(
     request_id: str,
     requester_name: str,
     file_name: str,
-    institution_name: str = "Charles Schwab",
+    institution_name: str = "Your records",
     offered_amount_cents: int = 0,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose Manish's encrypted Vault Blob preview & bounty/counter-price release card."""
+    """Compose the owner's encrypted artifact preview and hussh Coin price release card."""
     sid = surface_id or f"release_{request_id[:16]}"
+    has_named_portal = bool(
+        institution_name and institution_name.strip().lower() not in {"your records", "brokerage"}
+    )
     components: list[dict[str, Any]] = [
         {
             "id": "root",
             "component": "SurfaceCard",
             "title": f"Ready to share with {requester_name}",
-            "subtitle": "Saved privately in your encrypted Vault Blob Store. Confirm price and release a sealed copy.",
+            "subtitle": "Saved privately in your encrypted Vault. Confirm your hussh Coin price and release a sealed copy.",
             "capabilityAccent": "consent",
             "semanticRole": "success",
             "children": ["doc_tile", "price_field", "monthly_toggle", "actions"],
@@ -424,28 +497,34 @@ def build_vault_blob_release_surface(
             "id": "doc_tile",
             "component": "DocumentPreviewTile",
             "fileName": file_name,
-            "subtitle": "Encrypted in Owner Vault Blob Store · Registered as Brokerage Statements",
-            "badge": "Encrypted PDF",
-            "institutionBadge": {
-                "name": institution_name,
-                "monogram": institution_name[:2].upper(),
-            },
+            "subtitle": "End-to-end encrypted in your Vault · Sealed to requester key",
+            "badge": "Encrypted artifact",
+            **(
+                {
+                    "institutionBadge": {
+                        "name": institution_name,
+                        "monogram": institution_name[:2].upper(),
+                    }
+                }
+                if has_named_portal
+                else {}
+            ),
             "previewIntent": "preview_local_vault_blob",
         },
         {
             "id": "price_field",
             "component": "CurrencyField",
             "fieldName": "releasePriceUsd",
-            "label": "Release price (USD)",
+            "label": "Release price (USD / hussh Coins)",
             "description": (
-                f"{requester_name} offered ${offered_amount_cents / 100:,.2f}. Accept, counter-price, or set $0 to share free."
+                f"{requester_name} offered {offered_amount_cents:,} hussh Coins (${offered_amount_cents / 100:,.2f}). Accept, counter-price, or set $0 to share free."
                 if offered_amount_cents > 0
-                else "Set $0 for free sharing, or enter an amount to stage behind paid checkout."
+                else "Set $0 for free sharing, or enter $1 to $500 (100 hussh Coins = $1) for escrow release."
             ),
             "currency": "USD",
-            "defaultAmount": round(max(0, offered_amount_cents) / 100, 2),
+            "defaultAmount": round(max(0, min(50_000, offered_amount_cents)) / 100, 2),
             "min": 0,
-            "max": 10000,
+            "max": 500,
         },
         {
             "id": "monthly_toggle",
@@ -453,7 +532,7 @@ def build_vault_blob_release_surface(
             "fieldName": "remindMonthly",
             "label": f"Remind me monthly for {requester_name}",
             "description": "Schedules a recurring monthly reminder in Tasks.",
-            "defaultChecked": True,
+            "defaultChecked": False,
         },
         {
             "id": "actions",
@@ -487,7 +566,7 @@ def build_vault_blob_release_surface(
                 "dataModel": {
                     "requestId": request_id,
                     "fileName": file_name,
-                    "offeredAmountCents": max(0, offered_amount_cents),
+                    "offeredAmountCents": max(0, min(50_000, offered_amount_cents)),
                 },
             },
         }

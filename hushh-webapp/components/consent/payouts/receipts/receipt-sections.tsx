@@ -60,7 +60,7 @@ function ReferenceGroup({ reference }: { reference: string | null }) {
 const EARNING_STAGES: Record<ReceiptStage["stage"], { title: string; tone: StageTone }> = {
   paid: { title: "Buyer paid", tone: "done" },
   delivered: { title: "Files delivered", tone: "done" },
-  credited: { title: "Hussh Coins credited", tone: "done" },
+  credited: { title: "hussh Coins credited", tone: "done" },
   held: { title: "Under review", tone: "review" },
   reversed: { title: "Reversed", tone: "problem" },
 };
@@ -85,7 +85,7 @@ export function EarningReceiptSections({ receipt, openItem, onAction }: {
               <ReceiptValueRow title="Your earnings" value={amount(breakdown.netCents)} />
             </>
           ) : null}
-          {coins !== null ? <ReceiptValueRow title="Hussh Coins" value={coins.toLocaleString()} /> : null}
+          {coins !== null ? <ReceiptValueRow title="hussh Coins" value={coins.toLocaleString()} /> : null}
         </SettingsGroup>
       ) : null}
       {receipt.stages.length ? (
@@ -163,7 +163,7 @@ export function RedemptionReceiptSections({ receipt, openItem, onAction }: {
     <>
       <RequestGroup request={receipt.request} />
       <SettingsGroup title="Amount">
-        <ReceiptValueRow title="Hussh Coins" value={receipt.coins.toLocaleString()} />
+        <ReceiptValueRow title="hussh Coins" value={receipt.coins.toLocaleString()} />
         <ReceiptValueRow title="Amount" value={dollars(receipt.amountCents)} />
       </SettingsGroup>
       <SettingsGroup title="Status">
@@ -243,7 +243,7 @@ export function AdjustmentReceiptSections({ receipt, openItem }: { receipt: Adju
   return (
     <>
       <SettingsGroup title="What changed">
-        <SettingsRow title={removed ? "Hussh Coins removed" : "Hussh Coins returned"} description={adjustmentReason(receipt.type)}
+        <SettingsRow title={removed ? "hussh Coins removed" : "hussh Coins returned"} description={adjustmentReason(receipt.type)}
           trailing={<span className="tabular-nums">{signedDollars(removed ? -receipt.coins : receipt.coins)}</span>} />
         {receipt.at ? <ReceiptValueRow title="When" value={receiptDateTime(receipt.at)} /> : null}
       </SettingsGroup>

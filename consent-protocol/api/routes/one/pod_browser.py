@@ -5,14 +5,28 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import Field, model_validator
 
 from api.routes.one.pod_session import verified_session
-from hushh_mcp.services.pod_browser.contracts import BrowserAction, BrowserRefused, StrictContract
+from hushh_mcp.services.pod_browser.contracts import (
+    BrowserAction,
+    BrowserRefused,
+    BrowserTabInfo,
+    StrictContract,
+)
 from hushh_mcp.services.pod_browser.delivery import BrowserDelivery
 from hushh_mcp.services.pod_browser.information import InformationField
 from hushh_mcp.services.pod_browser.task_contracts import (
@@ -181,6 +195,7 @@ class CreateTask(StrictContract):
     allowed_origins: list[str] = Field(default_factory=list, max_length=20, repr=False)
     fields: list[InformationField] = Field(default_factory=list, max_length=16)
     start_paused: bool = False
+    linked_request_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{8,128}$")
 
     def task_request(self) -> BrowserTaskRequest:
         try:
@@ -190,6 +205,7 @@ class CreateTask(StrictContract):
                 allowed_origins=tuple(self.allowed_origins),
                 fields=tuple(self.fields),
                 start_paused=self.start_paused,
+                linked_request_id=self.linked_request_id,
             )
         except ValueError:
             raise HTTPException(422, detail={"code": "BROWSER_TASK_REQUEST_INVALID"}) from None
@@ -412,6 +428,183 @@ async def task_frame(request: Request, task_id: str, owner: ObserveOwner):
         )
     except BrowserRefused as exc:
         raise refusal(exc) from None
+
+
+class ReleaseControlRequest(StrictContract):
+    control_epoch: int = Field(ge=1)
+
+
+class SessionExportRequest(StrictContract):
+    site_domain: str = Field(min_length=3, max_length=253)
+    remember: bool = False
+    account_id: str = Field(default="default", min_length=1, max_length=256)
+    origin: str | None = Field(default=None, min_length=8, max_length=4096)
+
+
+@router.get("/tasks/{task_id}/tabs", response_model=list[BrowserTabInfo])
+async def task_tabs(request: Request, task_id: str, owner: ObserveOwner):
+    try:
+        return list(await runtime(request).refresh_tabs(owner, task_id))
+    except BrowserRefused as exc:
+        raise refusal(exc) from None
+
+
+@router.post("/tasks/{task_id}/release-control", response_model=BrowserTaskSnapshot)
+async def release_task_control(
+    request: Request, task_id: str, body: ReleaseControlRequest, owner: ControlOwner
+):
+    """Explicit one-click owner handback returning control to the agent (+60 step budget)."""
+    try:
+        return await runtime(request).control(owner, task_id, "resume", body.control_epoch)
+    except BrowserRefused as exc:
+        raise refusal(exc) from None
+
+
+@router.post("/tasks/{task_id}/session/export")
+async def export_task_site_session(
+    request: Request, task_id: str, body: SessionExportRequest, owner: ControlOwner
+):
+    """Inspect or remember encrypted cookies filtered to one approved eTLD+1 site domain."""
+    installed = runtime(request)
+    try:
+        summary = await installed.export_site_session_summary(
+            owner, task_id, site_domain=body.site_domain
+        )
+        if body.remember and body.origin:
+            await installed.session(owner, task_id, "remember", body.origin, body.account_id)
+            summary["remembered"] = True
+        return summary
+    except BrowserRefused as exc:
+        raise refusal(exc) from None
+
+
+@router.websocket("/tasks/{task_id}/stream")
+async def task_frame_stream(websocket: WebSocket, task_id: str):
+    """Push live binary PNG frames + JSON metadata over WebSocket with fail-closed auth.
+
+    Browser WebSocket clients cannot attach custom HTTP headers on upgrade, so
+    this endpoint supports either Authorization/X-Browser-Pod-Incarnation upgrade
+    headers OR an immediate first-message JSON auth frame:
+    ``{"type":"auth","token":"Bearer ...","incarnation":"..."}``.
+    """
+    import asyncio
+    import json
+
+    await websocket.accept()
+    auth_header = websocket.headers.get("authorization")
+    incarnation_header = websocket.headers.get("x-browser-pod-incarnation")
+    if not auth_header or not incarnation_header:
+        try:
+            raw_hello = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
+            hello = json.loads(raw_hello)
+            if not isinstance(hello, dict) or hello.get("type") != "auth":
+                await websocket.close(code=1008, reason="Auth handshake required")
+                return
+            token_val = str(hello.get("token") or "").strip()
+            auth_header = (
+                token_val
+                if token_val.lower().startswith("bearer ")
+                else f"Bearer {token_val}"
+                if token_val
+                else None
+            )
+            incarnation_header = str(hello.get("incarnation") or "").strip() or None
+        except Exception:
+            await websocket.close(code=1008, reason="Auth handshake timeout")
+            return
+
+    incarnation = pod_incarnation()
+    if incarnation_header != incarnation:
+        await websocket.close(code=1008, reason="BROWSER_INCARNATION_CHANGED")
+        return
+    try:
+        authority, claims = verified_session(
+            auth_header, role=ROLE_APP, scope=SCOPE_BROWSER_OBSERVE
+        )
+        if authority.environment not in {"dev", "development", "uat"}:
+            await websocket.close(code=1008, reason="BROWSER_ENVIRONMENT_UNAVAILABLE")
+            return
+        wire_env: Literal["development", "uat"] = (
+            "uat" if authority.environment == "uat" else "development"
+        )
+
+        async def _check() -> None:
+            cur_auth, cur_claims = verified_session(
+                auth_header, role=ROLE_APP, scope=SCOPE_BROWSER_OBSERVE
+            )
+            if (
+                cur_auth is not authority
+                or cur_claims != claims
+                or pod_incarnation() != incarnation
+            ):
+                raise BrowserRefused("BROWSER_OWNER_REFUSED")
+            await authority.require_held()
+
+        await _check()
+        owner = BrowserOwnerAccess(
+            owner_id=str(claims["user_id"]),
+            pod_id=str(claims["hushh_id"]),
+            incarnation=incarnation,
+            expires_at=int(claims["exp"]),
+            check=_check,
+            environment=wire_env,
+        )
+        installed = getattr(websocket.app.state, "browser_task_runtime", None)
+        if not isinstance(installed, BrowserTaskRuntime):
+            await websocket.close(code=1011, reason="BROWSER_CLOUD_GATE_UNAVAILABLE")
+            return
+        await installed.read(owner, task_id)
+    except (PodSessionRefused, BrowserRefused, HTTPException):
+        await websocket.close(code=1008, reason="BROWSER_OWNER_REFUSED")
+        return
+
+    last_seq = -1
+    try:
+        async for snap in installed.watch_events(owner, task_id):
+            if snap is None:
+                await websocket.send_text('{"type":"keepalive"}')
+                continue
+            try:
+                frame_snap, frame = await installed.frame(owner, task_id)
+            except BrowserRefused:
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "type": "snapshot",
+                            "phase": snap.phase,
+                            "control_owner": snap.control_owner,
+                            "control_epoch": snap.control_epoch,
+                            "revision": snap.revision,
+                            "pause_reason": snap.pause_reason,
+                            "tabs": [t.model_dump(mode="json") for t in snap.tabs],
+                        }
+                    )
+                )
+                continue
+            if frame.sequence == last_seq:
+                continue
+            last_seq = frame.sequence
+            await websocket.send_text(
+                json.dumps(
+                    {
+                        "type": "frame_meta",
+                        "sequence": frame.sequence,
+                        "next_sequence": frame_snap.next_sequence,
+                        "revision": frame_snap.revision,
+                        "width": frame.width,
+                        "height": frame.height,
+                        "phase": frame_snap.phase,
+                        "control_owner": frame_snap.control_owner,
+                        "control_epoch": frame_snap.control_epoch,
+                        "pause_reason": frame_snap.pause_reason,
+                        "url": frame.url,
+                        "tabs": [t.model_dump(mode="json") for t in frame_snap.tabs],
+                    }
+                )
+            )
+            await websocket.send_bytes(frame.png)
+    except (WebSocketDisconnect, BrowserRefused):
+        return
 
 
 @router.post("/tasks/{task_id}/control", response_model=BrowserTaskSnapshot)

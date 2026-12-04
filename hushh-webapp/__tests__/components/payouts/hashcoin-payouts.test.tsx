@@ -154,7 +154,7 @@ describe("document payout account", () => {
     view.unmount();
   });
 
-  it("shows real Hussh Coins above a distinct sandbox and never calls a test transfer a real deposit", async () => {
+  it("shows real hussh Coins above a distinct sandbox and never calls a test transfer a real deposit", async () => {
     const redeemed = { id: "11111111-1111-4111-8111-111111111111", amountCoins: 911, status: "succeeded", stripeMode: "test" };
     state.redeemTest.mockImplementationOnce(async () => {
       state.hashcoins.mockResolvedValue({
@@ -168,16 +168,16 @@ describe("document payout account", () => {
     state.account.mockResolvedValue({ account: null, stripeMode: "test" });
     render(<DocumentHashcoinPayouts />);
     const live = await screen.findByRole("region", { name: "Document and answer earnings" });
-    await waitFor(() => expect(live).toHaveTextContent("911 Hussh Coins"));
-    expect(live).toHaveTextContent("100 Hussh Coins = $1");
+    await waitFor(() => expect(live).toHaveTextContent("911 hussh Coins"));
+    expect(live).toHaveTextContent("100 hussh Coins = $1");
     expect(live).toHaveTextContent("$9.11");
     const sandbox = screen.getByRole("region", { name: "Payout sandbox" });
-    expect(sandbox).toHaveTextContent("Your real Hussh Coins stay unchanged");
+    expect(sandbox).toHaveTextContent("Your real hussh Coins stay unchanged");
     expect(within(sandbox).getByRole("button", { name: /Test redeem/ })).toHaveAttribute("data-voice-control-id", "profile_payouts_test_redeem");
     fireEvent.click(within(sandbox).getByRole("button", { name: /Test redeem/ }));
     expect(await within(sandbox).findByText("Test transfer completed")).toBeVisible();
     expect(state.redeemTest).toHaveBeenCalledExactlyOnceWith("owner-token", 911, expect.any(String));
-    expect(live).toHaveTextContent("911 Hussh Coins");
+    expect(live).toHaveTextContent("911 hussh Coins");
     // Nothing left to test-redeem: no action, and never "$0.00".
     await waitFor(() => expect(within(sandbox).queryByRole("button", { name: /Test redeem/ })).toBeNull());
     expect(document.body).not.toHaveTextContent("$0.00");
@@ -196,7 +196,7 @@ describe("document payout account", () => {
     await waitFor(() => expect(state.account).toHaveBeenCalledExactlyOnceWith("owner-token"));
     await act(async () => { finishAccount({ account: null, stripeMode: "live" }); });
     await waitFor(() => expect(bankAction).toBeEnabled());
-    expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent("911 Hussh Coins");
+    expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent("911 hussh Coins");
     expect(screen.queryByRole("region", { name: "Payout sandbox" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Test redeem|Check test redemption/ })).toBeNull();
     expect(state.redeemTest).not.toHaveBeenCalled();
@@ -215,8 +215,8 @@ describe("document payout account", () => {
     window.addEventListener(CONSENT_STATE_CHANGED_EVENT, onConsent);
     try {
       render(<DocumentHashcoinPayouts />);
-      const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
-      expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent("1,822 Hussh Coins");
+      const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
+      expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent("1,822 hussh Coins");
       const button = within(redeem).getByRole("button", { name: "Redeem $9.11" });
       expect(button).toHaveAttribute("data-voice-control-id", "profile_payouts_redeem");
       await waitFor(() => expect(button).toBeEnabled());
@@ -263,7 +263,7 @@ describe("document payout account", () => {
     if (account) state.account.mockResolvedValue({ stripeMode: "live", ...account });
     else state.account.mockRejectedValue(new ApiError("private", 503));
     render(<DocumentHashcoinPayouts />);
-    const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
+    const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
     expect(await within(redeem).findByText(reason)).toBeVisible();
     expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent(coinState);
     if (coinState.includes("waiting")) expect(document.body).not.toHaveTextContent("ready to redeem");
@@ -281,7 +281,7 @@ describe("document payout account", () => {
     state.hashcoins.mockResolvedValue({ ...liveWallet, redeemBlocked: true });
     state.account.mockResolvedValue({ stripeMode: "live", account: readyAccount });
     render(<DocumentHashcoinPayouts />);
-    const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
+    const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
     expect(await within(redeem).findByText(native ? "Checking a transfer. Update the app to see it."
       : "Checking a transfer. Coins stay reserved.")).toBeVisible();
     const button = within(redeem).getByRole("button", { name: "Redeem $9.11" });
@@ -297,7 +297,7 @@ describe("document payout account", () => {
       .mockResolvedValue({ stripeMode: "live", account: { ...readyAccount, payoutsEnabled: false, ready: false, status: "restricted" } });
     state.redeemLive.mockRejectedValue(new ApiError("refused", 409, { detail: { code: "PAYOUT_ACCOUNT_REQUIRED" } }));
     render(<DocumentHashcoinPayouts />);
-    const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
+    const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
     const button = await within(redeem).findByRole("button", { name: "Redeem $9.11" });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
@@ -314,7 +314,7 @@ describe("document payout account", () => {
     state.hashcoins.mockResolvedValue({ ...liveWallet, latestRedemption: row, redemptionHistory: [row] });
     state.account.mockResolvedValue({ stripeMode: "live", account: readyAccount });
     render(<DocumentHashcoinPayouts />);
-    const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
+    const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
     expect(await within(redeem).findByText("Transfer status updating.")).toBeVisible();
     expect(document.body).not.toHaveTextContent(/Refund|Recovery pending/);
   });
@@ -328,7 +328,7 @@ describe("document payout account", () => {
     state.redeemLive.mockResolvedValue(request);
     render(<DocumentHashcoinPayouts />);
     await screen.findByText("Bank status unavailable");
-    fireEvent.click(within(screen.getByRole("region", { name: "Redeem Hussh Coins" })).getByRole("button", { name: "Check transfer" }));
+    fireEvent.click(within(screen.getByRole("region", { name: "Redeem hussh Coins" })).getByRole("button", { name: "Check transfer" }));
     await waitFor(() => expect(state.redeemLive).toHaveBeenCalledExactlyOnceWith("owner-token", 911, request.clientRequestId));
   });
 
@@ -340,7 +340,7 @@ describe("document payout account", () => {
       sandbox: { balanceCoins: 0, reservedCoins: 0, availableCoins: 0, amountCents: 0, held: false },
       latestRedemption: reversed, redemptionHistory: [reversed] });
     render(<DocumentHashcoinPayouts />);
-    const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
+    const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
     expect(redeem).toHaveTextContent("Refunded payment. Transfer reversed.");
     expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent("Under review");
     expect(document.body).not.toHaveTextContent("Sent to Stripe");
@@ -359,15 +359,15 @@ describe("document payout account", () => {
       live: { balanceCoins: 911, amountCents: 911, held: false, nextRedeemCoins: 911 },
       sandbox: { availableCoins: 911, held: false }, latestRedemption: null });
     render(<DocumentHashcoinPayouts />);
-    await waitFor(() => expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent("911 Hussh Coins"));
+    await waitFor(() => expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent("911 hussh Coins"));
     expect(screen.queryByRole("region", { name: "Payout sandbox" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Redeem Hussh Coins" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Redeem hussh Coins" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Test redeem|Check test redemption|^Redeem|Check transfer/ })).toBeNull();
     expect(state.redeemTest).not.toHaveBeenCalled();
     expect(state.redeemLive).not.toHaveBeenCalled();
   });
 
-  it("shows the bank without waiting on Hussh Coins and keeps the last good balance when a refresh fails", async () => {
+  it("shows the bank without waiting on hussh Coins and keeps the last good balance when a refresh fails", async () => {
     let fail!: (cause: unknown) => void;
     state.hashcoins.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
     state.account.mockResolvedValue({ stripeMode: "live", account: readyAccount });
@@ -376,34 +376,34 @@ describe("document payout account", () => {
     expect(screen.getByRole("region", { name: "Activity" })).toBeVisible();
     expect(state.account).toHaveBeenCalledOnce();
     await act(async () => { fail(new Error("Unavailable")); });
-    expect(await screen.findByText("Couldn't load Hussh Coins.")).toBeVisible();
+    expect(await screen.findByText("Couldn't load hussh Coins.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Manage bank" })).toBeEnabled();
 
     state.hashcoins.mockResolvedValueOnce(liveWallet).mockRejectedValue(new Error("Unavailable"));
     fireEvent.click(screen.getByRole("button", { name: "Retry balance" }));
-    const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
+    const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
     await waitFor(() => expect(within(redeem).getByRole("button", { name: "Redeem $9.11" })).toBeEnabled());
     act(() => { dispatchPayoutStateChanged({ kinds: ["wallet"], source: "sse" }); });
     expect(await screen.findByText("Couldn't refresh.")).toBeVisible();
-    expect(screen.queryByText("Couldn't load Hussh Coins.")).toBeNull();
+    expect(screen.queryByText("Couldn't load hussh Coins.")).toBeNull();
     // One failure, one line: the wallet's own line stands in for the freshness line.
     expect(screen.queryByText("Payouts freshness")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
-    expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent("1,822 Hussh Coins");
+    expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent("1,822 hussh Coins");
     expect(within(redeem).getByRole("button", { name: "Redeem $9.11" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
     expect(state.redeemLive).not.toHaveBeenCalled();
   });
 
-  it("keeps bank setup reachable when this build can't read Hussh Coins", async () => {
+  it("keeps bank setup reachable when this build can't read hussh Coins", async () => {
     const reload = vi.fn();
     const realLocation = window.location;
     Object.defineProperty(window, "location", { configurable: true, value: { assign: vi.fn(), replace: vi.fn(), reload } });
     try {
       state.query = "documentPayouts=refresh";
-      state.hashcoins.mockRejectedValue(Object.assign(new Error("Invalid Hussh Coins wallet"), { name: "PayoutContractError" }));
+      state.hashcoins.mockRejectedValue(Object.assign(new Error("Invalid hussh Coins wallet"), { name: "PayoutContractError" }));
       const view = render(<DocumentHashcoinPayouts />);
-      expect(await screen.findByText("Couldn't load Hussh Coins.")).toBeVisible();
+      expect(await screen.findByText("Couldn't load hussh Coins.")).toBeVisible();
       expect(screen.queryByRole("button", { name: "Retry balance" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Reload" }));
       expect(reload).toHaveBeenCalledOnce();
@@ -414,7 +414,7 @@ describe("document payout account", () => {
       // A native build bundles its reader, so only an update helps.
       state.native = true;
       view.rerender(<DocumentHashcoinPayouts />);
-      expect(screen.getByText("Couldn't load Hussh Coins. Update the app.")).toBeVisible();
+      expect(screen.getByText("Couldn't load hussh Coins. Update the app.")).toBeVisible();
       expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
       expect(state.onboard).toHaveBeenCalledOnce();
     } finally { Object.defineProperty(window, "location", { configurable: true, value: realLocation }); }
@@ -492,7 +492,7 @@ describe("document payout account", () => {
     state.epoch++;
     state.hashcoins.mockImplementationOnce(() => new Promise(() => {}));
     view.rerender(<DocumentHashcoinPayouts />);
-    expect(screen.queryByText("911 Hussh Coins")).toBeNull();
+    expect(screen.queryByText("911 hussh Coins")).toBeNull();
     await act(async () => { finish({ id: "11111111-1111-4111-8111-111111111111", amountCoins: 911, status: "succeeded", stripeMode: "test" }); });
     expect(screen.queryByText("Sent to your test Stripe balance. No real money moved.")).toBeNull();
   });
@@ -506,16 +506,16 @@ describe("document payout account", () => {
     state.balance.mockResolvedValue({ ...noBalance, accountLinked: true });
     render(<DocumentHashcoinPayouts />);
     const money = await screen.findByRole("region", { name: "Document and answer earnings" });
-    await waitFor(() => expect(money).toHaveTextContent("0 Hussh Coins"));
-    expect(money).toHaveTextContent(mode === "live" ? "Nothing ready to redeem" : "100 Hussh Coins = $1");
+    await waitFor(() => expect(money).toHaveTextContent("0 hussh Coins"));
+    expect(money).toHaveTextContent(mode === "live" ? "Nothing ready to redeem" : "100 hussh Coins = $1");
     // The one freshness line ages with the balances, so it sits under "Document and answer earnings".
     expect(money).toHaveTextContent("Payouts freshness");
     expect(screen.getByRole("region", { name: "Activity" })).not.toHaveTextContent("Payouts freshness");
     await waitFor(() => expect(state.balance).toHaveBeenCalled());
     await settle();
-    expect(screen.queryByRole("region", { name: "Redeem Hussh Coins" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Redeem hussh Coins" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Redeem|Check transfer|Test redeem/ })).toBeNull();
-    for (const heading of ["Hussh Coins", "Cash out", "Transfers", "Bank deposits", "Transactions"]) {
+    for (const heading of ["hussh Coins", "Cash out", "Transfers", "Bank deposits", "Transactions"]) {
       expect(screen.queryByRole("heading", { name: heading })).toBeNull();
     }
     expect(document.body).not.toHaveTextContent(/Net earnings after|One request at a time|In Stripe/);
@@ -533,7 +533,7 @@ describe("document payout account", () => {
     state.hashcoins.mockResolvedValue({ ...liveWallet, live: { ...liveWallet.live, ...readiness } });
     state.account.mockResolvedValue({ stripeMode: "live", account: readyAccount });
     render(<DocumentHashcoinPayouts />);
-    const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
+    const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
     await waitFor(() => expect(within(redeem).getByRole("button", { name: "Redeem $9.11" })).toBeEnabled());
     expect(screen.getByRole("region", { name: "Document and answer earnings" })).toHaveTextContent(coinState);
     if (scopeLine) expect(redeem).toHaveTextContent(scopeLine);
@@ -550,7 +550,7 @@ describe("document payout account", () => {
         .mockImplementation(() => released ? Promise.resolve({ ...liveWallet }) : new Promise((resolve) => { reads.push(resolve); }));
       state.account.mockResolvedValue({ stripeMode: "live", account: readyAccount });
       render(<DocumentHashcoinPayouts />);
-      const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
+      const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
       await waitFor(() => expect(within(redeem).getByRole("button", { name: "Redeem $9.11" })).toBeEnabled());
       // The clock moves past a minute before any timer runs: the tap re-reads instead of redeeming.
       vi.setSystemTime(Date.now() + 61_000);
@@ -579,7 +579,7 @@ describe("document payout account", () => {
     state.redeemLive.mockResolvedValue({ id: "11111111-1111-4111-8111-111111111111", amountCoins: 911,
       status: "succeeded", stripeMode: "live", reversalStatus: "none" });
     render(<DocumentHashcoinPayouts />);
-    const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
+    const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
     await waitFor(() => expect(within(redeem).getByRole("button", { name: "Redeem $9.11" })).toBeEnabled());
     // The wallet was read moments ago, but a cash-out elsewhere (or a reversed earning) just changed it.
     act(() => { dispatchPayoutStateChanged({ kinds: ["wallet"], source: "sse" }); });
@@ -608,7 +608,7 @@ describe("document payout account", () => {
       state.hashcoins.mockResolvedValue({ ...liveWallet });
       state.account.mockResolvedValue({ stripeMode: "live", account: readyAccount });
       render(<DocumentHashcoinPayouts />);
-      const redeem = await screen.findByRole("region", { name: "Redeem Hussh Coins" });
+      const redeem = await screen.findByRole("region", { name: "Redeem hussh Coins" });
       await waitFor(() => expect(within(redeem).getByRole("button", { name: "Redeem $9.11" })).toBeEnabled());
       await settle();
       const before = state.hashcoins.mock.calls.length;
@@ -700,12 +700,12 @@ describe("document payout account", () => {
     } finally { Object.defineProperty(window, "location", { configurable: true, value: realLocation }); }
   });
 
-  it("opens coin activity from the Hussh Coins row and returns focus to it", async () => {
+  it("opens coin activity from the hussh Coins row and returns focus to it", async () => {
     state.hashcoins.mockResolvedValue(liveWallet);
     state.account.mockResolvedValue({ stripeMode: "live", account: readyAccount });
     render(<DocumentHashcoinPayouts />);
     const money = await screen.findByRole("region", { name: "Document and answer earnings" });
-    const row = await within(money).findByRole("button", { name: /1,822 Hussh Coins/ });
+    const row = await within(money).findByRole("button", { name: /1,822 hussh Coins/ });
     fireEvent.click(row);
     const sheet = await screen.findByRole("dialog", { name: "Activity: coins" });
     fireEvent.click(within(sheet).getByRole("button", { name: "Close activity" }));
@@ -726,7 +726,7 @@ describe("document payout account", () => {
     const receipt = await screen.findByRole("dialog", { name: `Receipt redemption:${pending.id}` });
     // The transfer settles and nothing else is ready: the whole action leaves, the receipt stays.
     act(() => { dispatchPayoutStateChanged({ kinds: ["wallet"], source: "sse" }); });
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Redeem Hussh Coins" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Redeem hussh Coins" })).toBeNull());
     expect(receipt).toBeVisible();
     fireEvent.click(within(receipt).getByRole("button", { name: "Close receipt" }));
     expect(screen.queryByRole("dialog", { name: /Receipt/ })).toBeNull();

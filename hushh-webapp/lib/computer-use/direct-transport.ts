@@ -1,8 +1,17 @@
 import { parseCompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import {
-  type ComputerUseBinding, type ComputerUseEnvironment, type ComputerUsePhase, type ComputerUseReview, type ComputerUseSessionReceipt, type ComputerUseSnapshot,
-  type ComputerUseTransport, sameComputerUseBinding,
+  type BrowserTabInfo,
+  type ComputerUseBinding,
+  type ComputerUseEnvironment,
+  type ComputerUsePhase,
+  type ComputerUseReview,
+  type ComputerUseSessionReceipt,
+  type ComputerUseSiteSessionExport,
+  type ComputerUseSnapshot,
+  type ComputerUseTransport,
+  sameComputerUseBinding,
 } from "./contracts";
+import { isComputerUsePauseReason } from "./ws-frame-stream";
 
 type AdmittedRequest = (path: string, init: RequestInit) => Promise<Response>;
 const ROOT = "/api/one/pod/browser/tasks";
@@ -140,6 +149,16 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
   if (wire.code != null && (typeof wire.code !== "string" || !/^BROWSER_[A-Z0-9_]{1,100}$/.test(wire.code))) {
     throw new Error("BROWSER_RESPONSE_REFUSED");
   }
+  if (wire.pause_reason != null && !isComputerUsePauseReason(wire.pause_reason)) {
+    throw new Error("BROWSER_RESPONSE_REFUSED");
+  }
+  if (
+    wire.linked_request_id != null &&
+    (typeof wire.linked_request_id !== "string" ||
+      !/^[a-zA-Z0-9_-]{8,128}$/.test(wire.linked_request_id))
+  ) {
+    throw new Error("BROWSER_RESPONSE_REFUSED");
+  }
   if (wire.input_pending !== undefined && typeof wire.input_pending !== "boolean") {
     throw new Error("BROWSER_RESPONSE_REFUSED");
   }
@@ -240,6 +259,10 @@ export function parseComputerUseSnapshot(value: unknown, expected: ComputerUseBi
     ...(parsedTabs ? { tabs: parsedTabs } : {}),
     binding, phase: wire.phase as ComputerUsePhase,
     ...(typeof wire.code === "string" ? { code: wire.code } : {}),
+    ...(isComputerUsePauseReason(wire.pause_reason) ? { pauseReason: wire.pause_reason } : {}),
+    ...(typeof wire.linked_request_id === "string"
+      ? { linkedRequestId: wire.linked_request_id }
+      : {}),
     ...(wire.input_pending !== undefined ? { inputPending: wire.input_pending as boolean } : {}),
     ...(wire.goal_completed !== undefined ? { goalCompleted: wire.goal_completed as boolean } : {}),
     ...(record(wire.binding).expires_at !== undefined ? { authorizationExpiresAt: integer(record(wire.binding).expires_at, 1) } : {}),
@@ -422,6 +445,90 @@ export function createDirectComputerUseTransport(
           deletionRequested: body.deletion_requested as boolean };
       }
       throw new Error("BROWSER_SESSION_RESPONSE_REFUSED");
+    },
+    listTabs: async (binding, signal): Promise<readonly BrowserTabInfo[]> => {
+      const response = await request(`${path(binding)}/tabs`, {
+        method: "GET",
+        signal,
+        cache: "no-store",
+        headers: { "X-Browser-Pod-Incarnation": binding.incarnation },
+      });
+      if (!response.ok) throw new Error("BROWSER_RESPONSE_UNAVAILABLE");
+      const raw = await readComputerUseJson(response);
+      if (!Array.isArray(raw) || raw.length > 6) throw new Error("BROWSER_RESPONSE_REFUSED");
+      return raw.map((entry) => {
+        const item = record(entry);
+        if (
+          typeof item.tab_id !== "string" ||
+          !/^tab_[0-9]+$/.test(item.tab_id) ||
+          typeof item.url !== "string" ||
+          typeof item.title !== "string" ||
+          typeof item.active !== "boolean"
+        ) {
+          throw new Error("BROWSER_RESPONSE_REFUSED");
+        }
+        return {
+          tabId: item.tab_id,
+          url: item.url,
+          title: item.title,
+          active: item.active,
+        };
+      });
+    },
+    releaseControl: async (binding, controlEpoch, signal): Promise<ComputerUseSnapshot> => {
+      const response = await request(`${path(binding)}/release-control`, {
+        method: "POST",
+        signal,
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Browser-Pod-Incarnation": binding.incarnation,
+        },
+        body: JSON.stringify({ control_epoch: controlEpoch }),
+      });
+      if (response.status === 404 || response.status === 405) {
+        return snapshot(binding, "/control", {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ operation: "resume", control_epoch: controlEpoch }),
+        });
+      }
+      if (!response.ok) throw new Error("BROWSER_CONTROL_UNAVAILABLE");
+      return parseComputerUseSnapshot(await readComputerUseJson(response), binding);
+    },
+    exportSiteSession: async (
+      binding,
+      siteDomain,
+      signal,
+      options,
+    ): Promise<ComputerUseSiteSessionExport> => {
+      const response = await request(`${path(binding)}/session/export`, {
+        method: "POST",
+        signal,
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Browser-Pod-Incarnation": binding.incarnation,
+        },
+        body: JSON.stringify({
+          site_domain: siteDomain,
+          remember: Boolean(options?.remember),
+          ...(options?.origin ? { origin: options.origin } : {}),
+          ...(options?.accountId ? { account_id: options.accountId } : {}),
+        }),
+      });
+      if (!response.ok) throw new Error("BROWSER_SESSION_RESPONSE_REFUSED");
+      const body = record(await readComputerUseJson(response));
+      return {
+        siteDomain: String(body.siteDomain ?? siteDomain),
+        cookieCount: Number(body.cookieCount ?? 0),
+        originCount: Number(body.originCount ?? 0),
+        approvedOrigins: Array.isArray(body.approvedOrigins)
+          ? (body.approvedOrigins as string[])
+          : [],
+        remembered: body.remembered === true,
+      };
     },
     watchEvents: async (binding, signal, receive) => {
       const response = await request(`${path(binding)}/events`, {

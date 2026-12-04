@@ -34,6 +34,7 @@ from .contracts import (
 )
 from .delivery import BrowserDelivery, BrowserDeliveryPort
 from .information import ConsentedProjectionPort
+from .pause_classifier import classify_pause_reason
 from .session_erasure import SessionMutationState
 from .sessions import BrowserSessions
 from .task_authority import owner_review, prepare_task
@@ -256,17 +257,26 @@ class BrowserTaskRuntime:
                 }
             )
         control = task.control
+        resolved_control_owner: Literal["agent", "owner", "stopped", "uncertain"] = (
+            control.control_owner if control else ("stopped" if task.closed else "agent")
+        )
         return BrowserTaskSnapshot(
             binding=task.binding,
             phase=task.phase,
-            control_owner=control.control_owner
-            if control
-            else ("stopped" if task.closed else "agent"),
+            control_owner=resolved_control_owner,
             control_epoch=control.control_epoch if control else 1,
             next_sequence=control.next_sequence if control else 1,
             revision=task.revision + (control.revision if control else 0),
             capability=self.capability(),
             code=task.code,
+            pause_reason=classify_pause_reason(
+                phase=task.phase,
+                code=task.code,
+                summary=task.summary,
+                review_purpose=task.review.purpose if task.review else None,
+                control_owner=resolved_control_owner,
+            ),
+            linked_request_id=task.request.linked_request_id if task.request is not None else None,
             downloads=control.downloads.offers if control and control.downloads else (),
             goal_completed=task.model_completed,
             credential_entry_active=bool(control and control._secret_entry),
@@ -849,6 +859,7 @@ class BrowserTaskRuntime:
                 if task.processing is None:
                     raise BrowserRefused("BROWSER_TASK_COMPOSITION_UNAVAILABLE")
                 await task.processing.require()
+                control.extend_action_budget(60)
                 await control.resume_agent()
                 await self._harvest_owner_login(task, promote_pending=True)
                 task.review, task.phase, task.code = None, "running", None
@@ -864,6 +875,39 @@ class BrowserTaskRuntime:
         self, access: BrowserOwnerAccess, task_id: str, action: BrowserAction
     ) -> BrowserTaskSnapshot:
         return await submit_owner_input(self, access, task_id, action)
+
+    async def refresh_tabs(self, access: BrowserOwnerAccess, task_id: str):
+        task = await self._task(access, task_id)
+        control = task.control
+        if task.closed or control is None:
+            return ()
+        return await control.refresh_tabs()
+
+    async def export_site_session_summary(
+        self, access: BrowserOwnerAccess, task_id: str, *, site_domain: str
+    ) -> dict[str, object]:
+        """Export zero-value metadata or store encrypted per-site cookies for an approved domain."""
+        from .session_state import normalize_site_domain
+
+        task = await self._task(access, task_id)
+        control = task.control
+        if task.closed or control is None or task.request is None:
+            raise BrowserRefused("BROWSER_SESSION_UNAVAILABLE")
+        clean_domain = normalize_site_domain(site_domain)
+        approved = frozenset(self._effective_origins(task))
+        if not approved:
+            raise BrowserRefused("BROWSER_SESSION_ORIGINS_REFUSED")
+        export_fn = getattr(control._executor, "export_session", None)
+        if not callable(export_fn):
+            raise BrowserRefused("BROWSER_SESSION_UNAVAILABLE")
+        state = (await export_fn(approved)).for_site_domain(clean_domain, approved)
+        return {
+            "siteDomain": clean_domain,
+            "cookieCount": len(state.cookies),
+            "originCount": len(state.origins),
+            "approvedOrigins": sorted(approved),
+            "remembered": False,
+        }
 
     async def input(
         self, access: BrowserOwnerAccess, task_id: str, action: BrowserAction

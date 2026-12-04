@@ -78,6 +78,9 @@ _STATUS = {
     "invalid_engagement_mode": 422,
     "invalid_format_preference": 422,
     "invalid_vault_blob": 422,
+    "invalid_amount": 422,
+    "invalid_browser_task": 422,
+    "self_escrow_forbidden": 422,
     "no_scopes_approved": 422,
     "model_processing_consent_required": 422,
     "scope_not_offered": 422,
@@ -85,6 +88,12 @@ _STATUS = {
     "answer_unavailable": 404,
     "request_not_approvable": 409,
     "request_not_engageable": 409,
+    "request_not_negotiable": 409,
+    "offer_already_accepted": 409,
+    "negotiation_limit_reached": 409,
+    "not_your_turn": 409,
+    "insufficient_wallet_balance": 402,
+    "composer_not_enabled": 503,
     "request_not_declinable": 409,
     "request_not_cancellable": 409,
     "request_not_answerable": 409,
@@ -376,16 +385,20 @@ async def engage_answer_request(
     try:
         service = _requests()
         raw_institution = payload.get("institutionName")
-        result = await service.engage_by_owner(
-            request_id=str(request_id),
-            owner_user_id=owner_user_id,
-            requester_name=str(payload.get("requesterName") or "Your connection")[:120],
-            institution_name=(
+        raw_steering = payload.get("steeringPrompt")
+        engage_kwargs: dict[str, Any] = {
+            "request_id": str(request_id),
+            "owner_user_id": owner_user_id,
+            "requester_name": str(payload.get("requesterName") or "Your connection")[:120],
+            "institution_name": (
                 str(raw_institution).strip()[:120]
                 if isinstance(raw_institution, str) and raw_institution.strip()
                 else None
             ),
-        )
+        }
+        if isinstance(raw_steering, str) and raw_steering.strip():
+            engage_kwargs["steering_prompt"] = raw_steering.strip()[:1000]
+        result = await service.engage_by_owner(**engage_kwargs)
         background_tasks.add_task(service.resolve_pending, request_id=str(request_id))
         return dict(result)
     except Exception as error:
@@ -399,18 +412,153 @@ async def release_vault_blob_for_answer_request(
     body: dict[str, Any] = Body(...),
     owner_user_id: str = Depends(require_firebase_auth),
 ) -> dict[str, Any]:
-    """Bind an encrypted Owner Vault Blob artifact for $0 free or priced advisor release."""
+    """Bind an encrypted artifact or unified reply for $0 free or priced release."""
+    _require_requests_enabled()
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        release_kwargs: dict[str, Any] = {
+            "owner_user_id": owner_user_id,
+            "request_id": str(request_id),
+            "vault_blob_ref": body.get("vaultBlobRef") or {},
+            "release_price_cents": body.get("releasePriceCents", 0),
+            "remind_monthly": bool(body.get("remindMonthly")),
+            "envelope": body.get("envelope"),
+        }
+        if body.get("sourceKind") is not None:
+            release_kwargs["source_kind"] = str(body["sourceKind"])
+        if body.get("linkedBrowserTaskId") is not None:
+            release_kwargs["linked_browser_task_id"] = str(body["linkedBrowserTaskId"])
+        return dict(await _requests().stage_vault_blob_release(**release_kwargs))
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.post("/{request_id}/counter-offer")
+async def counter_offer_answer_request(
+    request_id: UUID,
+    response: Response,
+    body: dict[str, Any] = Body(...),
+    actor_user_id: str = Depends(require_firebase_auth),
+) -> dict[str, Any]:
+    """Propose a multi-round hussh Coin counter-offer (0 or $1..$500 whole dollars)."""
     _require_requests_enabled()
     response.headers["Cache-Control"] = "private, no-store"
     try:
         return dict(
-            await _requests().stage_vault_blob_release(
+            await _requests().counter_offer(
+                actor_user_id=actor_user_id,
+                request_id=str(request_id),
+                amount_cents=body.get("amountCents"),
+                note=body.get("note"),
+            )
+        )
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.post("/{request_id}/accept-offer")
+async def accept_offer_answer_request(
+    request_id: UUID,
+    response: Response,
+    actor_user_id: str = Depends(require_firebase_auth),
+) -> dict[str, Any]:
+    """Accept the counterpart's latest proposed hussh Coin offer."""
+    _require_requests_enabled()
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return dict(
+            await _requests().accept_offer(
+                actor_user_id=actor_user_id,
+                request_id=str(request_id),
+            )
+        )
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.get("/{request_id}/escrow/quote")
+async def quote_answer_request_escrow(
+    request_id: UUID,
+    response: Response,
+    requester_user_id: str = Depends(require_firebase_auth_read_only),
+) -> dict[str, Any]:
+    """Return hybrid hussh Coin wallet balance split versus Stripe shortfall."""
+    _require_requests_enabled()
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return dict(
+            await _requests().quote_escrow(
+                requester_user_id=requester_user_id,
+                request_id=str(request_id),
+            )
+        )
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.post("/{request_id}/escrow/pay")
+async def pay_answer_request_with_escrow(
+    request_id: UUID,
+    response: Response,
+    requester_user_id: str = Depends(require_firebase_auth),
+) -> dict[str, Any]:
+    """Settle an approved staged reply directly with hussh Coin wallet escrow."""
+    if not answer_payments_enabled():
+        raise HTTPException(
+            status_code=503,
+            detail="Answers are not available yet.",
+            headers={"Cache-Control": "no-store"},
+        )
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return dict(
+            await _requests().pay_with_escrow(
+                requester_user_id=requester_user_id,
+                request_id=str(request_id),
+            )
+        )
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.post("/{request_id}/not-found")
+async def mark_answer_request_not_found(
+    request_id: UUID,
+    response: Response,
+    body: Annotated[dict[str, Any] | None, Body()] = None,
+    owner_user_id: str = Depends(require_firebase_auth),
+) -> dict[str, Any]:
+    """Close a request honestly as not_found with zero charge and escrow refund."""
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = body or {}
+    try:
+        return dict(
+            await _requests().mark_not_found(
                 owner_user_id=owner_user_id,
                 request_id=str(request_id),
-                vault_blob_ref=body.get("vaultBlobRef") or {},
-                release_price_cents=body.get("releasePriceCents", 0),
-                remind_monthly=bool(body.get("remindMonthly")),
-                envelope=body.get("envelope"),
+                reason=payload.get("reason"),
+            )
+        )
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.post("/{request_id}/link-browser-task")
+async def link_browser_task_to_answer_request(
+    request_id: UUID,
+    response: Response,
+    body: dict[str, Any] = Body(...),
+    owner_user_id: str = Depends(require_firebase_auth),
+) -> dict[str, Any]:
+    """Associate a Sandbox Browser task with a pending open-ended request."""
+    _require_requests_enabled()
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return dict(
+            await _requests().link_browser_task(
+                owner_user_id=owner_user_id,
+                request_id=str(request_id),
+                browser_task_id=str(body.get("browserTaskId") or ""),
             )
         )
     except Exception as error:
@@ -557,13 +705,39 @@ async def create_answer_checkout(
     response: Response,
     requester_user_id: str = Depends(require_firebase_auth),
 ) -> dict[str, Any]:
-    _require_paid_lane_enabled()
+    if not answer_payments_enabled():
+        raise HTTPException(
+            status_code=503,
+            detail="Answers are not available yet.",
+            headers={"Cache-Control": "no-store"},
+        )
+    payments = _payments()
+    if not answer_composer_enabled():
+        stage_check = getattr(type(payments), "has_vault_artifact_stage", None)
+        explicit_check = getattr(payments, "__dict__", {}).get("has_vault_artifact_stage")
+        is_artifact = False
+        if callable(explicit_check):
+            is_artifact = bool(
+                await explicit_check(
+                    requester_user_id=requester_user_id, request_id=str(request_id)
+                )
+            )
+        elif callable(stage_check):
+            is_artifact = bool(
+                await payments.has_vault_artifact_stage(
+                    requester_user_id=requester_user_id, request_id=str(request_id)
+                )
+            )
+        if not is_artifact:
+            raise HTTPException(
+                status_code=503,
+                detail="Answers are not available yet.",
+                headers={"Cache-Control": "no-store"},
+            )
     response.headers["Cache-Control"] = "private, no-store"
     try:
         return dict(
-            await _payments().checkout(
-                requester_user_id=requester_user_id, request_id=str(request_id)
-            )
+            await payments.checkout(requester_user_id=requester_user_id, request_id=str(request_id))
         )
     except Exception as error:
         raise _http(error) from None

@@ -1,7 +1,7 @@
 {
   "contract_name": "prod_core_schema",
-  "expected_migration_version": 474,
-  "expected_schema_head": 474,
+  "expected_migration_version": 475,
+  "expected_schema_head": 475,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -2739,6 +2739,22 @@
       "user_id",
       "wallet_id"
     ],
+    "hussh_coin_escrows": [
+      "amount_coins",
+      "created_at",
+      "escrow_id",
+      "owner_user_id",
+      "request_id",
+      "requester_user_id",
+      "settled_at",
+      "status",
+      "stripe_funded_coins",
+      "stripe_mode",
+      "stripe_payment_intent_id",
+      "terms_digest",
+      "updated_at",
+      "wallet_funded_coins"
+    ],
     "information_exchange_envelopes": [
       "amount_cents",
       "artifacts_json",
@@ -4075,6 +4091,7 @@
       "scope"
     ],
     "pkm_answer_requests": [
+      "agreed_amount_cents",
       "amount_cents",
       "answer_deadline_at",
       "answered_at",
@@ -4086,7 +4103,14 @@
       "created_at",
       "currency",
       "declined_at",
+      "escrow_id",
       "expires_at",
+      "linked_browser_task_id",
+      "negotiation_history",
+      "negotiation_round",
+      "negotiation_state",
+      "not_found_reason",
+      "owner_steering_prompt",
       "owner_user_id",
       "period_end",
       "period_start",
