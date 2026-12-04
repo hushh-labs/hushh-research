@@ -11475,7 +11475,9 @@ export function AgentChatWorkspace({
       // The full-height drawer owns Close at the same leading header slot as
       // the underlying opener. It translates with the panel, never the Chat.
       hideCloseButton={false}
-      closeControl={isHistoryDrawerOpen && onClose ? <NativeHistoryClose owner={renderedWorkspaceOwnerId}
+      // Keep NativeHistoryClose mounted across open and exit transitions so
+      // React never swaps to the fallback icon mid-slide (prevents X glitch).
+      closeControl={onClose ? <NativeHistoryClose owner={renderedWorkspaceOwnerId}
         context={`${chatChromeContext}:${agentSurface}`} onClose={onClose} stationary /> : undefined}
       surface={agentSurface}
       onClose={onClose}
@@ -12368,7 +12370,7 @@ export function AgentChatWorkspace({
                     aria-label="One's model"
                     aria-busy={modelPreferenceSaving || undefined}
                     title={`Running ${formatOwnerModelDisplayLabel(modelPreference.effective_provider, modelPreference.effective_model)}`}
-                    className="agent-chat-model-picker relative !h-11 !min-h-11 w-auto max-w-[7.5rem] shrink-0 gap-1.5 overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 py-0 text-[12px] font-medium leading-none text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] active:enabled:duration-0 hover:bg-[color:var(--app-shell-surface-bg-hover)] hover:text-foreground dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:hover:border-white/[0.2] lg:max-w-[9rem] xl:max-w-[13.5rem]"
+                    className="agent-chat-model-picker relative !h-9 !min-h-9 w-auto max-w-[7.5rem] shrink-0 gap-1.5 overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-2.5 py-0 text-[12px] font-medium leading-none text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] active:enabled:duration-0 hover:bg-[color:var(--app-shell-surface-bg-hover)] hover:text-foreground dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:hover:border-white/[0.2] lg:max-w-[9rem] xl:max-w-[13.5rem]"
                   >
                     <MaterialRipple variant="none" effect="fade" disableHover disabled={modelPreferenceSaving} />
                     {/* The verified catalog owns labels; Hydrogen preserves full brand denotation with a crisp compact narrow label. */}
@@ -12429,7 +12431,7 @@ export function AgentChatWorkspace({
                   if (next === "puppy") enterPuppySurface();
                   else setAgentSurface(next);
                 }} focusRef={agentSurfaceFocusRef}
-                className="agent-chat-surface-control flex h-11 w-[94px] shrink-0 items-center justify-center sm:w-[116px]">
+                className="agent-chat-surface-control flex h-11 w-[84px] shrink-0 items-center justify-center sm:w-[112px]">
               <SegmentedControl
                 selectedButtonRef={agentSurfaceFocusRef}
                 variant="sliding"
@@ -12467,7 +12469,7 @@ export function AgentChatWorkspace({
                 variant="avatar"
                 data-testid="profile-open-button"
                 aria-label="Open Profile"
-                className="!size-11"
+                className="!size-11 !border-0 !bg-transparent !shadow-none"
                 contentClassName="!size-11"
                 onPointerEnter={requestProfilePanePrewarm}
                 onFocus={requestProfilePanePrewarm}
@@ -12483,7 +12485,7 @@ export function AgentChatWorkspace({
                   requestProfilePaneOpen("tap", event.currentTarget);
                 }}
               >
-                <Avatar className="size-11">
+                <Avatar className="size-9 ring-1 ring-black/[0.08] dark:ring-white/[0.14]">
                   {userAvatarUrl ? (
                     <AvatarImage src={userAvatarUrl} alt="" />
                   ) : null}

@@ -638,9 +638,9 @@ export function AgentHistorySidebar({
           <div data-stationary-panel-chrome data-agent-history-header data-agent-history-header-layout="aligned" className="flex h-[var(--agent-chat-header-row-height)] shrink-0 items-center gap-3 px-[var(--agent-chat-header-inline-gutter)]">
               {onClose && !hideCloseButton ? (
                 <span data-agent-history-close>{closeControl ?? <ShellActionSurface
-                  variant="icon" className="size-11 text-foreground" onClick={onClose}
+                  variant="icon" className="size-11 !border-0 !bg-transparent !shadow-none text-foreground" onClick={onClose}
                   aria-label="Close chat history" title="Close chat history"
-                ><AnimatedMenuCrossIcon isOpen /></ShellActionSurface>}</span>
+                ><span aria-hidden="true" className="pointer-events-none flex size-9 items-center justify-center rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--profile-pane-surface-soft,var(--app-glass-surface))]"><AnimatedMenuCrossIcon isOpen /></span></ShellActionSurface>}</span>
               ) : null}
               <div className="flex min-w-0 items-center gap-2">
                 <h2 data-agent-history-title className="truncate text-[20px] font-semibold leading-[23px] tracking-[-0.025em] text-foreground">

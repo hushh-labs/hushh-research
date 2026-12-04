@@ -133,7 +133,7 @@ export function OneModelConnection({
       role="group"
       aria-label={`One's AI: ${displayLabel}`}
       title={displayLabel}
-      className={`flex items-center gap-1.5 rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-3 text-[12px] font-medium tracking-[-0.01em] text-foreground/90 shadow-[var(--app-glass-shadow)] backdrop-blur-xl transition-[background-color,border-color,color] duration-[140ms] dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:text-foreground/90 ${fullWidth ? "min-h-11 w-full py-2" : "agent-chat-model-connection h-11 max-w-[9.5rem] shrink-0 xl:max-w-[13.5rem]"}`}
+      className={`flex items-center gap-1.5 rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-2.5 text-[12px] font-medium tracking-[-0.01em] text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:text-foreground/90 ${fullWidth ? "min-h-11 w-full px-3 py-2" : "agent-chat-model-connection h-9 max-w-[9.5rem] shrink-0 xl:max-w-[13.5rem]"}`}
     >
       <OneModelProviderIcon
         providerKey={connection.effective_provider}
