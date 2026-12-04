@@ -161,7 +161,8 @@
 }
 .card {
   display: grid;
-  grid-template-rows: auto auto 1fr auto auto;
+  /* One column that can shrink to the card: the action row can never widen the card's layout past its padding. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
   padding: 14px 16px 10px;
@@ -179,12 +180,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Titles take up to two lines and every card reserves them, so cards line up across columns. */
+/* A title and a reason take at most two lines each and only the lines they use: nothing is reserved, so a
+   card has no empty gap and never grows past its words. Longer text ends in an ellipsis. */
 .cardTitle {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  min-height: 44px;
+  min-width: 0;
   margin: 0;
   overflow: hidden;
   font-size: 17px;
@@ -193,18 +195,17 @@
   letter-spacing: -0.01em;
 }
 .reason {
-  min-height: 57px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
   margin: 2px 0 0;
+  overflow: hidden;
   color: var(--app-secondary-label);
   font-size: 14px;
   line-height: 19px;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
 }
 .meta {
-  min-height: 16px;
   margin-top: 2px;
   color: var(--app-secondary-label);
   font-size: 12px;
@@ -212,9 +213,10 @@
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 0 8px;
   margin-top: 8px;
   padding-top: 4px;
   border-top: 1px solid var(--app-card-border-standard);
@@ -230,7 +232,7 @@
   white-space: nowrap;
 }
 .action {
-  padding-inline: 16px;
+  padding-inline: 14px;
   border-radius: 999px;
   background: var(--app-accent-tint);
   font-weight: 600;
