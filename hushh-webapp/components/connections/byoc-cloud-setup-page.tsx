@@ -1,5 +1,5 @@
 "use client";
-import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
+import { useFinanceShareContextForVault } from "@/lib/finance-sharing/use-finance-share-context";
 import { authorizeSelectedPortfolioReview } from "@/lib/finance-sharing/portfolio-review-authorization";
 
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
@@ -161,7 +161,7 @@ function OwnerCloudSetupPage({
   const vaultKey = vaultContext?.vaultKey ?? null;
   const vaultOwnerToken = vaultContext?.vaultOwnerToken ?? null;
   const isVaultUnlocked = vaultContext?.isVaultUnlocked ?? false;
-  const { capture: capturePortfolioReviewOwner } = useFinanceShareContext();
+  const { capture: capturePortfolioReviewOwner } = useFinanceShareContextForVault(vaultContext);
   const queueEntryWelcome = useOneConversationSession((state) => state.queueEntryWelcome);
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   const [pendingDirectVaultFinish, setPendingDirectVaultFinish] = useState(false);
