@@ -101,6 +101,13 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       }
       // What the mailbox says shows as quiet lines, never as a request.
       await expect(page.getByTestId("attention-signal")).toHaveCount(3);
+      // Only what the product justified is marked, and the reason sits with an update.
+      await expect(page.getByTestId("attention-priority")).toHaveCount(1);
+      await expect(page.getByTestId("attention-priority")).toHaveText("Important");
+      await expect(page.getByTestId("update-priority")).toHaveText("Important · Rent is now due sooner.");
+      // The tile on a reminder is the day the owner is reminded, apart from the date of the event on the line above.
+      await expect(page.getByTestId("reminder-row").first().getByTestId("reminder-kicker")).toContainText("Delivery");
+      await expect(page.getByTestId("reminder-row").first().getByTestId("reminder-suggested-time")).toContainText("Suggested reminder");
       await expect(page.getByTestId("attention-signal").nth(2)).toContainText("Sam reacted 👍");
 
       // Reminders: a compact timeline, nearest date first, with a date tile, View email and a time or "Remind me".
@@ -207,7 +214,7 @@ for (const width of [360, 430, 1024]) {
       await expect(form.getByText("How far back should One look?")).toBeVisible();
       await expect(page.getByRole("radio")).toHaveCount(4);
       await expect(page.getByLabel("Last 7 days")).toBeChecked();
-      await expect(form.getByText("Recommended")).toBeVisible();
+      await expect(form.getByText("Recommended")).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "Needs your attention" })).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       for (const row of await boxes(page, "scan-window")) expect(row.right).toBeLessThanOrEqual(width);

@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import {
-  ArrowUpRight,
+  ArrowRightLeft,
+  Check,
   CheckCircle2,
   ChevronRight,
   FileText,
   Loader2,
-  Mail,
   MoreHorizontal,
   PenLine,
   Star,
@@ -19,6 +19,7 @@ import type { ReactNode } from "react";
 import type {
   AttentionItem,
   BriefEvidence,
+  BriefPriority,
   BriefSignals,
   MailBrief,
   Obligation,
@@ -65,6 +66,14 @@ function signalLines(signals: BriefSignals | undefined): { key: string; star: bo
   else if (signals.important) lines.push({ key: "important", star: false, text: "Marked important" });
   if (signals.reaction) lines.push({ key: "reaction", star: false, text: `${firstName(signals.reaction.by)} reacted ${signals.reaction.emoji}` });
   return lines;
+}
+
+/** Only what the product justified is marked: urgent and important, each with the reason it gave. */
+function markedPriority(priority: BriefPriority | undefined): { level: "urgent" | "important"; label: string; why: string } | null {
+  if (!priority || !priority.why) return null;
+  if (priority.level === "urgent") return { level: "urgent", label: "Urgent", why: priority.why };
+  if (priority.level === "important") return { level: "important", label: "Important", why: priority.why };
+  return null;
 }
 
 const DRAFT_LABEL = { draft_reply: "Draft reply", draft_followup: "Draft follow-up" } as const;
@@ -115,10 +124,16 @@ export function AttentionCard({
     const source = item.evidence.find(row => row.sourceId === item.action.sourceId);
     onWhy(source ? { title: item.title, evidence: [source], openFirst: true } : { title: item.title, evidence: item.evidence });
   };
+  const mark = markedPriority(item.priority);
   const why = () =>
     onWhy({
       title: item.title,
-      reason: several ? `${open.length} of ${item.obligations.length} requests in this conversation still need you.` : item.reason,
+      reason: [
+        several ? `${open.length} of ${item.obligations.length} requests in this conversation still need you.` : item.reason,
+        mark ? `${mark.label}: ${mark.why}` : null,
+      ]
+        .filter(Boolean)
+        .join(" "),
       evidence: several ? obligationEvidence(open) : item.evidence,
     });
   return (
@@ -175,6 +190,12 @@ export function AttentionCard({
               <span className={styles.fact} data-testid="attention-term">
                 {!item.due ? <FileText aria-hidden="true" className="size-4 shrink-0" /> : null}
                 <span>{item.term}</span>
+              </span>
+            ) : null}
+            {mark ? (
+              <span className={styles.fact} data-testid="attention-priority" data-level={mark.level}>
+                <span className={styles.priorityDot} aria-hidden="true" />
+                <span>{mark.label}</span>
               </span>
             ) : null}
             {signalLines(item.signals).map(line => (
@@ -267,11 +288,12 @@ function SectionState({
   );
 }
 
+/** What the update is, drawn so it can be told apart at a glance: a tick, a change, a document. */
 const UPDATE_ICON = {
-  approval: CheckCircle2,
-  confirmation: CheckCircle2,
-  change: ArrowUpRight,
-  received: Mail,
+  approval: Check,
+  confirmation: Check,
+  change: ArrowRightLeft,
+  received: FileText,
 } as const;
 
 function UpdateRow({
@@ -288,17 +310,26 @@ function UpdateRow({
   onDraft: (request: DraftRequest) => void;
 }) {
   const Icon = UPDATE_ICON[item.kind];
+  const mark = markedPriority(item.priority);
   const thank = item.action.kind === "thank" ? item.action : null;
   // The message the update is about, shown as the owner's own mail. The line above already says why.
   const source = item.evidence[0];
   return (
     <li className={styles.row} data-testid="update-row">
-      <span className={styles.rowIcon} aria-hidden="true">
+      <span className={styles.rowIcon} data-kind={item.kind} aria-hidden="true">
         <Icon className="size-5" />
       </span>
       <div className={styles.rowText}>
         <h3 className={styles.rowTitle}>{item.title}</h3>
         <p className={styles.rowLine}>{item.line}</p>
+        {mark ? (
+          <p className={styles.priorityNote} data-testid="update-priority" data-level={mark.level}>
+            <span className={styles.priorityDot} aria-hidden="true" />
+            <span>
+              {mark.label} · {mark.why}
+            </span>
+          </p>
+        ) : null}
         {source ? (
           <button
             type="button"
@@ -494,7 +525,11 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             ))}
           </ul>
         ) : null}
-        {brief.data?.incomplete?.includes("attention") ? <SectionState {...state}>Some actions could not be verified.</SectionState> : null}
+        {brief.data?.incomplete?.includes("attention") ? (
+          <SectionState {...state}>
+            {brief.data.verification?.recovering ? "Checking some actions again." : "Some actions could not be verified."}
+          </SectionState>
+        ) : null}
         {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention") && !attention.length ? (
           <SectionState {...state}>
             {brief.data.coverage.messages === 0 ? "No recent mail to check yet." : "No action found."}
@@ -544,7 +579,11 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
               ))}
             </ul>
           ) : null}
-          {brief.data?.incomplete?.includes("updates") ? <SectionState {...state}>Some updates could not be verified.</SectionState> : null}
+          {brief.data?.incomplete?.includes("updates") ? (
+            <SectionState {...state}>
+              {brief.data.verification?.recovering ? "Checking some updates again." : "Some updates could not be verified."}
+            </SectionState>
+          ) : null}
           {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("updates") && !updates.length && !receiptUpdates.length ? (
             <SectionState {...state}>No changes to report.</SectionState>
           ) : null}
