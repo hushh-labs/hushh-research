@@ -297,3 +297,31 @@ def test_reaction_is_typed_only_once_and_queued_target_is_server_owned():
         "clientMessageId": "queued-123",
     }
     assert react_to_message("🎉", context) == {"status": "ignored"}
+
+
+@pytest.mark.asyncio
+async def test_reaction_and_follow_ups_coexist_in_single_model_call():
+    """Pairing react_to_message + suggest_follow_ups after answer text needs no extra model call."""
+    from hushh_mcp.one_adk.message_reactions import REACTION_TOOL_NAME
+
+    reaction = types.Part(
+        function_call=types.FunctionCall(name=REACTION_TOOL_NAME, args={"emoji": "👍"})
+    )
+    model, events, session = await _run_turn([[types.Part(text=ANSWER), reaction, _follow_ups()]])
+
+    assert model.calls == 1
+    assert _text(events) == ANSWER
+    assert _results(events) == [{"status": "shown", "suggestions": SUGGESTIONS}]
+    names = {
+        event.tool_call_id: event.tool_call_name
+        for event in events
+        if event.type == EventType.TOOL_CALL_START
+    }
+    reaction_results = [
+        json.loads(event.content)
+        for event in events
+        if event.type == EventType.TOOL_CALL_RESULT
+        and names.get(event.tool_call_id) == REACTION_TOOL_NAME
+    ]
+    assert reaction_results == [{"status": "shown", "emoji": "👍"}]
+    assert newest_turn_answered(session.events)

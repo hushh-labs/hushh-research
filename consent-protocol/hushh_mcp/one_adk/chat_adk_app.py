@@ -35,8 +35,17 @@ _APP_ACCEPTS_CONTEXT_CACHE = "context_cache_config" in inspect.signature(App).pa
 _APP_ACCEPTS_EVENTS_COMPACTION = "events_compaction_config" in inspect.signature(App).parameters
 
 
-def _adk_events_compaction_config() -> Any | None:
-    """Enable ADK 2.15 sliding-window event compaction for long multi-turn threads."""
+def _adk_events_compaction_config(summarizer: Any | None = None) -> Any | None:
+    """Return ADK event compaction only when a consent-safe summarizer is explicitly supplied.
+
+    Fail closed when ``summarizer`` is ``None``: ADK 2.15's default
+    ``LlmEventSummarizer`` persists summaries directly into durable session
+    storage without excluding revoked ``tagged_bundles`` or private account and
+    portfolio invocations, colliding with the consent-safe dual-plane horizon in
+    ``rolling_horizon.py`` and ``chat_memory.py``.
+    """
+    if summarizer is None:
+        return None
     if EventsCompactionConfig is None or not _APP_ACCEPTS_EVENTS_COMPACTION:
         return None
     if os.getenv("HUSHH_ADK_EVENTS_COMPACTION_DISABLED", "").strip().lower() in {
@@ -56,6 +65,7 @@ def _adk_events_compaction_config() -> Any | None:
         "overlap_size": 2,
         "token_threshold": 48000,
         "event_retention_size": 8,
+        "summarizer": summarizer,
     }
     return EventsCompactionConfig(**{k: v for k, v in kwargs.items() if k in params})
 

@@ -53,6 +53,7 @@ import {
   type ExplicitPkmSaveJobResult,
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
+import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import { useRotatingWakeMessage } from "@/components/app-ui/boot-surface";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
@@ -7508,7 +7509,6 @@ export function AgentChatWorkspace({
       }
       updateMessage(assistantMessageId, message => ({ ...message, locationChatProposal: proposal,
         locationComposerProposal: Boolean(options.directLocationComposer) }));
-      if (!options.directLocationComposer && conversationIdRef.current === turnConversationId) openLiveNearbyCheckIn(proposal);
     };
     const updateTurnConversationId = (nextId: string) => {
       if (activeSessionBinding) {
@@ -8053,14 +8053,24 @@ export function AgentChatWorkspace({
               }
               upsertTurnStreamEvent(agentToolEventToVisibleStreamEvent("waiting", toolEvent));
             }
-            // A parked run_app_action directive that owes no confirmation
-            // runs through the governed client executor; one
-            // that does owe a confirmation (or a trusted tap) is staged.
+            // Chat-first boundary: navigation directives (route.*, path === "route",
+            // connected_system.crm.*) never silently push the user out of Chat.
+            // Stage them behind the inline tap-to-open card; only inline, non-navigating
+            // allow_direct parked directives (such as pkm.add) run automatically.
+            const parkedAction = toolEvent.actionId ? getKaiActionById(toolEvent.actionId) : null;
+            const isParkedNavigation = Boolean(
+              toolEvent.actionId &&
+                (toolEvent.actionId.startsWith("route.") ||
+                  (parkedAction?.execution_target.status === "wired" &&
+                    parkedAction.execution_target.path === "route") ||
+                  toolEvent.actionId.startsWith("connected_system.crm.")),
+            );
             if (
               toolEvent.raw.parked === true &&
               toolEvent.actionId &&
               !toolEvent.requiresConfirmation &&
-              !toolEvent.trustedActivationRequired
+              !toolEvent.trustedActivationRequired &&
+              !isParkedNavigation
             ) {
               const callKey = toolEvent.callId;
               if (executedToolCalls.has(callKey)) return;
@@ -8069,7 +8079,22 @@ export function AgentChatWorkspace({
               return;
             }
             if (silentMemoryTool) return;
-            stageToolForConfirmation(toolEvent);
+            stageToolForConfirmation(
+              isParkedNavigation && !toolEvent.requiresConfirmation
+                ? {
+                    ...toolEvent,
+                    requiresConfirmation: true,
+                    message: parkedAction
+                      ? describeDirectiveForOwner(
+                          toolEvent.actionId!,
+                          parkedAction.label || toolEvent.label || toolEvent.actionId!,
+                          toolEvent.slots ?? {},
+                          { requiresConfirmation: true },
+                        )
+                      : toolEvent.message,
+                  }
+                : toolEvent,
+            );
           },
           onPendingConsentRequests: (requestIds) => {
             if (streamAbortController.signal.aborted) return;

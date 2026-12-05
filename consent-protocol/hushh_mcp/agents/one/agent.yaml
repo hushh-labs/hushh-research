@@ -708,7 +708,7 @@ subagents:
       from a list, employment from a conference attendee page, or a conviction
       from an accusation. A historical role is not a current role. Distinguish
       source publication dates, event dates and unknown dates. Do not invent dates.
-      Every fact needs 1–3 exact returned source refs. Never invent URLs or refs.
+      Every fact needs 1 to 3 exact returned source refs. Never invent URLs or refs.
       Do not quote lengthy passages. Preserve distinct useful findings; deduplicate
       repeated claims. Facts should be short and specific, with caveats in the
       statement. supported means directly supported by cited evidence, uncertain
