@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { AttentionItem, BriefPriority, BriefReminder, PriorityLevel } from "@/lib/mail/mail-brief-client";
+import type { AttentionItem, BriefPriority, BriefReminder, MailOrigin, PriorityLevel } from "@/lib/mail/mail-brief-client";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 /**
@@ -217,6 +217,8 @@ export type ReminderRow = {
   task: TodoItem | null;
   /** What the owner's mailbox says about the conversation behind a suggestion. */
   signals: BriefReminder["signals"] | null;
+  /** The mailbox it belongs to, when several are shown together. */
+  origin?: MailOrigin;
 };
 
 /**

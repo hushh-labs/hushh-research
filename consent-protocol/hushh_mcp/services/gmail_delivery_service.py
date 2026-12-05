@@ -24,7 +24,7 @@ import os
 import re
 import secrets
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -249,6 +249,7 @@ def _message_for(
     *,
     reply_context: GmailReplyContext | None = None,
     attachment: tuple[DriveBlobDescriptor, bytes] | None = None,
+    files: Sequence[tuple[str, str, bytes]] = (),
 ) -> EmailMessage:
     message = EmailMessage(policy=SMTP)
     # Deliberately omit From: Gmail assigns the connected user's `me` sender.
@@ -272,6 +273,10 @@ def _message_for(
         message.add_attachment(
             content, maintype=maintype, subtype=subtype, filename=descriptor.filename
         )
+    for name, mime_type, content in files:
+        # The owner's own reviewed files, in the order they were reviewed.
+        maintype, _, subtype = mime_type.partition("/")
+        message.add_attachment(content, maintype=maintype, subtype=subtype, filename=name)
     return message
 
 

@@ -36,6 +36,7 @@ import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import styles from "./mail-brief.module.css";
 import { MailCardMenu, type CardActions } from "./mail-card-menu";
 import { MailReminders, type ReminderActions } from "./mail-reminders";
+import { MailOriginTag } from "./mail-origin-tag";
 import { MailScanWindowChoice } from "./mail-scan-window";
 import type { WhyTarget } from "./mail-brief-why";
 
@@ -115,7 +116,7 @@ export function AttentionCard({
   const label = item.context
     ? `${item.context} · ${item.kind === "follow_up" ? "Follow-up" : "Reply"}`
     : item.person;
-  const titleId = `brief-card-${scope}-${item.id}`;
+  const titleId = `brief-card-${scope}-${item.origin?.account ?? "one"}-${item.id}`;
   // A conversation can hold several independent requests. They share one card; each keeps its own
   // proof, due date and state, and settling one never removes the others.
   const several = item.obligations.length > 1;
@@ -140,6 +141,7 @@ export function AttentionCard({
     <li className={styles.cardItem}>
       <article className={styles.card} aria-labelledby={titleId} data-testid="attention-card">
         <p className={styles.cardLabel}>{label}</p>
+        <MailOriginTag origin={item.origin} />
         <h3 id={titleId} className={styles.cardTitle}>
           {item.title}
           <button type="button" className={styles.cardOpen} aria-label={`Open email: ${item.title}`} onClick={openMail} />
@@ -322,6 +324,7 @@ function UpdateRow({
       <div className={styles.rowText}>
         <h3 className={styles.rowTitle}>{item.title}</h3>
         <p className={styles.rowLine}>{item.line}</p>
+        <MailOriginTag origin={item.origin} />
         {mark ? (
           <p className={styles.priorityNote} data-testid="update-priority" data-level={mark.level}>
             <span className={styles.priorityDot} aria-hidden="true" />
@@ -511,7 +514,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
           <ul className={styles.cards} data-testid="attention-list">
             {shown.map((item, index) => (
               <AttentionCard
-                key={item.id}
+                key={`${item.origin?.account ?? ""}/${item.id}`}
                 scope="overview"
                 item={item}
                 ownerInitial={props.ownerInitial}
@@ -566,7 +569,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
             <ul className={styles.panel} data-testid="updates-list">
               {updates.map((item) => (
                 <UpdateRow
-                  key={item.id}
+                  key={`${item.origin?.account ?? ""}/${item.id}`}
                   item={item}
                   busy={props.draftBusy === item.id}
                   failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}

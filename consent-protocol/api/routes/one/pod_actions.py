@@ -19,6 +19,8 @@ codes only, never a provider body.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import re
 from typing import Any, Awaitable, Callable, Literal, Optional, Protocol
@@ -27,6 +29,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
+from hushh_mcp.services.mail_attachment_staging import MAX_MESSAGE_FILES
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
 logger = logging.getLogger(__name__)
@@ -53,6 +56,22 @@ class GmailProposalRequest(BaseModel):
     action: Literal["save_draft", "send_email"]
     draft: dict[str, Any]
     reply: GmailReplySelection | None = None
+
+
+class GmailAttachmentUpload(BaseModel):
+    """One file the owner picked for a reply. Held in the pod only until the email goes out."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: str = Field(min_length=1, max_length=255)
+    mime: str = Field(default="", max_length=127)
+    content: str = Field(min_length=1, max_length=4 * 1024 * 1024)
+
+
+class GmailAttachmentDiscard(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    ids: list[str] = Field(min_length=1, max_length=10)
 
 
 class ActionConfirmation(BaseModel):
@@ -134,9 +153,12 @@ async def run_gmail_proposal(
                 mailbox is not None
                 or payload.action != "send_email"
                 or "body" not in payload.draft
-                or not set(payload.draft) <= {"body", "cc", "bcc"}
+                or not set(payload.draft) <= {"body", "cc", "bcc", "attachments"}
             ):
                 raise _refused(422, "GMAIL_DELIVERY_INVALID")
+            files = payload.draft.get("attachments", [])
+            if not isinstance(files, list) or len(files) > MAX_MESSAGE_FILES:
+                raise _refused(422, "GMAIL_ATTACHMENT_INVALID")
             body = payload.draft["body"]
             if not isinstance(body, str) or not body.strip() or len(body) > 12000:
                 raise _refused(422, "GMAIL_DELIVERY_INVALID")
@@ -160,6 +182,7 @@ async def run_gmail_proposal(
                 body=body,
                 cc=extras["cc"],
                 bcc=extras["bcc"],
+                attachments=files,
                 require_access=require_reply_access,
             )
             return proposal
@@ -198,6 +221,81 @@ async def pod_gmail_proposal_route(
     except ValidationError:
         raise _refused(422, "GMAIL_DELIVERY_INVALID") from None
     return await run_gmail_proposal(payload, **door)
+
+
+async def _admit_attachment_owner(
+    x_consent_token: Optional[str], authorization: Optional[str]
+) -> str:
+    from hushh_mcp.services.pod_owner_cloud import (
+        personal_sandbox_workspace_runtime,
+        pod_owner_user_id,
+    )
+
+    if not personal_sandbox_workspace_runtime():
+        raise HTTPException(404, detail="not found")
+    door = await owner_local_door(x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True)
+    claims = await admit_owner_local(**door, scope=SCOPE_POD_ACT)
+    owner = str(claims.get("user_id") or "")
+    if not owner or owner != pod_owner_user_id():
+        raise _refused(403, "OWNER_MISMATCH")
+    return owner
+
+
+async def _bounded_body(request: Request, limit: int, code: str) -> bytes:
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > limit:
+            raise _refused(413, code)
+        raw.extend(chunk)
+    return bytes(raw)
+
+
+@router.post("/actions/gmail/attachments")
+async def pod_gmail_attachment_route(
+    request: Request,
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Hold one file for a reply in this pod's memory. Nothing is stored anywhere else."""
+    from hushh_mcp.services.mail_attachment_staging import (
+        MAX_FILE_BYTES,
+        AttachmentRefused,
+        attachment_staging,
+    )
+
+    owner = await _admit_attachment_owner(x_consent_token, authorization)
+    # The file travels as base64 inside a JSON body, so the cap is the encoded size plus the frame.
+    raw = await _bounded_body(request, MAX_FILE_BYTES * 4 // 3 + 4096, "GMAIL_ATTACHMENT_TOO_LARGE")
+    try:
+        upload = GmailAttachmentUpload.model_validate_json(raw)
+        content = base64.b64decode(upload.content, validate=True)
+    except (ValidationError, binascii.Error, ValueError):
+        raise _refused(422, "GMAIL_ATTACHMENT_INVALID") from None
+    try:
+        staged = attachment_staging().stage(
+            owner=owner, name=upload.name, declared_mime=upload.mime, content=content
+        )
+    except AttachmentRefused as refusal:
+        raise _refused(refusal.status, refusal.code) from None
+    return {"attachment": staged.public()}
+
+
+@router.post("/actions/gmail/attachments/discard")
+async def pod_gmail_attachment_discard_route(
+    request: Request,
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    """Let go of files the owner removed or no longer needs. Unknown ids are not an error."""
+    from hushh_mcp.services.mail_attachment_staging import attachment_staging
+
+    owner = await _admit_attachment_owner(x_consent_token, authorization)
+    raw = await _bounded_body(request, 4096, "GMAIL_ATTACHMENT_INVALID")
+    try:
+        payload = GmailAttachmentDiscard.model_validate_json(raw)
+    except ValidationError:
+        raise _refused(422, "GMAIL_ATTACHMENT_INVALID") from None
+    return {"discarded": attachment_staging().discard(owner=owner, ids=payload.ids)}
 
 
 async def run_calendar_proposal(

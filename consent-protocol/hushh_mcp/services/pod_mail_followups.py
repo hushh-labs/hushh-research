@@ -71,11 +71,24 @@ class OpenMessage(Source):
     summarize: bool = False
 
 
+class SentFile(BaseModel):
+    """A file the reply carried, as Gmail lists it on the sent email: a name and a size."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: str = Field(min_length=1, max_length=255)
+    size: int = Field(ge=1, le=64 * 1024 * 1024)
+
+
 class Reconcile(Source):
     """Did this reply go out? Asked after a send whose answer was lost, and never sends anything."""
 
     body: str = Field(min_length=1, max_length=12000)
     since: int = Field(gt=0)
+    # What the reply carried. A sent email counts only when it carries exactly these files, so a
+    # reply with other (or no) files is never mistaken for it and the owner is never blocked from
+    # sending a changed one.
+    files: list[SentFile] = Field(default_factory=list, max_length=10)
 
 
 class Document(Source):
@@ -845,14 +858,21 @@ async def assess_mail(
     if operation == "reconcile":
         # Read-only: the owner's own sent mail in this conversation, after the send was attempted.
         wanted = " ".join(selection.body.split())
+        wanted_files = sorted((item.name, item.size) for item in selection.files)
         for row, identity in zip(rows, ids, strict=True):
             headers = row.get("headers_metadata") or {}
             received = row.get("received_at")
+            carried = sorted(
+                (str(item.get("filename") or ""), item.get("size_bytes"))
+                for item in row.get("attachment_details") or []
+                if isinstance(item, dict)
+            )
             if (
                 "SENT" in (headers.get("labels") or [])
                 and received
                 and datetime.fromisoformat(received).timestamp() >= selection.since - 120
                 and " ".join(str(row.get("body") or "").split()) == wanted
+                and carried == wanted_files
             ):
                 await reader.require_current()
                 return {"state": "sent", "source": source_ref(identity)}
