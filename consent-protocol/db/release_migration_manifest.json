@@ -407,7 +407,8 @@
     "472_one_location_next44.sql",
     "473_calendar_holds.sql",
     "474_calendar_sync.sql",
-    "475_open_ended_negotiation_escrow_and_push.sql"
+    "475_open_ended_negotiation_escrow_and_push.sql",
+    "476_open_ended_answer_revocation_and_disposal.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -619,7 +620,8 @@
       "305_pkm_answer_payment_recovery.sql",
       "326_answer_scope_resolution_lease.sql",
       "469_open_ended_fulfillment_and_vault_blob.sql",
-      "475_open_ended_negotiation_escrow_and_push.sql"
+      "475_open_ended_negotiation_escrow_and_push.sql",
+      "476_open_ended_answer_revocation_and_disposal.sql"
     ],
     "developer": [
       "070_developer_registry.sql",
@@ -870,6 +872,7 @@
     "472_one_location_next44.sql": "rollback/472_one_location_next44.rollback.sql",
     "473_calendar_holds.sql": "rollback/473_calendar_holds.rollback.sql",
     "474_calendar_sync.sql": "rollback/474_calendar_sync.rollback.sql",
-    "475_open_ended_negotiation_escrow_and_push.sql": "rollback/475_open_ended_negotiation_escrow_and_push.rollback.sql"
+    "475_open_ended_negotiation_escrow_and_push.sql": "rollback/475_open_ended_negotiation_escrow_and_push.rollback.sql",
+    "476_open_ended_answer_revocation_and_disposal.sql": "rollback/476_open_ended_answer_revocation_and_disposal.rollback.sql"
   }
 }

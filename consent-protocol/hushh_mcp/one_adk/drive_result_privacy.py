@@ -171,6 +171,8 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         "ask_consent_agent",
         "discover_person_information",
         "propose_information_request",
+        "propose_request_counter_offer",
+        "propose_request_revocation",
         "propose_document_request",
         "list_active_grants",
         "list_pending_information_requests",

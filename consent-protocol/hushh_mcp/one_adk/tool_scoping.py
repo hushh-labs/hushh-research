@@ -209,6 +209,8 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
     "consent_and_connections": (
         "discover_person_information",
         "propose_information_request",
+        "propose_request_counter_offer",
+        "propose_request_revocation",
         "list_my_connections",
         "list_pending_connection_requests",
         "list_pending_information_requests",

@@ -220,6 +220,8 @@ _ACTIVITY_TOOLS = frozenset(
         "discover_person_information",
         "list_pending_information_requests",
         "propose_information_request",
+        "propose_request_counter_offer",
+        "propose_request_revocation",
         "suggest_follow_ups",
         "list_my_connections",
         "inspect_selected_drive_files",

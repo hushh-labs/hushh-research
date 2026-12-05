@@ -1008,9 +1008,10 @@ export function OneStreamEventCard({
     <div
       data-testid="one-stream-event-card"
       data-event-kind={item.eventKind}
-      className="consent-presentation-surface flex flex-col gap-3 rounded-[14px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors dark:border-white/[0.09] dark:shadow-none sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+      className="consent-presentation-surface @container min-w-0 overflow-hidden rounded-[14px] border border-black/[0.08] bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors dark:border-white/[0.09] dark:shadow-none"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-0 flex-col gap-3 @[460px]:flex-row @[460px]:items-center @[460px]:justify-between @[460px]:gap-4">
+      <div className="flex min-w-0 flex-1 items-start gap-3 @[460px]:items-center">
         {isConnection || hasNamedActor ? (
           <div className="relative shrink-0">
             <ConnectionPersonAvatar
@@ -1063,7 +1064,7 @@ export function OneStreamEventCard({
           ) : null}
         </div>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 sm:self-center">
+      <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-1.5 @[460px]:w-auto @[460px]:shrink-0 @[460px]:self-center">
         {item.href && onOpen ? (
           <Button
             data-testid="one-stream-event-open"
@@ -1107,6 +1108,7 @@ export function OneStreamEventCard({
             ) : null}
           </>
         ) : null}
+      </div>
       </div>
     </div>
   );

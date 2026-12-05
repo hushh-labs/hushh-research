@@ -175,6 +175,7 @@ POST /api/one/answer-requests/{request_id}/link-browser-task
 POST /api/one/answer-requests/{request_id}/not-found
 POST /api/one/answer-requests/{request_id}/payment/checkout
 POST /api/one/answer-requests/{request_id}/resolve
+POST /api/one/answer-requests/{request_id}/revoke
 POST /api/one/payouts/connect/sandbox-webhook
 POST /api/one/payouts/hashcoins/redeem
 POST /api/one/wallet/card-access/cards/{card_id}/grants
