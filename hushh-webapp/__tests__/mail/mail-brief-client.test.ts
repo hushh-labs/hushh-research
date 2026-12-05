@@ -248,3 +248,97 @@ describe("how failures read", () => {
     expect((failure as MailOverviewError).reason).toBe("network");
   });
 });
+
+const reminder = (over: Record<string, unknown> = {}) => ({
+  id: "rem_1",
+  kind: "expiry",
+  title: "Passport expires",
+  reason: "Your passport expires on this date.",
+  person: "Passport Office",
+  event_date: "2027-03-14",
+  date_text: "14 March 2027",
+  remind_on: "2026-12-14",
+  evidence: [evidence({ quote: "Your passport expires on 14 March 2027" })],
+  ...over,
+});
+
+describe("reminders", () => {
+  it("reads a reminder with the words its date came from", () => {
+    const parsed = parseMailBrief({ ...brief(), reminders: [reminder()] });
+    expect(parsed.reminders).toEqual([
+      {
+        id: "rem_1",
+        kind: "expiry",
+        title: "Passport expires",
+        reason: "Your passport expires on this date.",
+        person: "Passport Office",
+        eventDate: "2027-03-14",
+        dateText: "14 March 2027",
+        remindOn: "2026-12-14",
+        evidence: [expect.objectContaining({ quote: "Your passport expires on 14 March 2027" })],
+      },
+    ]);
+  });
+
+  it("is empty for a brief from a source that offers none", () => {
+    expect(parseMailBrief(brief()).reminders).toEqual([]);
+  });
+
+  it("leaves out a reminder it cannot fully read, and never a whole brief for one", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      reminders: [
+        reminder({ id: "rem_ok" }),
+        reminder({ id: "rem_nodate", event_date: "next spring" }),
+        reminder({ id: "rem_nokind", kind: "birthday" }),
+        reminder({ id: "rem_noquote", evidence: [] }),
+        reminder({ id: "rem_badquote", evidence: [{ source_id: "nope" }] }),
+        "not a reminder",
+        null,
+      ],
+    });
+    expect(parsed.reminders.map((row) => row.id)).toEqual(["rem_ok"]);
+  });
+
+  it("shows a reminder once, however many times it is repeated", () => {
+    expect(parseMailBrief({ ...brief(), reminders: [reminder(), reminder()] }).reminders).toHaveLength(1);
+  });
+});
+
+describe("marks from the owner's mailbox", () => {
+  it("reads a star, an important mark and a reaction as plain hints", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ signals: { starred: true, important: true, reaction: { emoji: "👍", by: "Maya Rao" } } })],
+    });
+    expect(parsed.attention[0]!.signals).toEqual({ starred: true, important: true, reaction: { emoji: "👍", by: "Maya Rao" } });
+  });
+
+  it("leaves out anything that is not exactly a mark, and shows no mark rather than an error", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ signals: { starred: "yes", important: 1, reaction: { emoji: "", by: "Maya" } } })],
+      updates: [update({ signals: "starred" })],
+    });
+    expect(parsed.attention[0]!.signals).toBeUndefined();
+    expect(parsed.updates[0]!.signals).toBeUndefined();
+  });
+});
+
+describe("how far back a mailbox is read", () => {
+  it("reads that a new mailbox is waiting for the owner's choice", () => {
+    expect(parseMailBrief({ ...brief(), window: { days: null, needed: true } }).window).toEqual({ days: null, needed: true });
+  });
+
+  it("reads the window a mailbox is read with, including one set before the choice existed", () => {
+    expect(parseMailBrief({ ...brief(), window: { days: 7, needed: false } }).window).toEqual({ days: 7, needed: false });
+    expect(parseMailBrief({ ...brief(), window: { days: 21, needed: false } }).window).toEqual({ days: 21, needed: false });
+  });
+
+  it("has no window for a source that keeps none, and never invents one from a malformed value", () => {
+    expect(parseMailBrief(brief()).window).toBeUndefined();
+    expect(parseMailBrief({ ...brief(), window: { days: 7 } }).window).toBeUndefined();
+    expect(parseMailBrief({ ...brief(), window: "7" }).window).toBeUndefined();
+    expect(parseMailBrief({ ...brief(), window: { days: -3, needed: false } }).window).toEqual({ days: null, needed: false });
+  });
+});

@@ -763,6 +763,34 @@ describe("SettingsDetailPanel", () => {
     expect(document.querySelector('[data-task-surface="dialog"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
   });
+
+  it("opens a surface that asks for a dialog as a centred dialog on a phone, not a sheet or drawer", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("max-width"),
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    render(
+      <SettingsDetailPanel open onOpenChange={() => {}} title="Done" mobilePresentation="dialog">
+        <div>Content</div>
+      </SettingsDetailPanel>,
+    );
+
+    await waitFor(() => expect(document.querySelector('[data-task-surface="dialog"]')).toBeTruthy());
+    expect(document.querySelector('[data-task-surface="sheet"]')).toBeNull();
+    expect(document.querySelector('[data-slot="sheet-content"]')).toBeNull();
+    expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
+  });
 });
 
 describe("row hover surface", () => {

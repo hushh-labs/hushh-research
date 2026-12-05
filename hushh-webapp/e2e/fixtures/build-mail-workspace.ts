@@ -4,7 +4,11 @@ import path from "node:path";
 
 import { productFontStyle, stripAppFontFaces } from "./product-font";
 
-export async function buildMailWorkspaceFixture(followups = false) {
+export async function buildMailWorkspaceFixture(
+  followups = false,
+  /** Another entry, and modules replaced for it, for a fixture that shares this build (the private Overview). */
+  options: { entry?: string; aliases?: Record<string, string> } = {},
+) {
   let script: string;
   let css: string;
   let fixtureDir: string;
@@ -44,6 +48,9 @@ export async function buildMailWorkspaceFixture(followups = false) {
     ],
     resolve: {
       alias: [
+        ...Object.entries(options.aliases ?? {}).map(([find, replacement]) => ({
+          find: new RegExp(`^${find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), replacement: path.join(root, replacement),
+        })),
         ...(followups ? ["@/lib/services/private-google-connections", "@/lib/one/google-native-connect",
           "@/lib/services/todo-list-pkm-service", "@/lib/services/mail-followups-service"].map(find => ({
           find, replacement: path.join(root, "e2e/fixtures/mail-followups-boundaries.ts")
@@ -62,7 +69,7 @@ export async function buildMailWorkspaceFixture(followups = false) {
       outDir,
       emptyOutDir: false,
       lib: {
-        entry: path.join(root, followups ? "e2e/fixtures/mail-followups.tsx" : "e2e/fixtures/mail-workspace.tsx"),
+        entry: path.join(root, options.entry ?? (followups ? "e2e/fixtures/mail-followups.tsx" : "e2e/fixtures/mail-workspace.tsx")),
         name: "Fixture",
         formats: ["iife"],
         fileName: () => "fixture.js",
