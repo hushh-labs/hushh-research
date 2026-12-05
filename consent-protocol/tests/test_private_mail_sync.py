@@ -948,11 +948,20 @@ async def test_a_conversation_that_could_not_be_verified_is_assessed_again_later
     options = dict(wall=lambda: clock["now"])
     last = (await sync(box, store, **options))[-1]
     assert last["incomplete"] == ["attention"] and last["attention"] == []
-    await sync(box, store, **options)
-    assert model.messages == 2  # not on every check
-    clock["now"] += 7 * 3600
-    await sync(box, store, **options)
+    # Asked once more straight away, alone, before it is reported as not verified; the owner is told
+    # it is being checked again while attempts remain.
     assert model.messages == 4
+    assert last["verification"]["recovering"] is True
+    await sync(box, store, **options)
+    assert model.messages == 4  # not on every check
+    clock["now"] += 11 * 60
+    last = (await sync(box, store, **options))[-1]
+    assert model.messages == 8  # the short first pause is over
+    assert last["verification"]["recovering"] is True
+    clock["now"] += 61 * 60
+    last = (await sync(box, store, **options))[-1]
+    assert model.messages == 12
+    assert last["verification"]["recovering"] is False  # attempts used up: now it is said plainly
 
 
 @pytest.mark.asyncio

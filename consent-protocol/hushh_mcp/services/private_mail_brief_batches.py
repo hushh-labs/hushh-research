@@ -28,6 +28,7 @@ kept as not yet verified, never as empty.
 """
 
 import asyncio
+import json
 import logging
 import time
 from collections import OrderedDict
@@ -58,6 +59,33 @@ from hushh_mcp.services.pod_mail_sync_state import (
 )
 
 _logger = logging.getLogger(__name__)
+
+
+def _contributions(rows: list[dict]) -> dict[str, dict[str, list[Any]]]:
+    """What one read of each conversation says about who the owner writes to and hears from.
+
+    address -> [messages the owner sent to them, messages they sent the owner, last day]. A reaction is
+    not something anyone wrote to anyone, and an address is only ever counted, never kept with a name.
+    """
+    out: dict[str, dict[str, list[Any]]] = {}
+    for row in rows:
+        thread = row.get("thread_id")
+        if not isinstance(thread, str) or row.get("reaction") is not None:
+            continue
+        day = str(row.get("received_at") or "")[:10] or None
+        people = out.setdefault(thread, {})
+        if row.get("direction") == "sent":
+            addresses = [(a, 0) for a in row.get("to_addresses") or []]
+        else:
+            address = row.get("from_address")
+            addresses = [(address, 1)] if address else []
+        for address, slot in addresses:
+            held = people.setdefault(str(address), [0, 0, None])
+            held[slot] += 1
+            if day and (held[2] is None or day > held[2]):
+                held[2] = day
+    return out
+
 
 # One request does this much work, saves it, and says where it stopped. The app asks again at
 # once, so a long first scan is a series of short requests that any replica of the pod can resume.
@@ -199,6 +227,11 @@ class _Run:
         self.mode = "first"
         # What the run did, for one line in the log and for tests. Counts only.
         self.gmail_calls = self.model_calls = self.assessed = self.reused = self.dropped = 0
+        # What the last read of each conversation found out about why a finding could not be
+        # verified, and who it was between. Both are handed to the ledger when the conversation is
+        # saved and are never shown.
+        self._why: dict[str, tuple[str, ...]] = {}
+        self._contacts: dict[str, dict[str, list[Any]]] = {}
 
     # -- plumbing ------------------------------------------------------------------------------
 
@@ -275,6 +308,9 @@ class _Run:
             "updates": updates,
             "reminders": self.ledger.reminders_view(now),
             "incomplete": sorted(unverified),
+            # Whether what could not be verified is still being looked at again, so the screen can say
+            # "checking again" while there are attempts left and only then "could not be verified".
+            "verification": self.ledger.verification(now),
         }
 
     # -- deciding what needs the model ---------------------------------------------------------
@@ -360,11 +396,19 @@ class _Run:
         # again about half as many conversations, and then the rest. That is continuation, not a
         # failed scan; it is tried a few times at most.
         halves, only = 0, None
+        contacts = self.ledger.contacts()
+        # A conversation whose finding failed verification is asked about once more, alone with the
+        # same messages: a model that missed a quote usually gets it right the second time. What
+        # verified the first time is kept unless the second read verified more.
+        retried: set[str] = set()
+        stash: dict[str, tuple[list, list, list]] = {}
         while todo and rounds < allowed:
             rounds += 1
             asking = todo if only is None else todo & only
             subset = [row for row in pool if row["thread_id"] in asking]
-            packet = brief.build_packet(subset, now=self.started, limit=None, sizes=sizes)
+            packet = brief.build_packet(
+                subset, now=self.started, limit=None, sizes=sizes, contacts=contacts
+            )
             thread_of = {message.thread: message.thread_id for message in packet.messages}
             for thread in asking - set(thread_of.values()):
                 # Nothing readable came back for it: it cannot be said to hold nothing.
@@ -401,6 +445,12 @@ class _Run:
             )
             await self.check()
             self._require_selection()
+            if verified["rejected"]:
+                # Counts by reason code only: no quote, subject, name or address is ever logged.
+                _logger.info(
+                    "private_mail_sync rejected=%s",
+                    json.dumps(verified["rejected"], sort_keys=True),
+                )
             reviewed = {thread_of[alias] for alias in verified["reviewed"] if alias in thread_of}
             earlier = {thread_of[alias] for alias in verified["earlier"] if alias in thread_of}
             since: dict[str, float] = {}
@@ -415,20 +465,46 @@ class _Run:
                     earlier.add(thread)
                     since[thread] = card["_since"]
             reviewed -= earlier
+            round_items: dict[str, tuple[list, list, list]] = {
+                thread: ([], [], []) for thread in reviewed
+            }
             for slot, section in ((0, "attention"), (1, "updates"), (2, "reminders")):
                 for item in verified[section]:
                     owner_thread = thread_of.get(item.get("_thread"))
                     if owner_thread is not None and owner_thread in reviewed:
-                        found[owner_thread][slot].append(item)
+                        round_items[owner_thread][slot].append(item)
             # A rejection that names no conversation cannot be told apart: every conversation in
             # this call is looked at again later, and what did verify is still shown.
             everyone = None in verified["flagged"]
             flagged = {thread_of.get(alias) for alias in verified["flagged"] if alias is not None}
             sections = tuple(verified["incomplete"]) or ("attention",)
+            reasons = verified.get("reasons") or {}
+            redo: set[str] = set()
             for thread in reviewed:
-                if everyone or thread in flagged:
+                failed = everyone or thread in flagged
+                if failed and thread not in retried:
+                    redo.add(thread)
+                    stash[thread] = round_items[thread]
+                    continue
+                items = round_items[thread]
+                kept = stash.pop(thread, None)
+                if failed and kept is not None and sum(map(len, kept)) > sum(map(len, items)):
+                    items = kept
+                for slot in range(3):
+                    found[thread][slot].extend(items[slot])
+                if failed:
                     unverified[thread] = sections
-            todo -= reviewed
+                    codes = {
+                        code
+                        for alias, listed in reasons.items()
+                        if alias is None or thread_of.get(alias) == thread
+                        for code in listed
+                    }
+                    self._why[thread] = tuple(sorted(codes))
+            if redo:
+                retried |= redo
+                allowed += 1
+            todo -= reviewed - redo
             for thread in earlier:
                 # The messages not shown, newest last. Those after the open request come first.
                 rest = [
@@ -440,6 +516,7 @@ class _Run:
                 if thread in widened or not rest or room <= 0:
                     # It was shown everything there is to show and still cannot tell.
                     unverified[thread] = everything
+                    self._why[thread] = ("need_earlier",)
                     todo.discard(thread)
                     continue
                 if not widened:
@@ -448,8 +525,14 @@ class _Run:
                 fresh = rest[-room:]
                 owner_of.update({message: thread for message in fresh})
                 pool.extend(await self._fetch(fresh, owner_of, set()))
+        for thread, items in stash.items():
+            # Read twice and never decided the second time: what verified the first time is kept.
+            for slot in range(3):
+                found[thread][slot].extend(items[slot])
+            unverified.setdefault(thread, everything)
         for thread in todo:
             unverified[thread] = everything
+        self._contacts.update(_contributions(pool))
         return found, unverified
 
     async def _decide_batch(
@@ -493,6 +576,8 @@ class _Run:
                     updates,
                     unverified=unverified.get(thread, ()),
                     reminders=reminders,
+                    why=self._why.pop(thread, ()),
+                    contacts=self._contacts.pop(thread, None),
                 )
                 self.assessed += 1
         yield
