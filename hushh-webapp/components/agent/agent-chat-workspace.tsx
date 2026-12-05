@@ -10806,11 +10806,7 @@ export function AgentChatWorkspace({
           {timeSeparators.has(message.id) ? (
             <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
           ) : null}
-          <AgentBubble
-            message={message}
-            animateEntrance={!initialMessageIds.has(message.id)}
-            showAgentTrace={showAgentTrace}
-          />
+          <AgentBubble message={message} animateEntrance={!initialMessageIds.has(message.id)} showAgentTrace={showAgentTrace} />
         </>
       )}
       onConnect={(action, trigger) => {
