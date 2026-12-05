@@ -896,9 +896,14 @@ def test_sentinel_live_websocket_upgrade_auth_location_and_bidirectional_tunnel(
         assert client._api_client._websocket_ssl_ctx == {"proxy": None}
         assert client._api_client._http_options.headers["X-Hussh-Vertex-Location"] == "us-central1"
 
-        # 6. VERTEX_LIVE_MODEL_ID participates in configured_one_live_model precedence.
+        # 6. Hosted managed AI profile and explicit local pin participate in precedence.
         monkeypatch.delenv("ONE_LIVE_MODEL_OVERRIDE", raising=False)
         monkeypatch.delenv("AGENT_ONE_ADK_MODEL", raising=False)
+        monkeypatch.delenv("VERTEX_LIVE_MODEL_ID", raising=False)
+        assert (
+            live_compatibility.configured_one_live_model() == "gemini-live-2.5-flash-native-audio"
+        )
+        monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
         monkeypatch.setenv("VERTEX_LIVE_MODEL_ID", "gemini-live-2.5-flash-native-audio")
         assert (
             live_compatibility.configured_one_live_model() == "gemini-live-2.5-flash-native-audio"
