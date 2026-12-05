@@ -265,8 +265,14 @@ def _eyebrow_badge_html(
     )
 
 
-def _pill_cta_html(href: str, *, align: Literal["left", "center"] = "left") -> str:
+def _pill_cta_html(
+    href: str,
+    *,
+    align: Literal["left", "center"] = "left",
+    label: str = "Open One",
+) -> str:
     esc_href = html.escape(href, quote=True)
+    esc_label = html.escape(label)
     td_align = "center" if align == "center" else "left"
     margin_css = "0 auto" if align == "center" else "0"
     return (
@@ -278,7 +284,7 @@ def _pill_cta_html(href: str, *, align: Literal["left", "center"] = "left") -> s
         f'<a href="{esc_href}" style="display:inline-block;padding:13px 28px;'
         f"font-family:{_FONT_STACK};font-size:15px;line-height:20px;font-weight:600;"
         'color:#ffffff;text-decoration:none;border-radius:999px;white-space:nowrap;">'
-        'Open One&nbsp;&nbsp;<span style="font-weight:400;">&rarr;</span>'
+        f'{esc_label}&nbsp;&nbsp;<span style="font-weight:400;">&rarr;</span>'
         "</a>"
         "</td>"
         "</tr>"
@@ -992,6 +998,340 @@ def render_collection_email(
         subject=spec.subject,
         preheader=spec.preheader,
         html_body=_shell_html(title=spec.subject, preheader=spec.preheader, inner_rows_html=rows),
+        text_body=text,
+        cta_url=cta_url,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ReminderVisualSpec:
+    eyebrow: str
+    eyebrow_color: str
+    icon_file: str
+    pose_file: str
+    pose_alt: str
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedLifecycleEmail:
+    subagent_key: str
+    trigger_key: str
+    subject: str
+    preheader: str
+    html_body: str
+    text_body: str
+    cta_url: str
+
+
+@dataclass(frozen=True, slots=True)
+class CoalescedReminderItem:
+    subagent_key: str
+    section_label: str
+    summary: str
+    cta_path: str
+
+
+_REMINDER_VISUAL_SPECS: dict[str, _ReminderVisualSpec] = {
+    "location": _ReminderVisualSpec(
+        eyebrow="Location",
+        eyebrow_color="#1e73e8",
+        icon_file="icon-location.png",
+        pose_file="pose-06-open.png",
+        pose_alt="One helping you manage your Location update",
+    ),
+    "mail": _ReminderVisualSpec(
+        eyebrow="Mail",
+        eyebrow_color="#c83b5e",
+        icon_file="icon-mail.png",
+        pose_file="pose-04-typing.png",
+        pose_alt="One keeping your draft ready",
+    ),
+    "calendar": _ReminderVisualSpec(
+        eyebrow="Calendar",
+        eyebrow_color="#1e73e8",
+        icon_file="icon-calendar.png",
+        pose_file="pose-04-typing.png",
+        pose_alt="One helping you keep your week organized",
+    ),
+    "finance": _ReminderVisualSpec(
+        eyebrow="Finance",
+        eyebrow_color="#0f766e",
+        icon_file="icon-finance.png",
+        pose_file="pose-05-tablet.png",
+        pose_alt="One holding your Finance review ready",
+    ),
+    "files": _ReminderVisualSpec(
+        eyebrow="Documents",
+        eyebrow_color="#2563eb",
+        icon_file="icon-files.png",
+        pose_file="pose-05-tablet.png",
+        pose_alt="One holding your document review ready",
+    ),
+    "consent": _ReminderVisualSpec(
+        eyebrow="Privacy & Access",
+        eyebrow_color="#3f51b5",
+        icon_file="icon-consent.png",
+        pose_file="pose-02-sincere.png",
+        pose_alt="One keeping your access decisions clear",
+    ),
+    "connect": _ReminderVisualSpec(
+        eyebrow="Advisor",
+        eyebrow_color="#7c4dff",
+        icon_file="icon-connect.png",
+        pose_file="pose-01-wave.png",
+        pose_alt="One helping with your trusted connections",
+    ),
+    "wallet": _ReminderVisualSpec(
+        eyebrow="Wallet",
+        eyebrow_color="#c88214",
+        icon_file="icon-wallet.png",
+        pose_file="pose-05-tablet.png",
+        pose_alt="One keeping your Wallet cards ready",
+    ),
+    "memory": _ReminderVisualSpec(
+        eyebrow="Memory",
+        eyebrow_color="#d96b27",
+        icon_file="icon-memory.png",
+        pose_file="pose-03-listening.png",
+        pose_alt="One holding your private Memory notes ready",
+    ),
+    "career": _ReminderVisualSpec(
+        eyebrow="Career",
+        eyebrow_color="#334155",
+        icon_file="icon-career.png",
+        pose_file="pose-04-typing.png",
+        pose_alt="One keeping your Career draft ready",
+    ),
+}
+
+
+def render_lifecycle_reminder_email(
+    *,
+    subagent_key: str,
+    trigger_key: str,
+    subject: str,
+    preheader: str,
+    headline: str,
+    body: str,
+    context_label: str,
+    context_detail: str,
+    cta_label: str,
+    cta_path: str,
+    one_origin: str,
+    manage_url: str,
+    unsubscribe_url: str,
+) -> RenderedLifecycleEmail:
+    """Render a single zero-repetition, responsive reminder email in the One design system."""
+    visual = _REMINDER_VISUAL_SPECS.get(subagent_key)
+    if visual is None:
+        raise ValueError(f"Unsupported reminder subagent: {subagent_key!r}")
+
+    origin = one_origin.rstrip("/")
+    clean_path = cta_path if cta_path.startswith("/") else f"/{cta_path}"
+    cta_url = f"{origin}{clean_path}"
+    icon_url = html.escape(f"{origin}/brand/welcome/{visual.icon_file}", quote=True)
+    pose_url = html.escape(f"{origin}/brand/welcome/{visual.pose_file}", quote=True)
+    eyebrow_badge = _eyebrow_badge_html(
+        icon_url=icon_url,
+        label=visual.eyebrow,
+        color=visual.eyebrow_color,
+    )
+    footer_left = _footer_html(
+        origin=origin,
+        manage_url=manage_url,
+        unsubscribe_url=unsubscribe_url,
+        align="left",
+    )
+
+    esc_headline = html.escape(headline)
+    esc_body = html.escape(body)
+    esc_ctx_label = html.escape(context_label)
+    esc_ctx_detail = html.escape(context_detail)
+    esc_pose_alt = html.escape(visual.pose_alt, quote=True)
+
+    rows = f"""
+          <tr>
+            <td align="left" class="one-gutter" style="padding:36px 40px 22px 40px;">
+              {_wordmark_left_html(origin)}
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 10px 40px;">
+              {eyebrow_badge}
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter one-headline" style="padding:0 40px 14px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+              {esc_headline}
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 22px 40px;font-family:{_FONT_STACK};font-size:16px;line-height:25px;color:#3a3a3f;">
+              {esc_body}
+            </td>
+          </tr>
+          <tr>
+            <td class="one-gutter" style="padding:0 40px 26px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;border:1px solid #e5e7eb;border-radius:14px;">
+                <tr>
+                  <td class="one-prompt-inner" style="padding:20px 22px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td valign="middle" align="left" class="one-stack-col" style="padding-right:18px;">
+                          <div style="font-family:{_FONT_STACK};font-size:11px;line-height:16px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#6e6e73;margin-bottom:6px;">
+                            {esc_ctx_label}
+                          </div>
+                          <div style="font-family:{_FONT_STACK};font-size:17px;line-height:24px;font-weight:600;color:#1d1d1f;">
+                            {esc_ctx_detail}
+                          </div>
+                        </td>
+                        <td valign="middle" align="right" width="92" class="one-stack-col one-stack-mascot">
+                          <img src="{pose_url}" width="84" alt="{esc_pose_alt}" class="one-stack-mascot-img" style="display:block;width:84px;max-width:84px;height:auto;border:0;margin-left:auto;" />
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 28px 40px;">
+              {_pill_cta_html(cta_url, align="left", label=cta_label)}
+            </td>
+          </tr>
+{footer_left}"""
+
+    text = (
+        f"One · {visual.eyebrow}\n\n"
+        f"{headline}\n"
+        f"{body}\n\n"
+        f"{context_label}:\n"
+        f"{context_detail}\n\n"
+        f"{cta_label} -> {cta_url}\n\n"
+        + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
+    )
+    return RenderedLifecycleEmail(
+        subagent_key=subagent_key,
+        trigger_key=trigger_key,
+        subject=subject,
+        preheader=preheader,
+        html_body=_shell_html(title=subject, preheader=preheader, inner_rows_html=rows),
+        text_body=text,
+        cta_url=cta_url,
+    )
+
+
+def render_coalesced_lifecycle_reminder_email(
+    *,
+    items: list[CoalescedReminderItem],
+    one_origin: str,
+    manage_url: str,
+    unsubscribe_url: str,
+) -> RenderedLifecycleEmail:
+    """Collapse 2+ due non-urgent items into one calm, zero-repetition summary email."""
+    if not items:
+        raise ValueError("Coalesced reminder email requires at least one item")
+
+    origin = one_origin.rstrip("/")
+    count = len(items)
+    subject = f"{count} things waiting where you left off in One."
+    preheader = "Pick up right where you paused whenever you’re ready."
+    cta_url = f"{origin}/one"
+    pose_url = html.escape(f"{origin}/brand/welcome/pose-03-listening.png", quote=True)
+    footer_left = _footer_html(
+        origin=origin,
+        manage_url=manage_url,
+        unsubscribe_url=unsubscribe_url,
+        align="left",
+    )
+
+    row_blocks: list[str] = []
+    plain_lines: list[str] = []
+    for idx, item in enumerate(items):
+        clean_path = item.cta_path if item.cta_path.startswith("/") else f"/{item.cta_path}"
+        item_url = f"{origin}{clean_path}"
+        esc_url = html.escape(item_url, quote=True)
+        esc_label = html.escape(item.section_label)
+        esc_summary = html.escape(item.summary)
+        border_css = "border-bottom:1px solid #ededf0;" if idx < count - 1 else ""
+        row_blocks.append(
+            f"""
+                <tr>
+                  <td align="left" style="padding:14px 0;{border_css}">
+                    <a href="{esc_url}" style="text-decoration:none;display:block;">
+                      <div style="font-family:{_FONT_STACK};font-size:15px;line-height:22px;font-weight:700;color:#1d1d1f;margin-bottom:3px;">
+                        {esc_label}&nbsp;<span style="font-weight:400;color:#6e6e73;">&rarr;</span>
+                      </div>
+                      <div style="font-family:{_FONT_STACK};font-size:14px;line-height:21px;color:#51545b;">
+                        {esc_summary}
+                      </div>
+                    </a>
+                  </td>
+                </tr>"""
+        )
+        plain_lines.append(f"- {item.section_label}: {item.summary} ({item_url})")
+
+    rows_html = "".join(row_blocks)
+    rows = f"""
+          <tr>
+            <td align="left" class="one-gutter" style="padding:36px 40px 22px 40px;">
+              {_wordmark_left_html(origin)}
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter one-headline" style="padding:0 40px 14px 40px;font-family:{_FONT_STACK};font-size:30px;line-height:36px;font-weight:700;letter-spacing:-0.025em;color:#1d1d1f;">
+              Pick up where you left off.
+            </td>
+          </tr>
+          <tr>
+            <td class="one-gutter" style="padding:0 40px 22px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="middle" align="left" class="one-stack-col" style="font-family:{_FONT_STACK};font-size:16px;line-height:25px;color:#3a3a3f;padding-right:16px;">
+                    You have {count} items paused in One. Jump back into any of them with a single tap.
+                  </td>
+                  <td valign="middle" align="right" width="90" class="one-stack-col one-stack-mascot">
+                    <img src="{pose_url}" width="80" alt="One waiting to help" class="one-stack-mascot-img" style="display:block;width:80px;max-width:80px;height:auto;border:0;margin-left:auto;" />
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td class="one-gutter" style="padding:0 40px 26px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;border:1px solid #e5e7eb;border-radius:14px;">
+                <tr>
+                  <td class="one-prompt-inner" style="padding:8px 22px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+{rows_html}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="left" class="one-gutter" style="padding:0 40px 28px 40px;">
+              {_pill_cta_html(cta_url, align="left", label="Open One")}
+            </td>
+          </tr>
+{footer_left}"""
+
+    text = (
+        "One\n\n"
+        "Pick up where you left off.\n"
+        f"You have {count} items paused in One:\n\n"
+        + "\n".join(plain_lines)
+        + f"\n\nOpen One -> {cta_url}\n\n"
+        + _plain_footer(origin=origin, manage_url=manage_url, unsubscribe_url=unsubscribe_url)
+    )
+    return RenderedLifecycleEmail(
+        subagent_key="digest",
+        trigger_key="lifecycle.coalesced_digest",
+        subject=subject,
+        preheader=preheader,
+        html_body=_shell_html(title=subject, preheader=preheader, inner_rows_html=rows),
         text_body=text,
         cta_url=cta_url,
     )
