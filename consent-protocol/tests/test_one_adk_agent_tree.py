@@ -1069,6 +1069,39 @@ class TestSpecialistTurn:
         # Tells One what to call instead. A refusal with no next step is one it
         # answers by apologising about permissions, which is the whole bug.
         assert "start_app_goal" in result["message"]
+        assert "'connect.send_request'" in result["message"]
+        assert "goal.connect.send_request" not in result["message"]
+        assert "do not ask permission to navigate" not in result["message"].lower()
+
+    @pytest.mark.asyncio
+    async def test_inline_consent_actions_are_excluded_from_navigation_journeys(self):
+        from hushh_mcp.one_adk.action_tools import _navigation_journey_definition
+        from hushh_mcp.services.action_gateway import get_action_gateway_action
+
+        for action_id in (
+            "consent.request",
+            "consent.deny",
+            "consent.revoke",
+            "consent.cancel_request",
+        ):
+            entry = get_action_gateway_action(action_id)
+            assert entry is not None
+            assert _navigation_journey_definition(entry, action_id) is None
+
+    @pytest.mark.asyncio
+    async def test_typed_chat_stages_navigation_actions_for_tap_confirmation(self):
+        from hushh_mcp.one_adk.action_tools import run_app_action
+        from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+        typed_ctx = _tool_context({STATE_EXECUTION_SURFACE: "typed_chat"})
+        typed_result = await run_app_action("route.profile", {}, typed_ctx)
+        assert typed_result["status"] == "confirm_pending"
+        assert typed_result["directive"]["needsConfirmation"] is True
+
+        voice_ctx = _tool_context({STATE_EXECUTION_SURFACE: "voice"})
+        voice_result = await run_app_action("route.profile", {}, voice_ctx)
+        assert voice_result["status"] == "ready_to_run"
+        assert voice_result["directive"]["needsConfirmation"] is False
 
     @pytest.mark.asyncio
     async def test_request_words_never_choose_the_specialist(self):

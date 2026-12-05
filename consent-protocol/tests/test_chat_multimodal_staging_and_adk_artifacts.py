@@ -369,5 +369,6 @@ def test_build_chat_adk_app_wires_multimodal_plugin_and_optional_compaction(
     monkeypatch.setenv("HUSHH_ADK_EVENTS_COMPACTION_FORCE_TEST", "1")
     app = build_chat_adk_app(agent, app_name="one")
     assert any(isinstance(p, PodMultimodalAttachmentPlugin) for p in app.plugins)
-    assert app.events_compaction_config is not None
-    assert app.events_compaction_config.compaction_interval == 12
+    # Fail closed: never attach ADK's unfiltered default LlmEventSummarizer,
+    # which would persist revoked consent bundles or private account turns.
+    assert app.events_compaction_config is None

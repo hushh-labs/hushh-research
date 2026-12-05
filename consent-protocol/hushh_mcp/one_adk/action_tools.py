@@ -5009,6 +5009,14 @@ async def run_app_action(
     )
     trusted_activation = flags["trustedActivationRequired"]
     needs_confirmation = flags["needsConfirmation"]
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    if tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat" and is_navigation_action(
+        entry
+    ):
+        # Typed Chat is chat-first: stage cross-screen navigations behind an
+        # explicit tap card instead of silently ejecting the owner from Chat.
+        needs_confirmation = True
     # Current backend-direct ids are governed by the ledger, so they take the
     # same directive-parking path as every other confirmation-required action.
     # The compatibility branch below is intentionally unreachable for the
@@ -5268,6 +5276,15 @@ def _navigation_journey_definition(entry: dict[str, Any], action_id: str) -> dic
     if action_id.startswith("route."):
         # Navigation actions already ARE the navigation. Wrapping one in a
         # journey would make it navigate to itself.
+        return None
+    if action_id in {
+        "consent.request",
+        "consent.deny",
+        "consent.revoke",
+        "consent.cancel_request",
+    }:
+        # Consent lifecycle verbs execute inline via confirmation cards in Chat
+        # and should never wrap themselves in a cross-screen route escort.
         return None
     execution_target = entry.get("execution_target")
     if (
@@ -5558,6 +5575,11 @@ async def start_app_goal(
         require_tap_confirmation=_voice_settings(tool_context).get("require_tap_confirmation")
         is True,
     )
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    typed_chat_staged = tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    if typed_chat_staged:
+        navigation_flags = {**navigation_flags, "needsConfirmation": True}
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:goal:{goal_id}"] = {
         "kind": "action",
         "payload": {
@@ -5573,14 +5595,19 @@ async def start_app_goal(
     # there is no way to tell "One started the journey" from "One just
     # navigated and gave up", which is exactly the failure being chased.
     logger.info(
-        "one_adk_goal_decision goal=%s action=%s status=navigation_started",
+        "one_adk_goal_decision goal=%s action=%s status=navigation_started staged=%s",
         goal_id,
         clean_id,
+        typed_chat_staged,
     )
     return {
         "status": "navigation_started",
+        "requires_confirmation": bool(navigation_flags["needsConfirmation"]),
         "message": (
-            f"Opening the {destination_screen.replace('_', ' ')} screen, then I will continue."
+            f"Staged a button to open the {destination_screen.replace('_', ' ')} screen when the "
+            "user taps it, then I will continue."
+            if typed_chat_staged
+            else f"Opening the {destination_screen.replace('_', ' ')} screen, then I will continue."
         ),
         "goal_id": goal_id,
     }

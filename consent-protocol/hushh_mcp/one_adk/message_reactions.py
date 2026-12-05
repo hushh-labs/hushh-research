@@ -48,9 +48,10 @@ When to skip (call nothing):
 - Only the person's latest message is eligible: never your own messages,
   never older ones, never more than one emoji per turn.
 
-The call is sidecar metadata. Write your full answer first, then call
-react_to_message as the only tool call in that final response. If you still
-need another tool to answer, use it first and react after its result. The
+The call is sidecar metadata. Write your full answer first, then emit
+react_to_message at the end of that final response (alone or alongside
+suggest_follow_ups, never with any other tool call). If you still need
+another tool to answer, use it first and react after its result. The
 reaction never replaces your answer.
 Consider negation, quotation, sarcasm and the conversation's meaning.
 If no allowed emoji fits, skip the reaction.
