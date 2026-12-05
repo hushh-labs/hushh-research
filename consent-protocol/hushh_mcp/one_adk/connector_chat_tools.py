@@ -193,6 +193,25 @@ async def manage_connector(
         }
 
     if normalized_provider in {"drive", "gmail", "calendar"}:
+        from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent
+        from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime, private_pod_runtime
+
+        if private_pod_runtime() and not (owner_cloud_agent() or hosted_ace_runtime()):
+            label = {
+                "drive": "Google Drive",
+                "gmail": "Gmail",
+                "calendar": "Google Calendar",
+            }[normalized_provider]
+            return {
+                "status": "unavailable",
+                "reason": "hosted_pod_unavailable",
+                "provider": normalized_provider,
+                "operation": normalized_op,
+                "message": (
+                    f"{label} isn't available inside a hussh-hosted pod. "
+                    f"Switch to Shared or an owner-cloud pod to check or connect {label}."
+                ),
+            }
         from hushh_mcp.one_adk.workspace_mcp_tools import discover_workspace_tools
 
         result = await discover_workspace_tools(normalized_provider, tool_context)  # type: ignore[arg-type]

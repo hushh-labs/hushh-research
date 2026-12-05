@@ -135,8 +135,20 @@ class ConsentLifecycleService:
             labels = [_clean(item.get("label")) for item in waiting if _clean(item.get("label"))]
             description = _labels_sentence(labels) or _clean(entry.get("reason"))
         else:
+            item_kind = (
+                str(entry.get("kind") or entry.get("item_kind") or metadata.get("kind") or "")
+                .strip()
+                .lower()
+            )
             request_id = _clean(entry.get("request_id") or entry.get("id"))
-            request_ids = [request_id] if request_id and ":" not in request_id else []
+            # Open-ended answer requests are fulfilled through the answer-request lane rather than
+            # /api/consent/pending-lookup; omit them from pendingRequestIds so One never claims
+            # an inline Allow / Don't allow scope card rendered below the reply when none can load.
+            request_ids = (
+                [request_id]
+                if request_id and ":" not in request_id and item_kind != "answer_request"
+                else []
+            )
             description = _clean(entry.get("scope_description") or entry.get("reason"))
         return {
             "requestId": request_ids[0] if request_ids else "",

@@ -54,20 +54,16 @@ export function OneThinkingIndicator({
       data-testid="one-thinking-indicator"
       data-turn-phase={phase}
       className={cn(
-        "inline-flex items-center gap-2 rounded-full border border-[color:var(--app-glass-border)]/75 bg-[color:var(--app-card-surface-default-solid)]/85 px-3 py-1 text-[13px] font-medium leading-5 shadow-[0_1px_4px_rgba(15,23,42,0.04)] backdrop-blur-md dark:border-white/[0.1] dark:bg-[#0A0A0C]/90 dark:shadow-none",
+        "inline-flex items-center gap-2 py-0.5 text-[12.5px] font-medium leading-5 tracking-[-0.01em] text-muted-foreground",
         className,
       )}
     >
       <span
-        className="one-typing-rhythm inline-flex items-center gap-[4px] py-0.5"
         aria-hidden="true"
-      >
-        <span className="one-typing-rhythm-dot" />
-        <span className="one-typing-rhythm-dot" />
-        <span className="one-typing-rhythm-dot" />
-      </span>
+        className="size-1.5 shrink-0 rounded-full bg-foreground/45 motion-safe:animate-pulse"
+      />
       {showVisibleLabel ? (
-        <span className="one-thinking-shimmer-text tracking-[-0.01em]">
+        <span className="one-thinking-shimmer-text">
           {accessibleLabel}
         </span>
       ) : (

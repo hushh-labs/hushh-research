@@ -29,6 +29,7 @@ export interface HushhSettings {
   theme: "system" | "light" | "dark";
   hapticFeedback: boolean;
   experimentalNativeInterface: boolean;
+  showAgentTrace: boolean;
 
   // Developer/Debug
   showDebugInfo: boolean;
@@ -52,6 +53,7 @@ export const DEFAULT_SETTINGS: HushhSettings = {
   theme: "system",
   hapticFeedback: true,
   experimentalNativeInterface: false,
+  showAgentTrace: false,
 
   // Debug on for dev
   showDebugInfo: true,
@@ -68,6 +70,7 @@ export const PRODUCTION_SETTINGS: HushhSettings = {
   theme: "system",
   hapticFeedback: true,
   experimentalNativeInterface: false,
+  showAgentTrace: false,
   showDebugInfo: false,
   verboseLogging: false,
 };
@@ -110,6 +113,7 @@ class SettingsServiceImpl {
     }
 
     settings.experimentalNativeInterface = settings.experimentalNativeInterface === true;
+    settings.showAgentTrace = settings.showAgentTrace === true;
     if (usesNativeHapticPreference()) {
       settings.hapticFeedback = await readAppHapticPreference().catch(() => false);
     }
