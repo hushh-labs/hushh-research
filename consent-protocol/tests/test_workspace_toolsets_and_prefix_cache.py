@@ -1,0 +1,281 @@
+"""Contract tests for connection-gated Workspace BaseToolsets and ADK prefix-cache hygiene."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from ag_ui_adk import AGUIToolset
+from google.genai import types
+
+from hushh_mcp.one_adk import agent_tree, agui_turn_timing, connector_chat_tools, workspace_toolsets
+from hushh_mcp.one_adk.account_context_contract import ACCOUNT_INSTRUCTION
+from hushh_mcp.one_adk.email_memory_turn import (
+    STATE_EMAIL_MEMORY_PENDING,
+    admit_email_memory,
+    email_memory_before_model,
+)
+from hushh_mcp.one_adk.external_read_boundary import append_tail_user_note
+from hushh_mcp.one_adk.plaid_connector_tools import (
+    PLAID_TOOLS_STATIC_RULE,
+    STATE_PLAID_CLIENT_READY,
+)
+from hushh_mcp.one_adk.request_secrets import store_request_secret
+from hushh_mcp.one_adk.search_answer import _append_grounded_sources
+from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_CLIENT_READY, WIKI_RECALL_TOOLS_RULE
+from hushh_mcp.one_adk.workspace_toolsets import (
+    STATE_CONNECTED_WORKSPACE_PROVIDERS,
+    CalendarToolset,
+    ContactsToolset,
+    DriveToolset,
+    GmailToolset,
+    expand_declared_tool_names,
+)
+
+
+def _dummy_a() -> dict[str, str]:
+    """Dummy tool A."""
+    return {"ok": "a"}
+
+
+def _dummy_b() -> dict[str, str]:
+    """Dummy tool B."""
+    return {"ok": "b"}
+
+
+async def test_legacy_hosted_pod_emits_zero_workspace_schemas(monkeypatch):
+    monkeypatch.setattr(workspace_toolsets, "pod_mode", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "private_pod_runtime", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "personal_sandbox_workspace_runtime", lambda: False)
+    toolset = CalendarToolset([_dummy_a, _dummy_b])
+    ctx = SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"})
+    assert await toolset.get_tools(ctx) == []
+    assert await toolset.get_tools(None) == []
+
+
+async def test_personal_sandbox_gates_schemas_on_live_connection(monkeypatch):
+    from hushh_mcp.services import pod_connector_credentials as creds
+
+    monkeypatch.setattr(workspace_toolsets, "pod_mode", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "private_pod_runtime", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "personal_sandbox_workspace_runtime", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "hosted_ace_runtime", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "owner_cloud_agent", lambda: False)
+    monkeypatch.setattr(
+        creds,
+        "connector_states",
+        lambda: {
+            "calendar": "absent",
+            "gmail": "absent",
+            "drive": "connected",
+            "contacts": "absent",
+        },
+    )
+    monkeypatch.setattr(creds, "mail_account_credentials", lambda: ())
+    monkeypatch.setattr("hushh_mcp.services.pod_hub_client.hub_base_url", lambda: "")
+
+    cal = CalendarToolset([_dummy_a])
+    gmail = GmailToolset([_dummy_a])
+    drive = DriveToolset([_dummy_a, _dummy_b])
+    contacts = ContactsToolset([_dummy_a])
+
+    # Warmup / unverified context performs zero hub calls and reflects in-memory state.
+    warmup_ctx = SimpleNamespace(state={})
+    assert await cal.get_tools(warmup_ctx) == []
+    assert await gmail.get_tools(warmup_ctx) == []
+    assert [t.name for t in await drive.get_tools(warmup_ctx)] == ["_dummy_a", "_dummy_b"]
+    # Contacts stays owner-cloud-only inside Personal Sandbox.
+    assert await contacts.get_tools(warmup_ctx) == []
+
+    # Explicit per-turn allowlist overrides deterministically without I/O.
+    explicit_ctx = SimpleNamespace(
+        state={STATE_CONNECTED_WORKSPACE_PROVIDERS: ["calendar", "contacts"]}
+    )
+    assert [t.name for t in await cal.get_tools(explicit_ctx)] == ["_dummy_a"]
+    assert await drive.get_tools(explicit_ctx) == []
+    assert await contacts.get_tools(explicit_ctx) == []
+
+
+async def test_personal_sandbox_hub_bridged_credential_unlocks_toolset(monkeypatch):
+    from hushh_mcp.services import pod_connector_credentials as creds
+
+    monkeypatch.setattr(workspace_toolsets, "pod_mode", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "private_pod_runtime", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "personal_sandbox_workspace_runtime", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "hosted_ace_runtime", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "owner_cloud_agent", lambda: False)
+    monkeypatch.setattr(
+        creds,
+        "connector_states",
+        lambda: {"calendar": "absent", "gmail": "absent", "drive": "absent"},
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_hub_client.hub_base_url", lambda: "https://hub.test"
+    )
+    monkeypatch.setattr(
+        creds,
+        "active_connector_credential",
+        lambda provider: (
+            SimpleNamespace(status=creds.STATUS_CONNECTED) if provider == "calendar" else None
+        ),
+    )
+
+    cal = CalendarToolset([_dummy_a])
+    live_ctx = SimpleNamespace(
+        state={
+            "temp:one_execution_surface": "typed_chat",
+            "hussh:consent_token": "one_secret_ref:tok",
+        }
+    )
+    assert [t.name for t in await cal.get_tools(live_ctx)] == ["_dummy_a"]
+
+
+def test_root_agent_exposes_single_unified_agui_toolset_and_domain_toolsets():
+    agent = agent_tree.build_one_text_agent(allow_workspace_tools=True)
+    agui_toolsets = [tool for tool in agent.tools if isinstance(tool, AGUIToolset)]
+    assert len(agui_toolsets) == 1
+    providers = {
+        tool.provider
+        for tool in agent.tools
+        if isinstance(tool, workspace_toolsets.WorkspaceDomainToolset)
+    }
+    assert {"calendar", "gmail", "drive"} <= providers
+    names = expand_declared_tool_names(agent.tools)
+    assert {"calendar_summary", "open_gmail_email_draft", "inspect_selected_drive_files"} <= names
+
+
+def test_tool_schema_chars_measures_full_json_beyond_repr_truncation():
+    decl = types.FunctionDeclaration(
+        name="sample_tool",
+        description="x" * 500,
+        parameters_json_schema={
+            "type": "object",
+            "properties": {"field": {"type": "string", "description": "y" * 400}},
+        },
+    )
+    tool = types.Tool(function_declarations=[decl] * 100)
+    assert len(repr([tool])) < 10_000
+    assert agui_turn_timing._tool_schema_chars([tool]) > 90_000
+
+
+def test_prune_turn_conditional_tools_drops_open_screen_on_typed_chat():
+    open_decl = types.FunctionDeclaration(name="open_screen", description="legacy")
+    keep_decl = types.FunctionDeclaration(name="get_current_time", description="clock")
+    request = SimpleNamespace(
+        tools_dict={"open_screen": object(), "get_current_time": object()},
+        config=types.GenerateContentConfig(
+            tools=[types.Tool(function_declarations=[open_decl, keep_decl])]
+        ),
+    )
+    ctx = SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"})
+    agui_turn_timing._prune_turn_conditional_tools(ctx, request)
+    assert "open_screen" not in request.tools_dict
+    assert [d.name for d in request.config.tools[0].function_declarations] == ["get_current_time"]
+
+
+def test_static_policy_rules_hoisted_out_of_dynamic_tail():
+    state = {
+        "temp:one_execution_surface": "typed_chat",
+        "temp:hussh:split_dynamic_context": True,
+        agent_tree.STATE_PKM_CONTEXT: store_request_secret(
+            "## Profile\n- Prefers concise answers."
+        ),
+        agent_tree.STATE_ACCOUNT_CONTEXT_ENABLED: True,
+        STATE_WIKI_CLIENT_READY: True,
+        STATE_PLAID_CLIENT_READY: True,
+    }
+    ctx = SimpleNamespace(state=state, invocation_id="inv_cache_test")
+    static_prefix, _, dynamic_tail = agent_tree._compose_one_instruction_parts(
+        ctx, split_clock=True
+    )
+    for rule in (
+        agent_tree.SPENDING_GROUNDING_RULE,
+        agent_tree.LIVE_MIRROR_FACTS_RULE,
+        agent_tree.CORE_FILES_GROUNDING_RULE,
+        ACCOUNT_INSTRUCTION,
+        WIKI_RECALL_TOOLS_RULE,
+        PLAID_TOOLS_STATIC_RULE,
+    ):
+        assert rule in static_prefix
+        assert rule not in dynamic_tail
+
+
+async def test_tail_user_note_keeps_system_instruction_immutable(monkeypatch):
+    receipt = {
+        "request_id": "a" * 36,
+        "digest": "b" * 64,
+        "receipt_ref": "pkm_plan_" + "c" * 32,
+        "revision": 3,
+        "saved_count": 1,
+    }
+    state = {
+        "hussh:user_id": "owner",
+        "hussh:consent_token": store_request_secret("tok"),
+        STATE_EMAIL_MEMORY_PENDING: {
+            k: receipt[k] for k in ("request_id", "digest", "receipt_ref")
+        },
+        **admit_email_memory({"emailMemoryCommit": receipt}, user_id="owner", admitted=True),
+    }
+    monkeypatch.setattr(
+        "hushh_mcp.adk_bridge.delegation.validate_first_party_owner_token",
+        AsyncMock(return_value=SimpleNamespace()),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.personal_knowledge_model_service.get_pkm_service",
+        lambda: SimpleNamespace(
+            find_mutation_commits=AsyncMock(return_value=[{"exists": True, "data_version": 3}])
+        ),
+    )
+    request = SimpleNamespace(
+        config=types.GenerateContentConfig(system_instruction="STATIC PREFIX"),
+        contents=[types.Content(role="user", parts=[types.Part(text="Saved?")])],
+    )
+    await email_memory_before_model(SimpleNamespace(state=state), request)
+    assert request.config.system_instruction == "STATIC PREFIX"
+    assert any("MEMORY COMMIT:" in (p.text or "") for p in request.contents[-1].parts)
+
+    append_tail_user_note(request, "BOUNDARY NOTE")
+    assert request.config.system_instruction == "STATIC PREFIX"
+    assert any(p.text == "BOUNDARY NOTE" for p in request.contents[-1].parts)
+
+
+async def test_manage_connector_reads_sandbox_credentials_directly(monkeypatch):
+    from hushh_mcp.services import pod_connector_credentials as creds
+
+    monkeypatch.setattr(connector_chat_tools, "pod_mode", lambda: True)
+    monkeypatch.setattr(
+        connector_chat_tools, "_admit_connector_owner", AsyncMock(return_value="u1")
+    )
+    monkeypatch.setattr("hushh_mcp.one_adk.pod_connector_tools.owner_cloud_agent", lambda: False)
+    monkeypatch.setattr("hushh_mcp.services.pod_owner_cloud.hosted_ace_runtime", lambda: True)
+    monkeypatch.setattr("hushh_mcp.services.pod_owner_cloud.private_pod_runtime", lambda: True)
+    monkeypatch.setattr(creds, "active_connector_credential", lambda _provider: None)
+    monkeypatch.setattr(creds, "mail_account_credentials", lambda: ())
+
+    ctx = SimpleNamespace(state={}, user_id="u1")
+    result = await connector_chat_tools.manage_connector("gmail", ctx, operation="status")
+    assert result["status"] == "connect_required"
+    assert result["connection"] == "disconnected"
+    assert result["connected"] is False
+
+
+def test_append_grounded_sources_formats_unique_https_links():
+    grounding = SimpleNamespace(
+        grounding_chunks=[
+            SimpleNamespace(
+                web=SimpleNamespace(title="ADK Docs [v2]", uri="https://google.github.io/adk-docs/")
+            ),
+            SimpleNamespace(
+                web=SimpleNamespace(title="Duplicate", uri="https://google.github.io/adk-docs/")
+            ),
+            SimpleNamespace(web=SimpleNamespace(title="Unsafe", uri="javascript:alert(1)")),
+            SimpleNamespace(
+                web=SimpleNamespace(title="PyPI", uri="https://pypi.org/project/google-adk/")
+            ),
+        ]
+    )
+    rendered = _append_grounded_sources("Google ADK 2.15 adds plugins.", grounding)
+    assert "- [ADK Docs (v2)](https://google.github.io/adk-docs/)" in rendered
+    assert "- [PyPI](https://pypi.org/project/google-adk/)" in rendered
+    assert "javascript:" not in rendered
+    assert rendered.count("google.github.io/adk-docs/") == 1

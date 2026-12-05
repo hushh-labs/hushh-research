@@ -445,9 +445,16 @@ async def _organize(file_id: str, *, model: Any = None) -> OrganizationResult:
     sessions = InMemorySessionService()
     app, user, session_id = "files_organization", "private_job", uuid4().hex
     await sessions.create_session(app_name=app, user_id=user, session_id=session_id)
+    from google.adk.apps import App
+
+    from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+
     runner = Runner(
-        app_name=app,
-        agent=agent,
+        app=App(
+            name=app,
+            root_agent=agent,
+            plugins=product_activity_plugins("agent_files"),
+        ),
         session_service=sessions,
     )
     try:

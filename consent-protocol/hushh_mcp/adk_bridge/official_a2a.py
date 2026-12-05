@@ -205,15 +205,19 @@ def create_kai_official_a2a_app(*, host: str = "localhost", port: int = 8001) ->
         supports_authenticated_extended_card=False,
     )
     agent = get_kai_agent()
+    from google.adk.apps import App
+
     from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
 
     # ``kai`` is the ADK app identity inferred from the checked-in agent
     # directory. Supplying it explicitly avoids a mismatched inferred runner
     # identity and makes local transport behavior deterministic.
     runner = Runner(
-        app_name="kai",
-        plugins=product_activity_plugins("agent_kai"),
-        agent=agent,
+        app=App(
+            name="kai",
+            root_agent=agent,
+            plugins=product_activity_plugins("agent_kai"),
+        ),
         session_service=InMemorySessionService(),
         auto_create_session=True,
     )

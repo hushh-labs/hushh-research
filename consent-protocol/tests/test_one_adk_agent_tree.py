@@ -161,9 +161,9 @@ class TestAgentTreeShape:
         assert callbacks.index(timed_one_before_model) < callbacks.index(club_queued_input)
         assert callbacks[-2:] == [club_queued_input, chat_memory_before_model]
         assert timed_one_after_model in agent.canonical_after_model_callbacks
-        tool_names = {
-            getattr(t, "name", getattr(t, "__name__", type(t).__name__)) for t in agent.tools
-        }
+        from hushh_mcp.one_adk.workspace_toolsets import expand_declared_tool_names
+
+        tool_names = expand_declared_tool_names(agent.tools)
         assert "google_search" in tool_names
         assert "open_screen" in tool_names
         assert "open_gmail_email_draft" in tool_names

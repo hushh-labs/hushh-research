@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import inspect
 import os
 from typing import Any
 
 from google.adk.agents import BaseAgent, LlmAgent
+from google.adk.agents.context_cache_config import ContextCacheConfig
 from google.adk.apps import App, ResumabilityConfig
+from google.adk.apps.app import EventsCompactionConfig
 from google.adk.models.google_llm import Gemini
 from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.tools import FunctionTool
@@ -21,19 +22,6 @@ from hushh_mcp.one_adk.multimodal_attachments import PodMultimodalAttachmentPlug
 from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
 from hushh_mcp.services.generated_contracts import generated_contract_path
 
-try:
-    from google.adk.agents.context_cache_config import ContextCacheConfig
-except ImportError:  # pragma: no cover - older google-adk runtimes lack ContextCacheConfig
-    ContextCacheConfig = None  # type: ignore[assignment,misc]
-
-try:
-    from google.adk.apps.app import EventsCompactionConfig
-except ImportError:  # pragma: no cover - older google-adk runtimes lack EventsCompactionConfig
-    EventsCompactionConfig = None  # type: ignore[assignment,misc]
-
-_APP_ACCEPTS_CONTEXT_CACHE = "context_cache_config" in inspect.signature(App).parameters
-_APP_ACCEPTS_EVENTS_COMPACTION = "events_compaction_config" in inspect.signature(App).parameters
-
 
 def _adk_events_compaction_config(summarizer: Any | None = None) -> Any | None:
     """Return ADK event compaction only when a consent-safe summarizer is explicitly supplied.
@@ -46,8 +34,6 @@ def _adk_events_compaction_config(summarizer: Any | None = None) -> Any | None:
     """
     if summarizer is None:
         return None
-    if EventsCompactionConfig is None or not _APP_ACCEPTS_EVENTS_COMPACTION:
-        return None
     if os.getenv("HUSHH_ADK_EVENTS_COMPACTION_DISABLED", "").strip().lower() in {
         "1",
         "true",
@@ -59,21 +45,17 @@ def _adk_events_compaction_config(summarizer: Any | None = None) -> Any | None:
         and os.getenv("HUSHH_ADK_EVENTS_COMPACTION_FORCE_TEST") != "1"
     ):
         return None
-    params = inspect.signature(EventsCompactionConfig).parameters
-    kwargs: dict[str, Any] = {
-        "compaction_interval": 12,
-        "overlap_size": 2,
-        "token_threshold": 48000,
-        "event_retention_size": 8,
-        "summarizer": summarizer,
-    }
-    return EventsCompactionConfig(**{k: v for k, v in kwargs.items() if k in params})
+    return EventsCompactionConfig(
+        compaction_interval=12,
+        overlap_size=2,
+        token_threshold=48000,
+        event_retention_size=8,
+        summarizer=summarizer,
+    )
 
 
 def _adk_context_cache_config(root_agent: Any) -> Any | None:
     """Enable ADK implicit prompt/tool context caching only when supported on native Gemini."""
-    if ContextCacheConfig is None or not _APP_ACCEPTS_CONTEXT_CACHE:
-        return None
     if os.getenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", "").strip().lower() in {
         "1",
         "true",
@@ -92,14 +74,12 @@ def _adk_context_cache_config(root_agent: Any) -> Any | None:
     )
     if not supports_gemini_cache:
         return None
-    params = inspect.signature(ContextCacheConfig).parameters
-    kwargs: dict[str, Any] = {
-        "min_tokens": 4096,
-        "ttl_seconds": 1800,
-        "cache_intervals": 10,
-        "create_http_options": genai_types.HttpOptions(timeout=5000),
-    }
-    return ContextCacheConfig(**{k: v for k, v in kwargs.items() if k in params})
+    return ContextCacheConfig(
+        min_tokens=4096,
+        ttl_seconds=1800,
+        cache_intervals=10,
+        create_http_options=genai_types.HttpOptions(timeout=5000),
+    )
 
 
 def build_chat_adk_app(
