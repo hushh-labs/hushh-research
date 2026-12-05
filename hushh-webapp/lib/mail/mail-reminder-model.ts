@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { AttentionItem, BriefReminder } from "@/lib/mail/mail-brief-client";
+import type { AttentionItem, BriefPriority, BriefReminder, PriorityLevel } from "@/lib/mail/mail-brief-client";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 /**
@@ -202,6 +202,11 @@ export type ReminderRow = {
   source: string | null;
   /** When the owner will be reminded, if they asked to be. */
   remindAt: Date | null;
+  /**
+   * The moment the row belongs to on the timeline: the time the owner set, else the time One would
+   * suggest, else the morning of the day itself. It is not the date of the event.
+   */
+  effectiveAt: Date;
   /** The reminder already fired. */
   delivered: boolean;
   /** Written by the owner. */
@@ -215,7 +220,7 @@ export type ReminderRow = {
 };
 
 /**
- * Every reminder to show, nearest date first: One's suggestions that are not dismissed, the ones the
+ * Every reminder to show, soonest reminder first: One's suggestions that are not dismissed, the ones the
  * owner set, and the ones they wrote. A suggestion whose date moved is a fresh suggestion again.
  */
 export function reminderRows(
@@ -234,6 +239,7 @@ export function reminderRows(
     if (current?.meta.state === "dismissed" && current.task.status === "deleted") continue;
     const set = current?.meta.state === "set" && current.task.status === "pending" ? current : null;
     const reminder = set?.task.personalReminder;
+    const remindAt = reminder && reminder.state !== "cancelled" ? new Date(Date.parse(reminder.dueAt)) : null;
     rows.push({
       key: suggestion.id,
       title: suggestion.title,
@@ -242,7 +248,8 @@ export function reminderRows(
       kind: suggestion.kind,
       person: suggestion.person,
       source: suggestion.evidence[0]?.sourceId ?? null,
-      remindAt: reminder && reminder.state !== "cancelled" ? new Date(Date.parse(reminder.dueAt)) : null,
+      remindAt,
+      effectiveAt: remindAt ?? suggestedReminderTime(suggestion, now) ?? localInstant(suggestion.eventDate, "09:00") ?? now,
       delivered: reminder?.state === "delivered",
       manual: false,
       suggestion,
@@ -254,6 +261,7 @@ export function reminderRows(
     const meta = task.mailReminder;
     if (!meta?.manual || task.status !== "pending" || !task.date || task.date < today) continue;
     const reminder = task.personalReminder;
+    const remindAt = reminder && reminder.state !== "cancelled" ? new Date(Date.parse(reminder.dueAt)) : null;
     rows.push({
       key: meta.item,
       title: task.title,
@@ -262,7 +270,8 @@ export function reminderRows(
       kind: null,
       person: null,
       source: meta.source,
-      remindAt: reminder && reminder.state !== "cancelled" ? new Date(Date.parse(reminder.dueAt)) : null,
+      remindAt,
+      effectiveAt: remindAt ?? localInstant(task.date, "09:00") ?? now,
       delivered: reminder?.state === "delivered",
       manual: true,
       suggestion: null,
@@ -270,7 +279,15 @@ export function reminderRows(
       signals: null,
     });
   }
-  return rows.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
+  // By when the owner is reminded, not by the date of the event: a reminder for the 20th that fires on the
+  // 6th belongs before one for the 9th that fires on the 8th.
+  return rows.sort(
+    (a, b) =>
+      a.effectiveAt.getTime() - b.effectiveAt.getTime() ||
+      a.date.localeCompare(b.date) ||
+      a.title.localeCompare(b.title) ||
+      a.key.localeCompare(b.key),
+  );
 }
 
 /** `YYYY-MM-DD` in the owner's own time zone. */
@@ -303,22 +320,27 @@ export function dismissalsByPerson(
   return counts;
 }
 
+const LEVEL_TIER: Record<PriorityLevel, number> = { urgent: 0, important: 1, routine: 2, low: 3 };
+
+/** 0 for urgent down to 3 for low. A finding without a level counts as routine. */
+export function priorityTier(item: { priority?: Pick<BriefPriority, "level"> }): number {
+  return LEVEL_TIER[item.priority?.level ?? "routine"];
+}
+
+/** A person the owner has dismissed this many times sinks within their level. One dismissal is not a verdict. */
+export const DISMISSALS_TO_DEMOTE = 2;
+
 /**
- * Cards in the order the owner should look at them. No score: each rule only breaks a tie in the
- * one before it. Something due first; then what the owner starred or Gmail marked important; then
- * people the owner has not been dismissing; then the order the brief gave (newest request first).
+ * Cards in the order the owner should look at them. The brief already arrives ordered by how much
+ * each matters (the level One gave it, then what is due soon, then recency, then the owner's star), so
+ * this only keeps that order and applies what the owner has told One: within a level, a person whose
+ * cards they keep dismissing sinks. A date never lifts a card above a more important one.
  */
 export function rankAttention(cards: readonly AttentionItem[], dismissals: ReadonlyMap<string, number> = new Map()): AttentionItem[] {
-  const tier = (card: AttentionItem) => (card.signals?.starred ? 0 : card.signals?.important ? 1 : 2);
+  const demoted = (card: AttentionItem) => ((dismissals.get(card.person) ?? 0) >= DISMISSALS_TO_DEMOTE ? 1 : 0);
   return cards
     .map((card, index) => ({ card, index }))
-    .sort(
-      (a, b) =>
-        (a.card.due?.date ?? "9999-12-31").localeCompare(b.card.due?.date ?? "9999-12-31") ||
-        tier(a.card) - tier(b.card) ||
-        (dismissals.get(a.card.person) ?? 0) - (dismissals.get(b.card.person) ?? 0) ||
-        a.index - b.index,
-    )
+    .sort((a, b) => priorityTier(a.card) - priorityTier(b.card) || demoted(a.card) - demoted(b.card) || a.index - b.index)
     .map(({ card }) => card);
 }
 
@@ -328,7 +350,12 @@ export type Reconcile =
   /** The conversation moved on or is gone: the snooze no longer says anything true. Cancel it. */
   | { kind: "clear"; task: TodoItem }
   /** The mail moved the date of a reminder the owner set: move the reminder with it. */
-  | { kind: "revise"; task: TodoItem; suggestion: BriefReminder; remindAt: Date };
+  | { kind: "revise"; task: TodoItem; suggestion: BriefReminder; remindAt: Date }
+  /** The mail moved the due date of the request a reminder was set for: move the reminder with it. */
+  | { kind: "move"; task: TodoItem; card: AttentionItem; remindAt: Date };
+
+/** The prefix of the reminder a card's due date turned into: `due_` and the card's id. */
+export const CARD_DUE_ITEM = "due_";
 
 /**
  * What to change so a decision still matches the mail. Only a complete, current brief may be
@@ -347,7 +374,21 @@ export function reconcileMailItems(
   const suggestions = new Map(brief.reminders.map((reminder) => [reminder.id, reminder]));
   for (const task of mailItemTasks(tasks, mailbox)) {
     const meta = task.mailReminder;
-    if (!meta || task.status !== "pending" || meta.manual) continue;
+    if (!meta || task.status !== "pending") continue;
+    if (meta.manual) {
+      // A reminder the owner set from a request's due date follows that request: it is lifted when the
+      // request is no longer open in a complete brief (it was settled, or its conversation moved on), and
+      // moved when the mail moved its due date. A reminder the owner wrote from scratch is never touched.
+      if (meta.subject !== "reminder" || meta.state !== "set" || !meta.item.startsWith(CARD_DUE_ITEM)) continue;
+      const card = cards.get(meta.item.slice(CARD_DUE_ITEM.length));
+      if (!card) {
+        out.push({ kind: "clear", task });
+      } else if (card.due && card.due.date !== meta.stamp) {
+        const remindAt = dueReminderTime(card.due.date, now);
+        if (remindAt) out.push({ kind: "move", task, card, remindAt });
+      }
+      continue;
+    }
     if (meta.subject === "attention" && meta.state === "snoozed") {
       const card = cards.get(meta.item);
       if (!card || cardStamp(card) !== meta.stamp) out.push({ kind: "clear", task });

@@ -8,6 +8,7 @@ import {
   localInstant,
   mailItemTaskId,
   rankAttention,
+  CARD_DUE_ITEM,
   reconcileMailItems,
   reminderRows,
   snoozeEnds,
@@ -155,28 +156,36 @@ describe("what the Overview shows of the cards", () => {
 });
 
 describe("ordering", () => {
-  it("puts what is due first, then what the owner starred or Gmail marked important, then the brief's own order", () => {
-    const plain = card("plain");
-    const important = card("important", { signals: { important: true } });
+  const urgent = { level: "urgent", why: "A payment is due tomorrow." } as const;
+  const important = { level: "important", why: "A decision waits on this reply." } as const;
+
+  it("keeps the order the product gave, with the level first, and never lets a date or a star outrank a level", () => {
+    const routineOld = card("routineOld", { due: { date: "2026-11-01", role: "due", label: "Due 1 November" } });
     const starred = card("starred", { signals: { starred: true } });
-    const due = card("due", { due: { date: "2026-12-09", role: "due", label: "Due 9 December" } });
-    const dueLater = card("dueLater", { due: { date: "2026-12-20", role: "due", label: "Due 20 December" } });
-    expect(rankAttention([plain, important, dueLater, starred, due]).map((x) => x.id)).toEqual(["due", "dueLater", "starred", "important", "plain"]);
+    const important1 = card("important1", { priority: important });
+    const urgent1 = card("urgent1", { priority: urgent, due: { date: "2026-12-20", role: "due", label: "Due 20 December" } });
+    // The product sends them in its own order; only the level is enforced on top of it.
+    expect(rankAttention([routineOld, starred, important1, urgent1]).map((x) => x.id)).toEqual(["urgent1", "important1", "routineOld", "starred"]);
     // No score: reordering never drops or invents a card.
-    expect(rankAttention([plain, starred]).map((x) => x.id)).toEqual(["starred", "plain"]);
+    expect(rankAttention([routineOld, starred]).map((x) => x.id)).toEqual(["routineOld", "starred"]);
   });
 
-  it("only breaks a tie by who the owner has been dismissing", () => {
-    const dismissed = task({ subject: "attention", item: "x1", state: "dismissed", stamp: sid("x1") }, { status: "deleted" });
+  it("only breaks a tie by who the owner keeps dismissing, and a level still wins", () => {
+    const dismissed = (id: string) => task({ subject: "attention", item: id, state: "dismissed", stamp: sid(id) }, { status: "deleted" });
     const noisy = card("x1", { person: "Noisy Sender" });
     const noisy2 = card("x2", { person: "Noisy Sender" });
+    const noisy3 = card("x3", { person: "Noisy Sender" });
     const quiet = card("q1", { person: "Quiet Person" });
-    const counts = dismissalsByPerson([noisy, noisy2, quiet], [dismissed], box);
-    expect(counts.get("Noisy Sender")).toBe(1);
-    expect(rankAttention([noisy2, quiet], counts).map((x) => x.id)).toEqual(["q1", "x2"]);
-    // A star still wins over a dismissal.
-    const starred = card("s1", { person: "Noisy Sender", signals: { starred: true } });
-    expect(rankAttention([quiet, starred], counts).map((x) => x.id)).toEqual(["s1", "q1"]);
+    const once = dismissalsByPerson([noisy, noisy2, quiet], [dismissed("x1")], box);
+    expect(once.get("Noisy Sender")).toBe(1);
+    // One dismissal is not a verdict.
+    expect(rankAttention([noisy2, quiet], once).map((x) => x.id)).toEqual(["x2", "q1"]);
+    const twice = dismissalsByPerson([noisy, noisy2, noisy3, quiet], [dismissed("x1"), dismissed("x3")], box);
+    expect(twice.get("Noisy Sender")).toBe(2);
+    expect(rankAttention([noisy2, quiet], twice).map((x) => x.id)).toEqual(["q1", "x2"]);
+    // A card the product rated more important is not sunk below one it rated lower.
+    const noisyUrgent = card("x4", { person: "Noisy Sender", priority: urgent });
+    expect(rankAttention([quiet, noisyUrgent], twice).map((x) => x.id)).toEqual(["x4", "q1"]);
   });
 });
 
@@ -187,6 +196,19 @@ describe("reminders", () => {
   it("lists suggestions nearest first and skips a date that has passed", () => {
     const old = suggestion("rem_old", "2026-12-04");
     expect(reminderRows([s1, old, s2], [], box, NOW).map((row) => [row.key, row.remindAt])).toEqual([["rem_b", null], ["rem_a", null]]);
+  });
+
+  it("orders by when the owner is reminded, not by the date of the event", () => {
+    const earlyEventLateReminder = suggestion("rem_x", "2026-12-09", { remindOn: "2026-12-08" });
+    const lateEventEarlyReminder = suggestion("rem_y", "2026-12-20", { remindOn: "2026-12-07" });
+    const rows = reminderRows([earlyEventLateReminder, lateEventEarlyReminder], [], box, NOW);
+    expect(rows.map((row) => row.key)).toEqual(["rem_y", "rem_x"]);
+    // The tile is the reminder's day; the event's own date stays on the row.
+    expect(rows[0]!.effectiveAt.getDate()).toBe(7);
+    expect(rows[0]!.date).toBe("2026-12-20");
+    // A time the owner chose wins over the one that was suggested.
+    const set = task({ subject: "reminder", item: "rem_x", state: "set", stamp: "2026-12-09" }, remindAt(new Date(2026, 11, 6, 9, 0)));
+    expect(reminderRows([earlyEventLateReminder, lateEventEarlyReminder], [set], box, NOW).map((row) => row.key)).toEqual(["rem_x", "rem_y"]);
   });
 
   it("shows when the owner asked to be reminded, and that it fired", () => {
@@ -238,6 +260,24 @@ describe("keeping decisions true to the mail", () => {
     expect(change).toMatchObject({ kind: "revise", remindAt: new Date(2026, 11, 26, 9, 0) });
     expect(reconcileMailItems({ attention: [], reminders: [] }, [set], box, NOW)).toEqual([]);
     expect(reconcileMailItems({ attention: [], reminders: [suggestion("rem_a", "2026-12-20")] }, [set], box, NOW)).toEqual([]);
+  });
+
+  it("lifts a reminder set from a request's due date when that request is no longer open, and moves it when the mail moved the date", () => {
+    const set = (id: string, stamp: string) =>
+      task({ subject: "reminder", item: `${CARD_DUE_ITEM}${id}`, state: "set", stamp, manual: true }, { title: "Pay the invoice", date: stamp, ...remindAt(new Date(2026, 11, 9, 9)) });
+    const open = card("pay", { due: { date: "2026-12-10", role: "due", label: "Due 10 December" } });
+    const reminder = set("pay", "2026-12-10");
+    // The request is still open and its date is the same: nothing to do.
+    expect(reconcileMailItems({ attention: [open], reminders: [] }, [reminder], box, NOW)).toEqual([]);
+    // The request is gone from a complete brief (settled, or its conversation moved on): the reminder is lifted.
+    expect(reconcileMailItems({ attention: [], reminders: [] }, [reminder], box, NOW)).toEqual([{ kind: "clear", task: reminder }]);
+    // The mail moved the due date: the reminder moves with it, to the morning before the new date.
+    const moved = card("pay", { due: { date: "2026-12-18", role: "due", label: "Due 18 December" } });
+    const [change] = reconcileMailItems({ attention: [moved], reminders: [] }, [reminder], box, NOW);
+    expect(change).toMatchObject({ kind: "move", remindAt: new Date(2026, 11, 17, 9, 0) });
+    // One the owner wrote from scratch is never lifted.
+    const own = task({ subject: "reminder", item: "own_9", state: "set", manual: true }, { date: "2026-12-15" });
+    expect(reconcileMailItems({ attention: [], reminders: [] }, [own], box, NOW)).toEqual([]);
   });
 
   it("never touches a reminder the owner wrote or a decision already finished", () => {

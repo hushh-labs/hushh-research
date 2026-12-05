@@ -11,14 +11,35 @@
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -22px rgb(16 24 40 / 0.24);
 }
 .row {
+  position: relative;
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) auto;
   grid-template-areas: "tile text actions";
-  align-items: center;
+  align-items: start;
   gap: 4px 14px;
   padding-block: 14px;
 }
-.row + .row { border-top: 1px solid var(--app-separator); }
+/* The rule between two reminders starts at their text, the way a list in Settings does. */
+.row + .row::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 58px;
+  height: 1px;
+  background: var(--app-separator);
+  content: "";
+}
+/* A quiet line down the tiles: this is a sequence in time, one reminder after the next. */
+.row:not(:last-child)::after {
+  position: absolute;
+  top: 68px;
+  bottom: -10px;
+  left: 21px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--app-separator);
+  content: "";
+}
 .tile {
   display: flex;
   grid-area: tile;
@@ -28,12 +49,14 @@
   align-items: center;
   justify-content: center;
   border-radius: 12px;
-  background: var(--app-accent-tint);
-  color: var(--app-accent);
+  background: var(--app-neutral-fill);
+  color: var(--app-label);
 }
 .tileMonth { font-size: 10px; line-height: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .tileDay { font-size: 20px; line-height: 24px; font-weight: 700; }
 .text { grid-area: text; min-width: 0; }
+.kicker { margin: 0 0 2px; color: var(--app-secondary-label); font-size: 12px; line-height: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.schedule { margin: 2px 0 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
 .title {
   margin: 0;
   --foundation-headline-size: var(--type-row-label-size);
@@ -57,7 +80,7 @@
   font-weight: 550;
   cursor: pointer;
 }
-.actions { grid-area: actions; display: flex; align-items: center; gap: 6px; }
+.actions { grid-area: actions; display: flex; align-items: center; align-self: center; gap: 6px; }
 .remind,
 .chip {
   display: inline-flex;

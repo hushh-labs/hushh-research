@@ -325,6 +325,41 @@ describe("marks from the owner's mailbox", () => {
   });
 });
 
+describe("how much each item matters", () => {
+  it("reads the level the product gave, with its reason", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ priority: { level: "urgent", why: "A payment is due tomorrow." } })],
+      updates: [update({ priority: { level: "important", why: "A change to the meeting time." } })],
+    });
+    expect(parsed.attention[0]!.priority).toEqual({ level: "urgent", why: "A payment is due tomorrow." });
+    expect(parsed.updates[0]!.priority).toEqual({ level: "important", why: "A change to the meeting time." });
+  });
+
+  it("does not believe a level above routine that comes without its reason", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ priority: { level: "urgent", why: "  " } }), attention({ id: "att_2", priority: { level: "important" } })],
+    });
+    expect(parsed.attention.map((item) => item.priority)).toEqual([undefined, undefined]);
+  });
+
+  it("keeps a routine or low level without a reason, and ignores a level it does not know", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      attention: [attention({ priority: { level: "low", why: "ignored" } }), attention({ id: "att_2", priority: { level: "critical", why: "x" } })],
+    });
+    expect(parsed.attention[0]!.priority).toEqual({ level: "low", why: null });
+    expect(parsed.attention[1]!.priority).toBeUndefined();
+  });
+
+  it("reads whether unchecked updates are being checked again, and nothing from a malformed value", () => {
+    expect(parseMailBrief({ ...brief(), verification: { threads: 2, recovering: true } }).verification).toEqual({ threads: 2, recovering: true });
+    expect(parseMailBrief({ ...brief(), verification: { threads: -1, recovering: true } }).verification).toBeUndefined();
+    expect(parseMailBrief({ ...brief(), verification: { threads: 1, recovering: "yes" } }).verification).toBeUndefined();
+  });
+});
+
 describe("how far back a mailbox is read", () => {
   it("reads that a new mailbox is waiting for the owner's choice", () => {
     expect(parseMailBrief({ ...brief(), window: { days: null, needed: true } }).window).toEqual({ days: null, needed: true });

@@ -10,6 +10,7 @@ import {
   dismissalsByPerson,
   localInstant,
   rankAttention,
+  CARD_DUE_ITEM,
   reconcileMailItems,
   reminderInstant,
   reminderRows,
@@ -222,7 +223,7 @@ export function PrivateMailOverview({
         }),
       remindDue: (card, when) =>
         decide({
-          meta: metaOf("reminder", `due_${card.id}`, "set", card.due?.date ?? null, card.action.sourceId, true),
+          meta: metaOf("reminder", `${CARD_DUE_ITEM}${card.id}`, "set", card.due?.date ?? null, card.action.sourceId, true),
           title: card.title,
           date: card.due?.date ?? null,
           notes: card.reason,
@@ -245,7 +246,7 @@ export function PrivateMailOverview({
   useEffect(() => {
     if (!settled || !persistence || !decided?.length) return;
     const keyOf = (change: ReturnType<typeof reconcileMailItems>[number]) =>
-      `${change.task.id}:${change.kind}:${change.kind === "revise" ? change.suggestion.eventDate : change.task.mailReminder?.stamp}`;
+      `${change.task.id}:${change.kind}:${change.kind === "revise" ? change.suggestion.eventDate : change.kind === "move" ? change.card.due?.date : change.task.mailReminder?.stamp}`;
     const changes = reconcileMailItems(settled, decided, { account: box.account, connection: box.connection }, new Date()).filter(
       (change) => !reconciled.current.has(keyOf(change)),
     );
@@ -263,6 +264,15 @@ export function PrivateMailOverview({
         try {
           if (change.kind === "clear") {
             await decide({ meta, title: change.task.title, date: change.task.date, notes: change.task.notes, status: "deleted" });
+          } else if (change.kind === "move") {
+            await decide({
+              meta: { ...meta, stamp: change.card.due?.date ?? meta.stamp },
+              title: change.card.title,
+              date: change.card.due?.date ?? null,
+              notes: change.card.reason,
+              remindAt: reminderInstant(change.remindAt),
+              status: "pending",
+            });
           } else {
             await decide({
               meta: { ...meta, stamp: change.suggestion.eventDate },

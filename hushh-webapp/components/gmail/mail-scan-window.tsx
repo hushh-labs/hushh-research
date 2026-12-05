@@ -14,7 +14,7 @@ const LABEL: Record<ScanWindowDays, string> = {
 
 /**
  * Asked once, when a mailbox is first read: how far back One looks. Nothing is read until the owner
- * answers, and One never reads further back than they chose. 7 days is preselected.
+ * answers, and One never reads further back than they chose. 7 days is preselected, with no label on it.
  */
 export function MailScanWindowChoice({ busy, onChoose }: { busy: boolean; onChoose: (days: ScanWindowDays) => void }) {
   const [days, setDays] = useState<ScanWindowDays>(RECOMMENDED_SCAN_WINDOW);
@@ -42,7 +42,6 @@ export function MailScanWindowChoice({ busy, onChoose }: { busy: boolean; onChoo
                 onChange={() => setDays(choice)}
               />
               <span className={styles.label}>{LABEL[choice]}</span>
-              {choice === RECOMMENDED_SCAN_WINDOW ? <span className={styles.badge}>Recommended</span> : null}
             </label>
           ))}
         </div>
