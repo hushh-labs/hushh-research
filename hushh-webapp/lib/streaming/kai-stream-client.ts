@@ -5,6 +5,7 @@ interface ConsumeOptions {
   signal?: AbortSignal;
   idleTimeoutMs?: number;
   requireTerminal?: boolean;
+  pauseIdleTimeoutWhenHidden?: boolean;
 }
 
 function createAbortError(): DOMException {
@@ -16,9 +17,10 @@ async function readNextChunkWithIdleTimeout(
   options: {
     signal?: AbortSignal;
     idleTimeoutMs: number;
+    pauseIdleTimeoutWhenHidden?: boolean;
   }
 ): Promise<ReadableStreamReadResult<Uint8Array>> {
-  const { signal, idleTimeoutMs } = options;
+  const { signal, idleTimeoutMs, pauseIdleTimeoutWhenHidden } = options;
 
   if (signal?.aborted) {
     throw createAbortError();
@@ -34,6 +36,9 @@ async function readNextChunkWithIdleTimeout(
         timeoutId = null;
       }
       signal?.removeEventListener("abort", handleAbort);
+      if (pauseIdleTimeoutWhenHidden && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
     };
     const settleResolve = (value: ReadableStreamReadResult<Uint8Array>) => {
       if (settled) return;
@@ -51,12 +56,26 @@ async function readNextChunkWithIdleTimeout(
       void reader.cancel().catch(() => undefined);
       settleReject(createAbortError());
     };
+    const startTimer = () => {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        if (pauseIdleTimeoutWhenHidden && typeof document !== "undefined" && document.visibilityState === "hidden") {
+          startTimer();
+          return;
+        }
+        void reader.cancel().catch(() => undefined);
+        settleReject(new Error("Stream timeout - no data received"));
+      }, idleTimeoutMs);
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") startTimer();
+    };
 
     signal?.addEventListener("abort", handleAbort, { once: true });
-    timeoutId = setTimeout(() => {
-      void reader.cancel().catch(() => undefined);
-      settleReject(new Error("Stream timeout - no data received"));
-    }, idleTimeoutMs);
+    if (pauseIdleTimeoutWhenHidden && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+    startTimer();
 
     reader.read().then(settleResolve, settleReject);
   });
@@ -89,6 +108,7 @@ export async function consumeCanonicalKaiStream(
     const { done, value } = await readNextChunkWithIdleTimeout(reader, {
       signal: options.signal,
       idleTimeoutMs,
+      pauseIdleTimeoutWhenHidden: options.pauseIdleTimeoutWhenHidden,
     });
     if (done) {
       break;

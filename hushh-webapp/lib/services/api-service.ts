@@ -5174,9 +5174,7 @@ export class ApiService {
                   raw,
                 )
               ) {
-                return new Error(
-                  "We could not finish importing this statement. Please retry.",
-                );
+                return new Error("Stream ended without terminal event");
               }
               if (
                 /network connection was lost|stream error|failed to fetch|network error/i.test(
@@ -5524,9 +5522,7 @@ export class ApiService {
               });
 
               if (!sawTerminalEvent) {
-                const error = new Error(
-                  "We could not finish importing this statement. Please retry.",
-                );
+                const error = new Error("Stream ended without terminal event");
                 updateNativePortfolioImportDebug({
                   portfolioStreamState: "missing_terminal",
                   portfolioStreamLastError: error.message,
