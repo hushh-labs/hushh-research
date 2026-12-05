@@ -27,6 +27,7 @@ import { FinanceShareFlow } from "../../components/kai/sharing/finance-share-flo
 import { FinanceSharedDetail } from "../../components/kai/sharing/finance-shared-detail";
 import { seedActiveFinanceShare, sharingModel } from "./finance-sharing-boundaries";
 import { PortfolioOverview } from "../../components/kai/views/portfolio-overview";
+import { IncomeFeesCard } from "../../components/kai/performance/performance-cards";
 import { FinancePortfolioSharing } from "@/components/kai/sharing/finance-portfolio-sharing";
 import { AllocationSection } from "../../components/kai/charts/allocation-section";
 import { PortfolioAllocationBreakdown } from "../../components/kai/charts/portfolio-allocation-breakdown";
@@ -231,6 +232,13 @@ function Fixture() {
     </section>
     <section data-testid="finance-subpages-fixture" className={`${financeStyles.workspace} mx-auto mt-8 w-full space-y-5`}>
       <PortfolioAllocationBar data={sampleModel.allocation} totalValue={sampleModel.hero.totalValue} />
+      <IncomeFeesCard metrics={{
+        ...sampleModel.summaryMetrics,
+        totalIncomePeriod: 694,
+        totalIncomeYtd: 694,
+        totalFees: 0,
+        investmentGainLoss: 1543200,
+      }} />
       <SectorAllocationChart holdings={sampleSectorHoldings} embedded />
       <AnalysisSummaryView entry={savedEntry} embedded showHeader={false} />
       <StockComparisonPreview embeddedInDetailSurface preview={{ symbol: "TEST", quote: { company_name: "Sample Company", price: 226.8, change_pct: 1.2, sector: "Technology", as_of: "2026-10-20T20:00:00Z" },

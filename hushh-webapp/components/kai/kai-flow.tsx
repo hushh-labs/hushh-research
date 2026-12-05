@@ -1202,7 +1202,7 @@ export function KaiFlow({
               run?: { run_id?: unknown; latest_cursor?: unknown };
             };
             if (!ownsResume()) return;
-          controller.signal.throwIfAborted();
+            controller.signal.throwIfAborted();
             const activeRunId =
               typeof activePayload?.run?.run_id === "string"
                 ? activePayload.run.run_id.trim()
@@ -1221,6 +1221,11 @@ export function KaiFlow({
               activeImportRunIdRef.current = activeRunId;
               activeImportCursorRef.current = activeCursor;
               persistSnapshot("running");
+            } else if (importReconnectAttemptsRef.current < 3) {
+              // The upload may still be registering on another instance.
+              // Look up the existing job again without continuing the upload.
+              scheduleImportReconnect();
+              return;
             }
           }
         }

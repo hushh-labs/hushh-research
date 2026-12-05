@@ -420,6 +420,32 @@ describe.each<Platform>(["web", "native"])(
       }
     });
 
+    it("rechecks the active import if the stream dropped before its run ID arrived", async () => {
+      seedCompletedImport(platform, null);
+      const { storage, key } = snapshotStore(platform);
+      const snapshot = JSON.parse(storage.getItem(key)!);
+      snapshot.status = "running";
+      delete snapshot.parsedPortfolio;
+      storage.setItem(key, JSON.stringify(snapshot));
+      vi.mocked(ApiService.getActivePortfolioImportRun).mockResolvedValueOnce(
+        Response.json({ run: null }),
+      ).mockResolvedValueOnce(
+        Response.json({ run: { run_id: "registered-late", latest_cursor: 19 } }),
+      );
+      const complete = { schema_version: "1.0", stream_id: "synthetic-import", stream_kind: "portfolio_import", seq: 20,
+        event: "complete", terminal: true, payload: { portfolio_data_v2: syntheticParsedPortfolio() } };
+      vi.mocked(ApiService.streamPortfolioImportRun).mockResolvedValueOnce(
+        new Response(`event: complete\ndata: ${JSON.stringify(complete)}\n\n`),
+      );
+      renderSetupImportFlow("synthetic-vault-key");
+      await screen.findByTestId("portfolio-review", {}, { timeout: 5_000 });
+      expect(ApiService.getActivePortfolioImportRun).toHaveBeenCalledTimes(2);
+      expect(ApiService.streamPortfolioImportRun).toHaveBeenCalledWith(
+        expect.objectContaining({ runId: "registered-late", cursor: 19 }),
+      );
+      expect(importStream).not.toHaveBeenCalled();
+    });
+
     it("does not retry a rejected resume authorization", async () => {
       seedCompletedImport(platform, "synthetic-resume");
       const { storage, key } = snapshotStore(platform);

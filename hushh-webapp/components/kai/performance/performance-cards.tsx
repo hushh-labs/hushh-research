@@ -138,8 +138,8 @@ export function BiggestMoversCard({ positions, onOpenHolding }: { positions: rea
 /** Statement income and fees. Only what the statement reports is shown. */
 export function IncomeFeesCard({ metrics }: { metrics: DashboardSummaryMetrics }) {
   useMarketCurrency();
-  const tiles: Array<{ label: string; value: number; signed: boolean }> = [];
-  const add = (label: string, value: number | null, signed = true) => { if (typeof value === "number" && Number.isFinite(value)) tiles.push({ label, value, signed }); };
+  const tiles: Array<{ label: string; value: number }> = [];
+  const add = (label: string, value: number | null) => { if (typeof value === "number" && Number.isFinite(value)) tiles.push({ label, value }); };
   add("Income", metrics.totalIncomePeriod);
   add("Income this year", metrics.totalIncomeYtd);
   add("Fees", metrics.totalFees === null ? null : -Math.abs(metrics.totalFees));
@@ -154,7 +154,7 @@ export function IncomeFeesCard({ metrics }: { metrics: DashboardSummaryMetrics }
           {tiles.map((tile) => (
             <div key={tile.label}>
               <dt>{tile.label}</dt>
-              <dd className={tone(tile.value)}>{signedMoney(tile.value)}</dd>
+              <dd className={tone(tile.value)}>{tile.value === 0 ? money(0) : signedMoney(tile.value)}</dd>
             </div>
           ))}
         </dl>

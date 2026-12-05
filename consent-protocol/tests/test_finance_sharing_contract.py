@@ -229,10 +229,20 @@ async def test_model_review_requires_explicit_intent_and_stores_only_a_transient
 
 
 def test_custom_duration_and_curated_advisor_always_keep_strict_boundaries():
-    from hushh_mcp.services.finance_sharing_contract import FinanceAdvisorSharePolicy
+    from hushh_mcp.services.finance_sharing_contract import (
+        FINANCE_SHARE_MAX_DURATION_SECONDS,
+        FinanceAdvisorSharePolicy,
+    )
 
-    assert FinanceSharePolicy(**policy(durationSeconds=10800)).durationSeconds == 10800
-    for value in (0, 59, 604801, True, "3600", 3600.5):
+    for duration in (20 * 86_400, FINANCE_SHARE_MAX_DURATION_SECONDS):
+        assert FinanceSharePolicy(**policy(durationSeconds=duration)).durationSeconds == duration
+        assert (
+            FinanceAdvisorSharePolicy(
+                **policy(version=3, purpose="verified_ria_share", durationSeconds=duration)
+            ).durationSeconds
+            == duration
+        )
+    for value in (0, 59, FINANCE_SHARE_MAX_DURATION_SECONDS + 1, True, "3600", 3600.5):
         with pytest.raises(ValidationError):
             FinanceSharePolicy(**policy(durationSeconds=value))
     for mode in ("snapshot", "ongoing"):

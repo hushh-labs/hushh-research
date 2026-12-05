@@ -4,6 +4,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import {
   financeSections,
+  FINANCE_SHARE_MAX_DURATION_SECONDS,
   projectFinance,
   type FinanceGrant,
   type FinanceOwnerConfig,
@@ -102,7 +103,7 @@ export function useFinanceShareFlow({
     duration === null ||
     (Number.isInteger(duration) &&
       duration >= 60 &&
-      duration <= 604800 &&
+      duration <= FINANCE_SHARE_MAX_DURATION_SECONDS &&
       (durationChoice !== "custom" || /^\d+$/.test(customValue)));
   const durationUnit =
     duration !== null && duration % 86400 === 0
@@ -194,8 +195,13 @@ export function useFinanceShareFlow({
             ? String(previousDuration)
             : "custom",
     );
-    setCustomValue(previousDuration ? String(previousDuration / 60) : "2");
-    setCustomUnit(previousDuration ? 60 : 3600);
+    const previousUnit = previousDuration && previousDuration % 86400 === 0
+      ? 86400
+      : previousDuration && previousDuration % 3600 === 0
+        ? 3600
+        : 60;
+    setCustomValue(previousDuration ? String(previousDuration / previousUnit) : "2");
+    setCustomUnit(previousDuration ? previousUnit : 3600);
   }, [session, open, initialShare]);
   useEffect(() => {
     if (!open) return;
@@ -315,10 +321,8 @@ export function useFinanceShareFlow({
       if (verifiedAdvisorsOnly && !allAdvisors) throw new Error("Choose a verified advisor.");
       if (!selection.sections.length)
         throw new Error("Choose at least one section to share.");
-      if (!durationValid || !expiryAllowed)
-        throw new Error(
-          "Choose an access duration from 1 minute to 7 days, or Always for verified advisors.",
-        );
+      if (!durationValid) throw new Error("Choose a valid access duration.");
+      if (!expiryAllowed) throw new Error("Choose when access ends.");
       const saved = await readSavedFinance(context, source, false, { requireActiveSource });
       const next = projectFinance(saved.model, selection, source);
       if (!context.isCurrent() || requestGeneration.current !== generation)
