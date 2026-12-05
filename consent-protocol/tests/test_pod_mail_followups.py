@@ -253,21 +253,73 @@ async def test_a_file_that_cannot_be_read_here_stays_pending_for_the_owner_to_re
 
 
 @pytest.mark.asyncio
-async def test_the_real_reader_is_not_configured_in_a_uat_pod_so_the_file_waits_for_review(
+async def test_the_real_reader_in_a_uat_pod_is_the_isolated_in_pod_parser_not_the_retired_worker(
     monkeypatch,
 ):
-    """A claimed UAT pod gets HUSHH_DEPLOY_ENV and ENVIRONMENT from activation and nothing sets the
-    attachment worker origin, so the real parser refuses before any network call. Before this was
-    handled, that refusal reached the route as an unknown error and the check answered 503."""
+    """A claimed UAT pod used to refuse every PDF because it called the retired Drive worker. The
+    reader is now the pod's own isolated parser: no worker, no virus-scanner socket, bounded input."""
+    from hushh_mcp.services import drive_document_processor as processor
+    from hushh_mcp.services.drive_document_parser import ParsedText
+    from hushh_mcp.services.email_oss import attachment_worker
     from hushh_mcp.services.mail_attachment_parser import parse_mail_attachment
 
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     monkeypatch.setenv("ENVIRONMENT", "uat")
-    monkeypatch.delenv("HUSHH_EMAIL_ATTACHMENT_WORKER_ORIGIN", raising=False)
+    seen = []
+
+    async def parse(self, *, content, mime_type, live=False, raw_prefix=False):
+        seen.append((content, mime_type, live))
+        return ParsedText(("Agreement executed by Lab Contact",), False)
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("the retired worker or the scanner socket must not be used")
+
+    monkeypatch.setattr(processor.IsolatedDocumentParser, "parse", parse)
+    monkeypatch.setattr(processor.ClamAvScanner, "scan", forbidden)
+    monkeypatch.setattr(attachment_worker.WorkerAttachmentParser, "__call__", forbidden)
     result = await _check_with_attachment(
         monkeypatch, mime="application/pdf", parser=parse_mail_attachment
     )
+    assert result["source"] and "review" not in result and "arrived" not in result
+    assert seen == [(b"%PDF fixture", "application/pdf", True)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["no_extractable_text", "invalid_document", "file_too_large"])
+async def test_a_protected_scanned_or_damaged_pdf_stays_open_for_the_owner_to_review(
+    monkeypatch, code
+):
+    from hushh_mcp.services import drive_document_processor as processor
+    from hushh_mcp.services.google_drive_adapter import DriveReadError
+    from hushh_mcp.services.mail_attachment_parser import parse_mail_attachment
+
+    async def refuse(self, *, content, mime_type, live=False, raw_prefix=False):
+        raise DriveReadError(code)
+
+    monkeypatch.setattr(processor.IsolatedDocumentParser, "parse", refuse)
+    result = await _check_with_attachment(
+        monkeypatch, mime="application/pdf", parser=parse_mail_attachment
+    )
+    # Not read, so not settled: the file is reported as arrived and the obligation stays open.
     assert result["source"] is None and result["arrived"]["filename"] == "agreement.pdf"
+
+
+@pytest.mark.asyncio
+async def test_the_reader_refuses_a_file_it_does_not_read_or_one_that_is_too_large_before_parsing():
+    from hushh_mcp.services.google_drive_adapter import DriveReadError
+    from hushh_mcp.services.mail_attachment_parser import (
+        MAX_ATTACHMENT_BYTES,
+        InPodAttachmentParser,
+    )
+
+    parser = InPodAttachmentParser()
+    assert parser.available is True
+    with pytest.raises(DriveReadError):
+        await parser(content=b"x", mime_type="application/zip")
+    with pytest.raises(DriveReadError):
+        await parser(content=b"", mime_type="application/pdf")
+    with pytest.raises(DriveReadError):
+        await parser(content=b"x" * (MAX_ATTACHMENT_BYTES + 1), mime_type="application/pdf")
 
 
 @pytest.mark.asyncio
