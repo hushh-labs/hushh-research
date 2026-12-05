@@ -225,9 +225,12 @@ import {
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
+  SIDE_PANE_CLOSE_EVENT,
+  type SidePaneCloseDetail,
   isDuplicateSidePaneClick,
   isPrimarySidePanePointerDown,
   nowSidePaneTimestamp,
+  requestOtherSidePanesClose,
 } from "@/components/app-ui/side-pane-surface";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { loadPkmAgentLabContext } from "@/lib/profile/pkm-agent-lab-capture";
@@ -1579,9 +1582,23 @@ export function AgentChatWorkspace({
       { open: isHistoryDrawerOpen, mode: drawerMode },
       { type: "set-open", open },
     );
+    if (next.open) {
+      requestOtherSidePanesClose("left");
+    }
     setIsHistoryDrawerOpen(next.open);
     setDrawerMode(next.mode);
   }, [drawerMode, isHistoryDrawerOpen]);
+  useEffect(() => {
+    const handleOtherSidePaneOpening = (event: Event) => {
+      const detail = (event as CustomEvent<SidePaneCloseDetail>).detail;
+      if (detail?.openingSide !== "right") return;
+      setIsHistoryDrawerOpen(false);
+    };
+    window.addEventListener(SIDE_PANE_CLOSE_EVENT, handleOtherSidePaneOpening);
+    return () => {
+      window.removeEventListener(SIDE_PANE_CLOSE_EVENT, handleOtherSidePaneOpening);
+    };
+  }, []);
   // Chat cards and History's footer use Profile's connector destination
   // without replacing the Chat workspace or its draft.
   const calendarChatRecoveryRef = useRef<() => void>(() => undefined);
@@ -11276,6 +11293,9 @@ export function AgentChatWorkspace({
       { open: isHistoryDrawerOpen, mode: drawerMode },
       { type: "toggle-chats" },
     );
+    if (next.open) {
+      requestOtherSidePanesClose("left");
+    }
     setIsHistoryDrawerOpen(next.open);
     setDrawerMode(next.mode);
     if (next.open && !isPuppySurface) {
@@ -12286,7 +12306,10 @@ export function AgentChatWorkspace({
           presentationKey={`${pathname}:${renderedWorkspaceOwnerId}:${agentSurface}:${isVaultUnlocked}`}
           gestureSurfaceRef={transcriptRef}
           gestureEnabled={isCanonicalChatActive && hasChatAccess && !isPuppySurface}
-          onGestureOpen={() => { historyPrefersNativeFocus.current = true; toggleHistoryDrawer(); }}
+          onGestureOpen={() => {
+            historyPrefersNativeFocus.current = true;
+            handleHistoryDrawerOpenChange(true);
+          }}
           triggerRef={historyDrawerTriggerRef}
           fallbackFocusRef={historyDrawerFallbackRef}
           onRestoreHistoryFocus={restoreHistoryFocus}
@@ -12540,6 +12563,8 @@ export function AgentChatWorkspace({
                 onFocus={requestProfilePanePrewarm}
                 onPointerDown={(event) => {
                   if (!isPrimarySidePanePointerDown(event)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
                   profileTriggerPointerDownAtRef.current = nowSidePaneTimestamp();
                   appHaptic("light");
                   requestProfilePaneOpen("tap", event.currentTarget);

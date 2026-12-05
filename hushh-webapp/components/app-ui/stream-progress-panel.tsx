@@ -168,7 +168,7 @@ function StreamStepRow({
     <li className="flex items-baseline justify-between gap-3 py-[3px] text-[12px] leading-[1.5]">
       <div className="flex min-w-0 flex-1 items-baseline gap-2" data-status={status}>
         {item.badge ? (
-          <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 py-px text-[10px] font-medium text-muted-foreground dark:bg-white/[0.08]">
+          <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 py-px text-[11px] font-medium text-muted-foreground dark:bg-white/[0.08]">
             {item.badge}
           </span>
         ) : (
@@ -193,7 +193,7 @@ function StreamStepRow({
           {item.toolBadge ? (
             <span
               data-adk-tool-badge={item.toolBadge}
-              className="ml-1.5 font-mono text-[10px] font-normal text-muted-foreground/45"
+              className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground/45"
             >
               {item.toolBadge}
             </span>
@@ -373,9 +373,9 @@ export function AppStreamSection({
       <button
         type="button"
         className={cn(
-          "group relative inline-flex cursor-pointer items-center gap-1.5 overflow-hidden text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
+          "group relative inline-flex max-w-full cursor-pointer items-center gap-1.5 overflow-hidden text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
           isPlain
-            ? "min-h-6 rounded-md bg-transparent px-0 py-0.5"
+            ? "-ml-2 min-h-7 rounded-lg bg-transparent px-2 py-1 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
             : "w-full justify-between rounded-xl px-3 py-2",
           headerTrailing && !isPlain && "min-w-0 flex-1",
         )}
@@ -410,7 +410,7 @@ export function AppStreamSection({
             </span>
           ) : null}
           <ChevronDown
-            className="h-3 w-3 -rotate-90 opacity-50 transition-[transform,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none group-hover:opacity-85 group-data-[state=open]:rotate-0"
+            className="h-3 w-3 -rotate-90 opacity-50 transition-[transform,opacity] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-hover:opacity-85 group-data-[state=open]:rotate-0"
             aria-hidden="true"
           />
         </span>

@@ -14,8 +14,27 @@ import { cn } from "@/lib/utils";
 
 export type SidePaneSide = "left" | "right";
 
+export const SIDE_PANE_CLOSE_EVENT = "hushh:side-pane-close";
+
+export type SidePaneCloseDetail = {
+  openingSide: SidePaneSide;
+};
+
+/**
+ * Notify the opposite edge drawer to close immediately so Left (Chat History)
+ * and Right (Profile) panes never stack simultaneously on the shared z-712 tier.
+ */
+export function requestOtherSidePanesClose(openingSide: SidePaneSide): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<SidePaneCloseDetail>(SIDE_PANE_CLOSE_EVENT, {
+      detail: { openingSide },
+    }),
+  );
+}
+
 const POINTER_ACTIVATION_DEDUP_MS = 450;
-const SCRIM_SAME_GESTURE_GUARD_MS = 32;
+const SCRIM_SAME_GESTURE_GUARD_MS = 220;
 
 /** Shared backdrop scrim classes matching SheetOverlay and AgentConnectionsDrawer. */
 export const SIDE_PANE_SCRIM_MOTION_CLASSNAME =
