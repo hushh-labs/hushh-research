@@ -132,9 +132,13 @@ positive fact (shared), neutral for absence and time (not shared, access ends).
 
 There is no sparkle glyph (founder directive, 2026-09-28). "AI did this" is not
 a concept; draw the concept instead: a preview, a draft, the agent that acts, or
-the chat glyph for talking to One. The contract test above rejects any sparkle
-reference, the registry included, and any consent card element that paints a
-background behind a sole glyph.
+the chat glyph for talking to One. AI model badges and top-bar model pickers
+must use official theme-adaptive monochrome provider SVGs (`currentColor` across
+light and dark themes: `GeminiLogo`, `MicrosoftAzureLogo`, `OpenAiLogo` under
+`hushh-webapp/components/brand/`) or a neutral `Cpu` outline for generic private
+runtimes, never a `Sparkle` glyph. The contract tests reject any sparkle
+reference on chat model controls or consent cards and any consent card element
+that paints a background behind a sole glyph.
 
 Read this portable skill directly from `.agents/skills/hushh-icon-theme/`.
 Automatic discovery depends on the active host; do not create a vendor-specific
