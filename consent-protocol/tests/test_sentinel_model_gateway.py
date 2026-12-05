@@ -900,9 +900,7 @@ def test_sentinel_live_websocket_upgrade_auth_location_and_bidirectional_tunnel(
         monkeypatch.delenv("ONE_LIVE_MODEL_OVERRIDE", raising=False)
         monkeypatch.delenv("AGENT_ONE_ADK_MODEL", raising=False)
         monkeypatch.delenv("VERTEX_LIVE_MODEL_ID", raising=False)
-        assert (
-            live_compatibility.configured_one_live_model() == "gemini-live-2.5-flash-native-audio"
-        )
+        assert live_compatibility.configured_one_live_model() == "gemini-3.8-live"
         monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
         monkeypatch.setenv("VERTEX_LIVE_MODEL_ID", "gemini-live-2.5-flash-native-audio")
         assert (
