@@ -800,3 +800,97 @@ describe("a reply Gmail confirmed", () => {
     expect(after[0]!.revision).toBe(rows[0]!.revision);
   });
 });
+
+describe("the owner's decisions about Mail Overview items", () => {
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  const meta = (over: Record<string, unknown> = {}) => ({
+    account: "account", connection: "grant", subject: "attention" as const, item: "att_1", state: "snoozed" as const,
+    stamp: "ms1." + "a".repeat(24), source: "ms1." + "a".repeat(24), ...over,
+  });
+  function store(initial: unknown[] = []) {
+    let domain: Record<string, unknown> = { _private: { tasks: initial } };
+    const save = vi.mocked(PkmWriteCoordinator.saveMergedDomain);
+    save.mockReset();
+    save.mockImplementation(async write => {
+      const plan = await write.build({ ...coordinatorContext, currentDomainData: domain });
+      await write.beforeEffect?.();
+      if (!plan.unchanged) domain = plan.domainData;
+      return { success: true, saveState: "saved", fullBlob: {}, idempotentReplay: !!plan.unchanged };
+    });
+    return { tasks: () => readTodoListState(domain).tasks, save };
+  }
+
+  it("keeps one Task per item: a snooze, with a reminder at its end, and no email touched", async () => {
+    const saved = store([task]);
+    const when = at(3_600_000);
+    await TodoListPkmService.decideMailItem(persistence, { meta: meta(), title: "Reply to Maya", remindAt: when, status: "pending" });
+    const rows = saved.tasks();
+    expect(rows).toHaveLength(2);
+    const row = rows.find(item => item.mailReminder)!;
+    expect(row).toMatchObject({
+      title: "Reply to Maya", status: "pending", sourceAgent: "gmail",
+      mailReminder: { subject: "attention", item: "att_1", state: "snoozed" },
+      personalReminder: { dueAt: when, state: "pending" },
+    });
+    expect(row.mailFollowup).toBeUndefined();
+    // Every other task is exactly as it was.
+    expect(rows.find(item => item.id === task.id)).toMatchObject({ title: task.title, status: "pending", date: task.date, time: task.time });
+    expect(rows.find(item => item.id === task.id)?.mailReminder).toBeUndefined();
+  });
+
+  it("replaces an earlier decision about the same item rather than adding another", async () => {
+    const saved = store();
+    await TodoListPkmService.decideMailItem(persistence, { meta: meta(), title: "Reply to Maya", remindAt: at(3_600_000), status: "pending" });
+    const [first] = saved.tasks();
+    await TodoListPkmService.decideMailItem(persistence, { meta: meta(), title: "Reply to Maya", remindAt: at(86_400_000), status: "pending" });
+    const rows = saved.tasks();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.id).toBe(first!.id);
+    expect(rows[0]!.createdAt).toBe(first!.createdAt);
+    expect(rows[0]!.personalReminder?.dueAt).toBe(at(86_400_000).slice(0, 16) + rows[0]!.personalReminder!.dueAt.slice(16));
+  });
+
+  it("dismissing keeps a private marker and cancels the reminder, and is not completing", async () => {
+    const saved = store();
+    await TodoListPkmService.decideMailItem(persistence, { meta: meta(), title: "Reply to Maya", remindAt: at(3_600_000), status: "pending" });
+    await TodoListPkmService.decideMailItem(persistence, { meta: meta({ state: "dismissed" }), title: "Reply to Maya", status: "deleted" });
+    const [row] = saved.tasks();
+    expect(row).toMatchObject({ status: "deleted", mailReminder: { state: "dismissed" } });
+    expect(row!.completedAt).toBeNull();
+    expect(row!.deletedAt).not.toBeNull();
+    // The reminder that would have brought it back is cancelled, so it never fires.
+    expect(row!.personalReminder?.state).toBe("cancelled");
+  });
+
+  it("holds a reminder the owner wrote with its own date and time", async () => {
+    const saved = store();
+    await TodoListPkmService.decideMailItem(persistence, {
+      meta: meta({ subject: "reminder", item: "own_1", state: "set", stamp: "2099-03-04", source: null, manual: true }),
+      title: "Call the bank", date: "2099-03-04", time: "10:30", remindAt: at(86_400_000), status: "pending",
+    });
+    expect(saved.tasks()[0]).toMatchObject({
+      type: "manual", title: "Call the bank", date: "2099-03-04", time: "10:30",
+      mailReminder: { subject: "reminder", item: "own_1", manual: true },
+    });
+  });
+
+  it("refuses a reminder time that has passed, a time not written as an instant, a blank title and a malformed decision", () => {
+    const saved = store();
+    expect(() => TodoListPkmService.decideMailItem(persistence, { meta: meta(), title: "x", remindAt: at(-60_000), status: "pending" })).toThrow("Choose a future reminder time.");
+    expect(() => TodoListPkmService.decideMailItem(persistence, { meta: meta(), title: "x", remindAt: "tomorrow", status: "pending" })).toThrow("Choose a future reminder time.");
+    expect(() => TodoListPkmService.decideMailItem(persistence, { meta: meta(), title: "   ", status: "pending" })).toThrow("Give the reminder a title.");
+    expect(() => TodoListPkmService.decideMailItem(persistence, { meta: meta({ source: "not-a-source" }), title: "x", status: "pending" })).toThrow();
+    expect(() => TodoListPkmService.decideMailItem(persistence, { meta: meta({ state: "done" }), title: "x", status: "pending" })).toThrow();
+    expect(saved.save).not.toHaveBeenCalled();
+  });
+
+  it("reads a decision back, and drops one that is malformed without losing its task", () => {
+    const good = { ...task, id: "mail_item:x", sourceAgent: "gmail", mailReminder: meta() };
+    const bad = { ...task, id: "mail_item:y", sourceAgent: "gmail", mailReminder: { ...meta(), state: "finished" } };
+    const state = readTodoListState({ _private: { tasks: [good, bad] } });
+    expect(state.tasks.find(row => row.id === "mail_item:x")?.mailReminder).toMatchObject({ item: "att_1", state: "snoozed" });
+    const other = state.tasks.find(row => row.id === "mail_item:y");
+    expect(other).toBeDefined();
+    expect(other?.mailReminder).toBeUndefined();
+  });
+});

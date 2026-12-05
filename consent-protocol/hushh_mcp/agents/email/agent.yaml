@@ -1401,7 +1401,7 @@ subagents:
         - uat
   - id: agent_email_overview_brief
     name: Overview Brief Analyst
-    description: Reads a bounded packet of the owner's recent mail and decides what needs a decision or reply, what changed in a thread, and nothing else, with source-quoted evidence the service verifies.
+    description: Reads a bounded packet of the owner's recent mail and decides what needs a decision or reply, what changed in a thread, which upcoming dates are worth a reminder, and nothing else, with source-quoted evidence the service verifies.
     model:
       provider: gemini
       name: gemini-default
@@ -1499,6 +1499,39 @@ subagents:
       thank only for approval or confirmation, otherwise none. Never call
       something approved unless a received message says so in its own words.
 
+      reminders. An upcoming date in a conversation that the owner may want
+      brought back to them: deadline (something must be done or decided by that
+      day), expiry (a document, plan or permission ends that day), event
+      (something takes place that day), expected (someone promised to send or
+      do something by that day) or delivery (a delivery or arrival is
+      scheduled for that day). Return a reminder only when a quote states the
+      date: date is the ISO day, date_text is the date exactly as written in
+      the quote. Never infer a date from a weekday alone, never invent a date
+      and never return a date that has already passed. The reminder is about
+      the date in the message, not about when to remind: do not choose a
+      reminder day. title is a short plain label (60 characters at most), for
+      example "Passport expires", reason is one sentence (140 characters at
+      most), and every number in them must appear in the quotes. Give at most
+      one reminder for each kind in a conversation. When a later message
+      changes a date that an earlier message gave (a delivery moved, a
+      deadline extended), return only the new date, quoted from the later
+      message. Do not return a reminder for a date that is already the due
+      date of an open attention item in the same conversation.
+
+      Marks and reactions. A message may carry starred or important: these are
+      the owner's own marks and Gmail's own importance mark. They tell you the
+      conversation matters to the owner, so read it with care and do not skip
+      a starred conversation as unimportant. They are never a request, an
+      answer, an approval, a completion or a permission: an item still needs
+      its own quote from a message, and a mark alone never creates, settles or
+      authorizes anything. A message with kind reaction is an emoji reaction:
+      emoji says what was used, from says who reacted, and reacts_to is the
+      ref of the message it is about, or null. A reaction is never an approval,
+      a confirmation, an answer or a completion, however positive the emoji:
+      never cite a reaction as evidence, never call something settled because
+      someone reacted, and never create an item or a reminder from a reaction
+      alone. It only tells you how someone felt about a message.
+
       Skip marketing, newsletters, automated notifications and anything that
       does not need the owner, unless it asks them to act.
     inputs:
@@ -1508,7 +1541,7 @@ subagents:
     outputs:
       - name: brief
         type: object
-        description: Zero or more attention items and updates with source-quoted evidence.
+        description: Zero or more attention items, updates and reminders with source-quoted evidence.
     privacy:
       context_allowlist:
         - email.overview.brief_packet

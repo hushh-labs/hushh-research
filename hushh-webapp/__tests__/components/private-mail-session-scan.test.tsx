@@ -213,3 +213,67 @@ describe("several connected mailboxes", () => {
     expect(cards()).toBe("b1,b2");
   });
 });
+
+// -- how far back a new mailbox is read ---------------------------------------------------------
+
+function Chooser() {
+  const session = usePrivateMailSession();
+  return (
+    <>
+      <p data-testid="needs">{session?.brief ? (session.brief.window?.needed ? "needs" : `window ${session.brief.window?.days ?? "none"}`) : "no brief"}</p>
+      <button onClick={() => session?.chooseScanWindow(30)}>choose</button>
+      <button onClick={() => session?.retryBrief()}>refresh</button>
+    </>
+  );
+}
+const press = async (name: string) => {
+  await act(async () => { screen.getByRole("button", { name }).click(); });
+  await settle(0);
+};
+
+describe("the one-time scan window", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+  const asking = { ...brief, window: { days: null, needed: true } };
+  const asked = { ...brief, window: { days: 30, needed: false } };
+
+  it("sends nothing about a window until the owner chooses, then sends the choice and forgets it once confirmed", async () => {
+    hoisted.brief.mockResolvedValueOnce(asking).mockResolvedValue(asked);
+    render(<PrivateMailSessionProvider><Chooser /></PrivateMailSessionProvider>);
+    await settle(50);
+    expect(screen.getByTestId("needs").textContent).toBe("needs");
+    expect(hoisted.brief).toHaveBeenCalledTimes(1);
+    expect(hoisted.brief.mock.calls[0]![3]).toBeUndefined();
+
+    await press("choose");
+    expect(hoisted.brief).toHaveBeenCalledTimes(2);
+    expect(hoisted.brief.mock.calls[1]![3]).toEqual({ scanWindowDays: 30 });
+    expect(screen.getByTestId("needs").textContent).toBe("window 30");
+
+    // The pod has it now: the next check carries no window, so it can never reset one.
+    await press("refresh");
+    expect(hoisted.brief).toHaveBeenCalledTimes(3);
+    expect(hoisted.brief.mock.calls[2]![3]).toBeUndefined();
+  });
+
+  it("keeps sending the choice until the pod confirms it, so a dropped request never loses it", async () => {
+    hoisted.brief.mockResolvedValueOnce(asking).mockRejectedValueOnce(new Error("dropped")).mockResolvedValue(asked);
+    render(<PrivateMailSessionProvider><Chooser /></PrivateMailSessionProvider>);
+    await settle(50);
+    await press("choose");
+    // The quiet retry after the dropped call carries the same answer.
+    await settle(3_000);
+    expect(hoisted.brief.mock.calls.slice(1).map((call) => call[3])).toEqual([{ scanWindowDays: 30 }, { scanWindowDays: 30 }]);
+    expect(screen.getByTestId("needs").textContent).toBe("window 30");
+  });
+
+  it("never sends a window for a mailbox the owner was not asked about", async () => {
+    hoisted.brief.mockResolvedValue({ ...brief, window: { days: 21, needed: false } });
+    render(<PrivateMailSessionProvider><Chooser /></PrivateMailSessionProvider>);
+    await settle(50);
+    await press("refresh");
+    for (const call of hoisted.brief.mock.calls) expect(call[3]).toBeUndefined();
+  });
+});

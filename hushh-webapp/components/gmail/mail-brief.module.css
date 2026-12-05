@@ -227,29 +227,9 @@
   padding: 0;
   list-style: none;
 }
-@container (min-width: 480px) {
+/* Two columns where there is room for two cards, one on a phone. Every card stands on its own. */
+@container (min-width: 560px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (min-width: 1100px) {
-  @container (min-width: 720px) {
-    .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  }
-}
-/* The third card shows that more mail is tucked underneath. Show all reveals it on touch and keyboard. */
-.cards[data-stacked="true"] { padding-bottom: 8px; }
-.cards[data-stacked="true"] > :last-child {
-  position: relative;
-  isolation: isolate;
-
-}
-.cards[data-stacked="true"] > :last-child::before {
-  content: "";
-  position: absolute;
-  inset: 5px 6px -6px;
-  z-index: -1;
-  background: var(--app-card-surface-default-solid);
-  border: 1px solid var(--app-card-border-standard);
-  border-radius: 18px;
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .card { transition: transform 180ms ease-out, box-shadow 180ms ease-out; }
@@ -360,7 +340,28 @@
 .card .rule { margin-top: auto; }
 .card .pill { min-height: 44px; padding-inline: 15px; }
 
-.card .link, .card .pill { position: relative; z-index: 1; }
+.card .link, .card .pill, .card .moreButton { position: relative; z-index: 1; }
+/* The draft button and the card's "…" menu share one row, the menu at the far edge. */
+.actionRow { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
+.moreButton {
+  display: inline-grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  margin-right: -8px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-secondary-label);
+  cursor: pointer;
+}
+.moreButton:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.moreButton:active { opacity: 0.7; }
+/* A mark from the owner's mailbox (a star, an emoji reaction) is a hint, drawn quietly. */
+.signalDot { width: 6px; height: 6px; flex: none; margin: 7px 5px 0; border-radius: 999px; background: var(--app-accent); }
+.fact[data-signal="starred"] > svg { color: #ff9f0a; }
 .pillPrimary { background: var(--app-accent); color: var(--app-accent-fg); }
 .note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
 .note .link { min-height: 32px; font-size: 13px; line-height: 18px; }

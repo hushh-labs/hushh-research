@@ -60,8 +60,9 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           await expect(page.getByTestId("mail-attention-count")).toHaveText("4");
           await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
           const overviewPanel = page.getByRole("tabpanel", { name: "Overview" });
-          await expect(overviewPanel.getByTestId("attention-card")).toHaveCount(3);
-          await expect(page.getByRole("button", { name: "All 4 in Follow-ups" })).toBeVisible();
+          // Four cards fill two rows of two, so all four show and nothing is held back behind a "show all".
+          await expect(overviewPanel.getByTestId("attention-card")).toHaveCount(4);
+          await expect(page.getByRole("button", { name: /in Follow-ups$/ })).toHaveCount(0);
           await expect(page.getByRole("heading", { name: "Recent updates" })).toBeVisible();
           // Every control in the brief is a touch target that sits fully inside the frame.
           const frameBox = (await frame.boundingBox())!;
@@ -221,7 +222,7 @@ async function openBrief(page: import("@playwright/test").Page, input: { width: 
   await page.route("**/api/kai/gmail/receipts/notice*", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: { code: "GMAIL_RECEIPT_NOTICE_UNAVAILABLE" } }) }));
   await openOverview(page, { width: input.width, height: input.height ?? (input.width >= 768 ? 1000 : 852), shell: true, theme: input.theme, attrs: input.attrs ?? REFERENCE_ATTRS });
   const overview = page.getByRole("tabpanel", { name: "Overview" });
-  await expect(overview.getByTestId("attention-card")).toHaveCount(3);
+  await expect(overview.getByTestId("attention-card")).toHaveCount(4);
   await expect(overview.getByTestId("receipt-update-row")).toHaveCount(1);
   return overview;
 }
@@ -229,14 +230,14 @@ async function openBrief(page: import("@playwright/test").Page, input: { width: 
 // The three tabs sit side by side in a pager. A card that reaches a tab's edge has a soft shadow, and the
 // neighbouring tab used to show it as a faint grey strip along the edge of this one.
 test("A neighbouring tab's card shadow never shows as a grey strip at the edge of the Overview", async ({ page }) => {
-  await openOverview(page, { width: 812, height: 1000, shell: true, attrs: REFERENCE_ATTRS });
+  await openOverview(page, { width: 812, height: 1000, shell: true, attrs: `${REFERENCE_ATTRS} data-brief="one"` });
   const panel = page.getByRole("tabpanel", { name: "Overview" });
   await expect(panel.getByTestId("attention-card").first()).toBeVisible();
   await page.waitForTimeout(400);
   const edge = (await panel.boundingBox())!;
   const boxes = await panel.getByTestId("attention-card").evaluateAll(els => els.map(el => { const b = el.getBoundingClientRect(); return { right: b.right, top: b.top, bottom: b.bottom }; }));
   const alone = boxes[boxes.length - 1]!;
-  // The last card sits alone in its row, so the cell beside it is empty page.
+  // The one card sits in the left column, so the cell beside it is empty page.
   expect(alone.right).toBeLessThan(edge.x + edge.width - 100);
   const worst = await page.evaluate(async ({ png, x0, x1, y0, y1, bgX, bgY }) => {
     const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + png)).blob());
@@ -267,16 +268,14 @@ for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
     const frame = (await page.locator(".app-page-shell").boundingBox())!;
     const gutter = await sharedReadingGutter(page);
     const cards = await overview.getByTestId("attention-card").evaluateAll(elements => elements.map(element => { const box = element.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height, right: box.right }; }));
-    expect(cards).toHaveLength(3);
-    if (width >= 1100) {
-      // The reference: three equal cards in one row.
-      for (const card of cards) expect(Math.abs(card.top - cards[0]!.top)).toBeLessThanOrEqual(1);
+    expect(cards).toHaveLength(4);
+    if (width >= 620) {
+      // Two across, two rows: the cards of a row start together and are as wide as each other.
+      expect(Math.abs(cards[1]!.top - cards[0]!.top)).toBeLessThanOrEqual(1);
+      expect(Math.abs(cards[3]!.top - cards[2]!.top)).toBeLessThanOrEqual(1);
       expect(cards[1]!.left).toBeGreaterThan(cards[0]!.right - 1);
-      expect(cards[2]!.left).toBeGreaterThan(cards[1]!.right - 1);
-      for (const card of cards) { expect(Math.abs(card.width - cards[0]!.width)).toBeLessThanOrEqual(2); expect(Math.abs(card.height - cards[0]!.height)).toBeLessThanOrEqual(2); }
-    } else if (width >= 620) {
-      expect(Math.abs(cards[1]!.top - cards[0]!.top)).toBeLessThanOrEqual(1); // two across, the third below
       expect(cards[2]!.top).toBeGreaterThan(cards[0]!.top + cards[0]!.height - 1);
+      for (const card of cards) expect(Math.abs(card.width - cards[0]!.width)).toBeLessThanOrEqual(2);
     } else {
       // A phone: one card per row, each the full width of the frame between its gutters.
       for (const [index, card] of cards.entries()) {
@@ -296,7 +295,7 @@ for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
       expect(control.left, control.name).toBeGreaterThanOrEqual(frame.x - 1);
       expect(control.right, control.name).toBeLessThanOrEqual(frame.x + frame.width + 1);
     }
-    // No label breaks across lines: a control reads as one line wherever it sits, so "All 4 in Follow-ups" never splits mid-word.
+    // No label breaks across lines: a control reads as one line wherever it sits, so "All 6 in Follow-ups" never splits mid-word.
     const wrapped = await overview.getByRole("button").evaluateAll(elements => elements.filter(element => (element as HTMLElement).offsetParent !== null).filter(element => {
       // Text only: an icon sits at its own height and says nothing about wrapping.
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -396,7 +395,7 @@ test("Mail Overview: a card's evidence is the exact message, and 'Draft follow-u
   expect(sends).toEqual([]);
 });
 
-test("Mail Overview: 'All 4 in Follow-ups' opens those four, and Thank, sent email and Receipts each open the right thing", async ({ page }) => {
+test("Mail Overview: Thank, sent email and Receipts each open the right thing", async ({ page }) => {
   const overview = await openBrief(page, { width: 1280 });
 
   // Recent updates: the approval has a Thank draft; the renewal opens its exact Receipts finding.
@@ -426,7 +425,7 @@ test("Mail Overview: 'All 4 in Follow-ups' opens those four, and Thank, sent ema
 test("Mail Overview: 'All N in Follow-ups' shows the real count and opens those same items", async ({ page }) => {
   await openOverview(page, { width: 393, height: 852, attrs: 'data-brief="many"' });
   const overview = page.getByRole("tabpanel", { name: "Overview" });
-  await expect(overview.getByTestId("attention-card")).toHaveCount(3);
+  await expect(overview.getByTestId("attention-card")).toHaveCount(4);
   await expect(page.getByTestId("mail-attention-count")).toHaveText("6");
   await overview.getByRole("button", { name: "All 6 in Follow-ups" }).click();
   await expect(page.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "true");
