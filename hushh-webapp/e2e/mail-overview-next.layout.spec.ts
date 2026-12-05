@@ -1,0 +1,242 @@
+import { expect, type Page, test } from "@playwright/test";
+
+import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
+import { awaitProductFont } from "./fixtures/product-font";
+
+// The private Overview as an owner meets it: the sections in their order, two columns of cards on a wide
+// screen and one on a phone, the Reminders timeline, the "…" dialogs in the middle of the screen, and the
+// one-time "How far back should One look?" choice. The components are the real ones; only the mailbox
+// session and the Tasks write are stood in for (e2e/fixtures/mail-overview-next-*).
+test.use({ timezoneId: "Asia/Kolkata", locale: "en-US" });
+
+let script: string;
+let css: string;
+let disposeFixture: (() => void) | undefined;
+
+test.beforeAll(async () => {
+  const fixture = await buildMailWorkspaceFixture(false, {
+    entry: "e2e/fixtures/mail-overview-next.tsx",
+    aliases: {
+      "@/lib/mail/private-mail-session": "e2e/fixtures/mail-overview-next-session.tsx",
+      "@/lib/services/todo-list-pkm-service": "e2e/fixtures/mail-overview-next-boundaries.ts",
+      "@/lib/services/mail-followups-service": "e2e/fixtures/mail-overview-next-boundaries.ts",
+    },
+  });
+  script = fixture.script;
+  css = fixture.css;
+  disposeFixture = fixture.dispose;
+});
+test.afterAll(() => disposeFixture?.());
+
+async function open(page: Page, width: number, theme: "light" | "dark", scenario: string) {
+  await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("http://localhost/fixture.js", (route) => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
+  await page.route("http://localhost/overview", (route) => route.fulfill({
+    contentType: "text/html; charset=utf-8",
+    body: `<!doctype html><html class="${theme}" data-scenario="${scenario}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+  }));
+  await page.goto("http://localhost/overview");
+  await awaitProductFont(page);
+  return errors;
+}
+
+const boxes = (page: Page, testId: string) =>
+  page.getByTestId(testId).evaluateAll((elements) =>
+    elements.map((element) => { const box = element.getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom }; }));
+
+for (const width of [360, 393, 430, 768, 1024, 1440]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Overview ${theme} at ${width}px: sections, cards, reminders and dialogs`, async ({ page }, testInfo) => {
+      const errors = await open(page, width, theme, "full");
+      await expect(page.getByTestId("mail-brief")).toBeVisible();
+
+      // Needs your attention, then Reminders, then Recent updates, and nothing from the old Overview above them.
+      const headings = await page.getByTestId("mail-brief").getByRole("heading", { level: 2 }).allTextContents();
+      expect(headings).toEqual(["Needs your attention", "Reminders", "Recent updates"]);
+      await expect(page.getByText("From One")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+      // Two rows of two at most, one column on a phone, each card standing on its own.
+      const cards = await boxes(page, "attention-card");
+      expect(cards).toHaveLength(4);
+      const wide = width >= 768;
+      const columns = new Set(cards.map((box) => Math.round(box.x)));
+      expect(columns.size).toBe(wide ? 2 : 1);
+      if (wide) {
+        expect(Math.abs(cards[0]!.height - cards[1]!.height)).toBeLessThanOrEqual(1);
+        expect(Math.abs(cards[2]!.height - cards[3]!.height)).toBeLessThanOrEqual(1);
+        expect(cards[1]!.x).toBeGreaterThan(cards[0]!.right);
+      }
+      for (const box of cards) {
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(width);
+      }
+      await expect(page.getByTestId("all-in-followups")).toHaveText("Show all 6");
+
+      // Why this?, Draft reply and the menu sit on the same two lines in every card, and are real touch targets.
+      const why = await boxes(page, "why-this");
+      const draft = await boxes(page, "attention-action");
+      const more = await boxes(page, "attention-more");
+      expect(why).toHaveLength(4);
+      for (const [index, card] of cards.entries()) {
+        expect(card.bottom - draft[index]!.bottom, `draft ${index}`).toBeGreaterThanOrEqual(10);
+        expect(Math.abs((draft[index]!.y + draft[index]!.height / 2) - (more[index]!.y + more[index]!.height / 2)), `menu ${index}`).toBeLessThanOrEqual(2);
+        expect(more[index]!.right, `menu edge ${index}`).toBeLessThanOrEqual(card.right + 1);
+        expect(more[index]!.width).toBeGreaterThanOrEqual(44);
+        expect(more[index]!.height).toBeGreaterThanOrEqual(44);
+        expect(draft[index]!.height).toBeGreaterThanOrEqual(44);
+        expect(why[index]!.right).toBeLessThanOrEqual(card.right);
+      }
+      if (wide) {
+        // The two cards of a row line up to the pixel: the same line for Why this? and for Draft reply.
+        expect(Math.abs(why[0]!.y - why[1]!.y)).toBeLessThanOrEqual(1);
+        expect(Math.abs(draft[0]!.y - draft[1]!.y)).toBeLessThanOrEqual(1);
+        expect(Math.abs(why[2]!.y - why[3]!.y)).toBeLessThanOrEqual(1);
+        expect(Math.abs(draft[2]!.y - draft[3]!.y)).toBeLessThanOrEqual(1);
+      }
+      // What the mailbox says shows as quiet lines, never as a request.
+      await expect(page.getByTestId("attention-signal")).toHaveCount(3);
+      await expect(page.getByTestId("attention-signal").nth(2)).toContainText("Sam reacted 👍");
+
+      // Reminders: a compact timeline, nearest date first, with a date tile, View email and a time or "Remind me".
+      const rows = page.getByTestId("reminder-row");
+      await expect(rows).toHaveCount(4);
+      await expect(rows.first().getByRole("heading", { level: 3 })).toHaveText("Parcel from Cedar Kits arrives");
+      await expect(rows.first().getByTestId("reminder-view-email")).toBeVisible();
+      await expect(rows.first().getByTestId("reminder-remind")).toHaveText("Remind me");
+      const remind = await boxes(page, "reminder-remind");
+      const dots = await boxes(page, "reminder-more");
+      for (const box of [...remind, ...dots]) {
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.right).toBeLessThanOrEqual(width);
+      }
+      await expect(page.getByTestId("reminders-show-all")).toHaveText("Show all 6");
+      await expect(page.getByTestId("add-reminder")).toBeVisible();
+      await expect(page.getByTestId("update-row")).toHaveCount(2);
+      await expect(page.getByTestId("update-row").first().getByRole("button", { name: "View email" })).toBeVisible();
+      await expect(page.getByTestId("update-row").first().getByRole("button", { name: "Thank Priya" })).toBeVisible();
+
+      // The card menu is a dialog in the middle of the screen, on a phone as well, never up from the bottom.
+      await page.getByTestId("attention-more").first().click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByTestId("card-snooze")).toBeVisible();
+      await expect(dialog.getByTestId("card-open-email")).toBeVisible();
+      await expect(dialog.getByTestId("card-dismiss")).toBeVisible();
+      const shown = (await dialog.boundingBox())!;
+      const height = page.viewportSize()!.height;
+      expect(shown.x).toBeGreaterThanOrEqual(0);
+      expect(shown.x + shown.width).toBeLessThanOrEqual(width);
+      expect(shown.y).toBeGreaterThan(0);
+      expect(shown.y + shown.height, "not a bottom sheet").toBeLessThan(height - 24);
+      await page.screenshot({ path: testInfo.outputPath(`overview-menu-${width}-${theme}.png`) });
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+
+      // The whole page in one frame (the app scrolls inside its shell, so a full-page capture would stop at the fold).
+      await page.setViewportSize({ width, height: 2000 });
+      await page.screenshot({ path: testInfo.outputPath(`overview-${width}-${theme}.png`) });
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+for (const width of [360, 1024]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Overview ${theme} at ${width}px: snooze, dismiss and remind keep the counts true`, async ({ page }) => {
+      const errors = await open(page, width, theme, "full");
+      await expect(page.getByTestId("attention-card")).toHaveCount(4);
+
+      // Snooze a card until tomorrow: it leaves, the count follows, nothing else changes.
+      await page.getByTestId("attention-more").first().click();
+      await page.getByTestId("card-snooze").click();
+      await expect(page.getByRole("dialog").getByText("Later today")).toBeVisible();
+      await expect(page.getByRole("dialog").getByText("Next week")).toBeVisible();
+      await page.getByTestId("when-tomorrow").click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByTestId("all-in-followups")).toHaveText("Show all 5");
+      await expect(page.getByRole("heading", { name: "Get the signed document" })).toHaveCount(0);
+
+      // Dismiss another: it is not marked done, and the count falls again.
+      await page.getByTestId("attention-more").first().click();
+      await page.getByTestId("card-dismiss").click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByTestId("all-in-followups")).toHaveCount(0);
+      await expect(page.getByTestId("attention-card")).toHaveCount(4);
+
+      // A due date becomes a reminder in two taps, listed with the others by its date.
+      await page.getByTestId("attention-card").filter({ hasText: "Reply to the offer letter" }).getByTestId("attention-more").click();
+      await page.getByTestId("card-remind").click();
+      await page.getByTestId("when-suggested").click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByTestId("reminders-show-all")).toHaveText("Show all 7");
+      await expect(page.getByTestId("reminder-row").filter({ hasText: "Reply to the offer letter" }).getByTestId("reminder-time")).toBeVisible();
+
+      // "Remind me" on a suggestion: the row now shows when.
+      const offer = page.getByTestId("reminder-row").filter({ hasText: "Offer reply deadline" });
+      await offer.getByTestId("reminder-remind").click();
+      await page.getByTestId("when-suggested").click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(offer.getByTestId("reminder-time")).toBeVisible();
+
+      // Add a reminder of one's own.
+      await page.getByTestId("add-reminder").click();
+      await page.getByTestId("add-reminder-title").fill("Call the bank");
+      const later = new Date(Date.now() + 5 * 86_400_000);
+      const date = `${later.getFullYear()}-${String(later.getMonth() + 1).padStart(2, "0")}-${String(later.getDate()).padStart(2, "0")}`;
+      await page.getByTestId("add-reminder-date").fill(date);
+      await page.getByTestId("add-reminder-save").click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByTestId("reminders-show-all")).toHaveText("Show all 8");
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+for (const width of [360, 430, 1024]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`How far back should One look? ${theme} at ${width}px is asked once and starts the check`, async ({ page }, testInfo) => {
+      const errors = await open(page, width, theme, "window");
+      const form = page.getByTestId("scan-window");
+      await expect(form).toBeVisible();
+      await expect(form.getByText("How far back should One look?")).toBeVisible();
+      await expect(page.getByRole("radio")).toHaveCount(4);
+      await expect(page.getByLabel("Last 7 days")).toBeChecked();
+      await expect(form.getByText("Recommended")).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Needs your attention" })).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      for (const row of await boxes(page, "scan-window")) expect(row.right).toBeLessThanOrEqual(width);
+      const options = await form.locator("label").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
+      for (const height of options) expect(height).toBeGreaterThanOrEqual(48);
+      await page.screenshot({ path: testInfo.outputPath(`scan-window-${width}-${theme}.png`) });
+      await page.getByLabel("Last 30 days").check();
+      await page.getByTestId("scan-window-continue").click();
+      await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
+      await expect(page.getByTestId("scan-window")).toHaveCount(0);
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+test("Overview with nothing to show says so, and still lets the owner add a reminder", async ({ page }) => {
+  const errors = await open(page, 393, "light", "empty");
+  await expect(page.getByTestId("reminders-empty")).toBeVisible();
+  await expect(page.getByTestId("add-reminder")).toBeVisible();
+  await expect(page.getByText("No action found.")).toBeVisible();
+  await expect(page.getByTestId("attention-card")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("One card on its own is one column, never stretched across two", async ({ page }) => {
+  const errors = await open(page, 1024, "light", "few");
+  const cards = await boxes(page, "attention-card");
+  expect(cards).toHaveLength(1);
+  const frame = await page.locator(".app-page-shell").boundingBox();
+  expect(cards[0]!.width).toBeLessThan(frame!.width * 0.62);
+  expect(errors).toEqual([]);
+});

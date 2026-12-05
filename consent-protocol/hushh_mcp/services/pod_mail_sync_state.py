@@ -45,7 +45,15 @@ UPDATE_RETENTION_SECONDS = 14 * 86400
 UNVERIFIED_RETRY_SECONDS = 6 * 3600
 # Bump when the Overview instructions or what verification accepts change: every saved finding
 # was produced under the old rules, so it is assessed again.
-ASSESSMENT_VERSION = 2
+ASSESSMENT_VERSION = 3
+# How far back a newly connected mailbox is read, in days. The owner picks one, once, when the
+# mailbox is connected. A mailbox that was already being read before this choice existed keeps the
+# window it was read with, and is never asked.
+WINDOW_CHOICES = (1, 7, 30, 90)
+LEGACY_WINDOW_DAYS = 21
+# A reminder stays in view until the day it is about has passed. It is not a passing update: it
+# does not age out with the conversation's last message.
+REMINDER_GRACE_DAYS = 1
 _MAX_MAILBOXES = 8
 
 _logger = logging.getLogger(__name__)
@@ -76,9 +84,28 @@ def fingerprint(identity: str) -> str:
     return f"{ASSESSMENT_VERSION}:{digest}:{identity}"
 
 
-def thread_signature(thread: str, message_ids: list[str]) -> str:
-    """The exact messages in a conversation. A reply, a deletion or a move changes it."""
+def is_window_choice(days: Any) -> bool:
+    """One of the offered windows, as a whole number (a boolean is not a number of days)."""
+    return type(days) is int and days in WINDOW_CHOICES
+
+
+def thread_marks(members: list[dict]) -> str:
+    """The importance marks on a conversation: s when any message is starred, i when any is marked
+    important. Reading, archiving and every other label are not part of what a conversation says."""
+    return ("s" if any(m.get("starred") for m in members) else "") + (
+        "i" if any(m.get("important") for m in members) else ""
+    )
+
+
+def thread_signature(thread: str, message_ids: list[str], marks: str = "") -> str:
+    """The exact messages in a conversation and the owner's importance marks on them.
+
+    A reply, a deletion, a move, a star added or removed changes it. A conversation with no marks
+    has the signature it always had, so adding this changes nothing for an unmarked conversation.
+    """
     body = thread + "|" + "|".join(sorted(message_ids))
+    if marks:
+        body += "|marks:" + marks
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
 
 
@@ -109,12 +136,39 @@ class MailboxLedger:
         self.fingerprint = signature
         self.scan = _scan_state()
         self.history = _history_state()
-        # thread id -> [signature, assessed_at, attention, updates, unverified]
+        # How far back this mailbox is read, chosen once by the owner. None: not chosen.
+        self.window: dict[str, Any] = {"days": None, "at": 0.0}
+        # thread id -> [signature, assessed_at, attention, updates, unverified, reminders]
         self.threads: dict[str, list[Any]] = {}
         # When the rules or the model changed, what was found before is still shown, and every
         # conversation assessed before this moment is looked at again. 0: nothing is pending.
         self.invalidated_at = 0.0
         self.dirty = False
+
+    # -- the first scan's window ---------------------------------------------------------------
+
+    def needs_window(self) -> bool:
+        """True for a mailbox that was just connected and whose owner has not chosen how far back to
+        look. A mailbox already being read (or read before) is never asked."""
+        return (
+            self.window["days"] is None
+            and not self.threads
+            and not self.scan["started"]
+            and not self.history["id"]
+            and self.scan["state"] == "first"
+        )
+
+    def window_days(self) -> int:
+        days = self.window["days"]
+        return days if days in (*WINDOW_CHOICES, LEGACY_WINDOW_DAYS) else LEGACY_WINDOW_DAYS
+
+    def choose_window(self, days: int, now: float) -> bool:
+        """Record the owner's choice. Only the first choice counts, and only before reading began."""
+        if not is_window_choice(days) or not self.needs_window():
+            return False
+        self.window = {"days": days, "at": now}
+        self.dirty = True
+        return True
 
     # -- reading -------------------------------------------------------------------------------
 
@@ -138,7 +192,9 @@ class MailboxLedger:
                 unverified.update(entry[4]["sections"])
 
         def order(item: dict) -> tuple:
-            return tuple(item.get("_sort") or ("9999-12-31", 0))
+            key = tuple(item.get("_sort") or ("9999-12-31", 1, 0))
+            # A card saved before the star rank existed is unstarred.
+            return key if len(key) == 3 else (key[0], 1, key[-1])
 
         # What is due first leads, then the newest request. Updates read newest first, whatever the
         # order their conversations were first saved in.
@@ -156,13 +212,29 @@ class MailboxLedger:
             thread for thread, entry in self.threads.items() if entry[4] and now >= entry[4]["at"]
         ]
 
+    def reminders_view(self, now: float) -> list[dict]:
+        """Every reminder whose day has not passed, nearest first. They outlive Recent updates."""
+        today = datetime.fromtimestamp(now, timezone.utc).date()
+        live = [
+            item
+            for entry in self.threads.values()
+            for item in _entry_reminders(entry)
+            if _reminder_live(item, today)
+        ]
+        live.sort(key=lambda item: (str(item.get("event_date") or ""), str(item.get("id") or "")))
+        return [_shown(item) for item in live]
+
     def shown_threads(self, now: float) -> list[str]:
-        """Conversations behind anything the owner can see: an open action, a current update, or a
-        finding waiting to be verified. A lost history position checks these first."""
+        """Conversations behind anything the owner can see: an open action, a current update, a
+        reminder, or a finding waiting to be verified. A lost history position checks these first."""
+        today = datetime.fromtimestamp(now, timezone.utc).date()
         return [
             thread
             for thread, entry in self.threads.items()
-            if entry[2] or entry[4] or any(_is_recent(item, entry[1], now) for item in entry[3])
+            if entry[2]
+            or entry[4]
+            or any(_is_recent(item, entry[1], now) for item in entry[3])
+            or any(_reminder_live(item, today) for item in _entry_reminders(entry))
         ]
 
     # -- writing -------------------------------------------------------------------------------
@@ -175,6 +247,7 @@ class MailboxLedger:
         attention: list[dict],
         updates: list[dict],
         unverified: tuple[str, ...] = (),
+        reminders: list[dict] | None = None,
     ) -> None:
         retry = {"at": now + UNVERIFIED_RETRY_SECONDS, "sections": list(unverified)}
         self.threads[thread] = [
@@ -183,6 +256,7 @@ class MailboxLedger:
             [_stored(item) for item in attention],
             [_stored(item) for item in updates],
             retry if unverified else None,
+            [_stored(item) for item in reminders or []],
         ]
         self.dirty = True
 
@@ -238,7 +312,11 @@ class MailboxLedger:
         changes. Returns False when nothing more can be forgotten.
         """
         quiet = sorted(
-            (thread for thread, entry in self.threads.items() if not entry[2]),
+            (
+                thread
+                for thread, entry in self.threads.items()
+                if not entry[2] and not _entry_reminders(entry)
+            ),
             key=lambda thread: self.threads[thread][1],
         )
         count = int(len(quiet) * (1 - keep_fraction)) or (1 if quiet else 0)
@@ -256,6 +334,7 @@ class MailboxLedger:
             "fingerprint": self.fingerprint,
             "scan": self.scan,
             "history": self.history,
+            "window": self.window,
             "threads": self.threads,
             "invalidatedAt": self.invalidated_at,
         }
@@ -280,14 +359,16 @@ class MailboxLedger:
             if (
                 isinstance(thread, str)
                 and isinstance(entry, list)
-                and len(entry) == 5
+                and len(entry) in (5, 6)
                 and isinstance(entry[0], str)
                 and isinstance(entry[1], (int, float))
                 and isinstance(entry[2], list)
                 and isinstance(entry[3], list)
                 and (entry[4] is None or isinstance(entry[4], dict))
+                and (len(entry) == 5 or isinstance(entry[5], list))
             ):
-                threads[thread] = entry
+                # A conversation saved before reminders existed has none.
+                threads[thread] = entry if len(entry) == 6 else [*entry, []]
         ledger.scan = {
             **_scan_state(),
             **{k: v for k, v in raw["scan"].items() if k in _scan_state()},
@@ -297,11 +378,34 @@ class MailboxLedger:
             **{k: v for k, v in raw["history"].items() if k in _history_state()},
         }
         ledger.threads = threads
+        window = raw.get("window")
+        if (
+            isinstance(window, dict)
+            and window.get("days") in (*WINDOW_CHOICES, LEGACY_WINDOW_DAYS)
+            and isinstance(window.get("at"), (int, float))
+        ):
+            ledger.window = {"days": window["days"], "at": float(window["at"])}
+        elif threads or raw["scan"].get("started") or raw["history"].get("id"):
+            # A mailbox read before the window could be chosen keeps the window it was read with
+            # and is never asked, even if every saved finding was since cleared.
+            ledger.window = {"days": LEGACY_WINDOW_DAYS, "at": 0.0}
         pending = raw.get("invalidatedAt")
         ledger.invalidated_at = float(pending) if isinstance(pending, (int, float)) else 0.0
         if raw.get("fingerprint") != signature:
             ledger.invalidate(signature, now)
         return ledger
+
+
+def _entry_reminders(entry: list[Any]) -> list[dict]:
+    return entry[5] if len(entry) > 5 and isinstance(entry[5], list) else []
+
+
+def _reminder_live(item: dict, today: Any) -> bool:
+    try:
+        day = datetime.fromisoformat(str(item["event_date"])).date()
+    except (KeyError, ValueError):
+        return False
+    return (today - day).days <= REMINDER_GRACE_DAYS
 
 
 def _is_recent(item: dict, assessed_at: float, now: float) -> bool:
@@ -314,12 +418,18 @@ def _is_recent(item: dict, assessed_at: float, now: float) -> bool:
 
 
 def _shown(item: dict) -> dict:
-    return {key: value for key, value in item.items() if key not in ("_sort", "_thread", "_since")}
+    return {
+        key: value
+        for key, value in item.items()
+        if key not in ("_sort", "_thread", "_since", "_at")
+    }
 
 
 def _stored(item: dict) -> dict:
     kept = {
-        key: value for key, value in copy.deepcopy(item).items() if key not in ("_thread", "_since")
+        key: value
+        for key, value in copy.deepcopy(item).items()
+        if key not in ("_thread", "_since", "_at")
     }
     if "_sort" in kept:
         kept["_sort"] = list(kept["_sort"])

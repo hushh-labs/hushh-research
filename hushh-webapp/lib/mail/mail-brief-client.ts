@@ -35,6 +35,17 @@ export type BriefEvidence = {
   quote: string;
 };
 
+/**
+ * What the owner's own mailbox says about a conversation: a star, Gmail's important mark, the newest
+ * emoji reaction. These only help the owner see what to look at first. They are never a request, an
+ * approval or a completion.
+ */
+export type BriefSignals = {
+  starred?: true;
+  important?: true;
+  reaction?: { emoji: string; by: string };
+};
+
 export type AttentionKind = "reply" | "follow_up";
 export type DueRole = "promised" | "needed_by" | "due";
 
@@ -75,6 +86,7 @@ export type AttentionItem = {
   evidence: BriefEvidence[];
   /** Every obligation of this conversation, open ones first. At least the one this card leads with. */
   obligations: Obligation[];
+  signals?: BriefSignals;
 };
 
 export type UpdateKind = "approval" | "confirmation" | "change" | "received";
@@ -90,6 +102,42 @@ export type UpdateItem = {
     | { kind: "none"; sourceId: null; draft: null }
     | { kind: "thank"; sourceId: string; draft: string | null };
   evidence: BriefEvidence[];
+  signals?: BriefSignals;
+};
+
+export type ReminderKind = "deadline" | "expiry" | "event" | "expected" | "delivery";
+
+/**
+ * A date the mail itself states that is still ahead (a passport that expires, an offer to return, a
+ * document a vendor promised, a delivery). The quote in `evidence` says the date. `remindOn` is the
+ * day One suggests bringing it back, set by the product from what the date is.
+ */
+export type BriefReminder = {
+  id: string;
+  kind: ReminderKind;
+  title: string;
+  reason: string;
+  person: string;
+  /** The day the mail says, `YYYY-MM-DD`. */
+  eventDate: string;
+  /** The words the mail used for that day, e.g. "14 March 2027". */
+  dateText: string;
+  /** `YYYY-MM-DD`: the day to bring this back. Never before today. */
+  remindOn: string;
+  evidence: BriefEvidence[];
+  signals?: BriefSignals;
+};
+
+/** How far back a mailbox's first scan reads, in days. The owner chooses once. */
+export const SCAN_WINDOW_CHOICES = [1, 7, 30, 90] as const;
+export type ScanWindowDays = (typeof SCAN_WINDOW_CHOICES)[number];
+export const RECOMMENDED_SCAN_WINDOW: ScanWindowDays = 7;
+
+export type ScanWindow = {
+  /** The window this mailbox is read with. Null while it is waiting for the owner's choice. */
+  days: number | null;
+  /** True for a mailbox that was just connected: nothing is read until the owner chooses. */
+  needed: boolean;
 };
 
 export type MailBrief = {
@@ -106,7 +154,11 @@ export type MailBrief = {
   coverage: { messages: number; windowDays: number; mayBePartial: boolean };
   attention: AttentionItem[];
   updates: UpdateItem[];
-  incomplete?: ("attention" | "updates")[];
+  /** Upcoming dates the mail states. Empty from a source that does not offer them. */
+  reminders: BriefReminder[];
+  /** Present for a private mailbox: how far back it is read, and whether it is still waiting to be told. */
+  window?: ScanWindow;
+  incomplete?: ("attention" | "updates" | "reminders")[];
 };
 
 export type CompletedItem = {
@@ -262,6 +314,7 @@ function parseAttention(value: unknown): AttentionItem {
     action: { kind: action.kind, sourceId, draft },
     evidence,
     obligations,
+    ...signalsOf(item),
   };
 }
 
@@ -303,7 +356,86 @@ function parseUpdate(value: unknown): UpdateItem {
     on,
     action: parsedAction,
     evidence: parseEvidenceList(item.evidence),
+    ...signalsOf(item),
   };
+}
+
+function signalsOf(item: Record<string, unknown>): { signals?: BriefSignals } {
+  const signals = parseSignals(item.signals);
+  return signals ? { signals } : {};
+}
+
+/** Marks are decoration: a value that is not exactly what the product sends is left out, never an error. */
+function parseSignals(value: unknown): BriefSignals | undefined {
+  const row = record(value);
+  if (!row) return undefined;
+  const out: BriefSignals = {};
+  if (row.starred === true) out.starred = true;
+  if (row.important === true) out.important = true;
+  const reaction = record(row.reaction);
+  const emoji = text(reaction?.emoji, 32);
+  const by = text(reaction?.by, 160);
+  if (emoji && by) out.reaction = { emoji, by };
+  return Object.keys(out).length ? out : undefined;
+}
+
+const REMINDER_KINDS: readonly string[] = ["deadline", "expiry", "event", "expected", "delivery"];
+
+/** One reminder, or nothing. A reminder the product could not have verified is not shown. */
+function parseReminder(value: unknown): BriefReminder | null {
+  const item = record(value);
+  const id = text(item?.id, 64);
+  const title = text(item?.title, 120);
+  const reason = text(item?.reason, 240);
+  const person = text(item?.person, 160);
+  const dateText = text(item?.date_text, 60);
+  const eventDate = typeof item?.event_date === "string" ? item.event_date : "";
+  const remindOn = typeof item?.remind_on === "string" ? item.remind_on : "";
+  if (
+    !item ||
+    !id ||
+    !title ||
+    !reason ||
+    !person ||
+    !dateText ||
+    !DAY.test(eventDate) ||
+    !DAY.test(remindOn) ||
+    !REMINDER_KINDS.includes(String(item.kind))
+  ) {
+    return null;
+  }
+  let evidence: BriefEvidence[];
+  try {
+    evidence = parseEvidenceList(item.evidence);
+  } catch {
+    return null;
+  }
+  const signals = parseSignals(item.signals);
+  return {
+    id,
+    kind: item.kind as ReminderKind,
+    title,
+    reason,
+    person,
+    eventDate,
+    dateText,
+    remindOn,
+    evidence,
+    ...(signals && { signals }),
+  };
+}
+
+function parseWindow(value: unknown): ScanWindow | undefined {
+  const row = record(value);
+  if (!row || typeof row.needed !== "boolean") return undefined;
+  // A mailbox read before the choice existed reports the window it was read with (21 days).
+  const days = typeof row.days === "number" && Number.isInteger(row.days) && row.days > 0 && row.days <= 365 ? row.days : null;
+  return { days, needed: row.needed };
+}
+
+function windowOf(root: Record<string, unknown>): { window?: ScanWindow } {
+  const window = parseWindow(root.window);
+  return window ? { window } : {};
 }
 
 function unique<T extends { id: string }>(items: T[]): T[] {
@@ -347,9 +479,18 @@ export function parseMailBrief(body: unknown): MailBrief {
       windowDays: coverage.window_days,
       mayBePartial: coverage.may_be_partial,
     },
-    incomplete: Array.isArray(root.incomplete) ? root.incomplete.filter((key): key is "attention" | "updates" => key === "attention" || key === "updates") : [],
+    incomplete: Array.isArray(root.incomplete)
+      ? root.incomplete.filter((key): key is "attention" | "updates" | "reminders" => key === "attention" || key === "updates" || key === "reminders")
+      : [],
     attention: unique(root.attention.map(parseAttention)),
     updates: unique(root.updates.map(parseUpdate)),
+    reminders: unique(
+      (Array.isArray(root.reminders) ? root.reminders : []).flatMap((value) => {
+        const reminder = parseReminder(value);
+        return reminder ? [reminder] : [];
+      }),
+    ),
+    ...windowOf(root),
   };
 }
 

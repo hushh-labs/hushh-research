@@ -2555,7 +2555,7 @@ function MailPageContent({
             <MailHeader
               placement="top-bar"
               email={privateMailbox?.email ?? null}
-              attentionCount={mailSession.brief?.attention.length ?? 0}
+              attentionCount={(privateMailbox ? mailSession.attentionCounts[privateMailbox.accountId] : undefined) ?? mailSession.brief?.attention.length ?? 0}
               busy={gmailActionBusy !== null}
               // Every mailbox counts toward the cap, readable or not; choosing one that cannot be read signs it in again.
               accounts={mailSession.accounts.map(row => ({ id: row.accountId, email: row.email || "Connected mailbox", needsReconnect: !row.capabilities.read }))}

@@ -2773,7 +2773,7 @@ describe("ProfileReceiptsPage", () => {
     render(<ProfileReceiptsPage />);
 
     const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
-    expect(overview.getAllByTestId("attention-card")).toHaveLength(3);
+    expect(overview.getAllByTestId("attention-card")).toHaveLength(4);
     // The header counts everything that needs the owner, not just what fits on the Overview.
     expect(screen.getByTestId("mail-attention-count")).toHaveTextContent("5");
 

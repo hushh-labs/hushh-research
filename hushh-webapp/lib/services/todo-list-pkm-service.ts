@@ -19,6 +19,7 @@ import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
 import { taskCapabilitySchema, type TaskCapability } from "@/lib/todos/task-suggestion-model";
 
 import { followupSchema, type MailFollowup } from "@/lib/mail/mail-followup-model";
+import { mailItemTaskId, mailReminderSchema, type MailReminder } from "@/lib/mail/mail-reminder-model";
 
 export const TODO_LIST_PKM_DOMAIN = "one_todos" as const;
 
@@ -210,9 +211,11 @@ function normalizeItem(value: unknown): TodoItem | null {
 
   const personalReminder = readReminder(value.personalReminder);
   const mail = value.mailFollowup ? followupSchema.safeParse(value.mailFollowup) : null;
+  const decision = value.mailReminder ? mailReminderSchema.safeParse(value.mailReminder) : null;
   const focusBlock = readFocusBlock(value.focusBlock), meetingFollowup = readMeetingFollowup(value.meetingFollowup);
   return {
     ...(mail?.success ? { mailFollowup: mail.data } : {}),
+    ...(decision?.success ? { mailReminder: decision.data } : {}),
     ...(focusBlock && { focusBlock }),
     ...(meetingFollowup && { meetingFollowup }),
     ...(personalReminder && { personalReminder }),
@@ -747,6 +750,62 @@ export const TodoListPkmService = {
         });
       }, undefined, isCurrent, verifyAuthority);
     return result.success && !result.idempotentReplay && isCurrent();
+  },
+
+  /**
+   * Record the owner's decision about one Mail Overview item as a Task: a reminder they set or
+   * wrote, a card they snoozed, an item they dismissed. Deciding again about the same item replaces
+   * the earlier decision, so there is never more than one. `remindAt` is the instant the owner is
+   * reminded (the Tasks reminder, delivered by the same machinery as every other); a `deleted`
+   * decision keeps a private tombstone so a dismissal stays dismissed. Nothing here touches the
+   * email it is about.
+   */
+  decideMailItem(
+    persistence: TodoWriteParams,
+    input: {
+      meta: MailReminder;
+      title: string;
+      /** `YYYY-MM-DD` the item is about. */
+      date?: string | null;
+      time?: string | null;
+      notes?: string | null;
+      remindAt?: string | null;
+      status: "pending" | "deleted";
+    },
+    isCurrent?: () => boolean,
+  ) {
+    const meta = mailReminderSchema.parse(input.meta);
+    const title = text(input.title, 240);
+    if (!title) throw new Error("Give the reminder a title.");
+    const remindAt = input.remindAt ?? null;
+    if (remindAt !== null && (!isReminderInstant(remindAt) || Date.parse(remindAt) <= Date.now()))
+      throw new Error("Choose a future reminder time.");
+    const id = mailItemTaskId(meta);
+    const now = new Date().toISOString();
+    return write(persistence, "one_todo_list_owner_confirmed_add", `one_todo_list:mail_item:${id}:${input.status}:${now}`,
+      current => {
+        const existing = current.tasks.find(item => item.id === id);
+        const built = buildTodo({
+          id, title, type: meta.manual ? "manual" : "automatic", source: "gmail",
+          sourceId: `mail_item:${meta.subject}:${meta.item}`.slice(0, 240),
+          date: input.date ?? null, time: input.time ?? null, notes: input.notes ?? null,
+        }, now);
+        // A new time replaces the reminder. Without one the earlier reminder is carried on as it is,
+        // so a dismissal reaches the shared write below, which cancels it; leaving it out would let
+        // the merge with the saved record keep it pending.
+        const reminder = remindAt && input.status === "pending"
+          ? { id: crypto.randomUUID(), dueAt: remindAt, state: "pending" as const }
+          : existing?.personalReminder;
+        const task: TodoItem = {
+          ...built,
+          createdAt: existing?.createdAt ?? now,
+          status: input.status,
+          deletedAt: input.status === "deleted" ? now : null,
+          mailReminder: meta,
+          ...(reminder ? { personalReminder: reminder } : {}),
+        };
+        return existing ? current.tasks.map(item => item.id === id ? task : item) : [task, ...current.tasks];
+      }, undefined, isCurrent);
   },
 
   saveSourceChoices(params: TodoWriteParams & { selectedCapabilities: TaskCapability[] }) {

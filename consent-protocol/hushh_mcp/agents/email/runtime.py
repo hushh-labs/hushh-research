@@ -603,9 +603,28 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                 ],
             },
         },
+        "reminders": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "kind": {
+                        "type": "STRING",
+                        "enum": ["deadline", "expiry", "event", "expected", "delivery"],
+                    },
+                    "thread": _S,
+                    "title": _S,
+                    "reason": _S,
+                    "date": _S,
+                    "date_text": _S,
+                    "evidence": {"type": "ARRAY", "items": _BRIEF_QUOTE},
+                },
+                "required": ["kind", "thread", "title", "reason", "date", "date_text", "evidence"],
+            },
+        },
         "none_reason": _S,
     },
-    "required": ["attention", "updates", "threads", "none_reason"],
+    "required": ["attention", "updates", "reminders", "threads", "none_reason"],
 }
 
 

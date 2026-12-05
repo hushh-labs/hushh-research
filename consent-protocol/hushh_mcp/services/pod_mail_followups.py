@@ -50,6 +50,12 @@ class Selection(BaseModel):
     connection: str = Field(min_length=1, max_length=256)
 
 
+class BriefSelection(Selection):
+    # How far back a newly connected mailbox is read, once, as the owner chose it. Ignored for a
+    # mailbox that is already being read or that was read before the choice existed.
+    scan_window_days: Literal[1, 7, 30, 90] | None = None
+
+
 class Search(Selection):
     query: str = Field(min_length=1, max_length=512)
 
@@ -373,6 +379,7 @@ async def run_mail(
             model_factory,
             subject=held.account_subject,
             store=resolve_store(owner),
+            window_days=getattr(selection, "scan_window_days", None),
         )
 
     return await assess_mail(
