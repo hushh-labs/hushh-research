@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
+import { EncryptedFilePreviewDialog } from "@/components/consent/encrypted-file-preview-dialog";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel, SectionLabel } from "@/components/app-ui/typography";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +15,10 @@ import {
   applyA2uiMessage,
   type A2uiSurface,
 } from "@/lib/a2ui/surface-store";
-import type { OpenEndedAskExperience } from "@/lib/agent/agui-structured-experiences";
+import type {
+  OpenEndedActionExperience,
+  OpenEndedAskExperience,
+} from "@/lib/agent/agui-structured-experiences";
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
 import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
 import { AuthService } from "@/lib/services/auth-service";
@@ -375,15 +379,18 @@ function CompactActivityReceipt({
 export function OpenEndedAskA2uiView({
   experience,
   onRequestSent,
+  renderLiveRequest,
 }: {
   experience: OpenEndedAskExperience;
   onRequestSent?: (requestId: string) => void;
+  renderLiveRequest?: (requestId: string) => ReactNode;
 }) {
   const router = useRouter();
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultOwnerToken } = useVault();
   const [submitting, setSubmitting] = useState(false);
   const [cancelled, setCancelled] = useState(false);
+  const [liveExpanded, setLiveExpanded] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sentReceipt, setSentReceipt] = useState<{
     requestId: string;
@@ -431,7 +438,10 @@ export function OpenEndedAskA2uiView({
         const periodRaw = payload.fieldValues.statementPeriod as
           | { start?: string; end?: string }
           | undefined;
-        const usdRaw = Number(payload.fieldValues.offeredAmountUsd ?? 0);
+        const usdRaw = Number(
+          payload.fieldValues.offeredAmountUsd ??
+            (experience.offeredAmountCents > 0 ? experience.offeredAmountCents / 100 : 0),
+        );
         const offeredAmountCents =
           Number.isFinite(usdRaw) && usdRaw > 0 ? Math.round(usdRaw * 100) : 0;
         const remindMonthly = Boolean(payload.fieldValues.remindMonthly);
@@ -482,24 +492,43 @@ export function OpenEndedAskA2uiView({
         ? `$${(sentReceipt.offeredAmountCents / 100).toFixed(2)} offer attached`
         : "No upfront fee ($0)";
     return (
-      <CompactActivityReceipt
-        eyebrow="Open-ended request sent"
-        title={`Sent to ${experience.displayName}`}
-        detail={`${offerLabel} · Delivered privately with 0 AI tokens spent until ${experience.displayName} taps Check with One.`}
-        badge="Waiting on owner"
-        compactRecord={buildCompactActivityReceiptRecord({
-          kind: "ask_sent",
-          id: sentReceipt.requestId,
-          status: "awaiting_owner",
-          cents: sentReceipt.offeredAmountCents,
-        })}
-        actionLabel="View request"
-        onAction={() => {
-          router.push(
-            `/one/feed?answerPaymentRequestId=${encodeURIComponent(sentReceipt.requestId)}`,
-          );
-        }}
-      />
+      <div className="space-y-2.5" data-testid={`open-ended-sent-live-${sentReceipt.requestId}`}>
+        <CompactActivityReceipt
+          eyebrow="Open-ended request sent"
+          title={`Sent to ${experience.displayName}`}
+          detail={`${offerLabel} · Delivered privately with 0 AI tokens spent until ${experience.displayName} taps Check with One.`}
+          badge="Waiting on owner"
+          compactRecord={buildCompactActivityReceiptRecord({
+            kind: "ask_sent",
+            id: sentReceipt.requestId,
+            status: "awaiting_owner",
+            cents: sentReceipt.offeredAmountCents,
+          })}
+          actionLabel={
+            renderLiveRequest
+              ? liveExpanded
+                ? "Hide status"
+                : "Show live status"
+              : "View request"
+          }
+          onAction={() => {
+            if (renderLiveRequest) {
+              setLiveExpanded((prev) => !prev);
+            } else {
+              router.push(
+                `/one/feed?answerPaymentRequestId=${encodeURIComponent(sentReceipt.requestId)}`,
+              );
+            }
+          }}
+        />
+        {renderLiveRequest && liveExpanded ? (
+          <SurfaceCard tone="default" data-testid="inline-requester-live-request-card">
+            <SurfaceCardContent className="p-3.5">
+              {renderLiveRequest(sentReceipt.requestId)}
+            </SurfaceCardContent>
+          </SurfaceCard>
+        ) : null}
+      </div>
     );
   }
 
@@ -520,6 +549,7 @@ export function OpenEndedAskA2uiView({
     </div>
   );
 }
+
 
 /**
  * Manish's inline Main Chat and Consent card for a zero-token incoming request ->
@@ -562,6 +592,8 @@ export function OpenEndedOwnerFulfillmentCard({
     request.vaultBlobRef ?? null,
   );
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [localPreviewOpen, setLocalPreviewOpen] = useState(false);
+  const [confirmReceiptRevoke, setConfirmReceiptRevoke] = useState(false);
   const [steeringPrompt, setSteeringPrompt] = useState<string>(request.steeringPrompt ?? "");
   const [negotiationState, setNegotiationState] = useState<AnswerNegotiationState>(
     request.negotiationState ?? (request.offeredAmountCents && request.offeredAmountCents > 0 ? "proposed" : "none"),
@@ -999,7 +1031,6 @@ export function OpenEndedOwnerFulfillmentCard({
             monthlyReminderPrompt: monthlyGoalSaved ? null : released.monthlyReminderPrompt,
           });
           setStage("done");
-          onCompleted?.(request.requestId);
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not release Vault Blob.");
         } finally {
@@ -1028,24 +1059,98 @@ export function OpenEndedOwnerFulfillmentCard({
   );
 
   if (stage === "done" && settledReceipt) {
+    const canRevokeSettled = settledReceipt.compactRecord.kind === "vault_blob_settled";
     return (
-      <CompactActivityReceipt
-        eyebrow="Fulfillment complete"
-        title={settledReceipt.title}
-        detail={settledReceipt.detail}
-        badge={settledReceipt.badge}
-        compactRecord={settledReceipt.compactRecord}
-        actionLabel={
-          settledReceipt.monthlyReminderPrompt && onAddMonthlyTaskPrompt
-            ? "Add monthly reminder"
-            : undefined
-        }
-        onAction={
-          settledReceipt.monthlyReminderPrompt && onAddMonthlyTaskPrompt
-            ? () => onAddMonthlyTaskPrompt(settledReceipt.monthlyReminderPrompt!)
-            : undefined
-        }
-      />
+      <div className="space-y-2" data-testid={`open-ended-settled-${request.requestId}`}>
+        <CompactActivityReceipt
+          eyebrow={
+            settledReceipt.compactRecord.status === "revoked"
+              ? "Access revoked"
+              : "Fulfillment complete"
+          }
+          title={settledReceipt.title}
+          detail={settledReceipt.detail}
+          badge={settledReceipt.badge}
+          compactRecord={settledReceipt.compactRecord}
+          actionLabel={
+            settledReceipt.monthlyReminderPrompt && onAddMonthlyTaskPrompt
+              ? "Add monthly reminder"
+              : canRevokeSettled && !confirmReceiptRevoke
+                ? "Revoke & dispose"
+                : undefined
+          }
+          onAction={
+            settledReceipt.monthlyReminderPrompt && onAddMonthlyTaskPrompt
+              ? () => onAddMonthlyTaskPrompt(settledReceipt.monthlyReminderPrompt!)
+              : canRevokeSettled && !confirmReceiptRevoke
+                ? () => setConfirmReceiptRevoke(true)
+                : undefined
+          }
+        />
+        {canRevokeSettled && confirmReceiptRevoke ? (
+          <div
+            data-testid="chat-receipt-revoke-confirm"
+            className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/[0.04] p-3"
+          >
+            <p className="text-xs leading-[1.45] text-muted-foreground">
+              Permanently deletes the delivered encrypted copy from the server. Your copy in Private Files stays untouched. Any copy already downloaded stays on that device.
+            </p>
+            <div className="grid w-full grid-cols-2 gap-2" data-symmetric-pair="true">
+              <Button
+                type="button"
+                size="standard"
+                variant="outline"
+                className="h-9 w-full"
+                disabled={busy}
+                onClick={() => setConfirmReceiptRevoke(false)}
+              >
+                Keep shared
+              </Button>
+              <Button
+                type="button"
+                size="standard"
+                variant="destructive"
+                className="h-9 w-full"
+                disabled={busy}
+                data-testid="chat-receipt-revoke-confirm-btn"
+                onClick={async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    const token = await AuthService.getIdToken();
+                    if (!token) throw new Error("Sign in to revoke this share.");
+                    await AnswerRequestService.revoke(token, request.requestId);
+                    setConfirmReceiptRevoke(false);
+                    setSettledReceipt({
+                      title: `Revoked share with ${request.requesterDisplayName || "connection"}`,
+                      detail:
+                        "Delivered encrypted copy permanently deleted. Your own file in Private Files was preserved.",
+                      badge: "Revoked · Disposed",
+                      compactRecord: buildCompactActivityReceiptRecord({
+                        kind: "request_declined",
+                        id: request.requestId,
+                        status: "revoked",
+                        cents: 0,
+                      }),
+                    });
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Could not revoke access.");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                {busy ? "Revoking…" : "Revoke & dispose"}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        ) : null}
+      </div>
     );
   }
 
@@ -1434,12 +1539,19 @@ export function OpenEndedOwnerFulfillmentCard({
             type="button"
             size="compact"
             variant="ghost"
-            onClick={() => {
-              window.open(localPreviewUrl, "_blank", "noopener,noreferrer");
-            }}
+            onClick={() => setLocalPreviewOpen(true)}
           >
             Preview local file
           </Button>
+          <EncryptedFilePreviewDialog
+            open={localPreviewOpen}
+            onOpenChange={setLocalPreviewOpen}
+            blobUrl={localPreviewUrl}
+            fileName={stagedBlob?.fileName || verifiedPdf?.fileName || "Attached file"}
+            mimeType={verifiedPdf?.mimeType || "application/octet-stream"}
+            bytes={stagedBlob?.bytes ?? verifiedPdf?.bytes}
+            sha256={stagedBlob?.sha256 ?? verifiedPdf?.sha256}
+          />
         </div>
       ) : null}
       {error ? (
@@ -1450,6 +1562,7 @@ export function OpenEndedOwnerFulfillmentCard({
     </div>
   );
 }
+
 
 /**
  * Zero-token Main Chat subscriber for incoming owner-deferred open-ended requests.
@@ -1708,6 +1821,159 @@ export function DocumentRequestA2uiBridgeCard({
 
   return (
     <div className="mt-3 space-y-2" data-testid="document-request-a2ui-bridge">
+      <A2uiSurfaceView
+        surfaceId={parsedSurface.id}
+        surface={parsedSurface.surface}
+        onSurfaceAction={handleAction}
+      />
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Inline Agent One Chat confirmation card for ADK-proposed open-ended request
+ * mutations (`counter_offer` and `revoke_and_dispose`). Nothing mutates until
+ * the owner taps the primary confirmation action on this card.
+ */
+export function OpenEndedActionA2uiView({
+  experience,
+}: {
+  experience: OpenEndedActionExperience;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<{
+    eyebrow: string;
+    title: string;
+    detail: string;
+    badge: string;
+    status: string;
+    cents: number;
+  } | null>(null);
+
+  const parsedSurface = useMemo(
+    () => parseA2uiCreateMessage(experience.surface),
+    [experience.surface],
+  );
+
+  const handleAction = useCallback(
+    async (
+      _surfaceId: string,
+      intent: string,
+      payload: { fieldValues: Record<string, unknown> },
+    ) => {
+      if (busy) return;
+      if (intent === "cancel_open_ended_action") {
+        setCancelled(true);
+        return;
+      }
+      setBusy(true);
+      setError(null);
+      try {
+        const token = await AuthService.getIdToken();
+        if (!token) throw new Error("Sign in to confirm this action.");
+
+        if (intent === "confirm_open_ended_counter_offer") {
+          const fallbackUsd =
+            typeof experience.amountCents === "number" ? experience.amountCents / 100 : 0;
+          const usdRaw = Number(payload.fieldValues.counterAmountUsd ?? fallbackUsd);
+          const wholeUsd = Math.round(usdRaw);
+          if (!Number.isFinite(usdRaw) || wholeUsd < 0 || wholeUsd > 500) {
+            throw new Error("Enter $0 or a whole dollar amount up to $500.");
+          }
+          const amountCents = wholeUsd * 100;
+          await AnswerRequestService.counterOffer(token, experience.requestId, {
+            amountCents,
+            ...(experience.note ? { note: experience.note } : {}),
+          });
+          setDone({
+            eyebrow: "Counter-offer sent",
+            title: `Proposed ${formatHusshCoinAmount(amountCents)} to ${experience.counterpartName}`,
+            detail: "Waiting for their reply. Nothing is released until agreed and sealed.",
+            badge: wholeUsd === 0 ? "Free ($0)" : `$${wholeUsd}`,
+            status: "countered_by_owner",
+            cents: amountCents,
+          });
+          return;
+        }
+
+        if (intent === "confirm_open_ended_revoke") {
+          await AnswerRequestService.revoke(
+            token,
+            experience.requestId,
+            experience.reason || undefined,
+          );
+          setDone({
+            eyebrow: "Access revoked",
+            title: `Revoked share with ${experience.counterpartName}`,
+            detail:
+              "Delivered encrypted copy permanently deleted from the server. Your own file in Private Files was preserved.",
+            badge: "Revoked · Disposed",
+            status: "revoked",
+            cents: 0,
+          });
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not complete that action.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, experience],
+  );
+
+  if (cancelled) {
+    return (
+      <CompactActivityReceipt
+        eyebrow={experience.action === "revoke_and_dispose" ? "Kept shared" : "Counter-offer"}
+        title={
+          experience.action === "revoke_and_dispose"
+            ? `Kept access active for ${experience.counterpartName}`
+            : `Counter-offer to ${experience.counterpartName} cancelled`
+        }
+        detail="No changes were made."
+        badge="Cancelled"
+        compactRecord={buildCompactActivityReceiptRecord({
+          kind: "ask_cancelled",
+          id: experience.requestId,
+          status: "cancelled",
+          cents: 0,
+        })}
+      />
+    );
+  }
+
+  if (done) {
+    return (
+      <CompactActivityReceipt
+        eyebrow={done.eyebrow}
+        title={done.title}
+        detail={done.detail}
+        badge={done.badge}
+        compactRecord={buildCompactActivityReceiptRecord({
+          kind: experience.action === "revoke_and_dispose" ? "request_declined" : "ask_sent",
+          id: experience.requestId,
+          status: done.status,
+          cents: done.cents,
+        })}
+      />
+    );
+  }
+
+  if (!parsedSurface) return null;
+
+  return (
+    <div
+      className="space-y-2"
+      data-testid={`open-ended-action-card-${experience.action}`}
+      aria-busy={busy}
+    >
       <A2uiSurfaceView
         surfaceId={parsedSurface.id}
         surface={parsedSurface.surface}

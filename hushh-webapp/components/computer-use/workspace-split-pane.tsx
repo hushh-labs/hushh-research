@@ -119,7 +119,7 @@ export const WorkspaceSplitPaneDock = memo(function WorkspaceSplitPaneDock() {
     <aside
       data-testid="workspace-split-pane-dock"
       data-workspace-split-pane="true"
-      className="hidden h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-[color:var(--app-separator)] bg-background p-0 md:flex"
+      className="hidden h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-[color:var(--app-separator)] bg-background p-0 lg:flex"
       aria-label="Browser preview"
     >
       {pane.render()}
@@ -536,6 +536,20 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
 
         {/* Unmistakable Control Ownership Pill + primary controls */}
         <div className="mb-1 flex shrink-0 items-center gap-1.5">
+          {showMobileHeaderClose ? (
+            <button
+              type="button"
+              data-testid="browser-back-to-chat-pill"
+              onClick={() => {
+                setFullscreen(false);
+                onClose();
+              }}
+              className="inline-flex h-6 items-center gap-1 rounded-full border border-[color:var(--app-separator)] bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors duration-[120ms] hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ArrowLeft className="size-3" aria-hidden />
+              Chat
+            </button>
+          ) : null}
           <span className="sr-only" role="status">
             {statusMessage.replace(/\.$/, "").trim().toLowerCase() ===
             subtitle.replace(/\.$/, "").trim().toLowerCase()

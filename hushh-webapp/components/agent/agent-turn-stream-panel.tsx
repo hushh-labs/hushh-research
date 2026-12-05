@@ -487,6 +487,7 @@ export const CONSENT_ASK_EXPERIENCE_TYPES: ReadonlySet<string> = new Set([
   "one.scope_discovery.v1",
   "one.information_request_review.v1",
   "one.open_ended_ask.v1",
+  "one.open_ended_action.v1",
   // One's one-line reply reads first, then the secure card it points to (C6).
   "one.shared_with_me_card.v1",
   // Connector setup cards (Plaid, Stripe, Google Workspace) follow One's intro sentence ("in the card below").

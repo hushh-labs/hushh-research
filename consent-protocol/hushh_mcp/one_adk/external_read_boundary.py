@@ -260,6 +260,8 @@ def _reviewable_draft_tool(tool: Any) -> bool:
     if name in {
         "propose_drive_share",
         "propose_information_request",
+        "propose_request_counter_offer",
+        "propose_request_revocation",
         "propose_document_request",
     }:
         from hushh_mcp.one_adk import action_tools

@@ -95,6 +95,7 @@ _STATUS = {
     "insufficient_wallet_balance": 402,
     "composer_not_enabled": 503,
     "request_not_declinable": 409,
+    "request_not_revocable": 409,
     "request_not_cancellable": 409,
     "request_not_answerable": 409,
     "request_not_resolvable": 409,
@@ -660,6 +661,27 @@ async def decline_answer_request(
     try:
         return dict(
             await _requests().decline(owner_user_id=owner_user_id, request_id=str(request_id))
+        )
+    except Exception as error:
+        raise _http(error) from None
+
+
+@router.post("/{request_id}/revoke")
+async def revoke_answer_request(
+    request_id: UUID,
+    response: Response,
+    body: dict[str, Any] | None = Body(default=None),
+    owner_user_id: str = Depends(require_firebase_auth),
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "private, no-store"
+    reason = body.get("reason") if isinstance(body, dict) else None
+    try:
+        return dict(
+            await _requests().revoke_and_dispose(
+                owner_user_id=owner_user_id,
+                request_id=str(request_id),
+                reason=str(reason) if isinstance(reason, str) else None,
+            )
         )
     except Exception as error:
         raise _http(error) from None
