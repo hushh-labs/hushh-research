@@ -34,4 +34,24 @@ describe("the mailbox menu", () => {
     expect(three.onReconnectAccount).toHaveBeenCalledWith("c");
     expect(three.onChoose).not.toHaveBeenCalled();
   });
+
+  it("leads with All Mail when several mailboxes can be read, shows the total, and chooses it as all", async () => {
+    const menu = open([box("a"), box("b")], { email: "All Mail", selectedId: "all", allMail: { count: 6 } });
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("All Mail");
+    const all = await screen.findByTestId("mail-account-all");
+    expect(all).toHaveTextContent("All Mail");
+    expect(all).toHaveTextContent("6");
+    // It is the first thing in the list, ahead of every mailbox, and is the one marked selected.
+    const rows = await screen.findAllByRole("menuitemradio");
+    expect(rows[0]).toBe(all);
+    expect(all.querySelector('[aria-label="Selected"]')).not.toBeNull();
+    fireEvent.click(rows[1]!);
+    expect(menu.onChoose).toHaveBeenCalledWith("a");
+  });
+
+  it("has no All Mail row for a single mailbox", async () => {
+    open([box("a")]);
+    await screen.findAllByTestId("mail-account-option");
+    expect(screen.queryByTestId("mail-account-all")).toBeNull();
+  });
 });
