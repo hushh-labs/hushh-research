@@ -227,7 +227,8 @@ async def test_propose_document_request_succeeds_in_private_pod_mode_and_ask_sur
     )
     validate_surface_message(ask_msg)
     comp_ids = {c["id"] for c in ask_msg["createSurface"]["components"]}
-    assert {"recipient", "request_summary", "bounty_offer", "actions"} <= comp_ids
+    assert {"request_summary", "bounty_offer", "actions"} <= comp_ids
+    assert "recipient" not in comp_ids
     assert not ({"format_choice", "period_range", "remind_monthly"} & comp_ids)
     assert "institutionBadge" not in ask_msg["createSurface"]["components"][0]
 

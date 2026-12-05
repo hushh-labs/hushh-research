@@ -298,7 +298,24 @@ function areSlotNodesEqual(prevNode: ReactNode, nextNode: ReactNode): boolean {
   return false;
 }
 
-export function areAgentBubblePropsEqual(
+export function dedupeThinkingSummary(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const sections = trimmed.split(/(?=^\*\*[^*\n]{2,64}\*\*)/m);
+  const kept: string[] = [];
+  let previousNormalized = "";
+  for (const section of sections) {
+    const clean = section.trim();
+    if (!clean) continue;
+    const normalized = clean.replace(/\s+/g, " ").toLowerCase();
+    if (normalized === previousNormalized) continue;
+    kept.push(clean);
+    previousNormalized = normalized;
+  }
+  return kept.join("\n\n");
+}
+
+function areAgentBubblePropsEqual(
   prev: AgentBubbleProps,
   next: AgentBubbleProps,
 ): boolean {
@@ -416,7 +433,7 @@ export const AgentBubble = memo(function AgentBubble({
     !message.receiptRedacted &&
     !message.consentAccessEnded &&
     !message.consentBundleId
-      ? (message.thinkingSummary ?? "").trim()
+      ? dedupeThinkingSummary(message.thinkingSummary ?? "")
       : "";
   const hasThinkingSummary = thinkingSummary.length > 0;
   const isThinkingStreaming = Boolean(

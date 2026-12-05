@@ -393,6 +393,7 @@ class PodChatContext:
         from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME, _PrivateLiveAccessPlugin
         from hushh_mcp.one_adk.agui_factory import build_authenticated_agui
         from hushh_mcp.one_adk.pod_agui_lifetime import PodTimedADKAgent
+        from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 
         head, memory, prepare = await self._prepare_text_head(options)
         agent = build_authenticated_agui(
@@ -403,6 +404,7 @@ class PodChatContext:
             agent_class=PodTimedADKAgent,
             max_concurrent_executions=1,
             memory_service=memory,
+            artifact_service=PodEncryptedArtifactService(owner_id=self.owner),
             plugins=[_PrivateLiveAccessPlugin(self.require_access)],
         )
         agent.configure_pod_turn(
