@@ -121,6 +121,13 @@ const PortfolioReviewView = dynamic(
   },
 );
 
+// Only transport failures are safe to reattach. Protocol, authorization and
+// terminal import errors must still be surfaced to the user.
+function isRecoverableImportConnectionError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /network connection was lost|connection was interrupted|connection issue|failed to fetch|network error|stream error|stream ended without terminal event/i.test(message);
+}
+
 export type FlowState =
   | "checking"
   | "import_required"
@@ -775,6 +782,35 @@ export function KaiFlow({
   const resumeImportStreamInFlightRef = useRef(false);
   const importStartInFlightRef = useRef(false);
   const userRequestedImportCancelRef = useRef(false);
+  const [importResumeGeneration, setImportResumeGeneration] = useState(0);
+  const importReconnectAttemptsRef = useRef(0);
+  const importReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleImportReconnect = useCallback(() => {
+    if (importReconnectTimerRef.current || document.visibilityState === "hidden" || !navigator.onLine) return;
+    if (importReconnectAttemptsRef.current >= 3) return;
+    importReconnectAttemptsRef.current += 1;
+    importReconnectTimerRef.current = setTimeout(() => {
+      importReconnectTimerRef.current = null;
+      setImportResumeGeneration((generation) => generation + 1);
+    }, 1000 * importReconnectAttemptsRef.current);
+  }, []);
+
+  useEffect(() => {
+    const resume = () => {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      if (loadImportBackgroundSnapshot(userId)?.status !== "running") return;
+      importReconnectAttemptsRef.current = 0;
+      scheduleImportReconnect();
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+      if (importReconnectTimerRef.current) clearTimeout(importReconnectTimerRef.current);
+      importReconnectTimerRef.current = null;
+    };
+  }, [scheduleImportReconnect, userId]);
   const setBusyOperation = useKaiSession((s) => s.setBusyOperation);
 
   useEffect(() => {
@@ -1200,6 +1236,7 @@ export function KaiFlow({
           cursor: snapshot.latestCursor,
           signal: controller.signal,
         });
+        window.clearTimeout(deadline);
         if (!ownsResume()) return;
           controller.signal.throwIfAborted();
         if (!response.ok) {
@@ -1465,10 +1502,11 @@ export function KaiFlow({
           {
             signal: controller.signal,
             idleTimeoutMs: KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS,
+            pauseIdleTimeoutWhenHidden: true,
             requireTerminal: true,
           },
         );
-      } catch {
+      } catch (error) {
         if (
           !ownsResume() ||
           userRequestedImportCancelRef.current ||
@@ -1476,6 +1514,10 @@ export function KaiFlow({
           terminalReceived ||
           stateRef.current === "reviewing"
         ) return;
+        if (isRecoverableImportConnectionError(error) && importReconnectAttemptsRef.current < 3) {
+          scheduleImportReconnect();
+          return;
+        }
         setExtractionProgress(null);
         const message = "Couldn’t resume reading your statement. Try importing it again.";
         streamShadow = { ...streamShadow, stage: "error", errorMessage: message, statusMessage: message };
@@ -1494,7 +1536,7 @@ export function KaiFlow({
         }
       }
     })();
-  }, [effectiveVaultOwnerToken, mode, resetExtractionProgress, setBusyOperation, setState, userId]);
+  }, [effectiveVaultOwnerToken, importResumeGeneration, mode, resetExtractionProgress, scheduleImportReconnect, setBusyOperation, setState, userId]);
 
   const runDeferredPostSaveSync = useCallback(() => {
     if (!effectiveVaultOwnerToken || !vaultKey) return;
@@ -1874,6 +1916,7 @@ export function KaiFlow({
       let streamStallWarningShown = false;
       let streamStallAbortTriggered = false;
       let stallMonitorId: number | null = null;
+      let resetStallOnForeground: (() => void) | null = null;
       let importTaskId: string | null = null;
       const startedAt = new Date().toISOString();
       let streamShadow: StreamingState = createInitialStreamingState();
@@ -2046,6 +2089,7 @@ export function KaiFlow({
       }
       activeUploadAttemptRef.current = extractionEpoch;
       importStartInFlightRef.current = true;
+      importReconnectAttemptsRef.current = 0;
       const controller = new AbortController();
       abortControllerRef.current = controller;
       const isCurrentAttempt = () => extractionEpochRef.current === extractionEpoch && !controller.signal.aborted;
@@ -2451,6 +2495,10 @@ export function KaiFlow({
           return lines.filter(Boolean);
         };
 
+        resetStallOnForeground = () => {
+          if (document.visibilityState === "visible") lastStreamEventAt = Date.now();
+        };
+        document.addEventListener("visibilitychange", resetStallOnForeground);
         stallMonitorId = window.setInterval(() => {
           if (
             typeof document !== "undefined" &&
@@ -2824,6 +2872,7 @@ export function KaiFlow({
           {
             signal: controller.signal,
             idleTimeoutMs: KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS,
+            pauseIdleTimeoutWhenHidden: true,
             requireTerminal: true,
           },
         );
@@ -2975,17 +3024,15 @@ export function KaiFlow({
         }
 
         console.error("[KaiFlow] Import error:", err);
-        const rawErrorMessage =
-          err instanceof Error ? String(err.message || "") : String(err || "");
-        const isTransientNetworkLoss =
-          /network connection was lost|connection issue|failed to fetch|network error|stream error/i.test(
-            rawErrorMessage,
-          );
-        const safeError = isTransientNetworkLoss
-          ? "Connection was interrupted while importing. Reopen import to continue from where it stopped."
-          : err instanceof Error
-            ? sanitizeInvestorCopy(err.message, err.message)
-            : "We could not import your portfolio. Please try again.";
+        const isTransientNetworkLoss = isRecoverableImportConnectionError(err);
+        if (isTransientNetworkLoss) {
+          persistBackgroundSnapshot("running");
+          scheduleImportReconnect();
+          return;
+        }
+        const safeError = err instanceof Error
+          ? sanitizeInvestorCopy(err.message, err.message)
+          : "We could not import your portfolio. Please try again.";
         trackImportTerminalTelemetry("error");
         setError(safeError);
         toast.error(safeError);
@@ -3017,6 +3064,7 @@ export function KaiFlow({
         setState("importing");
       } finally {
         if (stallMonitorId !== null) window.clearInterval(stallMonitorId);
+        if (resetStallOnForeground) document.removeEventListener("visibilitychange", resetStallOnForeground);
         if (activeUploadAttemptRef.current === extractionEpoch && abortControllerRef.current === controller) {
           activeUploadAttemptRef.current = null;
           importStartInFlightRef.current = false;
@@ -3035,6 +3083,7 @@ export function KaiFlow({
       router,
       tokenExpiresAt,
       unlockVault,
+      scheduleImportReconnect,
       setBusyOperation,
       setState,
     ],

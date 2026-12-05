@@ -92,7 +92,7 @@ function FinanceSharingFixture() {
 
 const importReviewPositions = groupHoldingPositions([
   { client_id: "aapl", symbol: "AAPL", name: "Apple Inc.", quantity: 42, price: 229.14, market_value: 9623.88, cost_basis: 8405.46 },
-  { client_id: "vti", symbol: "VTI", name: "Vanguard Total Stock Market ETF", quantity: 36, price: 296.24, market_value: 10664.64, cost_basis: 9956.16 },
+  { client_id: "vti", symbol: "VTI", name: "Vanguard Total Stock Market ETF", quantity: 36, price: 29624.12, market_value: 1066468.32, cost_basis: 995616.16 },
 ]);
 const importReviewValue = importReviewPositions.reduce((total, row) => total + row.market_value, 0);
 

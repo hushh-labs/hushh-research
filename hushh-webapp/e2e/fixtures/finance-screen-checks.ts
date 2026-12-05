@@ -219,7 +219,25 @@ export function registerHoldingEntryChecks(mount: (page: Page, width?: number) =
         const container = element.parentElement!;
         return { scrollWidth: container.scrollWidth, clientWidth: container.clientWidth };
       });
-      expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+      if (width < 640) expect(scrollWidth).toBeGreaterThan(clientWidth);
+      else expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+      const cells = row.getByRole("cell");
+      for (const index of [1, 2, 3]) {
+        const lineCounts = await cells.nth(index).evaluate((cell) => {
+          const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+          const counts: number[] = [];
+          while (walker.nextNode()) {
+            if (!walker.currentNode.textContent?.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(walker.currentNode);
+            counts.push(range.getClientRects().length);
+          }
+          return counts;
+        });
+        expect(lineCounts.length).toBeGreaterThan(0);
+        expect(lineCounts.every(count => count === 1)).toBe(true);
+        expect(await cells.nth(index).evaluate(cell => cell.scrollWidth <= cell.clientWidth)).toBe(true);
+      }
 
       await trigger.click();
       const entries = page.getByRole("dialog", { name: "Manage entries" });

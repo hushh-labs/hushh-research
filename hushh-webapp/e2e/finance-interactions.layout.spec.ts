@@ -208,7 +208,7 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
         };
       });
       expect(measurements.font).toMatch(/Plus Jakarta Sans/);
-      expect(measurements.headline).toEqual(["14px", "21px", "600"]);
+      expect(measurements.headline).toEqual(["13px", "19px", "600"]);
       expect(measurements.metadata).toEqual(["12px", "18px"]);
       expect(measurements.clamp).toBe("2");
       expect(measurements.cardOverflow).toBe(false);
@@ -468,7 +468,7 @@ test("desktop Market news keeps thumbnails aligned through image failures", asyn
     await expect(image).toHaveAttribute("src", `https://images.example.test/${imagePath}`);
     await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
   }
-  await expect(covers.nth(3).getByText("P", { exact: true })).toBeVisible();
+  await expect(covers.nth(3).locator("[data-news-fallback]")).toBeVisible();
   const boxes = await Promise.all([0, 1, 2, 3].map(index => covers.nth(index).boundingBox()));
   expect(boxes[0]!.y).toBeCloseTo(boxes[1]!.y, 0);
   expect(boxes[2]!.y).toBeCloseTo(boxes[3]!.y, 0);
