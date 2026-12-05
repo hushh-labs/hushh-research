@@ -863,6 +863,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         return {
           backHref:
             circleParentHref ||
+            (originHref === ROUTES.ONE_FEED ? originHref : null) ||
             (returnToNearbyCheckIn
               ? isNearbyPrivateReturnToken(nearbyReturnToken)
                 ? buildNearbyCheckInResumeHref(nearbyReturnToken)

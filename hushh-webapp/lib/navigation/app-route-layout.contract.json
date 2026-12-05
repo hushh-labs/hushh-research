@@ -1228,6 +1228,30 @@
             "mode": "replace",
             "transitionMode": "contextual"
           }
+        },
+        {
+          "href": "/one/location?action=active-shares&from=%2Fone%2Ffeed",
+          "expected": {
+            "href": "/one/feed",
+            "mode": "replace",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/location?action=needs-review&from=%2Fone%2Ffeed",
+          "expected": {
+            "href": "/one/feed",
+            "mode": "replace",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/location?view=links&from=%2Fone%2Ffeed",
+          "expected": {
+            "href": "/one/feed",
+            "mode": "push",
+            "transitionMode": "full"
+          }
         }
       ],
       "kind": "parent",

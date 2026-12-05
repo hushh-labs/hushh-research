@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
+import { locationSharingFeedSummary } from "@/lib/feed/location-feed-presentation";
 import type { FeedItem } from "@/lib/services/feed-service";
 
 /**
@@ -51,7 +52,7 @@ describe("the owner's side of the exchange", () => {
         },
       }),
     );
-    expect(presented.label).toBe("Ankit asked to see your location for 30 min");
+    expect(presented.label).toBe("Ankit wants your location · 30 min");
   });
 
   it("says how much time it gave, not just that it approved", () => {
@@ -215,7 +216,7 @@ describe("the requester's side of the same exchange", () => {
 describe("rows written before any of this existed", () => {
   it("keeps the owner wording they were written for", () => {
     // No feed_audience marker and no duration: the old copy is still the true copy.
-    expect(presentFeedItem(item()).label).toBe("Ankit asked to see your location");
+    expect(presentFeedItem(item()).label).toBe("Ankit wants your location");
     // Migration 151 stopped forwarding the approval-born share row, so this
     // line is now the only report of that whole tap and has to say the share
     // started -- not merely that a request was answered.
@@ -223,6 +224,16 @@ describe("rows written before any of this existed", () => {
       presentFeedItem(item({ event_type: "location_access_approved" }))
         .label,
     ).toBe("You shared your location with Ankit");
+  });
+});
+
+describe("live sharing projection", () => {
+  it("keeps public links separate from people and gives each its useful destination", () => {
+    expect(locationSharingFeedSummary({ sharingPeopleCount: 2, publicLinkCount: 1, pendingRequestCount: 0, nextChangeAt: null })).toEqual({
+      title: "Sharing with 2 people", description: "1 active link", href: "/one/location?action=active-shares", linksHref: "/one/location?view=links",
+    });
+    expect(locationSharingFeedSummary({ sharingPeopleCount: 0, publicLinkCount: 1, pendingRequestCount: 0, nextChangeAt: null })?.href).toBe("/one/location?view=links");
+    expect(locationSharingFeedSummary({ sharingPeopleCount: 0, publicLinkCount: 0, pendingRequestCount: 0, nextChangeAt: null })).toBeNull();
   });
 });
 

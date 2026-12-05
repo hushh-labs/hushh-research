@@ -60,6 +60,12 @@ from hushh_mcp.services.feed_location_policy import (
     RECEIVED_GRANTS_FEED_SQL,
     with_cleared_feed_receipts,
 )
+from hushh_mcp.services.location_feed_summary import (
+    ACCESS_REQUESTS_STATE_SQL,
+    FEED_SUMMARY_SQL,
+    OWNER_GRANTS_STATE_SQL,
+    project_feed_summary,
+)
 from hushh_mcp.services.one_location_public_invite_url import (
     public_invite_bearer_token,
     public_invite_url,
@@ -9890,21 +9896,10 @@ class OneLocationAgentService:
             nearby_check_in_preferences = self.get_nearby_check_in_defaults(user_id=user_id)
             sos_voice_preference = self.get_sos_voice_preference(user_id=user_id)
         state_queries: list[tuple[str, str, dict[str, Any]]] = [
+            ("feed_summary", FEED_SUMMARY_SQL, {"user_id": user_id}),
             (
                 "owner_grants",
-                """
-                    SELECT
-                      g.*,
-                      r.display_name AS recipient_display_name,
-                      r.photo_url AS recipient_photo_url,
-                      r.custom_photo_url AS recipient_custom_photo_url,
-                      r.phone_number AS recipient_phone_number
-                    FROM one_location_share_grants g
-                    LEFT JOIN actor_identity_cache r ON r.user_id = g.recipient_user_id
-                    WHERE g.owner_user_id = :user_id
-                    ORDER BY g.created_at DESC
-                    LIMIT :source_limit
-                    """,
+                OWNER_GRANTS_STATE_SQL,
                 {"user_id": user_id, "source_limit": None if require_complete else 50},
             ),
             (
@@ -9914,41 +9909,7 @@ class OneLocationAgentService:
             ),
             (
                 "requests",
-                """
-                    SELECT
-                      req.*,
-                      requester.display_name AS requester_display_name,
-                      requester.photo_url AS requester_photo_url,
-                      requester.custom_photo_url AS requester_custom_photo_url,
-                      requester.phone_number AS requester_phone_number,
-                      owner.display_name AS owner_display_name,
-                      owner.photo_url AS owner_photo_url,
-                      owner.custom_photo_url AS owner_custom_photo_url,
-                      owner.phone_number AS owner_phone_number,
-                      extended.expires_at AS extends_grant_expires_at,
-                      (
-                        req.expires_at IS NULL
-                        AND req.referred_by_user_id IS NULL
-                        AND NOT EXISTS (
-                          SELECT 1 FROM one_location_referrals referral
-                          WHERE referral.request_id = req.id
-                        )
-                        AND NOT EXISTS (
-                          SELECT 1 FROM one_location_public_invite_submissions submission
-                          WHERE submission.request_id = req.id
-                        )
-                      ) AS legacy_direct_request
-                    FROM one_location_access_requests req
-                    LEFT JOIN actor_identity_cache requester ON requester.user_id = req.requester_user_id
-                    LEFT JOIN actor_identity_cache owner ON owner.user_id = req.owner_user_id
-                    -- The live share an extra-time ask is about. Joined here so both
-                    -- sides can render "3 more hours on top of the 45 minutes left"
-                    -- from the state they already load, with no per-row round trip.
-                    LEFT JOIN one_location_share_grants extended ON extended.id = req.extends_grant_id
-                    WHERE req.owner_user_id = :user_id OR req.requester_user_id = :user_id
-                    ORDER BY req.requested_at DESC
-                    LIMIT :source_limit
-                    """,
+                ACCESS_REQUESTS_STATE_SQL,
                 {"user_id": user_id, "source_limit": None if require_complete else 50},
             ),
             (
@@ -10131,7 +10092,11 @@ class OneLocationAgentService:
         _sections = self._run_batched_read_queries(
             state_queries,
             **({"require_complete": True} if require_complete else {}),
-            required_sections=frozenset() if consent_only else frozenset({"my_recipient_key"}),
+            required_sections=frozenset()
+            if consent_only
+            else frozenset(
+                {"my_recipient_key", "feed_summary", "owner_grants", "requests", "public_invites"}
+            ),
         )
         owner_grants = _sections.get("owner_grants", [])
         received_grants = _sections.get("received_grants", [])
@@ -10142,6 +10107,7 @@ class OneLocationAgentService:
         network_connections = _sections.get("network_connections", [])
         sms_contacts = _sections.get("sms_contacts", [])
         public_submissions = _sections.get("public_submissions", [])
+        feed_summary_rows = _sections.get("feed_summary", [])
         # Retained grants, requests and SMS rows are not account lifecycle authority.
         if not consent_only:
             peer_sections = [
@@ -10154,6 +10120,7 @@ class OneLocationAgentService:
                 (sms_contacts, "contact_user_id"),
                 (public_submissions, "owner_user_id"),
                 (public_submissions, "matched_user_id"),
+                (feed_summary_rows, "peer_id"),
             ]
             peer_ids = {
                 str(row[key])
@@ -10197,8 +10164,21 @@ class OneLocationAgentService:
                 "keyRegisteredAt": _iso(_mrk.get("key_created_at")),
             }
 
+        request_payloads = [payload for row in requests if (payload := self._request_payload(row))]
         return {
             "recipients": recipients,
+            **(
+                {
+                    "feedSummary": project_feed_summary(
+                        feed_summary_rows,
+                        active_ids,
+                        pending_requests=request_payloads,
+                        owner_id=user_id,
+                    )
+                }
+                if not consent_only
+                else {}
+            ),
             "circles": named_circles,
             "autoApprovePreference": auto_approve_preference,
             "nearbyCheckInPreferences": nearby_check_in_preferences,
@@ -10238,7 +10218,7 @@ class OneLocationAgentService:
                     )
                 )
             ],
-            "requests": [payload for row in requests if (payload := self._request_payload(row))],
+            "requests": request_payloads,
             "referrals": [payload for row in referrals if (payload := self._referral_payload(row))],
             "publicInvites": [
                 payload

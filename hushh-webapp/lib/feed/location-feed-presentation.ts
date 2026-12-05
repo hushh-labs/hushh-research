@@ -3,13 +3,25 @@ import { LocationAgentIcon, PeopleRowIcon } from "@/components/icons/agents";
 import { buildOneLocationNotificationHref, buildOneLocationWorkflowHref } from "@/lib/one-location/notifications";
 import type { FeedItem } from "@/lib/services/feed-service";
 import type { FeedItemPresentation } from "./feed-item-renderers";
+import type { OneLocationState } from "@/lib/one-location/types";
 
 type Context = { who: string; amount: string; requested: string; added: string };
 const text = (item: FeedItem, key: string) => typeof item.metadata[key] === "string" ? item.metadata[key] as string : "";
 
+export function locationSharingFeedSummary(summary: NonNullable<OneLocationState["feedSummary"]>) {
+  const { sharingPeopleCount: people, publicLinkCount: links } = summary;
+  if (people <= 0 && links <= 0) return null;
+  return {
+    title: people > 0 ? `Sharing with ${people} ${people === 1 ? "person" : "people"}` : `${links} active ${links === 1 ? "link" : "links"}`,
+    description: people > 0 && links > 0 ? `${links} active ${links === 1 ? "link" : "links"}` : "",
+    href: people > 0 ? "/one/location?action=active-shares" : "/one/location?view=links",
+    linksHref: people > 0 && links > 0 ? "/one/location?view=links" : null,
+  };
+}
+
 export function locationRequestFeedLine(who:string, hours:number|string|null|undefined, mode:string|null|undefined, extension:boolean):string {
   const amount = mode === "until_stopped" ? "until you stop" : formatLocationDurationLabel(hours);
-  if (!extension) return `${who} asked to see your location${amount ? mode === "until_stopped" ? ` ${amount}` : ` for ${amount}` : ""}`;
+  if (!extension) return `${who} wants your location${amount ? ` · ${amount}` : ""}`;
   const value=Number(hours);
   const extra = Number.isFinite(value) && value>0
     ? Number.isInteger(value) ? `${value} more ${value===1?"hour":"hours"}`
@@ -41,7 +53,7 @@ export function locationFeedPresentation(item: FeedItem, context: Context): Feed
   if (item.event_type === "circle_member_left") return circleResult(`${who} left ${circleName}`);
   if (item.event_type === "circle_membership_ended") return circleResult(`Your membership in ${circleName} ended`);
   if (item.event_type === "circle_deleted") return {...base,label:`${circleName} was deleted`};
-  if (["location_circle_member_invite_accepted","location_circle_code_joined"].includes(item.event_type)) return circleResult(`${who} joined ${circleName}`);
+  if (["location_circle_member_invite_accepted","location_circle_code_joined"].includes(item.event_type)) return circleResult(`${item.metadata.actor_is_self === true ? "You" : who} joined ${circleName}`);
   if (item.event_type === "circle_member_added") return circleResult(`${who} added you to ${circleName}`);
   if (item.event_type === "circle_invite_declined") return {...base,label:`${who} declined your invitation to ${circleName}`};
   if (item.event_type === "circle_invite_cancelled") return {...base,label:`Invitation to ${circleName} withdrawn`};

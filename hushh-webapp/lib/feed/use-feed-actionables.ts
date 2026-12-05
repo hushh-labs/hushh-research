@@ -1,6 +1,6 @@
 "use client";
 
-import { locationRequestFeedLine } from "./location-feed-presentation";
+import { locationFeedActionables } from "./location-feed-actionables";
 import { ownerConsentRequestActionable } from "./feed-owner-consent-actionable";
 export { ownerConsentRequestActionable } from "./feed-owner-consent-actionable";
 
@@ -39,7 +39,7 @@ import {
 } from "@/components/icons/agents";
 
 import { listConsentTaskPages } from "@/lib/services/consent-task-pages";
-import { isIncomingLocationRequestActionable, isActiveSmsEmergencyGrant, isSmsEmergencyGrant } from "./feed-task-projections";
+import { isActiveSmsEmergencyGrant, isSmsEmergencyGrant } from "./feed-task-projections";
 export { isIncomingLocationRequestActionable, isActiveSmsEmergencyGrant, isSmsEmergencyGrant } from "./feed-task-projections";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
@@ -134,7 +134,6 @@ import { OneLocationService } from "@/lib/one-location/service";
 import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 import { isAndroid } from "@/lib/capacitor/platform";
 import type {
-  OneLocationAccessRequest,
   OneLocationCircleMemberInvite,
   OneLocationGrant,
 } from "@/lib/one-location/types";
@@ -252,6 +251,8 @@ export interface FeedActionable {
    * Soul alert) render with prominent red styling and sort above everything else.
    */
   emphasis?: "emergency";
+  /** Current state, without an invented event timestamp; never dismissable history. */
+  liveState?: boolean;
 }
 
 export interface UseFeedActionablesResult {
@@ -953,9 +954,22 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
   // returns fresh every render) so the memo below depends on the actual data
   // + the stable refresh callbacks, not the changing wrapper identity.
   const locationRequests = locationEnabled ? locationResource.data?.requests : undefined;
+  const locationFeedSummary = locationEnabled ? locationResource.data?.feedSummary : undefined;
   const receivedGrants = locationEnabled ? locationResource.data?.receivedGrants : undefined;
   const circleMemberInvites = locationEnabled ? locationResource.data?.circleMemberInvites : undefined;
   const locationRefresh = locationResource.refresh;
+  useEffect(() => {
+    const next = Date.parse(locationFeedSummary?.nextChangeAt || "");
+    if (!locationEnabled || !Number.isFinite(next)) return;
+    // One timer for the entire projection. Reconcile with the server rather
+    // than changing access or inferring emergency status on a device clock.
+    const timer = window.setTimeout(() => {
+      if (!userId) return;
+      OneLocationStateResource.invalidate(userId);
+      void locationRefresh({ force: true });
+    }, Math.min(2_147_483_647, Math.max(1_000, next - Date.now() + 250)));
+    return () => window.clearTimeout(timer);
+  }, [locationEnabled, locationFeedSummary?.nextChangeAt, locationRefresh, userId]);
   const connectionRequests = connectionsResource.data;
   const connectionsRefresh = connectionsResource.refresh;
   const consentItems = consentListResource.data?.items;
@@ -2037,53 +2051,10 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
       });
     }
 
-    // Location access requests — inline Approve / Deny. Only requests the
-    // viewer owns (and did not send) are actionable; outgoing requests must not
-    // surface here as a self-addressed "wants to see your location" card.
-    //
-    // Approve grants exactly what was asked for. It used to send a flat
-    // durationHours: 1, so answering a four-hour ask from here handed out one
-    // hour -- and the card never said what had been asked, so the owner had no
-    // way to notice.
-    const pendingLocation = (locationRequests ?? []).filter(
-      (request: OneLocationAccessRequest) =>
-        isIncomingLocationRequestActionable(request, userId),
-    );
-    for (const request of pendingLocation) {
-      const label = request.requesterDisplayName?.trim() || "Someone";
-      items.push({
-        id: `location:${request.id}`,
-        operationKey: `location-request:${request.id}`,
-        todo: {
-          source: "location", title: `Review ${label}'s location request`,
-          href: buildOneLocationWorkflowHref({ requestId: request.id }),
-        },
-        sourceLabel: "Location",
-        scopeId: "location", icon: LocationAgentIcon,
-        iconTone: "capability",
-        person:
-          label !== "Someone"
-            ? {
-                displayName: label,
-                userId: request.requesterUserId,
-                photoUrl: request.requesterPhotoUrl ?? null,
-              }
-            : null,
-        title: locationRequestFeedLine(label, request.requestedDurationHours,request.requestedDurationMode,Boolean(request.extendsGrantId || request.isExtension)),
-        onSelect: () => navigate(buildOneLocationWorkflowHref({ requestId: request.id })),
-        phoneActions: [{
-          key: "review", label: "Review", tone: "primary",
-          run: () => navigate(buildOneLocationWorkflowHref({ requestId: request.id })),
-        }],
-        // Names the amount, and says when it is extra time on a live share.
-        description: "",
-        actions: [{ key: "review", label: "Review", tone: "primary", run: () => navigate(buildOneLocationWorkflowHref({ requestId: request.id })) }],
-        sortAt:
-          toTimestamp(request.requestedAt) ||
-          firstSeenAt(`location:${request.id}`),
-        displayTimestamp: toDisplayTimestamp(request.requestedAt),
-      });
-    }
+    items.push(...locationFeedActionables({
+      userId, requests: locationRequests, summary: locationFeedSummary,
+      allPending, navigate, firstSeenAt,
+    }));
 
     // Circle invitations open their exact review; Feed never joins a Circle. The state read already
     // scopes these to incoming + pending, but re-filter so a widened server
@@ -2436,6 +2407,8 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
     bankReconnects,
     firstSeenAt,
     locationRequests,
+    locationFeedSummary,
+    allPending,
     receivedGrants,
     receivedOverflowItems,
     sentPayments,

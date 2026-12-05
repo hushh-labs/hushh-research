@@ -1008,7 +1008,7 @@ function FeedPageSession({
   const dayGroups = useMemo(() => {
     const timeline = [
       ...historyItems.map(item=>({kind:"history" as const,item,created_at:feedItemPresentationTime(item)})),
-      ...currentActionables.filter(item=>item.emphasis!=="emergency"&&!item.smsEmergency).map(item=>({kind:"action" as const,item,created_at:item.displayTimestamp ? new Date(item.displayTimestamp).toISOString() : ""})),
+      ...currentActionables.filter(item=>item.emphasis!=="emergency"&&!item.smsEmergency&&!item.liveState).map(item=>({kind:"action" as const,item,created_at:item.displayTimestamp ? new Date(item.displayTimestamp).toISOString() : ""})),
     ].sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
     const groups:Array<{label:string;items:typeof timeline}>=[];
     for(const row of timeline){const label=dayLabel(row.created_at)||"Pending";const last=groups[groups.length-1];if(last?.label===label)last.items.push(row);else groups.push({label,items:[row]});}
@@ -1017,10 +1017,10 @@ function FeedPageSession({
   // Each live incident remains separate; ended incidents use dated source receipts.
   const allActionables = currentActionables;
   const serverLiveKeys = new Set(serverLive.map(item => item.activity_group_id || item.id));
-  const liveActionables = allActionables.filter(item => item.emphasis === "emergency" && !serverLiveKeys.has(item.operationKey || item.id)).filter(
+  const liveActionables = allActionables.filter(item => (item.emphasis === "emergency" || (!searchingActivity && item.liveState)) && !serverLiveKeys.has(item.operationKey || item.id)).filter(
     (item, index, entries) => entries.findIndex(candidate => (candidate.operationKey || candidate.id) === (item.operationKey || item.id)) === index,
   );
-  const liveOperations = new Set([...serverLiveKeys, ...liveActionables.map(item => item.operationKey || item.id)]);
+  const liveOperations = new Set([...serverLiveKeys, ...liveActionables.filter(item => item.emphasis === "emergency").map(item => item.operationKey || item.id)]);
   const regularActionables = allActionables.filter(
     (item) => item.emphasis !== "emergency" && !item.smsEmergency,
   ).filter((item, index, entries) => entries.findIndex(candidate => (candidate.operationKey || candidate.id) === (item.operationKey || item.id)) === index);

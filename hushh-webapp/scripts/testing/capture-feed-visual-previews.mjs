@@ -10,7 +10,9 @@ import { cases as journeyCases, escapeHtml as h, previewId, previewTime } from "
 
 import { policyPreviewCases } from "./feed-policy-preview-cases.mjs";
 import { locationPreviewCases } from "./location-feed-preview-cases.mjs";
-const cases = [...locationPreviewCases, ...journeyCases, ...policyPreviewCases];
+const requestedKeys = process.env.FEED_PREVIEW_KEYS?.split(",").filter(Boolean);
+const cases = [...locationPreviewCases, ...journeyCases, ...policyPreviewCases].filter(item => !requestedKeys || requestedKeys.includes(item.key));
+if (!cases.length) throw new Error("No design preview cases selected.");
 const root = process.cwd();
 if (!process.argv[2]) throw new Error("Provide an output directory for the design previews.");
 const output = path.resolve(process.argv[2]);
@@ -32,6 +34,7 @@ import { SettingsGroup, SettingsPresentationProvider } from "@/components/app-ui
 import { FeedActionableRow } from "@/components/feed/feed-actionable-row";
 import { FeedRow } from "@/components/feed/feed-row";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
+import { locationSharingFeedSummary } from "@/lib/feed/location-feed-presentation";
 import type { FeedItem } from "@/lib/services/feed-service";
 import { FinanceAgentIcon, KycAgentIcon, LocationAgentIcon } from "@/components/icons/agents";
 import { productFontStyle } from "../../e2e/fixtures/product-font";
@@ -59,28 +62,36 @@ it("renders deterministic Feed and detail design previews", () => {
     const Icon = item.section === "Location" ? LocationAgentIcon : item.section === "Finance" ? FinanceAgentIcon : KycAgentIcon;
     const sourceItem = "feedItem" in item ? item.feedItem as FeedItem : null;
     const presented = sourceItem ? presentFeedItem(sourceItem) : null;
+    const summary = item.key.startsWith("location-sharing-") || item.key === "location-polish-after" ? locationSharingFeedSummary(item.metadata) : null;
     const destination = presented?.exactDestination && presented.href ? presented.href : sourceItem ? "/one/feed · selected recorded detail" : item.destination;
     const displayed = presented ? [presented.label, presented.description].filter(Boolean).join(" · ") : item.copy;
     const search = item.key.includes("-search-") || item.key === "16-statement-saved";
     const content = <SettingsPresentationProvider density="compact">
       {search ? <label className="mb-3 block px-2 text-sm">Search activity<input readOnly value="October" className="mt-1 w-full rounded-lg border bg-background px-3 py-2" /></label> : null}
       {item.key === "location-09-nearby" ? <p className="p-4 text-sm text-muted-foreground">No activity yet</p>
+      : item.key === "location-polish-before" ? <SettingsGroup title="Today" separatorInset>{[
+        ["location_share_created","Alex",{current_location_status:"active",duration_hours:1}],
+        ["location_share_created","Ankit",{current_location_status:"active",duration_hours:2}],
+        ["location_sms_contact_added","Alex",{}],
+        ["location_sms_contact_added","Ankit",{}],
+        ["location_share_expired","Ankit",{current_location_status:"expired"}],
+      ].map(([event,person,facts],index)=><FeedRow key={index} item={{id:String(index),source_domain:"location",event_type:String(event),actor_label:String(person),metadata:{feed_audience:"owner",counterpart_label:String(person),share_kind:"share",...facts},read:true,created_at:timestamp}} onOpen={()=>{}} />)}</SettingsGroup>
       : item.key === "location-00-mixed" ? <>
-        <SettingsGroup title="Live" separatorInset>{["Ankit", "Ankit"].map((person,index)=><FeedActionableRow key={index} item={{id:"incident-"+index,icon:LocationAgentIcon,sourceLabel:"Location",title:"Emergency alert from "+person,description:"",emphasis:"emergency",sortAt:1,displayTimestamp:Date.parse(timestamp)-index*60000,href:"#incident-"+index,actions:[]}} />)}</SettingsGroup>
-        <SettingsGroup title="Needs you" separatorInset>{[["Maya asked to see your location for 1 hour","Review"],["You sent a Check-In to 2 of 3 people","Review remaining"]].map(([title,label])=><FeedActionableRow key={title} item={{id:title,icon:LocationAgentIcon,sourceLabel:"Location",title,description:"",sortAt:1,actions:[{key:"review",label,tone:"primary",run:()=>{}}]}} />)}</SettingsGroup>
+        <SettingsGroup title="Live" separatorInset>{["Ankit", "Ankit"].map((person,index)=><FeedActionableRow key={index} item={{id:"incident-"+index,icon:LocationAgentIcon,sourceLabel:"Location",title:"Emergency alert from "+person,description:"",emphasis:"emergency",sortAt:1,displayTimestamp:Date.parse(timestamp)-index*60000,href:"#incident-"+index,actions:[]}} />)}<FeedActionableRow item={{id:"sharing",icon:LocationAgentIcon,sourceLabel:"Location",title:"Sharing with 2 people",description:"",liveState:true,sortAt:0,href:"/one/location?action=active-shares",actions:[]}} /></SettingsGroup>
+        <SettingsGroup title="Needs you" separatorInset><FeedActionableRow item={{id:"requests",icon:LocationAgentIcon,sourceLabel:"Location",title:"5 location requests",description:"",sortAt:1,actions:[{key:"review",label:"Review",tone:"primary",run:()=>{}}]}} /></SettingsGroup>
         <SettingsGroup title="Today" separatorInset><FeedRow item={{id:"ended",source_domain:"location",event_type:"location_share_revoked",actor_label:"Alex",metadata:{counterpart_label:"Alex",feed_audience:"owner",reason:"owner_revoke"},read:true,created_at:timestamp}} onOpen={()=>{}} /><FeedActionableRow item={{id:"finance",icon:FinanceAgentIcon,sourceLabel:"Finance",title:"Portfolio imported",description:"29 holdings",sortAt:1,actions:[]}} /></SettingsGroup>
       </>
       : item.key === "22-institution-return" ? <SettingsGroup title="Needs you"><p className="p-4 text-sm">No reconnection required</p></SettingsGroup>
-      : <SettingsGroup title={search ? "Search results" : item.action ? "Needs you" : "Activity"} separatorInset>
+      : <SettingsGroup title={summary ? "Live" : search ? "Search results" : item.action ? "Needs you" : "Activity"} separatorInset>
         {sourceItem ? <FeedRow item={sourceItem} openable onOpen={() => {}} /> : item.key === "17-analysis-saved" ? <FeedRow item={{
           id: "100", source_domain: "kai", event_type: "kai_analysis_saved", actor_label: null,
           metadata: { ticker: "AAPL", run_id: item.id }, read: false, created_at: timestamp,
         }} onOpen={() => {}} />
         : <FeedActionableRow item={{
-          id: item.id, icon: Icon, iconTone: "capability", sourceLabel: item.section === "Location" ? "Location" : undefined, title: item.copy,
-          description: "", href: "#detail", sortAt: Date.parse(timestamp),
-          displayTimestamp: Date.parse(timestamp),
-          actions: item.action ? [{ key: "open", label: item.action, tone: "primary", run: () => {} }] : [],
+          id: item.id, icon: Icon, iconTone: "capability", sourceLabel: item.section === "Location" ? "Location" : undefined, title: summary?.title || item.copy,
+          description: summary?.description || "", href: summary?.href || "#detail", sortAt: Date.parse(timestamp),
+          displayTimestamp: summary ? undefined : Date.parse(timestamp),
+          actions: summary?.linksHref ? [{ key: "links", label: "Links", tone: "ghost", run: () => {} }] : item.action ? [{ key: "open", label: item.action, tone: "primary", run: () => {} }] : [],
         }} />}
       </SettingsGroup>}
     </SettingsPresentationProvider>;
@@ -123,7 +134,7 @@ it("renders deterministic Feed and detail design previews", () => {
     const page = await browser.newPage({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, timezoneId: "UTC" });
     await page.route(/^https?:\/\//, async route => {
       const url = new URL(route.request().url());
-      if (url.origin === "https://feed-preview.invalid" && /^\/logos\/[a-z]+\.svg$/.test(url.pathname)) {
+      if (url.origin === "https://feed-preview.invalid" && /^\/(logos|feed)\/[a-z]+\.svg$/.test(url.pathname)) {
         return route.fulfill({ contentType: "image/svg+xml", body: await fs.readFile(path.join(root, "public", url.pathname)) });
       }
       return route.abort();

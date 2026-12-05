@@ -21,6 +21,12 @@ export function isFeedItemHidden(
   crmEnabled: boolean,
 ): boolean {
   const eventType = String(item.event_type);
+  if (item.source_domain === "location") {
+    if (eventType === "location_access_request" && ["requester", "recipient"].includes(String(item.metadata?.feed_audience))) return true;
+    if (["location_share_created", "location_access_approved", "location_share_duration_changed", "location_share_shortened"].includes(eventType)
+      && item.metadata?.feed_audience === "owner" && item.metadata?.current_location_status === "active"
+      && !["sos", "check_in", "pin"].includes(String(item.metadata?.share_kind))) return true;
+  }
   if (item.source_domain === "connections" && item.metadata?.actor_is_self === true) return true;
   // Mirrors the canonical backend admission policy for older cached pages.
   const rule = feedEventPolicy(eventType);
@@ -28,7 +34,7 @@ export function isFeedItemHidden(
   if (rule.operation_prefixes?.length && !rule.operation_prefixes.some(prefix => item.activity_group_id?.startsWith(prefix))) return true;
   for (const [field, values] of Object.entries(rule.metadata || {})) {
     const value = item.metadata?.[field];
-    if (typeof value !== "string" || !values.includes(value)) return true;
+    if ((typeof value !== "string" && typeof value !== "boolean") || !values.includes(String(value))) return true;
   }
   return (
     item.source_domain === "connected_systems" &&

@@ -2337,6 +2337,9 @@ class FourUserMemoryService(OneLocationAgentService):
 
     def _execute_many(self, sql: str, params: dict | None = None) -> list[dict]:
         params = params or {}
+        if sql.startswith("WITH confirmed AS ("):
+            # Query semantics are covered against PostgreSQL, not this workflow double.
+            return [{"kind": "links", "peer_id": None, "count": 0, "next_change_at": None}]
         if "account_user_ids" in params:
             return [
                 {"user_id": uid} for uid in params["account_user_ids"] if uid in self.identities
@@ -8740,6 +8743,30 @@ def test_the_owners_state_carries_the_link_back() -> None:
     ]
     assert len(invites) == 1
     assert invites[0]["publicUrl"] == created["publicUrl"]
+
+
+def test_feed_summary_uses_canonical_legacy_request_expiry_and_owner_direction() -> None:
+    service = FourUserMemoryService()
+    now = datetime.now(timezone.utc)
+    for suffix, age, owner, requester in (
+        ("expired", 25, "user_a", "user_b"),
+        ("pending", 1, "user_a", "user_b"),
+        ("outgoing", 1, "user_b", "user_a"),
+    ):
+        request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "qa-feed-" + suffix))
+        service.requests[request_id] = {
+            "id": request_id,
+            "owner_user_id": owner,
+            "requester_user_id": requester,
+            "status": "pending",
+            "requested_at": now - timedelta(hours=age),
+            "expires_at": None,
+            "referred_by_user_id": None,
+        }
+    state = service.list_state(user_id="user_a")
+    assert state["feedSummary"]["pendingRequestCount"] == 1
+    assert state["feedSummary"]["nextChangeAt"]
+    assert sum(request["status"] == "expired" for request in state["requests"]) == 1
 
 
 def test_state_never_reports_an_absent_receiving_key_when_its_read_fails() -> None:

@@ -28,13 +28,14 @@ function source(relativePath: string): string {
 }
 
 describe("Feed Location review", () => {
-  const feed = source("lib/feed/use-feed-actionables.ts");
+  const feed = source("lib/feed/use-feed-actionables.ts") + source("lib/feed/location-feed-actionables.ts");
   it("opens exact review without approving or declining from the Feed", () => {
     expect(feed).not.toMatch(/OneLocationService\.approveRequest\(/);
     expect(feed).not.toMatch(/OneLocationService\.denyRequest\(/);
     expect(feed).not.toMatch(/OneLocationService\.acceptNamedCircleMemberInvite\(/);
     expect(feed).toContain("buildOneLocationWorkflowHref({ requestId: request.id })");
     expect(feed).toContain("locationRequestFeedLine(label");
+    expect(source("lib/feed/use-feed-actionables.ts")).toContain("items.push(...locationFeedActionables(");
   });
 });
 

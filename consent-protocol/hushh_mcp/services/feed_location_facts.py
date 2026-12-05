@@ -71,6 +71,9 @@ def location_facts(has: Any, columns: Any, uuid_sql: Any, *, historical: bool):
             )
         patches.append("jsonb_strip_nulls(jsonb_build_object(" + ",".join(fields) + "))")
     if has_requests and not historical:
+        patches.append(
+            "jsonb_build_object('pending_location_queue',COALESCE(flr.owner_user_id=f.user_id AND to_jsonb(flr)->>'status'='pending' AND ((to_jsonb(flr)->>'expires_at') IS NULL OR (to_jsonb(flr)->>'expires_at')::timestamptz>clock_timestamp()),FALSE))"
+        )
         required["location_access_request"] = (
             "flr.id IS NULL OR (COALESCE(to_jsonb(flr)->>'status','pending')<>'expired' AND NOT(COALESCE(to_jsonb(flr)->>'status','pending')='pending' AND COALESCE((to_jsonb(flr)->>'expires_at')::timestamptz<=clock_timestamp(),FALSE)))"
         )
@@ -108,7 +111,14 @@ def location_facts(has: Any, columns: Any, uuid_sql: Any, *, historical: bool):
           'reason',CASE WHEN recorded_location.metadata->>'reason' IN('owner_revoke','recipient_revoke','owner_shorten','recipient_shorten','expired','circle_membership_ended','circle_deleted','connection_disconnected') THEN recorded_location.metadata->>'reason' END,
           'approval_mode',CASE WHEN recorded_location.metadata->>'approval_mode' IN('automatic','manual') THEN recorded_location.metadata->>'approval_mode' END,
           'added_duration_hours',CASE WHEN jsonb_typeof(recorded_location.metadata->'added_duration_hours') IN('number','string') THEN left(recorded_location.metadata->>'added_duration_hours',32) END))""")
-    source_kinds = ["to_jsonb(" + alias + ")->'metadata'->>'share_kind'" for alias in grants]
+    source_kinds = [
+        "COALESCE(NULLIF(to_jsonb("
+        + alias
+        + ")->'metadata'->>'share_kind',''),CASE WHEN to_jsonb("
+        + alias
+        + ")->'metadata'->>'reason'='sos_panic' THEN 'sos' END)"
+        for alias in grants
+    ]
     known_kind = (
         "COALESCE("
         + ",".join(
@@ -186,8 +196,91 @@ def location_facts(has: Any, columns: Any, uuid_sql: Any, *, historical: bool):
         required["circle_member_added"] += (
             " AND NOT EXISTS (SELECT 1 FROM feed_event_counterparts self_add WHERE self_add.feed_event_id=f.id AND self_add.counterpart_user_id=f.user_id)"
         )
+    if not historical:
+        required = _browse_requirements(has, columns, grants, known_kind, required)
     return joins, patches, required
 
 
 def _history_grant_expr(alias, uuid_sql):
     return f"COALESCE({uuid_sql(f'{alias}.source_row_id')}::text,{uuid_sql(f"{alias}.metadata->>'recorded_grant_id'")}::text,{uuid_sql(f"{alias}.metadata->>'grant_id'")}::text,{uuid_sql(f"split_part({alias}.source_row_id,':',1)")}::text)"
+
+
+def _browse_requirements(has, columns, grants, known_kind, source_required):
+    """Current browse constraints; immutable receipts remain available to search."""
+    required = dict(source_required)
+    has_requests = has("one_location_access_requests")
+    if has("one_location_circles"):
+        # Compare canonical UUID text rather than interpolating a cast expression.
+        # Malformed or missing IDs cannot match any Circle.
+        quiet_circle = """NOT EXISTS(SELECT 1 FROM one_location_circles quiet
+          WHERE quiet.id::text=lower(f.metadata->>'circle_id')
+            AND quiet.is_system AND quiet.system_kind IN ('sms','trusted'))"""
+        for event in (
+            "circle_member_added",
+            "location_circle_code_joined",
+            "location_circle_member_invite_accepted",
+        ):
+            required[event] = "(" + required.get(event, "TRUE") + ") AND " + quiet_circle
+    # Browse is a current relationship projection. Search still reads the
+    # original owner-bound receipts, including these deliberately quiet steps.
+    incoming = "FALSE"
+    if has_requests:
+        incoming = "flr.owner_user_id=f.user_id AND to_jsonb(flr)->>'status'='pending' AND ((to_jsonb(flr)->>'expires_at') IS NULL OR (to_jsonb(flr)->>'expires_at')::timestamptz>clock_timestamp())"
+    required["location_access_request"] = (
+        "(" + required["location_access_request"] + ") AND (" + incoming + ")"
+    )
+    if grants:
+        owner = "COALESCE(" + ",".join(alias + ".owner_user_id" for alias in grants) + ")"
+        state = "COALESCE(" + ",".join(grant_status_sql(alias) for alias in grants) + ")"
+        ordinary = "COALESCE(" + known_kind + ",'share') NOT IN ('sos','check_in','pin')"
+        for event in (
+            "location_share_created",
+            "location_access_approved",
+            "location_share_duration_changed",
+            "location_share_shortened",
+        ):
+            required[event] = (
+                "("
+                + required.get(event, "TRUE")
+                + ") AND NOT COALESCE(("
+                + owner
+                + "=f.user_id AND "
+                + state
+                + "='active' AND "
+                + ordinary
+                + "),FALSE)"
+            )
+        # A renewal replaces the old current summary only for the same
+        # verified direction/person/lane. Distinct incidents remain separate.
+        if has("one_location_envelopes") and {
+            "status",
+            "metadata",
+            "expires_at",
+            "duration_mode",
+            "latest_envelope_id",
+            "created_at",
+        } <= columns.get("one_location_share_grants", set()):
+            # An expiry can be superseded only by this exact source grant's
+            # newer published relationship. A missing flg never qualifies.
+            renewed = """EXISTS(SELECT 1 FROM one_location_share_grants live
+              JOIN one_location_envelopes publication ON publication.id=live.latest_envelope_id
+                AND publication.grant_id=live.id AND publication.owner_user_id=live.owner_user_id
+                AND publication.recipient_user_id=live.recipient_user_id
+              WHERE live.owner_user_id=flg.owner_user_id AND live.recipient_user_id=flg.recipient_user_id
+                AND live.id<>flg.id AND live.created_at>flg.created_at AND live.status='active'
+                AND ((live.expires_at IS NULL AND live.duration_mode='until_stopped')
+                  OR live.expires_at>clock_timestamp())
+                AND COALESCE(live.metadata->>'share_kind','share') NOT IN ('sos','check_in','pin')
+                AND COALESCE(live.metadata->>'reason','')<>'sos_panic'
+                AND (NULLIF(live.metadata->>'starts_at','') IS NULL
+                  OR (live.metadata->>'starts_at')::timestamptz<=clock_timestamp()))"""
+            required["location_share_expired"] = (
+                "("
+                + required["location_share_expired"]
+                + ") AND NOT ("
+                + ordinary
+                + " AND "
+                + renewed
+                + ")"
+            )
+    return required
