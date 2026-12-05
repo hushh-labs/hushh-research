@@ -121,6 +121,7 @@ class WorkspaceDomainToolset(BaseToolset):
         super().__init__()
         self.provider = provider
         self._tools: tuple[BaseTool, ...] = tuple(_to_adk_tool(entry) for entry in tools)
+        self.declared_tools: tuple[BaseTool, ...] = self._tools
         self.declared_names: tuple[str, ...] = tuple(
             name for name in (_tool_name(tool) for tool in self._tools) if name
         )
