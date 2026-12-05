@@ -53,6 +53,7 @@ type CachedMarkdownMemory = {
   markdown: string;
   identityMarkdown?: string;
   soulMarkdown?: string;
+  styleMarkdown?: string;
   updatedAt: string | null;
   dataVersion?: number;
   persisted: boolean;
@@ -209,12 +210,13 @@ function record(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function readStoredDocument(data: unknown): { markdown: string; identityMarkdown: string; soulMarkdown: string; verbatimMarkdown: boolean; updatedAt: string | null; kycIntakeCompletedAt: string | null; sourceSummaries: SourceSummaries; deletedFactLabels: string[]; pwmClaims: PwmClaims; chatMemoryCheckpoint: ChatMemoryCheckpoint } | null {
+function readStoredDocument(data: unknown): { markdown: string; identityMarkdown: string; soulMarkdown: string; styleMarkdown: string; verbatimMarkdown: boolean; updatedAt: string | null; kycIntakeCompletedAt: string | null; sourceSummaries: SourceSummaries; deletedFactLabels: string[]; pwmClaims: PwmClaims; chatMemoryCheckpoint: ChatMemoryCheckpoint } | null {
   const root = record(data);
   const hasAnyMarkdown =
     typeof root.markdown === "string" ||
     typeof root.identity_markdown === "string" ||
-    typeof root.soul_markdown === "string";
+    typeof root.soul_markdown === "string" ||
+    typeof root.style_markdown === "string";
   if (!hasAnyMarkdown) {
     if (Object.keys(root).length) throw new Error("memory.md document is invalid.");
     return null;
@@ -229,10 +231,14 @@ function readStoredDocument(data: unknown): { markdown: string; identityMarkdown
   const soulMarkdown = typeof root.soul_markdown === "string"
     ? omitCredentialsFromMemory(root.soul_markdown)
     : "";
+  const styleMarkdown = typeof root.style_markdown === "string"
+    ? omitCredentialsFromMemory(root.style_markdown)
+    : "";
   return {
     markdown,
     identityMarkdown,
     soulMarkdown,
+    styleMarkdown,
     verbatimMarkdown,
     updatedAt: typeof root.updated_at === "string" ? root.updated_at : null,
     kycIntakeCompletedAt: typeof root._kyc_intake_completed_at === "string" ? root._kyc_intake_completed_at : null,
@@ -369,6 +375,7 @@ function cacheDocument(params: {
   markdown: string;
   identityMarkdown?: string;
   soulMarkdown?: string;
+  styleMarkdown?: string;
   updatedAt: string | null;
   dataVersion?: number;
   persisted: boolean;
@@ -386,6 +393,7 @@ function cacheDocument(params: {
     ...params,
     identityMarkdown: params.identityMarkdown !== undefined ? params.identityMarkdown : prior?.identityMarkdown,
     soulMarkdown: params.soulMarkdown !== undefined ? params.soulMarkdown : prior?.soulMarkdown,
+    styleMarkdown: params.styleMarkdown !== undefined ? params.styleMarkdown : prior?.styleMarkdown,
     verbatimMarkdown: params.verbatimMarkdown ?? prior?.verbatimMarkdown ?? false,
     deletedFactLabels: params.deletedFactLabels ?? prior?.deletedFactLabels ?? [],
     pwmClaims: params.pwmClaims ?? prior?.pwmClaims ?? {},
@@ -454,6 +462,7 @@ async function readMarkdownMemory(params: {
     markdown: pending.markdown,
     identityMarkdown: stored?.identityMarkdown ?? "",
     soulMarkdown: stored?.soulMarkdown ?? "",
+    styleMarkdown: stored?.styleMarkdown ?? "",
     verbatimMarkdown: stored?.verbatimMarkdown ?? false,
     sourceSummaries: pending.sourceSummaries,
     deletedFactLabels: stored?.deletedFactLabels ?? [],

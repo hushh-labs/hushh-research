@@ -32,6 +32,8 @@ type FilesToolbarProps = {
   selectMode?: boolean;
   canSelect?: boolean;
   onToggleSelectMode?: () => void;
+  /** Hide the inline search field when the parent pins search inside TopBarRouteExtension. */
+  hideSearch?: boolean;
 };
 export function FilesToolbar({
   folders,
@@ -52,6 +54,7 @@ export function FilesToolbar({
   selectMode = false,
   canSelect = false,
   onToggleSelectMode,
+  hideSearch = false,
 }: FilesToolbarProps) {
   return (
     <div className="space-y-2.5">
@@ -147,6 +150,7 @@ export function FilesToolbar({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+        {!hideSearch ? (
         <div className="relative min-w-0 basis-full sm:flex-1">
           <Search
             className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/75"
@@ -160,6 +164,7 @@ export function FilesToolbar({
             className="h-10 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-10 pr-4 text-[16px] shadow-none sm:text-[14px]"
           />
         </div>
+        ) : null}
         <div className="ms-auto flex shrink-0 items-center gap-1.5">
           <Button
             variant="ghost"

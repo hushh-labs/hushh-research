@@ -63,6 +63,10 @@ async def review_provider_action(
 def gemini_before_tool(control: BrowserControl, processing: BrowserModelProcessing):
     async def before_tool(tool, args, tool_context):
         await control.require_model_observation()
+        if getattr(tool, "description", "") == "Tool not found":
+            # Defer unknown / unimplemented verbs to ADK's native on_tool_error_callback
+            # (BrowserRecoveryPlugin) without recording a call admission.
+            return None
         if tool.name == "use_saved_website_login" and tool_context.tool_confirmation is not None:
             # SDK resumption acknowledges this exact settled private operation.
             # Keep the ordinary call-ID replay gate for every executable hand.

@@ -676,16 +676,22 @@ async def run_memory_review(
     sink = sink_type(known_ids=frozenset(str(f["memory_id"]) for f in facts))
 
     from google.adk.agents.run_config import RunConfig, StreamingMode  # noqa: PLC0415
+    from google.adk.apps import App  # noqa: PLC0415
     from google.adk.runners import Runner  # noqa: PLC0415
     from google.adk.sessions.in_memory_session_service import (  # noqa: PLC0415
         InMemorySessionService,
     )
     from google.genai import types as genai_types  # noqa: PLC0415
 
+    from hushh_mcp.hushh_adk.product_activity import product_activity_plugins  # noqa: PLC0415
+
     session_service = InMemorySessionService()
     runner = Runner(
-        app_name=REVIEW_APP_NAME,
-        agent=build_memory_review_agent(model=model, sink=sink),
+        app=App(
+            name=REVIEW_APP_NAME,
+            root_agent=build_memory_review_agent(model=model, sink=sink),
+            plugins=product_activity_plugins("agent_one"),
+        ),
         session_service=session_service,
         memory_service=None,
     )

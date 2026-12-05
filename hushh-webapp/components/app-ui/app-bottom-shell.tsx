@@ -246,12 +246,12 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
         }
         data-ambient-chrome-ignore
         data-bottom-chrome-progress-consumer=""
-        className={`pointer-events-none fixed inset-x-0 bottom-0 z-[118] ${BOTTOM_CHROME_INSET_CLASSNAME} pb-[max(0.75rem,var(--app-safe-area-bottom-effective))]`}
+        className={`pointer-events-none fixed inset-x-0 bottom-0 z-[118] ${BOTTOM_CHROME_INSET_CLASSNAME} pb-[max(0.5rem,var(--app-safe-area-bottom-effective))]`}
       >
         {/* The one column both bars fill. Neither bar sets its own width. */}
         <div
           data-bottom-shell-motion-stack
-          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1.5 transform-gpu will-change-transform [backface-visibility:hidden] [contain:layout_style] [[data-bottom-chrome-settling="true"]_&]:transition-transform [[data-bottom-chrome-settling="true"]_&]:duration-[220ms] [[data-bottom-chrome-settling="true"]_&]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
+          className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center gap-1 transform-gpu will-change-transform [backface-visibility:hidden] [contain:layout_style] [[data-bottom-chrome-settling="true"]_&]:transition-transform [[data-bottom-chrome-settling="true"]_&]:duration-[220ms] [[data-bottom-chrome-settling="true"]_&]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)] data-[shell-pointer-pressed=true]:[--bottom-chrome-progress:var(--bottom-shell-pressed-progress)]`}
           style={{
             transform: model.navigationHidden
               ? undefined
@@ -262,7 +262,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
             <div
               data-bottom-shell-agent-slot
               className="flex w-full justify-center"
-              style={agentBarMounted ? undefined : { minHeight: 52 }}
+              style={agentBarMounted ? undefined : { minHeight: 48 }}
             >
               {agentBarMounted ? <AgentDockVoiceBoundary><AgentBar layout="slot" /></AgentDockVoiceBoundary> : null}
             </div>

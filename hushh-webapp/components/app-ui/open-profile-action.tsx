@@ -26,6 +26,8 @@ export function OpenProfileAction({ avatarUrl, displayName }: {
     onFocus={requestProfilePanePrewarm}
     onPointerDown={(event) => {
       if (!isPrimarySidePanePointerDown(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
       lastPointerActivationRef.current = nowSidePaneTimestamp();
       appHaptic("light");
       requestProfilePaneOpen("tap", event.currentTarget);

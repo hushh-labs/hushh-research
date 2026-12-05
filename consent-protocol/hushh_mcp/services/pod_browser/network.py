@@ -222,24 +222,87 @@ class BrowserNetworkBroker:
 
     @staticmethod
     async def _read_response(response: httpcore.Response) -> BrowserResponse:
-        # Avoid decompression bombs. Large downloads need the separate Files
-        # streaming boundary, never this bounded frame bridge.
+        # Bounded streaming decompression (4 MiB hard ceiling on BOTH compressed
+        # and decompressed bytes) so modern gzip/deflate/brotli sites work while
+        # decompression bombs always fail closed with BROWSER_RESPONSE_TOO_LARGE.
+        import zlib
+
+        max_bytes = 4 * 1024 * 1024
         headers = tuple(
             (name.decode("ascii"), value.decode("latin1")) for name, value in response.headers
         )
-        if any(
-            name.lower() == "content-encoding" and value.lower() != "identity"
+        encodings = [
+            tok.strip().lower()
             for name, value in headers
-        ):
+            if name.lower() == "content-encoding"
+            for tok in value.split(",")
+            if tok.strip() and tok.strip().lower() != "identity"
+        ]
+        if len(encodings) > 1 or any(enc not in {"gzip", "deflate", "br"} for enc in encodings):
             raise BrowserRefused("BROWSER_RESPONSE_ENCODING_REFUSED")
+
+        encoding = encodings[0] if encodings else None
         parts: list[bytes] = []
-        size = 0
+        raw_size = 0
+        decoded_size = 0
+        zlib_obj = None
+        br_obj = None
+        if encoding == "gzip":
+            zlib_obj = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif encoding == "deflate":
+            zlib_obj = zlib.decompressobj(zlib.MAX_WBITS)
+        elif encoding == "br":
+            try:
+                import brotli  # type: ignore[import-not-found]
+
+                br_obj = brotli.Decompressor()
+            except Exception:
+                raise BrowserRefused("BROWSER_RESPONSE_ENCODING_REFUSED") from None
+
         async for chunk in response.aiter_stream():
-            size += len(chunk)
-            if size > 4 * 1024 * 1024:
+            raw_size += len(chunk)
+            if raw_size > max_bytes:
                 raise BrowserRefused("BROWSER_RESPONSE_TOO_LARGE")
-            parts.append(chunk)
-        return BrowserResponse(status=response.status, headers=headers, body=b"".join(parts))
+            if zlib_obj is not None:
+                try:
+                    out = zlib_obj.decompress(chunk, max_bytes - decoded_size + 1)
+                except zlib.error:
+                    raise BrowserRefused("BROWSER_RESPONSE_ENCODING_REFUSED") from None
+                decoded_size += len(out)
+                if decoded_size > max_bytes or zlib_obj.unconsumed_tail:
+                    raise BrowserRefused("BROWSER_RESPONSE_TOO_LARGE")
+                parts.append(out)
+            elif br_obj is not None:
+                try:
+                    out = br_obj.process(chunk, max_bytes - decoded_size + 1)
+                except Exception:
+                    raise BrowserRefused("BROWSER_RESPONSE_ENCODING_REFUSED") from None
+                decoded_size += len(out)
+                if decoded_size > max_bytes:
+                    raise BrowserRefused("BROWSER_RESPONSE_TOO_LARGE")
+                parts.append(out)
+            else:
+                decoded_size = raw_size
+                parts.append(chunk)
+
+        if zlib_obj is not None:
+            try:
+                tail = zlib_obj.flush(max_bytes - decoded_size + 1)
+            except zlib.error:
+                raise BrowserRefused("BROWSER_RESPONSE_ENCODING_REFUSED") from None
+            if decoded_size + len(tail) > max_bytes:
+                raise BrowserRefused("BROWSER_RESPONSE_TOO_LARGE")
+            if tail:
+                parts.append(tail)
+
+        body = b"".join(parts)
+        if encoding is not None:
+            headers = tuple(
+                (name, value)
+                for name, value in headers
+                if name.lower() not in {"content-encoding", "content-length"}
+            )
+        return BrowserResponse(status=response.status, headers=headers, body=body)
 
     async def fetch(self, request: BrowserRequest, *, credential_proof=None) -> BrowserResponse:
         self._validate(request)

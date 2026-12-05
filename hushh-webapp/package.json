@@ -1,6 +1,6 @@
 {
   "name": "hushh-webapp",
-  "version": "26.12.2",
+  "version": "26.12.3",
   "license": "Apache-2.0",
   "private": true,
   "scripts": {
@@ -252,11 +252,11 @@
     "firebase-admin": {
       "node-forge": "1.4.0"
     },
-    "dompurify": "3.4.17",
-    "fast-xml-parser": "5.12.0",
+    "dompurify": "3.5.0",
+    "fast-xml-parser": "5.12.1",
     "flatted": "3.4.2",
     "@capacitor/cli": {
-      "tar": "7.5.21"
+      "tar": "7.5.24"
     },
     "micromatch": {
       "picomatch": "2.3.2"
@@ -290,7 +290,7 @@
     "protobufjs": "7.6.5",
     "proto3-json-serializer": "3.0.5",
     "retry-request": "8.0.2",
-    "tar": "7.5.21",
+    "tar": "7.5.24",
     "teeny-request": "10.1.0",
     "typescript-eslint": "8.57.0",
     "yauzl": "3.2.1",
@@ -307,8 +307,14 @@
     },
     "rimraf": "6.1.4",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.7"
-    }
+      "minimatch": "^11.0.8"
+    },
+    "cross-spawn": "7.1.0",
+    "glob": {
+      ".": "14.0.6",
+      "minimatch": "11.0.8"
+    },
+    "websocket-driver": "0.8.2"
   },
   "engines": {
     "node": ">=22.12.0"

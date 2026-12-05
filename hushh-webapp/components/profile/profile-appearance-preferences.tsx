@@ -1,13 +1,16 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { Brain, ChevronDown } from "@/components/icons";
+import { useState, type ReactNode } from "react";
+import { Activity, Brain, ChevronDown } from "@/components/icons";
 import {
   ProfilePreferenceAccentIcon,
   ProfilePreferenceAppearanceIcon,
   ProfilePreferenceVoiceIcon,
 } from "./profile-pane-icons";
 import { ThemeToggleLean } from "@/components/theme-toggle";
+import { Switch } from "@/components/ui/switch";
+import { useSettings } from "@/lib/services/settings-service";
+import { morphyToast } from "@/lib/morphy-ux/morphy";
 import type { AppAccent } from "@/lib/theme/accent";
 import styles from "./profile-appearance-preferences.module.css";
 
@@ -68,6 +71,25 @@ export function ProfileAppearancePreferences({
   onGeminiClick,
   onVoiceClick,
 }: AppearancePreferencesProps) {
+  const [settings, updateSettings] = useSettings();
+  const [savingTrace, setSavingTrace] = useState(false);
+  const toggleAgentTrace = async (showAgentTrace: boolean) => {
+    if (savingTrace) return;
+    setSavingTrace(true);
+    const operation = updateSettings({ showAgentTrace });
+    void morphyToast.promise(operation, {
+      loading: "Saving…",
+      success: showAgentTrace ? "Reasoning and tools shown in Chat" : "Reasoning and tools hidden",
+      error: "Couldn’t save preference.",
+    });
+    try {
+      await operation;
+    } catch {
+      /* Action-bound toast owns transient failure feedback. */
+    } finally {
+      setSavingTrace(false);
+    }
+  };
   return (
     <section
       className={styles.root}
@@ -117,6 +139,25 @@ export function ProfileAppearancePreferences({
                 <option value="gold">Molten Gold</option>
               </select>
             </span>
+          </span>
+        </div>
+
+        <div className={styles.row}>
+          <span className={styles.icon}>
+            <Activity />
+          </span>
+          <RowCopy
+            title="Reasoning & tools"
+            description="Show thought process and tool activity in Chat."
+          />
+          <span className={styles.trailing}>
+            <Switch
+              size="ios"
+              aria-label="Reasoning and tools"
+              checked={settings?.showAgentTrace === true}
+              disabled={!settings || savingTrace}
+              onCheckedChange={(checked) => void toggleAgentTrace(checked)}
+            />
           </span>
         </div>
 

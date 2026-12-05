@@ -14,6 +14,7 @@ import { nativePrivacyCanInteract, nativePrivacyObservation } from "@/lib/capaci
 import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
 
 import { SessionExpiryRecovery } from "@/components/system/session-expiry-recovery";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { StaleCacheTimestamp } from "@/components/system/stale-cache-timestamp";
 import Link from "next/link";
 import {
@@ -44,7 +45,6 @@ import { ExternalLink, RefreshCcw, Search } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import {
   AppPageContentRegion,
-  AppPageHeaderRegion,
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
@@ -3883,9 +3883,9 @@ export function ConsentCenterPage() {
     <AppPageShell as="main" width="agent" headerContentSpacing="compact" fitContent data-consent-presentation="workspace">
       <div ref={nativeAnchor} hidden aria-hidden="true" />
       {nativePhase === "web" && !presentation.status.held && <>
-      <AppPageHeaderRegion className="space-y-[var(--page-header-section-gap)]">
+      <TopBarRouteExtension width="agent">
         <TopShellTabs tabSet={consentTabSet} />
-      </AppPageHeaderRegion>
+      </TopBarRouteExtension>
       <SettingsPresentationProvider density="compact">
         <AppPageContentRegion>
           <section data-testid="consent-manager-primary" className="min-h-0">

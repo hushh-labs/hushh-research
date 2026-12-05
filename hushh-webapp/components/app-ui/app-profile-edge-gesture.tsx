@@ -74,7 +74,7 @@ function hasBlockingOverlay(): boolean {
   // The chat history drawer and an open keyboard own the surface too.
   return Boolean(
     document.querySelector(
-      '[data-slot="dialog-content"][data-state="open"], [data-slot="sheet-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="command"], [data-agent-history-drawer-open="true"], html.kb-open',
+      '[data-slot="dialog-content"][data-state="open"], [data-slot="sheet-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="command"], [data-agent-history-drawer-open="true"], [data-agent-history-preview="true"], html.kb-open',
     ),
   );
 }

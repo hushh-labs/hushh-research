@@ -66,8 +66,10 @@ function renderActionButton(
   action: A2uiActionItem,
   onTrigger: (intent: string) => void,
   key: string,
+  options?: { uniformSize?: "compact" | "standard"; fullWidth?: boolean },
 ) {
-  const size = resolveStockButtonSize(action.density);
+  const size = options?.uniformSize ?? resolveStockButtonSize(action.density);
+  const symmetryClass = options?.fullWidth ? "h-9 min-h-9 w-full justify-center" : "h-9 min-h-9";
   if (action.variant === "primary" || (!action.variant && action.semanticRole === "action")) {
     return (
       <Button
@@ -77,6 +79,7 @@ function renderActionButton(
         variant="default"
         disabled={action.disabled}
         data-a2ui-intent={action.intent}
+        className={symmetryClass}
         onClick={() => onTrigger(action.intent)}
       >
         {action.label}
@@ -103,6 +106,7 @@ function renderActionButton(
       variant={stockVariant}
       disabled={action.disabled}
       data-a2ui-intent={action.intent}
+      className={symmetryClass}
       onClick={() => onTrigger(action.intent)}
     >
       {action.label}
@@ -326,24 +330,37 @@ export function renderA2uiInputPrimitive(
   ctx: A2uiInputContext,
 ): React.ReactNode | undefined {
   switch (node.component) {
-    case "ActionRow":
+    case "ActionRow": {
+      const isSymmetricPair = node.actions.length === 2;
       return (
         <div
           data-slot="a2ui-action-row"
+          data-symmetric-pair={isSymmetricPair ? "true" : undefined}
           className={cn(
-            "flex flex-wrap items-center gap-2 pt-1",
-            node.align === "end"
-              ? "justify-end"
-              : node.align === "between"
-                ? "justify-between"
-                : "justify-start",
+            "pt-1",
+            isSymmetricPair
+              ? "grid w-full grid-cols-2 items-center gap-2"
+              : cn(
+                  "flex flex-wrap items-center gap-2",
+                  node.align === "end"
+                    ? "justify-end"
+                    : node.align === "between"
+                      ? "justify-between"
+                      : "justify-start",
+                ),
           )}
         >
           {node.actions.map((action, index) =>
-            renderActionButton(action, ctx.triggerAction, action.id ?? `${action.intent}-${index}`),
+            renderActionButton(
+              action,
+              ctx.triggerAction,
+              action.id ?? `${action.intent}-${index}`,
+              { uniformSize: "standard", fullWidth: isSymmetricPair },
+            ),
           )}
         </div>
       );
+    }
     case "ButtonGroupRow":
       return (
         <ButtonGroup data-slot="a2ui-button-group-row" className="flex-wrap">

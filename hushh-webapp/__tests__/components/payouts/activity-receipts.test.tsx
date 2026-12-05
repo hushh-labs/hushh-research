@@ -111,8 +111,8 @@ describe("payout receipts", () => {
     expect(sheet).toHaveTextContent("Earned");
     expect(row(sheet, "March statements")).toHaveTextContent("3 of 3 files delivered");
     for (const [title, value] of [["Paid", "$10.00"], ["Hussh (3%)", "−$0.30"], ["Stripe fees", "−$0.59"],
-      ["Your earnings", "$9.11"], ["Hussh Coins", "911"], ["Buyer paid", receiptDateTime(at)],
-      ["Files delivered", receiptDateTime(at)], ["Hussh Coins credited", receiptDateTime(at)]]) {
+      ["Your earnings", "$9.11"], ["hussh Coins", "911"], ["Buyer paid", receiptDateTime(at)],
+      ["Files delivered", receiptDateTime(at)], ["hussh Coins credited", receiptDateTime(at)]]) {
       expect(row(sheet, title)).toHaveTextContent(value);
     }
     expect(within(sheet).queryByText("Refund")).toBeNull();
@@ -165,7 +165,7 @@ describe("payout receipts", () => {
     });
     const view = render(<PayoutReceiptSheet itemId={`reversal:${requestId}`} onOpenChange={vi.fn()} />);
     const sheet = await screen.findByRole("dialog", { name: "−$9.11" });
-    expect(row(sheet, "Hussh Coins removed")).toHaveTextContent("The buyer's payment was refunded, disputed or failed.");
+    expect(row(sheet, "hussh Coins removed")).toHaveTextContent("The buyer's payment was refunded, disputed or failed.");
     fireEvent.click(within(sheet).getByRole("button", { name: /^Earning/ }));
     expect(await screen.findByRole("dialog", { name: "$9.11" })).toBeVisible();
 

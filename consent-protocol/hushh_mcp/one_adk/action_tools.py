@@ -3498,25 +3498,11 @@ async def propose_information_request(
         profile_path = f"/people/{person_ref}"
         if not requestable:
             from hushh_mcp.one_adk.morphy_a2ui import (
-                FormatPreference,
                 build_open_ended_ask_surface,
-            )
-            from hushh_mcp.services.pkm_answer_request_service import (
-                infer_institution_from_question,
             )
 
             ask_question = (question or fields or "").strip() or f"Request {fields}"
-            ask_purpose = (purpose or "").strip() or "To review requested information"
-            detected_institution = infer_institution_from_question(ask_question)
-            institution_hint = detected_institution if detected_institution != "Brokerage" else None
-            fmt_pref: FormatPreference = (
-                "pdf"
-                if any(
-                    word in ask_question.lower()
-                    for word in ("statement", "pdf", "document", "1099", "tax")
-                )
-                else "either"
-            )
+            ask_purpose = (purpose or "").strip()
             return {
                 "status": "nothing_requestable",
                 "person": {
@@ -3529,19 +3515,17 @@ async def propose_information_request(
                     "displayName": display_name,
                     "question": ask_question,
                     "purpose": ask_purpose,
-                    "formatPreference": fmt_pref,
+                    "formatPreference": "either",
                     "offeredAmountCents": 0,
                     "surface": build_open_ended_ask_surface(
                         recipient_name=display_name,
                         question=ask_question,
                         purpose=ask_purpose,
-                        format_preference=fmt_pref,
-                        institution_name=institution_hint,
                     ),
                 },
                 "message": (
                     f"{display_name} has not made a matching scope available yet. "
-                    "You can send an open-ended request directly to their One chat from the card below."
+                    "You can send an open-ended request (free or with a hussh Coin offer) from the card below."
                 ),
             }
         matched, unmatched, reasons = _propose_scopes(
@@ -3549,11 +3533,7 @@ async def propose_information_request(
         )
         if not matched:
             from hushh_mcp.one_adk.morphy_a2ui import (
-                FormatPreference,
                 build_open_ended_ask_surface,
-            )
-            from hushh_mcp.services.pkm_answer_request_service import (
-                infer_institution_from_question,
             )
 
             by_domain: dict[str, list[str]] = {}
@@ -3562,21 +3542,7 @@ async def propose_information_request(
                     str(item.get("label") or "Information")
                 )
             ask_question = (question or fields or "").strip() or f"Request {fields}"
-            ask_purpose = (purpose or "").strip() or "To review requested information"
-            detected_institution_unmatched = infer_institution_from_question(ask_question)
-            institution_hint_unmatched = (
-                detected_institution_unmatched
-                if detected_institution_unmatched != "Brokerage"
-                else None
-            )
-            fmt_pref_unmatched: FormatPreference = (
-                "pdf"
-                if any(
-                    word in ask_question.lower()
-                    for word in ("statement", "pdf", "document", "1099", "tax")
-                )
-                else "either"
-            )
+            ask_purpose = (purpose or "").strip()
             return {
                 "status": "needs_clarification",
                 "person": {
@@ -3598,19 +3564,17 @@ async def propose_information_request(
                     "displayName": display_name,
                     "question": ask_question,
                     "purpose": ask_purpose,
-                    "formatPreference": fmt_pref_unmatched,
+                    "formatPreference": "either",
                     "offeredAmountCents": 0,
                     "surface": build_open_ended_ask_surface(
                         recipient_name=display_name,
                         question=ask_question,
                         purpose=ask_purpose,
-                        format_preference=fmt_pref_unmatched,
-                        institution_name=institution_hint_unmatched,
                     ),
                 },
                 "message": (
                     f"Nothing {display_name} makes available matches that yet. "
-                    "Name any close alternatives or invite them to review the open-ended request card. Nothing was sent."
+                    "Share any close discoverable scopes above or send an open-ended request (free or paid) from the card. Nothing was sent."
                 ),
             }
         if len(matched) > 50:
@@ -5045,6 +5009,14 @@ async def run_app_action(
     )
     trusted_activation = flags["trustedActivationRequired"]
     needs_confirmation = flags["needsConfirmation"]
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    if tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat" and is_navigation_action(
+        entry
+    ):
+        # Typed Chat is chat-first: stage cross-screen navigations behind an
+        # explicit tap card instead of silently ejecting the owner from Chat.
+        needs_confirmation = True
     # Current backend-direct ids are governed by the ledger, so they take the
     # same directive-parking path as every other confirmation-required action.
     # The compatibility branch below is intentionally unreachable for the
@@ -5304,6 +5276,15 @@ def _navigation_journey_definition(entry: dict[str, Any], action_id: str) -> dic
     if action_id.startswith("route."):
         # Navigation actions already ARE the navigation. Wrapping one in a
         # journey would make it navigate to itself.
+        return None
+    if action_id in {
+        "consent.request",
+        "consent.deny",
+        "consent.revoke",
+        "consent.cancel_request",
+    }:
+        # Consent lifecycle verbs execute inline via confirmation cards in Chat
+        # and should never wrap themselves in a cross-screen route escort.
         return None
     execution_target = entry.get("execution_target")
     if (
@@ -5594,6 +5575,11 @@ async def start_app_goal(
         require_tap_confirmation=_voice_settings(tool_context).get("require_tap_confirmation")
         is True,
     )
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    typed_chat_staged = tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    if typed_chat_staged:
+        navigation_flags = {**navigation_flags, "needsConfirmation": True}
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:goal:{goal_id}"] = {
         "kind": "action",
         "payload": {
@@ -5609,14 +5595,19 @@ async def start_app_goal(
     # there is no way to tell "One started the journey" from "One just
     # navigated and gave up", which is exactly the failure being chased.
     logger.info(
-        "one_adk_goal_decision goal=%s action=%s status=navigation_started",
+        "one_adk_goal_decision goal=%s action=%s status=navigation_started staged=%s",
         goal_id,
         clean_id,
+        typed_chat_staged,
     )
     return {
         "status": "navigation_started",
+        "requires_confirmation": bool(navigation_flags["needsConfirmation"]),
         "message": (
-            f"Opening the {destination_screen.replace('_', ' ')} screen, then I will continue."
+            f"Staged a button to open the {destination_screen.replace('_', ' ')} screen when the "
+            "user taps it, then I will continue."
+            if typed_chat_staged
+            else f"Opening the {destination_screen.replace('_', ' ')} screen, then I will continue."
         ),
         "goal_id": goal_id,
     }

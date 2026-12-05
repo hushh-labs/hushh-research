@@ -5,6 +5,7 @@ import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, par
 import { directLocationShareTerms, ownsLocationTranscript, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
 import { beginLocationChatSetup, consumeLocationChatSetup, getPendingLocationChatSetupId } from "@/lib/agent/location-chat-setup-handoff";
+import { consumePendingChatLaunch, subscribePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
 import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-check-in-availability";
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { calendarProposalReviewError, calendarProposalReviewExtras, legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
@@ -52,6 +53,8 @@ import {
   type ExplicitPkmSaveJobResult,
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
+import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary";
+import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import { useRotatingWakeMessage } from "@/components/app-ui/boot-surface";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
@@ -222,9 +225,12 @@ import {
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
+  SIDE_PANE_CLOSE_EVENT,
+  type SidePaneCloseDetail,
   isDuplicateSidePaneClick,
   isPrimarySidePanePointerDown,
   nowSidePaneTimestamp,
+  requestOtherSidePanesClose,
 } from "@/components/app-ui/side-pane-surface";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { loadPkmAgentLabContext } from "@/lib/profile/pkm-agent-lab-capture";
@@ -1218,9 +1224,12 @@ export function AgentChatWorkspace({
   const locationChatScreenActive = useRef(false);
   locationChatScreenActive.current = locationChatReviewEnabled && isCanonicalChatActive && isVaultUnlocked;
   const puppyLiveOnBuild = isPuppyLiveOnBuild();
+  // Start waking an existing returning user's microVM in parallel while they
+  // complete the Vault unlock step (fresh users without an active pod are
+  // skipped inside useChatAgentWake/shouldWakePod).
   const chatWake = useChatAgentWake(
     applicationOwnerId ?? null,
-    isCanonicalChatActive && isVaultUnlocked && !authLoading && !sessionVerificationRequired,
+    isCanonicalChatActive && !authLoading && !sessionVerificationRequired,
   );
   const [isTurnWaking, setIsTurnWaking] = useState(false);
   const [isQueueWarmingWait, setIsQueueWarmingWait] = useState(false);
@@ -1573,9 +1582,23 @@ export function AgentChatWorkspace({
       { open: isHistoryDrawerOpen, mode: drawerMode },
       { type: "set-open", open },
     );
+    if (next.open) {
+      requestOtherSidePanesClose("left");
+    }
     setIsHistoryDrawerOpen(next.open);
     setDrawerMode(next.mode);
   }, [drawerMode, isHistoryDrawerOpen]);
+  useEffect(() => {
+    const handleOtherSidePaneOpening = (event: Event) => {
+      const detail = (event as CustomEvent<SidePaneCloseDetail>).detail;
+      if (detail?.openingSide !== "right") return;
+      setIsHistoryDrawerOpen(false);
+    };
+    window.addEventListener(SIDE_PANE_CLOSE_EVENT, handleOtherSidePaneOpening);
+    return () => {
+      window.removeEventListener(SIDE_PANE_CLOSE_EVENT, handleOtherSidePaneOpening);
+    };
+  }, []);
   // Chat cards and History's footer use Profile's connector destination
   // without replacing the Chat workspace or its draft.
   const calendarChatRecoveryRef = useRef<() => void>(() => undefined);
@@ -1809,6 +1832,8 @@ export function AgentChatWorkspace({
   const planningCredentials = useMemo(() => applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
     ? { userId: applicationOwnerId, vaultKey, vaultOwnerToken } : null,
   [applicationOwnerId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
+  const [appSettings] = useSettings();
+  const showAgentTrace = appSettings?.showAgentTrace === true;
   const [pendingAppAction, setPendingAppAction] = useState<{
     anchorMessageId?: string;
     event: AgentChatToolEvent;
@@ -1818,7 +1843,7 @@ export function AgentChatWorkspace({
   const [appActionBusy, setAppActionBusy] = useState(false);
   const [pendingMcpReviews, setPendingMcpReviews] = useState<McpChatReview[]>([]);
   const [browserTasksRefresh, setBrowserTasksRefresh] = useState(0);
-  const [browserLaunchSignal] = useState(0);
+  const [browserLaunchSignal, setBrowserLaunchSignal] = useState(0);
   const [browserTaskAnchors, setBrowserTaskAnchors] = useState<Record<string, string>>({});
   const [appActionAnchorHost, setAppActionAnchorHost] = useState<HTMLDivElement | null>(null);
   const [specialistAnchorHost, setSpecialistAnchorHost] = useState<HTMLDivElement | null>(null);
@@ -2639,6 +2664,7 @@ export function AgentChatWorkspace({
     (isQueueWarmingWait ||
       isTurnWaking ||
       chatWake.isWaking ||
+      chatWake.isWarmingUp ||
       chatWake.livePresence === "waking");
   const rotatingWakeStatus = useRotatingWakeMessage(isAgentWaking);
 
@@ -2692,7 +2718,7 @@ export function AgentChatWorkspace({
     if (queuedPrompts.length > 0 && isQueueWarmingWait)
       return `${rotatingWakeStatus} · ${queuedPrompts.length} queued`;
     if (queuedPrompts.length > 0) return `${queuedPrompts.length} queued`;
-    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.livePresence === "waking")
+    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking")
       return rotatingWakeStatus;
     if (isChatLoading) return "Thinking";
     if (isStreaming) return "Streaming";
@@ -2703,6 +2729,7 @@ export function AgentChatWorkspace({
     activeActionRun,
     agentVoiceEnabled,
     chatWake.isWaking,
+    chatWake.isWarmingUp,
     chatWake.livePresence,
     isChatLoading,
     isQueueWarmingWait,
@@ -2727,7 +2754,7 @@ export function AgentChatWorkspace({
     if (isPuppySurface || authLoading || !applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken || !tokenIsFresh) {
       return null;
     }
-    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.livePresence === "waking") {
+    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking") {
       return null;
     }
     if (chatWake.livePresence === "gone") {
@@ -2745,6 +2772,7 @@ export function AgentChatWorkspace({
     applicationOwnerId,
     authLoading,
     chatWake.isWaking,
+    chatWake.isWarmingUp,
     chatWake.livePresence,
     isChatLoading,
     isPuppySurface,
@@ -4454,13 +4482,17 @@ export function AgentChatWorkspace({
           vaultOwnerToken: token,
           requestIds: [normalizedRequestId],
         });
-        if (cancelled) return;
+        if (cancelled) {
+          inlineConsentRequestIdsRef.current.delete(normalizedRequestId);
+          return;
+        }
         const item = result.items
           .map(pendingConsentLookupItemToCardItem)
           .find((candidate): candidate is SpecialistPendingConsentRequestItem =>
             Boolean(candidate),
           );
         if (!item) {
+          inlineConsentRequestIdsRef.current.delete(normalizedRequestId);
           return;
         }
 
@@ -7501,7 +7533,6 @@ export function AgentChatWorkspace({
       }
       updateMessage(assistantMessageId, message => ({ ...message, locationChatProposal: proposal,
         locationComposerProposal: Boolean(options.directLocationComposer) }));
-      if (!options.directLocationComposer && conversationIdRef.current === turnConversationId) openLiveNearbyCheckIn(proposal);
     };
     const updateTurnConversationId = (nextId: string) => {
       if (activeSessionBinding) {
@@ -8046,14 +8077,24 @@ export function AgentChatWorkspace({
               }
               upsertTurnStreamEvent(agentToolEventToVisibleStreamEvent("waiting", toolEvent));
             }
-            // A parked run_app_action directive that owes no confirmation
-            // runs through the governed client executor; one
-            // that does owe a confirmation (or a trusted tap) is staged.
+            // Chat-first boundary: navigation directives (route.*, path === "route",
+            // connected_system.crm.*) never silently push the user out of Chat.
+            // Stage them behind the inline tap-to-open card; only inline, non-navigating
+            // allow_direct parked directives (such as pkm.add) run automatically.
+            const parkedAction = toolEvent.actionId ? getKaiActionById(toolEvent.actionId) : null;
+            const isParkedNavigation = Boolean(
+              toolEvent.actionId &&
+                (toolEvent.actionId.startsWith("route.") ||
+                  (parkedAction?.execution_target.status === "wired" &&
+                    parkedAction.execution_target.path === "route") ||
+                  toolEvent.actionId.startsWith("connected_system.crm.")),
+            );
             if (
               toolEvent.raw.parked === true &&
               toolEvent.actionId &&
               !toolEvent.requiresConfirmation &&
-              !toolEvent.trustedActivationRequired
+              !toolEvent.trustedActivationRequired &&
+              !isParkedNavigation
             ) {
               const callKey = toolEvent.callId;
               if (executedToolCalls.has(callKey)) return;
@@ -8062,7 +8103,22 @@ export function AgentChatWorkspace({
               return;
             }
             if (silentMemoryTool) return;
-            stageToolForConfirmation(toolEvent);
+            stageToolForConfirmation(
+              isParkedNavigation && !toolEvent.requiresConfirmation
+                ? {
+                    ...toolEvent,
+                    requiresConfirmation: true,
+                    message: parkedAction
+                      ? describeDirectiveForOwner(
+                          toolEvent.actionId!,
+                          parkedAction.label || toolEvent.label || toolEvent.actionId!,
+                          toolEvent.slots ?? {},
+                          { requiresConfirmation: true },
+                        )
+                      : toolEvent.message,
+                  }
+                : toolEvent,
+            );
           },
           onPendingConsentRequests: (requestIds) => {
             if (streamAbortController.signal.aborted) return;
@@ -10767,7 +10823,7 @@ export function AgentChatWorkspace({
           {timeSeparators.has(message.id) ? (
             <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
           ) : null}
-          <AgentBubble message={message} animateEntrance={!initialMessageIds.has(message.id)} />
+          <AgentBubble message={message} animateEntrance={!initialMessageIds.has(message.id)} showAgentTrace={showAgentTrace} />
         </>
       )}
       onConnect={(action, trigger) => {
@@ -11197,6 +11253,24 @@ export function AgentChatWorkspace({
     });
   };
   const handleWelcomePromptSelect = submitSuggestedPrompt;
+  const welcomePromptRef = useRef(handleWelcomePromptSelect);
+  useEffect(() => {
+    welcomePromptRef.current = handleWelcomePromptSelect;
+  }, [handleWelcomePromptSelect]);
+  useEffect(() => {
+    if (!applicationOwnerId || !isVaultUnlocked || !rootChatReady) return;
+    const drain = () => {
+      const queued = consumePendingChatLaunch();
+      if (!queued?.prompt) return;
+      if (queued.openBrowser) {
+        setBrowserTasksRefresh((n) => n + 1);
+        setBrowserLaunchSignal((n) => n + 1);
+      }
+      welcomePromptRef.current(queued.prompt);
+    };
+    drain();
+    return subscribePendingChatLaunch(drain);
+  }, [applicationOwnerId, isVaultUnlocked, rootChatReady]);
   const renderChatWelcome = (briefPrompt: string | null) => (
     <AgentWelcomePanel
       name={displayName}
@@ -11219,6 +11293,9 @@ export function AgentChatWorkspace({
       { open: isHistoryDrawerOpen, mode: drawerMode },
       { type: "toggle-chats" },
     );
+    if (next.open) {
+      requestOtherSidePanesClose("left");
+    }
     setIsHistoryDrawerOpen(next.open);
     setDrawerMode(next.mode);
     if (next.open && !isPuppySurface) {
@@ -12229,7 +12306,10 @@ export function AgentChatWorkspace({
           presentationKey={`${pathname}:${renderedWorkspaceOwnerId}:${agentSurface}:${isVaultUnlocked}`}
           gestureSurfaceRef={transcriptRef}
           gestureEnabled={isCanonicalChatActive && hasChatAccess && !isPuppySurface}
-          onGestureOpen={() => { historyPrefersNativeFocus.current = true; toggleHistoryDrawer(); }}
+          onGestureOpen={() => {
+            historyPrefersNativeFocus.current = true;
+            handleHistoryDrawerOpenChange(true);
+          }}
           triggerRef={historyDrawerTriggerRef}
           fallbackFocusRef={historyDrawerFallbackRef}
           onRestoreHistoryFocus={restoreHistoryFocus}
@@ -12483,6 +12563,8 @@ export function AgentChatWorkspace({
                 onFocus={requestProfilePanePrewarm}
                 onPointerDown={(event) => {
                   if (!isPrimarySidePanePointerDown(event)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
                   profileTriggerPointerDownAtRef.current = nowSidePaneTimestamp();
                   appHaptic("light");
                   requestProfilePaneOpen("tap", event.currentTarget);
@@ -12901,6 +12983,7 @@ export function AgentChatWorkspace({
                     <AgentBubble
                       message={message}
                       animateEntrance={!initialMessageIds.has(message.id)}
+                      showAgentTrace={showAgentTrace}
                       pendingPhase={
                         message.status === "streaming"
                           ? isTurnWaking || chatWake.isWaking || slowNoticeState === "waking"
@@ -14292,6 +14375,7 @@ export function AgentChatWorkspace({
                   <AgentBubble
                     message={message}
                     animateEntrance={!initialMessageIds.has(message.id)}
+                    showAgentTrace={showAgentTrace}
                     onOpenConnections={openConnectorSurface}
                     onRefreshClient={handleRefreshClient}
                     activeConnectorActionId={null}

@@ -203,7 +203,9 @@ def test_generic_drive_case_is_admitted_by_actual_one_head_and_tool_schema(monke
         "For connection status or an explicit question about selected-file processing"
         in instruction
     )
-    assert agent_tree.inspect_selected_drive_files in agent.tools
+    from hushh_mcp.one_adk.workspace_toolsets import expand_declared_tool_names
+
+    assert "inspect_selected_drive_files" in expand_declared_tool_names(agent.tools)
     declaration = FunctionTool(func=agent_tree.inspect_selected_drive_files)._get_declaration()
     assert declaration.name == "inspect_selected_drive_files"
     assert 'file_name=""' in declaration.description

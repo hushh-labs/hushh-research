@@ -285,6 +285,9 @@ test.each(["never", "off without consent", "off", "on", "device denied"] as cons
   render(<LocationChatActionPanel proposal={proposal} ownerId="owner" token="token" allowReview onUnlock={() => {}}
     onFirstUse={onFirstUse} onConversationText={text} />);
   if (needsSetup) {
+    const setupButton = await screen.findByRole("button", { name: "Open Location setup" });
+    expect(onFirstUse).not.toHaveBeenCalled();
+    fireEvent.click(setupButton);
     await waitFor(() => expect(onFirstUse).toHaveBeenCalledExactlyOnceWith(proposal));
     expect(restoreMainLocationPlans).not.toHaveBeenCalled();
   } else {
@@ -327,6 +330,9 @@ test.each(["sos_review", "check_in", "nearby_check_in"] as const)("first-use %s 
   const proposal = { id: "first-use", action, conversation: true as const };
   render(<LocationChatActionPanel proposal={proposal} ownerId="owner" token="token" allowReview onUnlock={() => {}}
     onFirstUse={onFirstUse} onNearbyReady={nearby} />);
+  const setupButton = await screen.findByRole("button", { name: "Open Location setup" });
+  expect(onFirstUse).not.toHaveBeenCalled();
+  fireEvent.click(setupButton);
   await waitFor(() => expect(onFirstUse).toHaveBeenCalledExactlyOnceWith(proposal));
   expect(nearby).not.toHaveBeenCalled();
   expect(loadChatSosReview).not.toHaveBeenCalled();

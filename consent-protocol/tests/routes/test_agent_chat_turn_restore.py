@@ -220,6 +220,7 @@ def _roster_tool_names() -> set[str]:
     from google.adk.tools.skill_toolset import SkillToolset
 
     from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.workspace_toolsets import WorkspaceDomainToolset
 
     tools = agent_tree._one_roster_tools(specialist_model="test-model", allow_workspace_tools=True)
     names: set[str] = set()
@@ -228,6 +229,9 @@ def _roster_tool_names() -> set[str]:
             continue
         if isinstance(tool, SkillToolset):
             names.update(getattr(tool, "exposed_tool_names", ()))
+            continue
+        if isinstance(tool, WorkspaceDomainToolset):
+            names.update(tool.declared_names)
             continue
         names.add(
             tool.agent.name

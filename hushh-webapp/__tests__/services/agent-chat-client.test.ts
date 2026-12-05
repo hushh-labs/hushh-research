@@ -2197,6 +2197,77 @@ describe("AG-UI Agent One client", () => {
     });
   });
 
+  it("deduplicates a parked action directive emitted via both TOOL_CALL_RESULT and STATE_DELTA", async () => {
+    mockTransport.emitEvents = (subscriber) => {
+      subscriber.onToolCallStartEvent?.({
+        event: {
+          type: "TOOL_CALL_START",
+          toolCallId: "tc-nav-1",
+          toolCallName: "run_app_action",
+        },
+      });
+      subscriber.onToolCallResultEvent?.({
+        event: {
+          type: "TOOL_CALL_RESULT",
+          toolCallId: "tc-nav-1",
+          messageId: "msg-nav-1",
+          content: JSON.stringify({
+            status: "ready_to_run",
+            directive: {
+              actionId: "route.profile",
+              slots: {},
+              needsConfirmation: false,
+              trustedActivationRequired: false,
+            },
+            message: "Opening Profile.",
+          }),
+        },
+      });
+      subscriber.onStateDeltaEvent?.({
+        event: {
+          type: "STATE_DELTA",
+          delta: [
+            {
+              op: "add",
+              path: "/hussh:pending_directive:route.profile",
+              value: {
+                kind: "action",
+                payload: {
+                  actionId: "route.profile",
+                  slots: {},
+                  needsConfirmation: false,
+                  trustedActivationRequired: false,
+                },
+              },
+            },
+          ],
+        },
+      });
+      subscriber.onRunFinishedEvent?.({
+        event: { type: "RUN_FINISHED" },
+        outcome: "success",
+      } as never);
+    };
+
+    const waiting: Array<Record<string, unknown>> = [];
+    await streamAgentChat({
+      vaultKey: TEST_VAULT_KEY,
+      userId: "user-1",
+      message: "Open my profile",
+      conversationId: "thread-dedupe-nav",
+      vaultOwnerToken: "owner-token",
+      handlers: {
+        onToolWaiting: (event) => waiting.push(event as unknown as Record<string, unknown>),
+      },
+    });
+
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toMatchObject({
+      actionId: "route.profile",
+      callId: "tc-nav-1:directive",
+    });
+  });
+
   it("forwards the local pkm.add directive even though it is not a generated route action", async () => {
     mockTransport.emitEvents = (subscriber) => {
       subscriber.onStateDeltaEvent?.({

@@ -179,7 +179,7 @@ type PanelProps = {
 };
 
 export function LocationChatActionPanel(props: PanelProps) {
-  const { onConversationText, onConversationReply, onNearbyReady, onReviewFinished, ownerId, token, proposal } = props;
+  const { onConversationText, onConversationReply, onReviewFinished, ownerId, token, proposal } = props;
   const publish = useCallback((text: string) => onConversationText?.(proposal.id, text), [onConversationText, proposal.id]);
   const register = useCallback((handler: LocationConversationReply | null) => onConversationReply?.(proposal.id, handler), [onConversationReply, proposal.id]);
   const reportSafetyFinished = useCallback((finished: boolean) => onReviewFinished?.(proposal.id, finished),
@@ -206,22 +206,66 @@ export function LocationChatActionPanel(props: PanelProps) {
     "check_in", "nearby_check_in", "sos_review", "resume_updates",
   ].includes(action) ? props.onFirstUse : undefined;
   const [checkedSetup, setCheckedSetup] = useState<{ proposal: MainLocationProposal; settings: Awaited<ReturnType<typeof getLocationAccountSettings>>; observedAt: number } | null>(null);
+  const [setupRequiredProposal, setSetupRequiredProposal] = useState<MainLocationProposal | null>(null);
+  const [dismissedSetupProposal, setDismissedSetupProposal] = useState<MainLocationProposal | null>(null);
+  const [setupOpening, setSetupOpening] = useState(false);
   const [setupError, setSetupError] = useState("");
   useEffect(() => {
     if (!firstUse || props.paused || !token || !ownerId) return;
     let active = true;
-    void getLocationAccountSettings(token).then(async settings => {
+    void getLocationAccountSettings(token).then(settings => {
       if (!active) return;
       if (settings.sharing_state !== "on" && !settings.sharing_consent_accepted_at) {
-        if (!await firstUse(proposal) && active) setSetupError("I couldn’t open Location setup. Please send your request again.");
+        // Chat-first: stage setup behind an explicit tap button instead of
+        // auto-navigating the owner out of Chat on mount.
+        setSetupRequiredProposal(proposal);
         return;
       }
-      if (action === "nearby_check_in") onNearbyReady?.(proposal);
+      setSetupRequiredProposal((current) => (current === proposal ? null : current));
       setCheckedSetup({ proposal, settings, observedAt: Date.now() });
     }).catch(() => { if (active) setSetupError("I couldn’t check your Location setup. Please send your request again."); });
     return () => { active = false; };
-  }, [action, firstUse, props.paused, proposal, ownerId, token, onNearbyReady]);
+  }, [firstUse, props.paused, proposal, ownerId, token]);
   useEffect(() => { if (setupError) onConversationText?.(proposal.id, setupError); }, [onConversationText, proposal.id, setupError]);
+  if (firstUse && props.token && setupRequiredProposal === proposal) {
+    if (dismissedSetupProposal === proposal) return <div ref={node} hidden={props.paused} />;
+    return (
+      <div ref={node} hidden={props.paused}>
+        <LocationChatActionCard
+          model={{
+            phase: "recovery",
+            title: "Set up Location first",
+            description: "Complete Location setup before running this action.",
+            ...(setupError ? { error: setupError } : {}),
+            actions: [
+              { id: "setup", label: "Open Location setup", variant: "primary" },
+              { id: "cancel", label: "Not now" },
+            ],
+          }}
+          busy={setupOpening}
+          onRecover={(choice) => {
+            if (choice === "cancel") {
+              setDismissedSetupProposal(proposal);
+              onConversationText?.(proposal.id, "Cancelled.");
+              return;
+            }
+            setSetupError("");
+            setSetupOpening(true);
+            void firstUse(proposal)
+              .then((opened) => {
+                if (!opened) {
+                  setSetupError("I couldn’t open Location setup. Please send your request again.");
+                }
+              })
+              .catch(() => {
+                setSetupError("I couldn’t open Location setup. Please send your request again.");
+              })
+              .finally(() => setSetupOpening(false));
+          }}
+        />
+      </div>
+    );
+  }
   if (firstUse && props.token && checkedSetup?.proposal !== proposal)
     return <div ref={node} hidden={props.paused}>{!onConversationText && setupError ? <p role="status">{setupError}</p> : null}</div>;
   const safety = action === "sos_review" || action === "sos_stop" || action === "sms_contacts";
@@ -245,7 +289,7 @@ function UnlockLocationCard({ onUnlock }: { onUnlock: () => void }) {
   }} onRecover={onUnlock} />;
 }
 
-function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposal, ownerId, token, vaultKey, onUnlock, allowReview, onContinuationChange, claimEnable, claimDirectShare, onFirstUse, onOpenLocation, afterSetup, onConversationReply, onConversationText, nearViewport, childConversation, firstObservation }: PanelProps & {
+function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposal, ownerId, token, vaultKey, onUnlock, allowReview, onContinuationChange, claimEnable, claimDirectShare, onOpenLocation, afterSetup, onConversationReply, onConversationText, nearViewport, childConversation, firstObservation }: PanelProps & {
   firstObservation: { settings: Awaited<ReturnType<typeof getLocationAccountSettings>>; observedAt: number } | null;
   nearViewport: boolean;
   childConversation: { onConversationText?: (text: string) => void; onConversationReply?: (handle: LocationConversationReply | null) => void };
@@ -640,11 +684,6 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       if (settings.sharing_state !== "on") {
         setIntent(next);
         setSelected(targets);
-        if (!settings.sharing_consent_accepted_at && onFirstUse) {
-          const people = targets.filter(item => !item.circleId).map(item => item.label);
-          const circles = targets.filter(item => item.circleId).map(item => item.label);
-          if (await onFirstUse({ ...next, ...(targets.length ? { people, circles } : {}) })) return;
-        }
         setStage(settings.sharing_state === "off" ? "sharing-off" : "setup-offer");
         return;
       }
