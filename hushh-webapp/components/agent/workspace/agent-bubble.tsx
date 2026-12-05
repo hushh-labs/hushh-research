@@ -617,7 +617,7 @@ export const AgentBubble = memo(function AgentBubble({
             title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
             onClick={() => setThoughtExpandedInline((current) => !current)}
             className={cn(
-              "group inline-flex min-h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-transparent px-0 py-0.5 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,transform,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none active:scale-[0.99] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
+              "group relative inline-flex min-h-6 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-md bg-transparent px-0 py-0.5 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
             )}
           >
             {isThinkingStreaming ? (
@@ -645,6 +645,7 @@ export const AgentBubble = memo(function AgentBubble({
                 thoughtExpandedInline ? "rotate-0" : "-rotate-90",
               )}
             />
+            <MaterialRipple variant="none" effect="glass" />
           </button>
           {thoughtExpandedInline ? (
             <div className="inline-flex shrink-0 items-center gap-1.5">

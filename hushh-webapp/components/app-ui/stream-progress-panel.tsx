@@ -373,7 +373,7 @@ export function AppStreamSection({
       <button
         type="button"
         className={cn(
-          "group relative inline-flex cursor-pointer items-center gap-1.5 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,transform,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:scale-[0.99] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
+          "group relative inline-flex cursor-pointer items-center gap-1.5 overflow-hidden text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
           isPlain
             ? "min-h-6 rounded-md bg-transparent px-0 py-0.5"
             : "w-full justify-between rounded-xl px-3 py-2",
@@ -414,7 +414,7 @@ export function AppStreamSection({
             aria-hidden="true"
           />
         </span>
-        {!isPlain ? <MaterialRipple variant="none" effect="glass" /> : null}
+        <MaterialRipple variant="none" effect="glass" />
       </button>
     </CollapsibleTrigger>
   );
