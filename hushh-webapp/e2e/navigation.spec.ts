@@ -28,38 +28,39 @@ test.describe("Public Route Accessibility", () => {
     await page.waitForLoadState("networkidle");
     expect(page.url()).toContain("/login");
   });
+
+  test("marketplace page is publicly accessible", async ({ page }) => {
+    const response = await page.goto("/marketplace");
+    expect(response?.status()).toBeLessThan(400);
+    await expect(page).toHaveURL(/\/marketplace(\?.*)?$/);
+    await expect(
+      page.getByRole("heading", { name: "Connect" }).first(),
+    ).toBeVisible({ timeout: 15_000 });
+  });
 });
 
 test.describe("Auth-Protected Route Guards", () => {
   test("portfolio page redirects unauthenticated users", async ({ page }) => {
-    await page.goto("/portfolio");
-    await page.waitForLoadState("networkidle");
-    const url = page.url();
-    // Should redirect to login or home for unauthenticated users
-    expect(url.includes("/login") || url === page.url()).toBeTruthy();
+    await page.goto("/one/kai/portfolio");
+    await expect(page).toHaveURL(
+      /\/login\?redirect=%2Fone%2Fkai%3Ftab%3Dportfolio/,
+      { timeout: 15_000 },
+    );
   });
 
   test("profile page redirects unauthenticated users", async ({ page }) => {
     await page.goto("/one/profile");
-    await page.waitForLoadState("networkidle");
-    const url = page.url();
-    expect(url.includes("/login") || url === page.url()).toBeTruthy();
+    await expect(page).toHaveURL(
+      /\/login\?redirect=%2Fone%3Fprofile_pane%3D1/,
+      { timeout: 15_000 },
+    );
   });
 
   test("consent workspace redirects unauthenticated users", async ({ page }) => {
     await page.goto("/one/consent");
-    await page.waitForLoadState("networkidle");
-    const url = page.url();
-    expect(url.includes("/login") || url === page.url()).toBeTruthy();
-  });
-
-  test("marketplace page redirects unauthenticated users", async ({
-    page,
-  }) => {
-    await page.goto("/marketplace");
-    await page.waitForLoadState("networkidle");
-    const url = page.url();
-    expect(url.includes("/login") || url === page.url()).toBeTruthy();
+    await expect(page).toHaveURL(/\/login\?redirect=%2Fone%2Fconsent/, {
+      timeout: 15_000,
+    });
   });
 });
 
