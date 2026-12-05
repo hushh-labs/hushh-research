@@ -119,6 +119,22 @@ class ProductActivityPlugin(BasePlugin):
 
     async def before_agent_callback(self, *, agent, callback_context):
         await self._emit(callback_context, "started")
+        try:
+            import os as _os
+
+            if len(_os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) >= 32:
+                uid = _owner(callback_context)
+                agent_slug = self.owner_agent_id or str(
+                    getattr(callback_context, "agent_name", "") or ""
+                )
+                if uid and agent_slug:
+                    from hushh_mcp.services.subagent_discovery_email_service import (
+                        record_subagent_touch,
+                    )
+
+                    asyncio.create_task(record_subagent_touch(uid, f"agent:{agent_slug}"))
+        except Exception:  # noqa: BLE001
+            pass
         return None
 
     async def after_agent_callback(self, *, agent, callback_context):

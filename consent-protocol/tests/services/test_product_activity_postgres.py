@@ -771,6 +771,10 @@ async def _assert_attempt_email_outbox(url, browser_role, monkeypatch):
         assert (await feedback.read())["unbound"] == []
         # Empty rollback/replay proves the actual down path without discarding
         # live choices or acceptance receipts.
+        from tests.services.plg_subagent_discovery_postgres_cases import (
+            assert_subagent_discovery_postgres_cases,
+        )
+
         async with pool.acquire() as conn:
             await conn.execute("DELETE FROM actor_profiles WHERE user_id=$1", owner)
             await conn.execute("DELETE FROM vault_keys WHERE user_id=$1", owner)
@@ -778,6 +782,8 @@ async def _assert_attempt_email_outbox(url, browser_role, monkeypatch):
             await conn.execute(rollback)
             await conn.execute(migration)
             await conn.execute(feedback_migration)
+        await assert_subagent_discovery_postgres_cases(pool, monkeypatch)
+        async with pool.acquire() as conn:
             # The enclosing observation fixture tests its earlier migrations'
             # down paths independently; remove this empty additive dependant.
             await conn.execute(feedback_rollback)

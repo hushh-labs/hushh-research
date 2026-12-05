@@ -6,6 +6,7 @@ import {
   type ProductActivityScope,
 } from "./product-activity-scope";
 import { ApiService } from "@/lib/services/api-service";
+import { touchSubagentFromAction } from "./subagent-email-touch-client";
 
 type Phase = "started" | "returned" | "failed" | "cancelled" | "blocked";
 type EventResult = "success" | "error" | "expected_error";
@@ -84,8 +85,10 @@ async function send(actionId: string, phase: Phase, operationId: string, capture
 
 export function observeProductAction(actionId: string, phase: Phase, operationId?: string): void {
   if (typeof window === "undefined") return;
+  const scope = snapshotProductActivityScope();
+  touchSubagentFromAction(actionId, undefined, scope);
   const id = operationId ?? globalThis.crypto?.randomUUID?.();
-  if (id) enqueue(actionId, phase, id, observation(snapshotProductActivityScope()));
+  if (id) enqueue(actionId, phase, id, observation(scope));
 }
 
 export type ProductAttempt = { started(): void; settled(phase: Exclude<Phase, "started">): void };
@@ -106,11 +109,13 @@ export function captureProductAttempt(actionId: string, ownerId: string, operati
     started() {
       if (started || settled) return;
       started = true;
+      touchSubagentFromAction(actionId, ownerId, scope);
       enqueue(actionId, "started", id, captured);
     },
     settled(phase) {
       if (!started || settled) return;
       settled = true;
+      touchSubagentFromAction(actionId, ownerId, scope);
       enqueue(actionId, phase, id, captured);
     },
   };
@@ -122,6 +127,7 @@ export function observeProductEvent(event: string, action: unknown, result: unkn
   if (!values) return;
   if (values.length && (typeof action !== "string" || !values.includes(action))) return;
   const key = `observation:${event}${values.length ? `:${action}` : ""}`;
+  if (typeof window !== "undefined") touchSubagentFromAction(key, scope?.owner.userId, scope);
   // Generic phases record observations, not paired/verified business outcomes.
   const phase = result === "expected_error" ? "blocked" : result === "error" ? "failed"
     : event.endsWith("_started") ? "started" : "returned";
@@ -152,6 +158,7 @@ export function settleProductDispatch<T extends { status: string }>(previous: ob
 export function observeDispatch<T extends { status: string }>(
   actionId: string, operation: Promise<T>,
 ): Promise<T> {
+  if (typeof window !== "undefined") touchSubagentFromAction(actionId);
   const id = globalThis.crypto?.randomUUID?.();
   if (!id) return operation;
   const captured = observation(snapshotProductActivityScope());

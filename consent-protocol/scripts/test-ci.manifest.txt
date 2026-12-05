@@ -1794,3 +1794,7 @@ tests/test_ace_lifecycle_deletion_and_byoc.py
 tests/services/test_information_exchange_reader_and_assessor.py
 tests/services/test_information_exchange_escrow_and_secrets.py
 tests/test_information_exchange_routes.py
+
+# One Email Collection (alternating Welcome A/B + 1-minute default-ON Subagent Discovery guides).
+tests/services/test_one_email_collection_templates.py
+tests/services/test_subagent_discovery_email_service.py

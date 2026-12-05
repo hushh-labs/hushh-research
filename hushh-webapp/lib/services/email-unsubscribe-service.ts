@@ -61,7 +61,7 @@ const LIFECYCLE_UPDATES_TOKEN_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\.[0-9a-f]{64}$/i;
 
 const WELCOME_TOKEN_PATTERN =
-  /^welcome\.[0-9a-f]{64}\.[1-9][0-9]{0,9}\.[0-9a-f]{64}$/;
+  /^welcome\.[0-9a-f]{64}\.(?:[1-9][0-9]{0,9}|[1-9][0-9]{6,15}\.(?:0|[0-9a-f]{32})\.(?:0|[0-9a-f]{32}))\.[0-9a-f]{64}$/;
 
 export function isProductionEmailUnsubscribeEnv(): boolean {
   return (
@@ -75,7 +75,7 @@ export function classifyEmailUnsubscribeToken(
   rawToken: string | null | undefined,
 ): EmailUnsubscribeCategory | null {
   const token = String(rawToken || "").trim();
-  if (!token || token.length > 220) {
+  if (!token || token.length > 256) {
     return null;
   }
   if (PREVIEW_TOKENS.has(token)) {
@@ -94,11 +94,9 @@ export function classifyEmailUnsubscribeToken(
 }
 
 export function manageHrefForCategory(
-  category: EmailUnsubscribeCategory,
+  _category: EmailUnsubscribeCategory,
 ): string {
-  return category === "activity"
-    ? "/one/profile/account#activity-emails"
-    : "/one/profile/account#email-updates";
+  return "/one/profile/account#email-updates";
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
