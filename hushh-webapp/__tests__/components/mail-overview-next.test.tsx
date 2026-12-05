@@ -259,6 +259,29 @@ describe("Reminders", () => {
     expect(screen.getByTestId("add-reminder")).toHaveTextContent("Add reminder");
   });
 
+  it("puts the day of the reminder on the tile, and keeps the date of the event apart on the line above the title", () => {
+    // The mail says 20 December; One suggests being reminded on 7 December.
+    const early = suggestion("rem_e", "2026-12-20", { kind: "deadline", title: "Renewal deadline", remindOn: "2026-12-07" });
+    mount({}, briefOf({ reminders: [early] }));
+    const row = screen.getByTestId("reminder-row");
+    expect(row.querySelector("span[aria-hidden='true']")?.textContent).toBe("Dec7");
+    expect(within(row).getByTestId("reminder-kicker")).toHaveTextContent(/^Deadline .*20/);
+    expect(within(row).getByTestId("reminder-suggested-time")).toHaveTextContent(/^Suggested reminder Dec 7, 9:00/);
+  });
+
+  it("shows the time the owner chose instead of a suggestion, and the owner's own reminder as theirs", () => {
+    const at = new Date(2026, 11, 8, 15, 30);
+    const set: ReminderRow = { ...reminderRows([reminders[1]!], [], box, NOW)[0]!, remindAt: at, effectiveAt: at };
+    const mine: ReminderRow = { ...set, key: "own_1", title: "Call the bank", manual: true, kind: null, suggestion: null, reason: null, remindAt: null, effectiveAt: new Date(2026, 11, 9, 9, 0) };
+    mount({}, briefOf({ reminders: [] }), [set, mine]);
+    const [first, second] = screen.getAllByTestId("reminder-row");
+    expect(first!.querySelector("span[aria-hidden='true']")?.textContent).toBe("Dec8");
+    expect(within(first!).queryByTestId("reminder-suggested-time")).toBeNull();
+    expect(within(first!).getByTestId("reminder-time")).toHaveTextContent("Dec 8, 3:30");
+    expect(within(second!).getByTestId("reminder-kicker")).toHaveTextContent("Your reminder");
+    expect(within(second!).queryByTestId("reminder-suggested-time")).toBeNull();
+  });
+
   it("says plainly when there is nothing yet", () => {
     mount({}, briefOf({ reminders: [] }));
     expect(screen.getByTestId("reminders-empty")).toBeVisible();
@@ -362,14 +385,14 @@ describe("Recent updates", () => {
 describe("How far back should One look?", () => {
   const needing = briefOf({ attention: [], window: { days: null, needed: true } });
 
-  it("is asked once, with 7 days recommended and chosen, and nothing else on the screen", () => {
+  it("is asked once, with 7 days chosen and no label on it, and nothing else on the screen", () => {
     const onChoose = vi.fn();
     mount({ scanWindow: { onChoose, updating: false } }, needing);
     expect(screen.getByText("How far back should One look?", { selector: "legend" })).toBeVisible();
     const radios = screen.getAllByRole("radio");
     expect(radios.map((radio) => (radio as HTMLInputElement).value)).toEqual(["1", "7", "30", "90"]);
     expect(radios.map((radio) => (radio as HTMLInputElement).checked)).toEqual([false, true, false, false]);
-    expect(screen.getByText("Recommended")).toBeVisible();
+    expect(screen.queryByText("Recommended")).toBeNull();
     expect(screen.getByLabelText("Last 24 hours")).toBeVisible();
     expect(screen.queryByTestId("reminders-section")).toBeNull();
     expect(screen.queryByText("Needs your attention")).toBeNull();

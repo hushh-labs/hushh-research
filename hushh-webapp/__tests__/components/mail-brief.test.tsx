@@ -468,6 +468,52 @@ describe("Recent updates", () => {
   });
 });
 
+describe("what matters most", () => {
+  it("marks only what the product justified, and says why in Why this?", () => {
+    const onWhy = vi.fn();
+    const urgent = attention("u", { priority: { level: "urgent", why: "A payment is due tomorrow." } });
+    const routine = attention("r", { priority: { level: "routine", why: null } });
+    const plain = attention("p");
+    render(<MailBriefSections {...props({ brief: part(briefOf([urgent, routine, plain])), onWhy })} />);
+
+    const marks = screen.getAllByTestId("attention-priority");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveTextContent("Urgent");
+    expect(marks[0]).toHaveAttribute("data-level", "urgent");
+    fireEvent.click(within(screen.getAllByTestId("attention-card")[0]!).getByRole("button", { name: "Why this?" }));
+    expect(onWhy.mock.calls[0]![0].reason).toContain("Urgent: A payment is due tomorrow.");
+  });
+
+  it("marks an important update with its reason and none that is routine", () => {
+    const important = update({ id: "upd_i", priority: { level: "important", why: "The meeting time changed." } });
+    const routine = update({ id: "upd_r", title: "Order shipped" });
+    render(<MailBriefSections {...props({ brief: part(briefOf([], [important, routine])) })} />);
+    const notes = screen.getAllByTestId("update-priority");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toHaveTextContent("Important · The meeting time changed.");
+  });
+
+  it("draws each kind of update differently: a tick, a change, a document", () => {
+    const kinds = ["approval", "confirmation", "change", "received"] as const;
+    render(
+      <MailBriefSections
+        {...props({ brief: part(briefOf([], kinds.map(kind => update({ id: `upd_${kind}`, kind, title: `Update ${kind}`, action: { kind: "none", sourceId: null, draft: null } })))) })}
+      />,
+    );
+    const icons = screen.getAllByTestId("update-row").map(row => row.querySelector("[data-kind]")?.getAttribute("data-kind"));
+    expect(icons).toEqual([...kinds]);
+  });
+
+  it("says unchecked updates are being checked again while recovery is under way, and otherwise that they could not be verified", () => {
+    const base = briefOf([], [update()]);
+    const { rerender } = render(<MailBriefSections {...props({ brief: part({ ...base, incomplete: ["updates"], verification: { threads: 1, recovering: true } }) })} />);
+    expect(screen.getByText("Checking some updates again.")).toBeVisible();
+    rerender(<MailBriefSections {...props({ brief: part({ ...base, incomplete: ["updates"], verification: { threads: 1, recovering: false } }) })} />);
+    expect(screen.getByText("Some updates could not be verified.")).toBeVisible();
+    expect(screen.queryByText("Checking some updates again.")).toBeNull();
+  });
+});
+
 describe("freshness", () => {
   it("carries no Updated line and no manual Refresh: saved findings show at once and sync in the background", () => {
     render(<MailBriefSections {...props({ brief: part(briefOf([attention("a")])) })} />);

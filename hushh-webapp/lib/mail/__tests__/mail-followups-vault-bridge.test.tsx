@@ -420,3 +420,70 @@ it("leaves a reminder that is not due yet alone, and a finished or deleted one",
   expect(mocks.claim).not.toHaveBeenCalled();
   expect(mocks.alert).not.toHaveBeenCalled();
 });
+
+it("tells the owner once when several reminders came due while the vault was locked, and never twice for the same one", async () => {
+  const a = overview("reminder", { id: "mail_item:a", title: "Passport expires", personalReminder: { ...reminder, id: "rem-a" } });
+  const b = overview("reminder", { id: "mail_item:b", title: "Offer reply due", personalReminder: { ...reminder, id: "rem-b" } });
+  const done = (row: typeof a) => ({ ...row, personalReminder: { ...row.personalReminder, state: "delivered" } });
+  const world = { a: "pending", b: "pending" } as Record<"a" | "b", "pending" | "delivered">;
+  const snapshot = () => ({ tasks: [world.a === "pending" ? a : done(a), world.b === "pending" ? b : done(b)] });
+  mocks.load.mockImplementation(async () => snapshot());
+  mocks.claim.mockImplementation(async (_session: unknown, row: { id: string }) => {
+    world[row.id === a.id ? "a" : "b"] = "delivered";
+    // A real claim publishes a Tasks change, which starts the next pass.
+    dispatchLocalPkmDomainChanged({ domain: "one_todos", userId: session.userId, operation: "stored", updatedAt: null, dataVersion: null });
+    return true;
+  });
+  let toast = 0;
+  mocks.alert.mockImplementation(() => ++toast);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.alert).toHaveBeenCalledTimes(2));
+  expect(mocks.claim).toHaveBeenCalledTimes(2);
+  // The first notice is replaced by one that holds both; one notice is on screen, not two.
+  expect(mocks.dismiss).toHaveBeenCalledWith(1);
+  expect(mocks.alert.mock.calls[1]![0]).toBe("Task reminders");
+  expect(mocks.alert.mock.calls[1]![1].description).toBe("2 reminders: Passport expires, Offer reply due");
+});
+
+it("settles a reminder for a day that is already over without announcing it", async () => {
+  const stale = overview("reminder", { date: "2020-01-02" });
+  const delivered = { ...stale, personalReminder: { ...reminder, state: "delivered" } };
+  mocks.load.mockResolvedValueOnce({ tasks: [stale] }).mockResolvedValue({ tasks: [delivered] });
+  mocks.claim.mockResolvedValue(true);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
+  await act(async () => { await Promise.resolve(); });
+  expect(mocks.alert).not.toHaveBeenCalled();
+});
+
+it("looks again every few minutes with nothing to watch, so a reminder set on another device is found", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date"] });
+  mocks.load.mockResolvedValue({ tasks: [] });
+  await act(async () => {
+    render(<MailFollowupsVaultBridge />);
+    await vi.dynamicImportSettled();
+  });
+  expect(mocks.load).toHaveBeenCalledOnce();
+  await act(async () => { await vi.advanceTimersByTimeAsync(240_000); });
+  expect(mocks.load).toHaveBeenCalledOnce();
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+});
+
+it("wakes for the next reminder when it is due, not at the next tick", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date"] });
+  vi.setSystemTime(new Date("2026-12-06T08:00:00.000Z"));
+  const soon = overview("reminder", { personalReminder: { ...reminder, dueAt: "2026-12-06T08:00:20.000Z" } });
+  const delivered = { ...soon, personalReminder: { ...soon.personalReminder, state: "delivered" } };
+  let claimed = false;
+  mocks.load.mockImplementation(async () => ({ tasks: [claimed ? delivered : soon] }));
+  mocks.claim.mockImplementation(async () => { claimed = true; return true; });
+  await act(async () => {
+    render(<MailFollowupsVaultBridge />);
+    await vi.dynamicImportSettled();
+  });
+  expect(mocks.claim).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
+  expect(mocks.claim).toHaveBeenCalledOnce();
+  expect(mocks.alert).toHaveBeenCalledOnce();
+});
