@@ -437,6 +437,56 @@ async def test_browser_recovery_never_promotes_unclosed_or_malformed_completion(
         await recover_browser_tasks(fixture.log, "owner", "pod", incarnation="epoch")
 
 
+async def test_checkpoint_browser_task_enforces_monotonic_revision_and_stopped_close(monkeypatch):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.pod_browser.task_recovery import (
+        CLOSED_KIND,
+        checkpoint_browser_task,
+        recover_browser_tasks,
+    )
+
+    fixture = task_runtime_fixture(monkeypatch)
+    initial = await fixture.runtime.start(fixture.owner, fixture.request)
+    task = fixture.runtime._tasks[initial.binding.task_id]
+    await task.worker
+    await fixture.runtime.drain()
+
+    # Simulate an open task whose control revision advanced before control reset,
+    # then closed while control still reported owner control.
+    fixture.log.records.clear()
+    task.close_payload = None
+    task.terminal = None
+    task.closed = False
+    task.phase = "running"
+    task.revision = 2
+    task.last_checkpoint_revision = 0
+    await checkpoint_browser_task(
+        fixture.log,
+        task,
+        lambda _t: initial.model_copy(
+            update={"revision": 12, "phase": "running", "control_owner": "owner", "review": None}
+        ),
+    )
+    task.closed = True
+    task.phase = "cancelled"
+    task.control = SimpleNamespace(control_owner="owner", revision=0)
+    await checkpoint_browser_task(
+        fixture.log,
+        task,
+        lambda _t: initial.model_copy(
+            update={"revision": 3, "phase": "cancelled", "control_owner": "owner", "review": None}
+        ),
+    )
+    assert fixture.log.records[-1]["kind"] == CLOSED_KIND
+    closed_snap = fixture.log.records[-1]["payload"]["snapshot"]
+    assert closed_snap["revision"] == 13
+    assert closed_snap["control_owner"] == "stopped"
+    restored, _ = await recover_browser_tasks(fixture.log, "owner", "pod", incarnation="epoch")
+    assert restored[initial.binding.task_id].phase == "cancelled"
+    assert restored[initial.binding.task_id].control_owner == "stopped"
+
+
 @pytest.mark.parametrize(
     ("env", "expected_status", "expected_wire_env"),
     [
