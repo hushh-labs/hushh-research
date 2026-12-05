@@ -97,6 +97,14 @@ EVENT_WAKE_POLICIES: Mapping[str, EventPolicySpec] = {
         default_body="No matching information was found. You were not charged.",
         deep_link_template="/one/consent?tab=history&answerRequestId={resource_id}",
     ),
+    "answer_request_revoked": EventPolicySpec(
+        event_type="answer_request_revoked",
+        wake_policy="notify_only",
+        push_category="CONSENT_REQUEST",
+        default_title="Shared access revoked",
+        default_body="A previously shared reply was revoked and disposed.",
+        deep_link_template="/one/consent?tab=history&answerRequestId={resource_id}",
+    ),
     "answer_request_owner_engage": EventPolicySpec(
         event_type="answer_request_owner_engage",
         wake_policy="wake_fast",

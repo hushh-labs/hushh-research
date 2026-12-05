@@ -60,6 +60,7 @@ export type AnswerRequestStatus =
   | "answering"
   | "answered"
   | "not_found"
+  | "revoked"
   | "expired"
   | "cancelled";
 
@@ -215,6 +216,10 @@ export interface AnswerRequestState {
   steeringPrompt?: string | null;
   linkedBrowserTaskId?: string | null;
   notFoundReason?: string | null;
+  revokedAt?: string | null;
+  disposedAt?: string | null;
+  disposed?: boolean;
+  revocationReason?: string | null;
   currencyLabel?: string;
   /** Participant-scoped receiving readiness; never contains a key or PKM value. */
   requesterKeyReady?: boolean;
@@ -291,6 +296,10 @@ export interface PendingAnswerRequest {
   steeringPrompt?: string | null;
   linkedBrowserTaskId?: string | null;
   notFoundReason?: string | null;
+  revokedAt?: string | null;
+  disposedAt?: string | null;
+  disposed?: boolean;
+  revocationReason?: string | null;
   currencyLabel?: string;
   remindMonthly?: boolean;
   vaultBlobRef?: OpenEndedVaultBlobRef | null;
@@ -922,6 +931,52 @@ export class AnswerRequestService {
     };
   }
 
+  /** Revoke an approved or delivered answer and purge server-side ciphertext (owner copy stays intact). */
+  static async revoke(
+    firebaseIdToken: string,
+    requestId: string,
+    reason?: string,
+  ): Promise<{
+    revoked: boolean;
+    disposed: boolean;
+    alreadyRevoked?: boolean;
+    requestId: string;
+    status: "revoked";
+    revokedAt: string | null;
+    disposedAt: string | null;
+    ownerFilePreserved: boolean;
+  }> {
+    if (!firebaseIdToken) throw new Error("Sign in to revoke this share");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/revoke`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(reason?.trim() ? { reason: reason.trim().slice(0, 280) } : {}),
+    });
+    if (!response.ok) {
+      throw new Error(
+        response.status === 404
+          ? "This shared item is unavailable."
+          : "Could not revoke access right now.",
+      );
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ action: "revoke", requestId: `answer_request:${requestId}` });
+    return value as unknown as {
+      revoked: boolean;
+      disposed: boolean;
+      alreadyRevoked?: boolean;
+      requestId: string;
+      status: "revoked";
+      revokedAt: string | null;
+      disposedAt: string | null;
+      ownerFilePreserved: boolean;
+    };
+  }
+
   /** Link an owner's Sandbox Browser task to a pending open-ended request. */
   static async linkBrowserTask(
     firebaseIdToken: string,
@@ -981,6 +1036,7 @@ export class AnswerRequestService {
       "answering",
       "answered",
       "not_found",
+      "revoked",
       "expired",
       "cancelled",
     ]);

@@ -1,7 +1,7 @@
 {
   "contract_name": "prod_core_schema",
-  "expected_migration_version": 475,
-  "expected_schema_head": 475,
+  "expected_migration_version": 476,
+  "expected_schema_head": 476,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -4103,6 +4103,7 @@
       "created_at",
       "currency",
       "declined_at",
+      "disposed_at",
       "escrow_id",
       "expires_at",
       "linked_browser_task_id",
@@ -4121,6 +4122,8 @@
       "resolution_lease_until",
       "resolution_mode",
       "resolution_skipped_reason",
+      "revocation_reason",
+      "revoked_at",
       "status",
       "terms_digest",
       "updated_at"

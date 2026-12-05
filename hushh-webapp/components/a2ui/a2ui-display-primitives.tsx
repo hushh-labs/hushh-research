@@ -222,13 +222,46 @@ export function renderA2uiDisplayPrimitive(
             const roleClasses = row.semanticRole
               ? resolveSemanticRoleClasses(row.semanticRole).glyph
               : undefined;
+            const shouldStack = val.length > 36 || val.includes("\n");
+            if (shouldStack) {
+              return (
+                <div
+                  key={`${row.label}-${index}`}
+                  data-slot="a2ui-kv-stacked"
+                  className="min-w-0 space-y-1 px-3 py-2.5 not-last:border-b not-last:border-[color:var(--app-separator)]/70"
+                >
+                  <p className="text-[11.5px] font-medium leading-[1.3] text-muted-foreground">
+                    {row.label}
+                  </p>
+                  <p
+                    className={cn(
+                      "text-[13.5px] font-medium leading-[1.45] text-foreground [overflow-wrap:anywhere]",
+                      roleClasses,
+                    )}
+                  >
+                    {val}
+                  </p>
+                  {desc ? (
+                    <p className="text-xs leading-[1.4] text-muted-foreground [overflow-wrap:anywhere]">
+                      {desc}
+                    </p>
+                  ) : null}
+                </div>
+              );
+            }
             return (
               <SettingsRow
                 key={`${row.label}-${index}`}
                 title={row.label}
                 description={desc}
+                className="[&_[data-slot=settings-row-title]]:whitespace-nowrap [&>*:first-child]:shrink-0"
                 trailing={
-                  <span className={cn("text-right text-sm font-medium text-foreground tabular-nums", roleClasses)}>
+                  <span
+                    className={cn(
+                      "min-w-0 text-right text-sm font-medium text-foreground tabular-nums [overflow-wrap:anywhere]",
+                      roleClasses,
+                    )}
+                  >
                     {val}
                   </span>
                 }

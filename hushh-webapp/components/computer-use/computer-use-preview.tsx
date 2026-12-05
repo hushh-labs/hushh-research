@@ -29,6 +29,7 @@ export function ComputerUsePreview({
   const surface = useRef<HTMLDivElement>(null);
   const keyboard = useRef<HTMLTextAreaElement>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
+  const interactingRef = useRef(false);
   const focusPoint = useRef<{ x: number; y: number } | null>(null);
   const autoReconciledEpochRef = useRef<number>(-1);
   const [unavailable, setUnavailable] = useState(false);
@@ -62,6 +63,7 @@ export function ComputerUsePreview({
     surface,
     enabled: owner && !state.snapshot?.review,
     mode: devicePreset,
+    interactingRef,
   });
 
   // Never leave the canvas frozen in `verified: false` after a transient input error:
@@ -271,6 +273,7 @@ export function ComputerUsePreview({
     const text = buf.text;
     const point = buf.point;
     buf.text = "";
+    interactingRef.current = pointer.current !== null;
     send({
       operation: "type",
       ...point,
@@ -282,6 +285,7 @@ export function ComputerUsePreview({
 
   function enqueueTypedChar(ch: string, point: { x: number; y: number }): void {
     const buf = typingBuffer.current;
+    interactingRef.current = true;
     buf.point = point;
     buf.text += ch;
     if (buf.timer !== null) {
@@ -314,7 +318,7 @@ export function ComputerUsePreview({
       ) : null}
       <div
         ref={surface}
-        className={`relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 ${
+        className={`relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-background ${
           agentDriving ? "ring-2 ring-inset ring-[color:var(--app-accent)]/60" : ""
         }`}
       >
@@ -336,6 +340,7 @@ export function ComputerUsePreview({
             event.currentTarget.focus({ preventScroll: true });
             const pt = computerUsePoint(event.currentTarget, event.clientX, event.clientY);
             pointer.current = pt;
+            interactingRef.current = true;
             pointerClient.current = { x: event.clientX, y: event.clientY };
             event.currentTarget.setPointerCapture?.(event.pointerId);
             const surfaceBounds = surface.current?.getBoundingClientRect();
@@ -357,6 +362,7 @@ export function ComputerUsePreview({
             const fromClient = pointerClient.current;
             const to = computerUsePoint(event.currentTarget, event.clientX, event.clientY);
             pointer.current = null;
+            interactingRef.current = typingBuffer.current.text.length > 0;
             pointerClient.current = null;
             event.currentTarget.releasePointerCapture?.(event.pointerId);
             if (!from || !to) return;
@@ -380,6 +386,7 @@ export function ComputerUsePreview({
           }}
           onPointerCancel={() => {
             pointer.current = null;
+            interactingRef.current = typingBuffer.current.text.length > 0;
             pointerClient.current = null;
           }}
           onBlur={() => flushTypedChars()}

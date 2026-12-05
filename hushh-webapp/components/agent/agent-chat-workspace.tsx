@@ -1072,7 +1072,7 @@ function AgentChatSplitSection({
       data-agent-surface-mode={surface}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-[color:var(--one-chat-canvas)]",
-        splitOpen ? "flex-1 md:w-[38%] md:min-w-[320px] md:max-w-[480px] md:flex-none" : "flex-1",
+        splitOpen ? "flex-1 lg:w-[38%] lg:min-w-[340px] lg:max-w-[480px] lg:flex-none" : "flex-1",
       )}
     >
       {children}

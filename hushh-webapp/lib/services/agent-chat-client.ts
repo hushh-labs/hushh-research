@@ -624,6 +624,16 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Preparing an information request for your confirmation.",
     activity: "Preparing a request",
   },
+  propose_request_counter_offer: {
+    label: "Counter-offer",
+    message: "Preparing a counter-offer card for your confirmation.",
+    activity: "Preparing a counter-offer",
+  },
+  propose_request_revocation: {
+    label: "Revoke shared answer",
+    message: "Preparing a revocation and disposal confirmation card.",
+    activity: "Preparing revocation",
+  },
   list_my_connections: {
     label: "Connections",
     message: "Checking your current connections.",

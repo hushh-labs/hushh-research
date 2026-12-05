@@ -106,7 +106,7 @@ GENERAL_OPERATION_KEY_SQL = """CASE
   WHEN f.event_type = 'mail_mailbox_failed' AND NULLIF(f.source_row_id,'') IS NOT NULL
     THEN 'mailbox-operation:' || f.source_row_id
   WHEN f.event_type IN ('answer_request_received','answer_request_payment_ready',
-    'answer_request_declined','answer_delivered') AND NULLIF(f.metadata->>'request_id','') IS NOT NULL
+    'answer_request_declined','answer_request_revoked','answer_delivered') AND NULLIF(f.metadata->>'request_id','') IS NOT NULL
     THEN 'answer-request:' || (f.metadata->>'request_id')
   WHEN f.event_type IN ('consent_requested','consent_granted','consent_revoked',
     'consent_denied','consent_cancelled') AND COALESCE(NULLIF(f.metadata->>'bundle_id',''),
