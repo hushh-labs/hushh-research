@@ -6,6 +6,7 @@ import { Search, X, CalendarDays } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 import { feedDayLabel } from "@/lib/feed/feed-timestamp";
 import { feedScopes } from "@/lib/feed/agent-scopes";
@@ -250,10 +251,11 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     const showFinance = !named && (!scope || scope === "finance" || scope === "advisor");
     const showFiles = Boolean(query.trim() && submitted?.query === query && (!scope || scope === "drive"));
     const stickySearchBar = (
+      <TopBarRouteExtension width="reading">
       <div
         data-testid="feed-sticky-search"
         data-top-chrome-collapse-consumer=""
-        className="sticky top-[var(--top-shell-mask-solid-height,0px)] z-20 -mx-[var(--page-inline-gutter-standard)] mb-2 bg-background px-[var(--page-inline-gutter-standard)] pb-2.5 pt-1 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-5 after:bg-gradient-to-b after:from-background after:to-transparent"
+        className="w-full"
       >
         <form
           role="search"
@@ -322,6 +324,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
           ) : null}
         </form>
       </div>
+      </TopBarRouteExtension>
     );
     if (!open)
         return stickySearchBar;

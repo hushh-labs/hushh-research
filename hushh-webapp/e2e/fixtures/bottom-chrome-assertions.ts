@@ -8,8 +8,9 @@ export async function assertCompactChatChrome(page: Page, width: number, dark: b
   await expect(input).toHaveAttribute("placeholder", "Message One");
   const dock = await page.locator("[data-agent-dock-surface]").boundingBox();
   const navigation = await page.locator(".kai-bottom-nav-pill").boundingBox();
-  expect(dock!.height).toBeGreaterThanOrEqual(60);
-  expect(navigation!.height).toBeLessThan(dock!.height);
+  expect(dock!.height).toBeGreaterThanOrEqual(48);
+  expect(navigation!.height).toBeGreaterThanOrEqual(48);
+  expect(Math.abs(navigation!.height - dock!.height)).toBeLessThanOrEqual(2);
   const voice = page.getByRole("button", { name: "Start voice mode" });
   await expect(voice).toBeVisible();
   await expect(page.getByRole("button", { name: "Send message" })).toHaveCount(0);

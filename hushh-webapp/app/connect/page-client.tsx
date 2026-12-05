@@ -40,6 +40,7 @@ import { loadNetworkPreviewList } from "@/components/connect/network-preview-lis
 import { readConnectListMemory, saveConnectListMemory, connectListScrollTop, restoreConnectListScroll } from "@/lib/connect/connect-list-memory";
 import { SectionLabel } from "@/components/app-ui/typography";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import {
   SettingsGroup,
   SettingsPresentationProvider,
@@ -173,7 +174,6 @@ import { ConnectionStatusBadges } from "@/components/connections/connection-stat
 import {
   CONNECT_DIRECTORY_CONTENT_CLASSNAME,
   CONNECT_PAGER_BUTTON_CLASSNAME,
-  CONNECT_SEARCH_INPUT_CLASSNAME,
   CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME,
   CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
   CONNECT_SEARCH_PLACEHOLDER,
@@ -276,14 +276,14 @@ export function writeStoredConnectSearchQuery(query: string): void {
  * Held by e2e/connect-sticky-header.layout.spec.ts.
  */
 const CONNECT_STICKY_HEADER_CLASSNAME =
-  "sticky top-[var(--top-shell-mask-solid-height,0px)] z-20 mx-[calc(var(--page-inline-gutter-standard)*-1)] bg-background px-[var(--page-inline-gutter-standard)] pb-2.5 pt-1.5 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-5 after:bg-gradient-to-b after:from-background after:to-transparent";
+  "w-full space-y-1.5";
 
 /**
- * In-flow search bar: stays cleanly with its list instead of stacking a third
- * and fourth sticky layer on top of scrolled results.
+ * Search bar pinned directly beneath the unified Connect switcher inside the
+ * shared layout-level TopBarRouteExtension slot (opaque shell mask above).
  */
 const CONNECT_STICKY_SEARCH_CLASSNAME =
-  "relative z-10 bg-background pb-2 pt-0.5";
+  "relative z-10 w-full";
 
 /** Short, unambiguous date in the viewer's local calendar. */
 function formatConnectedDate(date: Date): string {
@@ -3412,17 +3412,93 @@ export default function ConnectPageClient() {
                     };
                     return (
                       <>
-                  <div
-                    ref={setStickyHeader}
-                    data-testid="connect-sticky-header"
-                    data-top-chrome-collapse-consumer=""
-                    className={CONNECT_STICKY_HEADER_CLASSNAME}
-                  >
-                    <TopShellTabs
-                      tabSet={unifiedConnectTabSet}
-                      onValueChange={handleUnifiedConnectTab}
-                    />
-                  </div>
+                  <TopBarRouteExtension width="connect">
+                    <div
+                      ref={setStickyHeader}
+                      data-testid="connect-sticky-header"
+                      data-top-chrome-collapse-consumer=""
+                      className={CONNECT_STICKY_HEADER_CLASSNAME}
+                    >
+                      <TopShellTabs
+                        tabSet={unifiedConnectTabSet}
+                        onValueChange={handleUnifiedConnectTab}
+                      />
+                      {activeUnifiedConnectTab === "connections" ? (
+                        <div className="relative min-w-0">
+                          <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                          <Input
+                            type="search"
+                            aria-label="Search my connections by name, email or phone"
+                            placeholder="Name, email or phone"
+                            value={connectionsQuery}
+                            onChange={event => setConnectionsQuery(event.target.value)}
+                            className="h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:text-[14px]"
+                          />
+                        </div>
+                      ) : activeUnifiedConnectTab === "discover" && tab !== "nearby" ? (
+                        <div
+                          data-testid="connect-search-row"
+                          data-top-chrome-collapse-consumer=""
+                          className={cn(CONNECT_STICKY_SEARCH_CLASSNAME, "block")}
+                        >
+                          <div className="relative">
+                            <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-muted-foreground/80">
+                              <SearchIcon className="size-4" />
+                            </span>
+                            <Input
+                              ref={searchInputRef}
+                              type="text"
+                              value={query}
+                              onChange={(event) => setQuery(event.target.value)}
+                              placeholder={CONNECT_SEARCH_PLACEHOLDER}
+                              aria-label="Search people"
+                              data-voice-control-id="one-connect-search"
+                              className={cn(
+                                "h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 text-[16px] shadow-none sm:text-[14px]",
+                                query
+                                  ? CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
+                                  : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
+                              )}
+                              enterKeyHint="search"
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                                  event.preventDefault();
+                                  setDirectoryQuery(event.currentTarget.value.trim());
+                                  event.currentTarget.blur();
+                                }
+                              }}
+                              onFocus={(event) => {
+                                const field = event.currentTarget;
+                                const dismiss = () => field.blur();
+                                window.addEventListener("touchmove", dismiss, {
+                                  passive: true,
+                                  once: true,
+                                });
+                                field.addEventListener(
+                                  "blur",
+                                  () => window.removeEventListener("touchmove", dismiss),
+                                  { once: true },
+                                );
+                              }}
+                            />
+                            {query ? (
+                              <button
+                                type="button"
+                                aria-label="Clear search"
+                                onClick={() => {
+                                  setQuery("");
+                                  searchInputRef.current?.focus();
+                                }}
+                                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                              >
+                                <X className="size-4" />
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  </TopBarRouteExtension>
 
                   {/* All three views live in one unified 120fps GPU pager so
                       Connections, Find people, and Circles glide seamlessly. */}
@@ -3455,12 +3531,6 @@ export default function ConnectPageClient() {
                             {connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh"}
                           </Button>
                         }
-                        toolbar={<div className={styles.rosterSearch}>
-                          <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                          <Input type="search" aria-label="Search my connections by name, email or phone"
-                            placeholder="Name, email or phone" value={connectionsQuery}
-                            onChange={event => setConnectionsQuery(event.target.value)} />
-                        </div>}
                         separatorInset={false}
                         headingClassName="items-center !mt-0 !mb-1 !px-0"
                         contentId="connect-my-connections-panel"
@@ -3649,113 +3719,6 @@ export default function ConnectPageClient() {
                               shellClassName="!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none"
                               contentClassName={CONNECT_DIRECTORY_CONTENT_CLASSNAME}
                               separatorInset
-                              // The search row belongs to THIS list, so it is read after
-                              // the heading that names the list -- not before it. It used
-                              // to sit above "People", which put the sentence that
-                              // instructs it underneath the box it
-                              // instructs, and gave the reader a field before anything on
-                              // screen had said what it searched. It still pins under the
-                              // tab strips on scroll; it just no longer arrives first.
-                              toolbar={
-                                /* No `w-full` here any more, and it is load-bearing: this row
-                    bleeds to the page gutters with a negative inline margin, and
-                    `width: 100%` resolves against the text column, so the margin
-                    only slid the row 16px left instead of widening it. A block
-                    flex container fills its containing block on its own, and with
-                    `auto` the margins can do their job. `cn` is tailwind-merge, so
-                    a later `w-full` would have beaten anything the constant said.
-                    Held by e2e/connect-sticky-header.layout.spec.ts. */
-                                <div
-                                  data-testid="connect-search-row"
-                                  data-top-chrome-collapse-consumer=""
-                                  className={cn(
-                                    CONNECT_STICKY_SEARCH_CLASSNAME,
-                                    "block",
-                                  )}
-                                >
-                                  <div className="relative">
-                                    <span className="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none text-muted-foreground/80">
-                                      <SearchIcon className="h-4.5 w-4.5" />
-                                    </span>
-                                    <Input
-                                      ref={searchInputRef}
-                                      type="text"
-                                      value={query}
-                                      onChange={(event) =>
-                                        setQuery(event.target.value)
-                                      }
-                                      placeholder={CONNECT_SEARCH_PLACEHOLDER}
-                                      aria-label="Search people"
-                                      data-voice-control-id="one-connect-search"
-                                      className={cn(
-                                        CONNECT_SEARCH_INPUT_CLASSNAME,
-                                        query
-                                          ? CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
-                                          : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
-                                      )}
-                                      enterKeyHint="search"
-                                      onKeyDown={(event) => {
-                                        // iOS soft-keyboard "return" must dismiss the keyboard;
-                                        // blurring the field is what actually closes it in the
-                                        // Capacitor webview (there is no form submit here).
-                                        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                                          event.preventDefault();
-                                          setDirectoryQuery(event.currentTarget.value.trim());
-                                          event.currentTarget.blur();
-                                        }
-                                      }}
-                                      onFocus={(event) => {
-                                        // Keyboard-dismiss "on drag": the first scroll/drag while
-                                        // the field is focused blurs it, so an open keyboard never
-                                        // locks the results out of view. Scoped to this field's
-                                        // focus lifecycle and cleaned up on blur.
-                                        const field = event.currentTarget;
-                                        // Scroll the field into view above the on-screen keyboard.
-                                        // Tapping it otherwise leaves it hidden behind the keyboard
-                                        // until the user manually scrolls up. The delay lets the
-                                        // keyboard animate in so the shrunken viewport is measured.
-                                        window.setTimeout(() => {
-                                          field.scrollIntoView({
-                                            block: "center",
-                                            behavior: "smooth",
-                                          });
-                                        }, 300);
-                                        const dismiss = () => field.blur();
-                                        window.addEventListener(
-                                          "touchmove",
-                                          dismiss,
-                                          {
-                                            passive: true,
-                                            once: true,
-                                          },
-                                        );
-                                        field.addEventListener(
-                                          "blur",
-                                          () =>
-                                            window.removeEventListener(
-                                              "touchmove",
-                                              dismiss,
-                                            ),
-                                          { once: true },
-                                        );
-                                      }}
-                                    />
-                                    {query ? (
-                                      <button
-                                        type="button"
-                                        aria-label="Clear search"
-                                        onClick={() => {
-                                          setQuery("");
-                                          searchInputRef.current?.focus();
-                                        }}
-                                        className="press-scale absolute inset-y-0 right-0 flex w-11 items-center justify-center text-[#1d1d1f] transition-colors hover:text-black dark:text-white"
-                                      >
-                                        <X className="h-5 w-5" />
-                                      </button>
-                                    ) : null}
-                                  </div>
-                                </div>
-                              }
                             >
                               {exploreNetworkAction}
                               {directoryLoading ? (

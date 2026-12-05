@@ -18,6 +18,7 @@ import { Capacitor } from "@capacitor/core";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 import { ownerPodTurnRecoveryAction } from "@/lib/agent/owner-pod-turn-errors";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 import { isAndroid } from "@/lib/capacitor/platform";
 import { cn } from "@/lib/utils";
@@ -605,48 +606,53 @@ export const AgentBubble = memo(function AgentBubble({
     const activeHeading = headingMatches.at(-1) ?? null;
     const stepCount = headingMatches.length;
     return (
-      <div className="mb-1">
+      <Collapsible
+        open={thoughtExpandedInline}
+        onOpenChange={setThoughtExpandedInline}
+        className="mb-1"
+      >
         <div className="flex items-center justify-between gap-2">
-          <button
-            ref={thoughtTriggerRef}
-            type="button"
-            data-testid="agent-bubble-thought-trigger"
-            data-streaming={isThinkingStreaming ? "true" : undefined}
-            aria-label={label}
-            aria-expanded={thoughtExpandedInline || thoughtOpen}
-            title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
-            onClick={() => setThoughtExpandedInline((current) => !current)}
-            className={cn(
-              "group relative inline-flex min-h-6 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-md bg-transparent px-0 py-0.5 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
-            )}
-          >
-            {isThinkingStreaming ? (
-              <span
-                aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
-              />
-            ) : null}
-            <span className={cn(isThinkingStreaming && "one-thinking-shimmer-text")}>
-              {isThinkingStreaming ? "Thinking…" : "Thought process"}
-            </span>
-            {isThinkingStreaming && activeHeading ? (
-              <span className="hidden max-w-[16rem] truncate font-normal text-muted-foreground/65 sm:inline">
-                · {activeHeading}
-              </span>
-            ) : !isThinkingStreaming && stepCount > 1 ? (
-              <span className="font-normal tabular-nums text-muted-foreground/55">
-                · {stepCount}
-              </span>
-            ) : null}
-            <ChevronDown
-              aria-hidden="true"
+          <CollapsibleTrigger asChild>
+            <button
+              ref={thoughtTriggerRef}
+              type="button"
+              data-testid="agent-bubble-thought-trigger"
+              data-streaming={isThinkingStreaming ? "true" : undefined}
+              aria-label={label}
+              aria-expanded={thoughtExpandedInline || thoughtOpen}
+              title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
               className={cn(
-                "size-3 shrink-0 opacity-50 transition-[transform,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none group-hover:opacity-85",
-                thoughtExpandedInline ? "rotate-0" : "-rotate-90",
+                "group relative -ml-2 inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg bg-transparent px-2 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
               )}
-            />
-            <MaterialRipple variant="none" effect="glass" />
-          </button>
+            >
+              {isThinkingStreaming ? (
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
+                />
+              ) : null}
+              <span className={cn(isThinkingStreaming && "one-thinking-shimmer-text")}>
+                {isThinkingStreaming ? "Thinking…" : "Thought process"}
+              </span>
+              {isThinkingStreaming && activeHeading ? (
+                <span className="hidden max-w-[16rem] truncate font-normal text-muted-foreground/65 sm:inline">
+                  · {activeHeading}
+                </span>
+              ) : !isThinkingStreaming && stepCount > 1 ? (
+                <span className="font-normal tabular-nums text-muted-foreground/55">
+                  · {stepCount}
+                </span>
+              ) : null}
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  "size-3 shrink-0 opacity-50 transition-[transform,opacity] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-hover:opacity-85",
+                  thoughtExpandedInline ? "rotate-0" : "-rotate-90",
+                )}
+              />
+              <MaterialRipple variant="none" effect="glass" />
+            </button>
+          </CollapsibleTrigger>
           {thoughtExpandedInline ? (
             <div className="inline-flex shrink-0 items-center gap-1.5">
               {isThinkingStreaming ? (
@@ -665,22 +671,22 @@ export const AgentBubble = memo(function AgentBubble({
                   setThoughtExpandedInline(false);
                   setThoughtOpen(true);
                 }}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors duration-[120ms] hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors duration-[120ms] hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
                 <Maximize2 className="size-3" aria-hidden="true" />
               </button>
             </div>
           ) : null}
         </div>
-        {thoughtExpandedInline ? (
+        <CollapsibleContent>
           <div
             data-testid="agent-thought-process-sheet"
-            className="mt-1.5 ml-1 max-h-[min(34dvh,22rem)] overflow-y-auto overscroll-contain border-l border-foreground/[0.09] pl-3.5 pr-1 text-[12.5px] leading-[1.6] text-muted-foreground/85 dark:border-white/[0.1]"
+            className="mt-1 ml-1 max-h-[min(34dvh,22rem)] overflow-y-auto overscroll-contain border-l border-foreground/[0.09] pl-3.5 pr-1 text-[12.5px] leading-[1.6] text-muted-foreground/85 dark:border-white/[0.1]"
           >
             <AgentMarkdown text={thinkingSummary} />
           </div>
-        ) : null}
-      </div>
+        </CollapsibleContent>
+      </Collapsible>
     );
   };
 
