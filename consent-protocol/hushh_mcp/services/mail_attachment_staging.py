@@ -92,7 +92,7 @@ class _Held:
 
 def clean_name(value: str) -> str:
     """A file name safe to put in a header: no path, no control characters, bounded."""
-    name = _UNSAFE.sub(" ", str(value or "").replace("‮", "")).strip(" .")
+    name = _UNSAFE.sub(" ", str(value or "").replace(chr(0x202E), "")).strip(" .")
     name = " ".join(name.split())
     if len(name) > MAX_NAME_CHARS:
         stem, dot, ext = name.rpartition(".")
