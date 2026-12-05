@@ -3423,24 +3423,37 @@ export default function ConnectPageClient() {
                         tabSet={unifiedConnectTabSet}
                         onValueChange={handleUnifiedConnectTab}
                       />
-                      {activeUnifiedConnectTab === "connections" ? (
-                        <div className="relative min-w-0">
-                          <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                          <Input
-                            type="search"
-                            aria-label="Search my connections by name, email or phone"
-                            placeholder="Name, email or phone"
-                            value={connectionsQuery}
-                            onChange={event => setConnectionsQuery(event.target.value)}
-                            className="h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:text-[14px]"
-                          />
-                        </div>
-                      ) : activeUnifiedConnectTab === "discover" && tab !== "nearby" ? (
-                        <div
-                          data-testid="connect-search-row"
-                          data-top-chrome-collapse-consumer=""
-                          className={cn(CONNECT_STICKY_SEARCH_CLASSNAME, "block")}
-                        >
+                      <div
+                        className="relative min-w-0"
+                        hidden={activeUnifiedConnectTab !== "connections"}
+                        aria-hidden={activeUnifiedConnectTab !== "connections" || undefined}
+                        inert={activeUnifiedConnectTab !== "connections"}
+                      >
+                        <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                          type="search"
+                          aria-label="Search my connections by name, email or phone"
+                          placeholder="Name, email or phone"
+                          value={connectionsQuery}
+                          onChange={event => setConnectionsQuery(event.target.value)}
+                          className="h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:text-[14px]"
+                        />
+                      </div>
+                      <div
+                        data-testid="connect-search-row"
+                        data-top-chrome-collapse-consumer=""
+                        hidden={activeUnifiedConnectTab !== "discover" || tab === "nearby"}
+                        aria-hidden={
+                          (activeUnifiedConnectTab !== "discover" || tab === "nearby") || undefined
+                        }
+                        inert={activeUnifiedConnectTab !== "discover" || tab === "nearby"}
+                        className={cn(
+                          CONNECT_STICKY_SEARCH_CLASSNAME,
+                          activeUnifiedConnectTab === "discover" && tab !== "nearby"
+                            ? "block"
+                            : "hidden",
+                        )}
+                      >
                           <div className="relative">
                             <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-muted-foreground/80">
                               <SearchIcon className="size-4" />
@@ -3496,7 +3509,6 @@ export default function ConnectPageClient() {
                             ) : null}
                           </div>
                         </div>
-                      ) : null}
                     </div>
                   </TopBarRouteExtension>
 
