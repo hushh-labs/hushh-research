@@ -46,6 +46,13 @@ async def get_stock_price_history(
         }
     ):
         raise HTTPException(status_code=422, detail="Select a supported US-listed stock.")
+    provider_symbol = (
+        str(metadata.get("ticker") or symbol).strip().upper()
+        if market == "US" and metadata
+        else symbol
+    )
+    if market == "US" and "." in provider_symbol:
+        provider_symbol = provider_symbol.replace(".", "-")
     # Use the existing shared L1/L2 owner, including its per-key single flight.
     from .market_insights import _get_or_refresh_public_module
 
@@ -63,7 +70,7 @@ async def get_stock_price_history(
                     "source": row.get("source"),
                 }
             else:
-                history = await fetch_daily_history(symbol)
+                history = await fetch_daily_history(provider_symbol)
             if degraded_provider_resources():
                 raise RuntimeError("Provider history is cached after a failed refresh")
         finally:
@@ -90,7 +97,7 @@ async def get_stock_price_history(
     unavailable_reason = None
     try:
         value, stale, _, _, cached = await _get_or_refresh_public_module(
-            key=f"{'india_stock_history' if market == 'IN' else 'stock_history'}:v1:{symbol}:1mo",
+            key=f"{'india_stock_history' if market == 'IN' else 'stock_history'}:v1:{provider_symbol}:1mo",
             fresh_ttl_seconds=120,
             stale_ttl_seconds=7 * 24 * 60 * 60,
             fetcher=load,

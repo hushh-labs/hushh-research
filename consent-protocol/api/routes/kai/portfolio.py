@@ -3012,6 +3012,24 @@ async def _portfolio_import_stream_generator(
             )
             portfolio_summary = _normalize_portfolio_summary(parsed_data)
 
+            statement_currency = _normalize_optional_text(
+                statement_details.get("currency")
+            ) or _normalize_optional_text(parsed_data.get("currency"))
+            if not statement_currency:
+                holding_currencies = {
+                    c.upper()
+                    for row in holdings
+                    if isinstance(row, dict)
+                    and (c := _normalize_optional_text(row.get("currency")))
+                }
+                if len(holding_currencies) == 1:
+                    statement_currency = next(iter(holding_currencies))
+            if statement_currency:
+                statement_currency = statement_currency.upper()
+                for row in holdings:
+                    if isinstance(row, dict) and not _normalize_optional_text(row.get("currency")):
+                        row["currency"] = statement_currency
+
             account_info = {
                 "holder_name": statement_details.get("account_name"),
                 "account_number": statement_details.get("account_number"),
@@ -3020,7 +3038,7 @@ async def _portfolio_import_stream_generator(
                 "institution_name": statement_details.get("institution_name"),
                 "statement_period_start": statement_details.get("statement_period_start"),
                 "statement_period_end": statement_details.get("statement_period_end"),
-                "currency": statement_details.get("currency"),
+                "currency": statement_currency,
             }
             account_summary = {
                 "beginning_value": _coerce_optional_number(

@@ -1773,6 +1773,18 @@ export function PortfolioReviewView({
   const extractedCount = toFiniteNumber(statementCheck?.extracted_security_count);
   const hasCountMismatch = statementCount !== undefined && extractedCount !== undefined && statementCount !== extractedCount;
   const hasValueMismatch = statementCheck?.reconciled_within_cent === false;
+  const nonCashActiveHoldings = activeHoldings.filter((h) => !isCashEquivalentHolding(h));
+  const gainLossCoveredHoldings = nonCashActiveHoldings.filter(
+    (h) => typeof h.unrealized_gain_loss === "number" && Number.isFinite(h.unrealized_gain_loss),
+  );
+  const effectiveTotalIncomePeriod =
+    incomeSummary.total_income ?? accountSummary.total_income_period;
+  const effectiveTotalIncomeYtd = accountSummary.total_income_ytd;
+  const hasAnyIncomeSummary =
+    incomeSummary.dividends_taxable !== undefined ||
+    incomeSummary.interest_income !== undefined ||
+    effectiveTotalIncomePeriod !== undefined ||
+    effectiveTotalIncomeYtd !== undefined;
 
   return (
     <PortfolioReviewFrame className={className}
@@ -1789,7 +1801,9 @@ export function PortfolioReviewView({
       <PortfolioReviewSummary
         totalValue={totalValue}
         unrealizedGainLoss={totalUnrealizedGainLoss}
-        gainLossAvailable={activeHoldings.some(h => !isCashEquivalentHolding(h)) && activeHoldings.filter(h => !isCashEquivalentHolding(h)).every(h => typeof h.unrealized_gain_loss === "number" && Number.isFinite(h.unrealized_gain_loss))}
+        gainLossAvailable={gainLossCoveredHoldings.length > 0}
+        gainLossCoveredCount={gainLossCoveredHoldings.length}
+        gainLossEligibleCount={nonCashActiveHoldings.length}
         holdingCount={tableHoldingRows.filter((position) => !position.pending_delete).length}
         riskBucket={riskBucket}
         cashBalance={liveCashBalance}
@@ -1943,13 +1957,15 @@ export function PortfolioReviewView({
 
         {/* Income Summary */}
         <PortfolioReviewSection value="income" title="Income Summary" icon={<Icon icon={Wallet} size="sm" aria-hidden="true" />}>
-              {incomeSummary.total_income === undefined ? <p className="ui-text-row-description text-muted-foreground">{incomeSummary.dividends_taxable !== undefined || incomeSummary.interest_income !== undefined ? "Total income not supplied." : "Not supplied in this statement."}</p> : null}
+              {!hasAnyIncomeSummary ? (
+                <p className="ui-text-row-description text-muted-foreground">Not supplied in this statement.</p>
+              ) : null}
 
-              <div className="space-y-3 pt-2">
+              {hasAnyIncomeSummary ? <div className="space-y-3 pt-2">
                 {incomeSummary.dividends_taxable !== undefined && (
                   <div className="flex justify-between">
                     <span className="text-sm">Dividends</span>
-                    <span className="font-medium">
+                    <span className="font-medium tabular-nums">
                       {formatCurrency(incomeSummary.dividends_taxable)}
                     </span>
                   </div>
@@ -1957,18 +1973,28 @@ export function PortfolioReviewView({
                 {incomeSummary.interest_income !== undefined && (
                   <div className="flex justify-between">
                     <span className="text-sm">Interest</span>
-                    <span className="font-medium">
+                    <span className="font-medium tabular-nums">
                       {formatCurrency(incomeSummary.interest_income)}
                     </span>
                   </div>
                 )}
-                {incomeSummary.total_income !== undefined ? <div className="flex justify-between border-t pt-2">
-                  <span className="text-sm font-medium">Total Income</span>
-                  <span className="font-semibold text-emerald-600">
-                    {formatCurrency(incomeSummary.total_income)}
-                  </span>
-                </div> : null}
-              </div>
+                {effectiveTotalIncomePeriod !== undefined ? (
+                  <div className="flex justify-between border-t pt-2">
+                    <span className="text-sm font-medium">Total Income (Period)</span>
+                    <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {formatCurrency(effectiveTotalIncomePeriod)}
+                    </span>
+                  </div>
+                ) : null}
+                {effectiveTotalIncomeYtd !== undefined ? (
+                  <div className="flex justify-between border-t pt-2">
+                    <span className="text-sm font-medium">Total Income (YTD)</span>
+                    <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {formatCurrency(effectiveTotalIncomeYtd)}
+                    </span>
+                  </div>
+                ) : null}
+              </div> : null}
             </PortfolioReviewSection>
       </Accordion>
       <PortfolioReviewHoldingsPanel>

@@ -64,9 +64,14 @@ class RenaissanceService:
     def __init__(self):
         self._db = None
 
-    @staticmethod
-    def _is_supported_symbol(ticker: str) -> bool:
-        metadata = get_symbol_master_service().get_ticker_metadata(ticker)
+    _DELISTED_TICKERS = frozenset({"K"})
+
+    @classmethod
+    def _is_supported_symbol(cls, ticker: str) -> bool:
+        normalized = str(ticker or "").strip().upper()
+        if not normalized or normalized in cls._DELISTED_TICKERS:
+            return False
+        metadata = get_symbol_master_service().get_ticker_metadata(normalized)
         return bool(metadata) and metadata.get("tradable") is not False
 
     @property

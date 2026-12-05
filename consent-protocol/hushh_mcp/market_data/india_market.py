@@ -12,7 +12,7 @@ import math
 import re
 import urllib.parse
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -243,7 +243,10 @@ def parse_nse_chart(chart: dict[str, Any], name: str) -> dict[str, Any] | None:
     try:
         zone = ZoneInfo(meta.get("exchangeTimezoneName") or "Asia/Kolkata")
     except Exception:
-        zone = ZoneInfo("Asia/Kolkata")
+        try:
+            zone = ZoneInfo("Asia/Kolkata")
+        except Exception:
+            zone = timezone(timedelta(hours=5, minutes=30))
     sessions: dict[Any, float] = {}
     for stamp, close in zip(chart.get("timestamp") or [], closes, strict=False):
         if _finite(stamp) is None or _finite(close) is None or close <= 0:
@@ -263,11 +266,23 @@ def parse_nse_chart(chart: dict[str, Any], name: str) -> dict[str, Any] | None:
     # The current session's daily bar can be absent at the open or already present.
     # Use the latest close strictly before the provider quote's trading date.
     previous_close = sessions[max(prior_days)]
+    change_pct = (price / previous_close - 1) * 100
+    # NSE large-cap daily moves above +/-35% indicate unadjusted split/bonus bar corruption.
+    if abs(change_pct) > 35.0:
+        meta_prev = _finite(meta.get("previousClose")) or _finite(meta.get("chartPreviousClose"))
+        if meta_prev and meta_prev > 0:
+            meta_change = (price / meta_prev - 1) * 100
+            if abs(meta_change) <= 35.0:
+                change_pct = meta_change
+            else:
+                return None
+        else:
+            return None
     return {
         "symbol": name,
         "company_name": str(meta.get("longName") or meta.get("shortName") or name).strip(),
         "price": price,
-        "change_pct": (price / previous_close - 1) * 100,
+        "change_pct": change_pct,
         "volume": _finite(meta.get("regularMarketVolume")),
         "as_of": observed.isoformat(),
         "source_tags": ["Yahoo Finance", "NSE"],

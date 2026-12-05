@@ -8,6 +8,7 @@ Enables real-time visualization of the multi-agent debate process.
 
 import asyncio
 import contextvars
+import html
 import json
 import logging
 import os
@@ -293,8 +294,50 @@ def _pre_agent_streaming_enabled() -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
+def _clean_display_text(value: Any) -> str:
+    text = str(value or "")
+    if not text:
+        return ""
+    return html.unescape(text).strip()
+
+
+def _humanize_fallback_reason(error: Exception) -> str:
+    raw = str(error or "").strip()
+    lowered = raw.lower()
+    if "market_closed_no_cached_price" in lowered or "market_closed_no_price_refresh" in lowered:
+        return "US markets are closed and no prior session quote is cached yet"
+    if "yahoo_quote_fast_timeout" in lowered or "timeout" in lowered:
+        return "live market provider timed out"
+    if "cooldown" in lowered or "rate limit" in lowered or "429" in lowered:
+        return "live market provider is temporarily rate-limited"
+    if not raw or re.fullmatch(r"[a-z0-9_]+", raw):
+        return "live provider temporarily unavailable"
+    return _clean_display_text(raw)
+
+
+def _user_owns_symbol(full_user_context: dict[str, Any], ticker: str) -> bool:
+    normalized = str(ticker or "").strip().upper()
+    if not normalized:
+        return False
+    variants = {normalized, normalized.replace(".", "-"), normalized.replace("-", ".")}
+    holdings_summary = full_user_context.get("holdings_summary")
+    if not isinstance(holdings_summary, list):
+        return False
+    for row in holdings_summary:
+        if not isinstance(row, dict):
+            continue
+        sym = str(row.get("symbol") or "").strip().upper()
+        if sym not in variants:
+            continue
+        qty = _safe_float(row.get("quantity")) or 0.0
+        mv = _safe_float(row.get("market_value")) or 0.0
+        if qty > 0 or mv > 0:
+            return True
+    return False
+
+
 def _build_fallback_fundamental_insight(ticker: str, error: Exception) -> FundamentalInsight:
-    message = str(error) or "provider unavailable"
+    message = _humanize_fallback_reason(error)
     return FundamentalInsight(
         summary=(
             f"Fundamental inputs are limited for {ticker} ({message}). "
@@ -314,7 +357,7 @@ def _build_fallback_fundamental_insight(ticker: str, error: Exception) -> Fundam
 
 
 def _build_fallback_sentiment_insight(ticker: str, error: Exception) -> SentimentInsight:
-    message = str(error) or "provider unavailable"
+    message = _humanize_fallback_reason(error)
     return SentimentInsight(
         summary=(
             f"Sentiment coverage is limited for {ticker} ({message}). "
@@ -330,7 +373,7 @@ def _build_fallback_sentiment_insight(ticker: str, error: Exception) -> Sentimen
 
 
 def _build_fallback_valuation_insight(ticker: str, error: Exception) -> ValuationInsight:
-    message = str(error) or "provider unavailable"
+    message = _humanize_fallback_reason(error)
     return ValuationInsight(
         summary=(
             f"Valuation coverage is limited for {ticker} ({message}). "
@@ -2299,14 +2342,24 @@ async def analyze_stream_generator(
                 },
             )
         else:
+            dissenting_agent_opinions = [
+                item
+                for item in (debate_result.dissenting_opinions or [])
+                if not str(item).strip().lower().startswith("conflict evidence:")
+            ]
+            dissent_count = len(dissenting_agent_opinions)
+            decision_label = "Split decision" if dissent_count >= 2 else "Majority decision"
             yield create_event(
                 "kai_thinking",
                 {
                     "phase": "decision",
                     "round": 2,
-                    "message": f"⚠️ Majority decision with {len(debate_result.dissenting_opinions)} dissenting opinion(s).",
+                    "message": (
+                        f"⚠️ {decision_label} with {dissent_count} dissenting opinion"
+                        f"{'' if dissent_count == 1 else 's'}."
+                    ),
                     "tokens": [
-                        "Majority",
+                        "Split" if dissent_count >= 2 else "Majority",
                         "recommends:",
                         debate_result.decision.upper(),
                         "with",
@@ -2444,14 +2497,32 @@ async def analyze_stream_generator(
                 structured_sources.append(structured_advisor_source)
 
         # Build raw_card structure
+        cleaned_highlights = [_clean_display_text(item) for item in debate_highlights[:20]]
+        owns_position = _user_owns_symbol(full_user_context, ticker)
         raw_card = {
+            "owns_position": owns_position,
             "fundamental_insight": {
-                "summary": fundamental_insight.summary,
-                "business_moat": fundamental_insight.business_moat,
-                "financial_resilience": fundamental_insight.financial_resilience,
-                "growth_efficiency": fundamental_insight.growth_efficiency,
-                "bull_case": fundamental_insight.bull_case,
-                "bear_case": fundamental_insight.bear_case,
+                "summary": _clean_display_text(fundamental_insight.summary),
+                "business_moat": _clean_display_text(fundamental_insight.business_moat),
+                "financial_resilience": _clean_display_text(
+                    fundamental_insight.financial_resilience
+                ),
+                "growth_efficiency": _clean_display_text(fundamental_insight.growth_efficiency),
+                "bull_case": _clean_display_text(fundamental_insight.bull_case),
+                "bear_case": _clean_display_text(fundamental_insight.bear_case),
+            },
+            "sentiment_insight": {
+                "summary": _clean_display_text(sentiment_insight.summary),
+                "recommendation": sentiment_insight.recommendation,
+                "sentiment_score": sentiment_insight.sentiment_score,
+                "key_catalysts": [
+                    _clean_display_text(item) for item in (sentiment_insight.key_catalysts or [])
+                ],
+            },
+            "valuation_insight": {
+                "summary": _clean_display_text(valuation_insight.summary),
+                "recommendation": valuation_insight.recommendation,
+                "price_targets": valuation_insight.price_targets,
             },
             "quant_metrics": fundamental_insight.quant_metrics,
             "key_metrics": {
@@ -2474,10 +2545,12 @@ async def analyze_stream_generator(
             ),
             "structured_sources": structured_sources,
             "risk_persona_alignment": f"This {debate_result.decision.upper()} recommendation aligns with your {risk_profile} risk profile.",
-            "debate_digest": debate_result.final_statement,
+            "debate_digest": _clean_display_text(debate_result.final_statement),
             "consensus_reached": debate_result.consensus_reached,
-            "dissenting_opinions": debate_result.dissenting_opinions,
-            "debate_highlights": debate_highlights[:20],
+            "dissenting_opinions": [
+                _clean_display_text(item) for item in (debate_result.dissenting_opinions or [])
+            ],
+            "debate_highlights": cleaned_highlights,
             "pkm_context": pkm_context,
             "context_integrity": context_integrity,
             "renaissance_comparison": renaissance_comparison,

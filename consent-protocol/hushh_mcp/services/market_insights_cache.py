@@ -140,6 +140,15 @@ class MarketInsightsCache:
         """Seed an entry from external cache tier (e.g., Postgres L2)."""
         self._set_entry(key, value, fetched_at)
 
+    def items_with_prefix(self, prefixes: tuple[str, ...]) -> list[tuple[str, CacheEntry]]:
+        """Snapshot L1 entries whose cache key starts with any of ``prefixes``."""
+        with self._registry_lock:
+            return [
+                (cache_key, entry)
+                for cache_key, entry in self._entries.items()
+                if cache_key.startswith(prefixes)
+            ]
+
     def append_series_point(
         self,
         key: str,

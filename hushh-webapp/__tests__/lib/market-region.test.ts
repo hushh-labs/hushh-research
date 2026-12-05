@@ -21,6 +21,9 @@ describe("market region", () => {
     expect(resolveMarketRegion({ phoneNumber: "+919876543210", localeTag: "en-US" })).toEqual({ region: "IN", source: "account" });
     expect(resolveMarketRegion({ phoneNumber: "+14155550123", localeTag: "en-IN" })).toEqual({ region: "US", source: "account" });
     expect(resolveMarketRegion({ localeTag: "en-IN" })).toEqual({ region: "IN", source: "device" });
+    expect(resolveMarketRegion({ localeTag: "en-US", timeZone: "Asia/Kolkata" })).toEqual({ region: "IN", source: "device" });
+    expect(resolveMarketRegion({ localeTag: "en-US", timeZone: "Asia/Calcutta" })).toEqual({ region: "IN", source: "device" });
+    expect(resolveMarketRegion({ localeTag: "en-US", timeZone: "America/New_York" })).toEqual({ region: "US", source: "device" });
     expect(resolveMarketRegion({})).toEqual({ region: "US", source: "default" });
   });
 

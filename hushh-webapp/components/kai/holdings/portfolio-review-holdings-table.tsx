@@ -61,7 +61,11 @@ export function PortfolioReviewHoldingsTable({
       id: "position",
       header: "Share Price",
       cell: ({ row: { original: position } }) => {
+        const isCash = isCashEquivalentHolding(position);
         const quantity = Math.abs(position.quantity);
+        if (isCash && (quantity === 0 || position.price === 0 || position.price_unavailable)) {
+          return <p className="text-muted-foreground">—</p>;
+        }
         return (
           <>
             <p>{position.price_unavailable ? "—" : formatCurrency(position.price, position.currency || position.iso_currency_code)}</p>
@@ -100,12 +104,23 @@ export function PortfolioReviewHoldingsTable({
     },
   ];
 
+  const sortedPositions = [...positions].sort((left, right) => {
+    const leftVal = Number.isFinite(left.market_value) ? left.market_value : -Infinity;
+    const rightVal = Number.isFinite(right.market_value) ? right.market_value : -Infinity;
+    if (rightVal !== leftVal) return rightVal - leftVal;
+    return String(left.symbol || left.name || "").localeCompare(
+      String(right.symbol || right.name || ""),
+      undefined,
+      { sensitivity: "base", numeric: true },
+    );
+  });
+
   return (
     <section aria-label="Holdings results">
       <DataTable
         columns={columns}
         tableClassName={financeStyles.reviewTable}
-        data={positions}
+        data={sortedPositions}
         globalSearchKeys={["symbol", "name"]}
         searchPlaceholder="Search holdings"
         paginate={false}

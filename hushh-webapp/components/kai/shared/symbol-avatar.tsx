@@ -4,6 +4,15 @@ import { useState, type CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
 
+const DARK_BACKING_LOGO_SYMBOLS = new Set([
+  "DIS",
+  "SONY",
+  "UBER",
+  "NKE",
+  "UA",
+  "UAA",
+]);
+
 function hashText(value: string): number {
   let hash = 0;
   for (let index = 0; index < value.length; index += 1) {
@@ -92,6 +101,8 @@ export function SymbolAvatar({
    * pick up a different US company's logo. */
   logo?: boolean;
 }) {
+  const normalizedSymbol = String(symbol || "").trim().toUpperCase();
+  const needsDarkLogoBacking = DARK_BACKING_LOGO_SYMBOLS.has(normalizedSymbol);
   const logoUrl = logo ? getCompanyLogoUrl({ symbol, name, isCash }) : null;
   const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
   const logoFailed = Boolean(logoUrl && failedLogoUrl === logoUrl);
@@ -106,7 +117,9 @@ export function SymbolAvatar({
       className={cn(
         "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border",
         logoUrl && !logoFailed
-          ? "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
+          ? needsDarkLogoBacking
+            ? "border-slate-700/60 bg-slate-900 shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
+            : "border-black/10 bg-white dark:border-white/25 shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
           : "text-white/85 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
         sizeClasses.shell,
         sizeClasses.text,

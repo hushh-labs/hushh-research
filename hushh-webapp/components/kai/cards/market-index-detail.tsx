@@ -119,7 +119,9 @@ export function MarketIndexDetailSurface({ metric, open, onOpenChange }: {
         </p>
       </div>
       {metric.sparkline && metric.sparkline.length >= 2 ? <div>
-        <p className="text-xs text-muted-foreground">Intraday · at quote time</p>
+        <p className="text-xs text-muted-foreground">
+          Intraday · {metric.chartTimeZone === "Asia/Kolkata" ? "IST (NSE/BSE)" : "ET (NYSE/NASDAQ)"}
+        </p>
         <IndexSparkline tone={metric.tone} series={metric.sparkline} points={metric.sparklinePoints} timeZone={metric.chartTimeZone} height={200} expanded />
       </div> : null}
       {detail.facts?.length ? <dl className="divide-y divide-border/60 border-y border-border/60">

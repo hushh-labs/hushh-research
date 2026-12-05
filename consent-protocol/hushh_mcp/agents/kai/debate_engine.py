@@ -1045,8 +1045,10 @@ class DebateEngine:
         # Capture dissent
         dissenting_opinions = []
         majority_decision = decision
+        dissenting_agent_count = 0
         for agent_id, vote in agent_votes.items():
             if vote != majority_decision:
+                dissenting_agent_count += 1
                 dissenting_opinions.append(
                     f"{agent_id.capitalize()} agent dissents: recommends {vote}"
                 )
@@ -1066,7 +1068,11 @@ class DebateEngine:
                 dissenting_opinions.append(conflict_summary)
 
         final_statement = self._generate_final_statement(
-            decision, confidence, consensus_reached, dissenting_opinions
+            decision,
+            confidence,
+            consensus_reached,
+            dissenting_opinions,
+            dissenting_agent_count=dissenting_agent_count,
         )
 
         return DebateResult(
@@ -1251,11 +1257,27 @@ class DebateEngine:
         confidence: float,
         consensus: bool,
         dissent: List[str],
+        *,
+        dissenting_agent_count: Optional[int] = None,
     ) -> str:
         """Generate final consensus statement."""
 
-        consensus_word = "unanimous" if consensus else "majority"
-        dissent_note = f" (with {len(dissent)} dissenting opinion(s))" if dissent else ""
+        if dissenting_agent_count is None:
+            dissenting_agent_count = sum(
+                1 for item in dissent if not str(item).startswith("Conflict evidence:")
+            )
+        if consensus or dissenting_agent_count == 0:
+            consensus_word = "unanimous"
+        elif dissenting_agent_count >= 2:
+            consensus_word = "split"
+        else:
+            consensus_word = "majority"
+        noun = "opinion" if dissenting_agent_count == 1 else "opinions"
+        dissent_note = (
+            f" (with {dissenting_agent_count} dissenting {noun})"
+            if dissenting_agent_count > 0
+            else ""
+        )
 
         return (
             f"After {DEBATE_ROUNDS} rounds of analysis, the committee has reached a "

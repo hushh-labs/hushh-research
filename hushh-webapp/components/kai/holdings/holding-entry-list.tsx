@@ -2,9 +2,24 @@
 
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { formatCurrency } from "@/lib/kai/market-value-format";
+import { HoldingGainLoss } from "./holding-gain-loss";
 import type { HoldingMobileCardViewModel } from "./holding-mobile-card";
 
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function sortEntriesFifo(entries: HoldingMobileCardViewModel[]): HoldingMobileCardViewModel[] {
+  return [...entries].sort((left, right) => {
+    const leftDate = left.acquisitionDate && ISO_DATE_RE.test(left.acquisitionDate) ? left.acquisitionDate : null;
+    const rightDate = right.acquisitionDate && ISO_DATE_RE.test(right.acquisitionDate) ? right.acquisitionDate : null;
+    if (leftDate && rightDate && leftDate !== rightDate) return leftDate.localeCompare(rightDate);
+    if (leftDate && !rightDate) return -1;
+    if (!leftDate && rightDate) return 1;
+    return 0;
+  });
+}
+
 export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, onAdd, compact = false }: {
   entries: HoldingMobileCardViewModel[];
   editable: boolean;
@@ -14,13 +29,14 @@ export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, on
   compact?: boolean;
 }) {
   useMarketCurrency();
+  const orderedEntries = sortEntriesFifo(entries);
   return <section aria-label="Your entries" className="px-5 pb-5">
     <div className="flex min-h-11 items-center justify-between gap-3">
-      <h3 className="text-sm font-medium">Your entries <span className="text-muted-foreground">({entries.length})</span></h3>
+      <h3 className="text-sm font-medium">Your entries <span className="text-muted-foreground">({orderedEntries.length})</span></h3>
       {editable && onAdd ? <ShellActionSurface variant="pill" className="h-11 text-sm sm:text-sm" onClick={onAdd}>Add entry</ShellActionSurface> : null}
     </div>
     <ul className="divide-y divide-border">
-      {entries.map((entry, index) => {
+      {orderedEntries.map((entry, index) => {
         const needsCostBasis = !entry.isCash && !entry.pendingDelete && entry.costBasis == null
           && entry.gainLossValue == null && entry.gainLossPct == null;
         return <li key={entry.id} className="py-3" data-pending-delete={entry.pendingDelete || undefined}>
@@ -30,7 +46,12 @@ export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, on
               <p className="text-muted-foreground">{entry.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })} shares · {formatCurrency(entry.marketValue, entry.currency)} value</p>
               {!compact ? <>
                 <p className="text-muted-foreground">{entry.costBasis == null ? "Cost basis missing" : `Cost basis ${formatCurrency(entry.costBasis, entry.currency)}`}</p>
-                <p className="text-muted-foreground">{entry.acquisitionDate && /^\d{4}-\d{2}-\d{2}$/.test(entry.acquisitionDate)
+                {!entry.isCash && (entry.gainLossValue !== null || entry.gainLossPct !== null) ? (
+                  <p className="text-muted-foreground tabular-nums">
+                    Gain / loss · <HoldingGainLoss holding={entry} showPercentage className="font-medium" />
+                  </p>
+                ) : null}
+                <p className="text-muted-foreground">{entry.acquisitionDate && ISO_DATE_RE.test(entry.acquisitionDate)
                   ? `Acquired ${entry.acquisitionDate}` : "Acquisition date not supplied"}</p>
               </> : null}
             </div>

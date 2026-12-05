@@ -64,7 +64,11 @@ export function FinanceGrantDetails({
             >
               Update access
             </ShellActionSurface>
-            <ShellActionSurface variant="pill" onClick={() => setStopping(item)}>
+            <ShellActionSurface
+              variant="pill"
+              className="text-destructive"
+              onClick={() => setStopping(item)}
+            >
               Stop sharing
             </ShellActionSurface>
           </>

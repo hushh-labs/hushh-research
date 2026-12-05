@@ -226,7 +226,7 @@ export function OneMarketIndexStrip({
   return (
     <div className={marketBriefingStyles.typography}>
     <p className="mb-2 text-xs leading-[18px] text-muted-foreground">Index levels in points</p>
-    <div className={cn(marketBriefingStyles.indexGrid, "grid w-full grid-cols-2 sm:grid-cols-4 sm:divide-x sm:divide-border/50")}>
+    <div className={cn(marketBriefingStyles.indexGrid, "grid w-full grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-border/50")}>
       {metrics.map((metric) => (
         <button key={metric.id || metric.label} type="button"
           onClick={() => onMetricSelect(metric)}
@@ -236,7 +236,7 @@ export function OneMarketIndexStrip({
             <span className={cn("block text-foreground", marketBriefingStyles.indexLabel)}>{metric.label}</span>
             <span className="mt-0.5 block text-xs leading-4 text-muted-foreground">
               {!sharedStatus && metric.quoteStatus ? <span>{metric.quoteStatus}{metric.quotedAt ? " · " : ""}</span> : null}
-              {metric.quotedAt ? <time dateTime={metric.quotedAt} title={formatOverviewAsOf(metric.quotedAt)}>
+              {metric.quotedAt ? <time className="whitespace-nowrap" dateTime={metric.quotedAt} title={formatOverviewAsOf(metric.quotedAt)}>
                 {formatMarketQuoteTime(metric.quotedAt)}
               </time> : sharedStatus ? "Time unavailable" : null}
             </span>
@@ -383,18 +383,19 @@ function buildIndexDetailPanel(
   const sourceLabel = normalizeOverviewSource(row?.source) || "Unavailable";
   const degraded = !row || Boolean(row.degraded);
   const quoteStatus = indexQuoteStatus(row);
+  const isIndiaIndex = ["^NSEI", "^BSESN", "^NSEBANK", "^CNXIT"].includes(row?.symbol || "");
 
   return {
     eyebrow: "Overview",
     title: label,
-    summary: "US equity index · points",
+    summary: isIndiaIndex ? "Indian equity index · points" : "US equity index · points",
     value,
     delta,
     statusLabel: quoteStatus,
     statusTone: degraded ? "warning" : tone,
     facts: [
       { label: "Source", value: sourceLabel },
-      { label: "Quoted", value: formatOverviewAsOf(row?.as_of) },
+      { label: "Quoted (local time)", value: formatOverviewAsOf(row?.as_of) },
     ],
     sections: [
       {
@@ -420,10 +421,10 @@ function indexQuoteStatus(
     return "Unavailable";
   const quotedAt = row.as_of ? Date.parse(row.as_of) : NaN;
   const age = Date.now() - quotedAt;
+  if (row.market_state === "closed") return "Market closed";
   if (row.is_delayed || (row.market_state === "open" && age > 10 * 60 * 1000))
     return "Delayed";
   if (!Number.isFinite(quotedAt)) return "Time unavailable";
-  if (row.market_state === "closed") return "Market closed";
   if (row.degraded) return "Saved quote";
   return age > 10 * 60 * 1000 ? "Snapshot" : "Latest quote";
 }
@@ -458,7 +459,7 @@ function toIndexOverviewMetric(
     quotedAt: row?.as_of && Number.isFinite(Date.parse(row.as_of)) ? row.as_of : null,
     sparkline: sparkline && sparkline.length >= 2 ? sparkline : undefined,
     sparklinePoints: Array.isArray(row?.sparkline_points) && sparkline && row.sparkline_points.length === sparkline.length && row.sparkline_points.every((point, index) => Number.isFinite(point.t) && point.p === sparkline[index]) ? row.sparkline_points : undefined,
-    chartTimeZone: ["^NSEI", "^BSESN"].includes(row?.symbol || "") ? "Asia/Kolkata" : "America/New_York",
+    chartTimeZone: ["^NSEI", "^BSESN", "^NSEBANK", "^CNXIT"].includes(row?.symbol || "") ? "Asia/Kolkata" : "America/New_York",
     detailPanel: buildIndexDetailPanel(row, label, value, delta, tone),
   };
 }
