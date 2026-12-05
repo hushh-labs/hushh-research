@@ -258,7 +258,7 @@ class BrowserTaskRuntime:
             )
         control = task.control
         resolved_control_owner: Literal["agent", "owner", "stopped", "uncertain"] = (
-            control.control_owner if control else ("stopped" if task.closed else "agent")
+            "stopped" if task.closed else (control.control_owner if control else "agent")
         )
         return BrowserTaskSnapshot(
             binding=task.binding,
