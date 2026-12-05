@@ -194,8 +194,9 @@ class BrowserTaskLifecycle:
             else:
                 task.phase = "unavailable"
             # Metadata-only warning: never include URLs, goals, screenshots, or summaries.
+            # Use `reason=` rather than `code=` so OAuth `code=` log redaction preserves safe enum codes.
             logger.warning(
-                "pod_browser.worker_stopped code=%s phase=%s task_id=%s exc_type=%s",
+                "pod_browser.worker_stopped reason=%s phase=%s task_id=%s exc_type=%s",
                 code,
                 task.phase,
                 task.binding.task_id,

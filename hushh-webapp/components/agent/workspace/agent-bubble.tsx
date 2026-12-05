@@ -4,7 +4,6 @@ import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compa
 
 import { isValidElement, memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
-  Brain,
   Check,
   ChevronDown,
   Copy,
@@ -271,6 +270,8 @@ type AgentBubbleProps = {
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
   onMailQuickAction?: (prompt: string) => void;
   onRefreshClient?: () => void;
+  /** Controlled by Profile > Appearance "Reasoning & tools" toggle (default false in Chat workspace). */
+  showAgentTrace?: boolean;
 };
 
 function areSlotNodesEqual(prevNode: ReactNode, nextNode: ReactNode): boolean {
@@ -345,7 +346,8 @@ export function areAgentBubblePropsEqual(
     Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
     Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
     Boolean(prev.onMailQuickAction) === Boolean(next.onMailQuickAction) &&
-    Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient)
+    Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
+    Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true)
   );
 }
 
@@ -392,6 +394,7 @@ export const AgentBubble = memo(function AgentBubble({
   onConfirmFinanceAnalysis,
   onMailQuickAction,
   onRefreshClient,
+  showAgentTrace = true,
 }: AgentBubbleProps) {
   const backgroundCard = ephemeralCard ?? businessProfileCard;
   const [copied, setCopied] = useState(false);
@@ -592,7 +595,7 @@ export const AgentBubble = memo(function AgentBubble({
   ) : null;
 
   const renderThoughtDisclosure = () => {
-    if (!hasThinkingSummary) return null;
+    if (!hasThinkingSummary || !showAgentTrace) return null;
     const label = isThinkingStreaming
       ? "View live thought process"
       : "View thought process";
@@ -602,78 +605,57 @@ export const AgentBubble = memo(function AgentBubble({
     const activeHeading = headingMatches.at(-1) ?? null;
     const stepCount = headingMatches.length;
     return (
-      <div className="mb-1.5">
-        <button
-          ref={thoughtTriggerRef}
-          type="button"
-          data-testid="agent-bubble-thought-trigger"
-          data-streaming={isThinkingStreaming ? "true" : undefined}
-          aria-label={label}
-          aria-expanded={thoughtExpandedInline || thoughtOpen}
-          title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
-          onClick={() => setThoughtExpandedInline((current) => !current)}
-          className={cn(
-            "group inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] font-medium tracking-[-0.01em] transition-[color,background-color,border-color,box-shadow] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
-            isThinkingStreaming
-              ? "border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent-tint)]/85 text-[color:var(--app-accent-deep)] shadow-[0_1px_6px_rgba(0,0,0,0.04)] dark:border-[color:var(--app-accent)]/30 dark:text-[color:var(--app-accent-bright)]"
-              : "border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)]/80 text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:border-foreground/20 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:border-white/[0.1] dark:bg-[#0A0A0C]/85",
-          )}
-        >
-          {isThinkingStreaming ? (
-            <span
-              aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
-            />
-          ) : (
-            <Brain
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-muted-foreground/80 transition-colors group-hover:text-foreground"
-            />
-          )}
-          <span className={cn(isThinkingStreaming && "one-thinking-shimmer-text")}>
-            {isThinkingStreaming ? "Thinking…" : "Thought process"}
-          </span>
-          {isThinkingStreaming && activeHeading ? (
-            <span className="hidden max-w-[16rem] truncate font-normal text-muted-foreground sm:inline">
-              · {activeHeading}
-            </span>
-          ) : !isThinkingStreaming && stepCount > 1 ? (
-            <span className="rounded-full bg-foreground/[0.06] px-1.5 py-px text-[10.5px] font-normal tabular-nums text-muted-foreground dark:bg-white/[0.08]">
-              {stepCount}
-            </span>
-          ) : null}
-          <ChevronDown
-            aria-hidden="true"
+      <div className="mb-1">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            ref={thoughtTriggerRef}
+            type="button"
+            data-testid="agent-bubble-thought-trigger"
+            data-streaming={isThinkingStreaming ? "true" : undefined}
+            aria-label={label}
+            aria-expanded={thoughtExpandedInline || thoughtOpen}
+            title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
+            onClick={() => setThoughtExpandedInline((current) => !current)}
             className={cn(
-              "size-3.5 shrink-0 opacity-65 transition-transform duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none",
-              thoughtExpandedInline && "rotate-180",
+              "group inline-flex min-h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-transparent px-0 py-0.5 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,transform,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none active:scale-[0.99] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]",
             )}
-          />
-        </button>
-        {thoughtExpandedInline ? (
-          <div
-            data-testid="agent-thought-process-sheet"
-            className="mt-2 overflow-hidden rounded-2xl border border-[color:var(--app-separator)]/85 bg-[color:var(--app-card-surface-default-solid)]/90 shadow-[0_4px_18px_-10px_rgba(15,23,42,0.12)] backdrop-blur-md dark:border-white/[0.1] dark:bg-[#0A0A0C]/92 dark:shadow-none"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-[color:var(--app-separator)]/65 px-3.5 py-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <Brain className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="truncate text-[11.5px] font-medium tracking-[-0.01em] text-muted-foreground">
-                  {isThinkingStreaming ? "Live reasoning" : "Reasoning summary"}
+            {isThinkingStreaming ? (
+              <span
+                aria-hidden="true"
+                className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
+              />
+            ) : null}
+            <span className={cn(isThinkingStreaming && "one-thinking-shimmer-text")}>
+              {isThinkingStreaming ? "Thinking…" : "Thought process"}
+            </span>
+            {isThinkingStreaming && activeHeading ? (
+              <span className="hidden max-w-[16rem] truncate font-normal text-muted-foreground/65 sm:inline">
+                · {activeHeading}
+              </span>
+            ) : !isThinkingStreaming && stepCount > 1 ? (
+              <span className="font-normal tabular-nums text-muted-foreground/55">
+                · {stepCount}
+              </span>
+            ) : null}
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                "size-3 shrink-0 opacity-50 transition-[transform,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none group-hover:opacity-85",
+                thoughtExpandedInline ? "rotate-0" : "-rotate-90",
+              )}
+            />
+          </button>
+          {thoughtExpandedInline ? (
+            <div className="inline-flex shrink-0 items-center gap-1.5">
+              {isThinkingStreaming ? (
+                <span
+                  data-testid="agent-thought-streaming-badge"
+                  className="text-[10.5px] font-medium text-[color:var(--app-accent)]"
+                >
+                  Live
                 </span>
-                {isThinkingStreaming ? (
-                  <span
-                    data-testid="agent-thought-streaming-badge"
-                    className="inline-flex items-center gap-1 rounded-full bg-[color:var(--app-accent)]/12 px-1.5 py-px text-[10.5px] font-medium text-[color:var(--app-accent)]"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="size-1 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
-                    />
-                    Live
-                  </span>
-                ) : null}
-              </div>
+              ) : null}
               <button
                 type="button"
                 aria-label="Open thought process side panel"
@@ -682,27 +664,19 @@ export const AgentBubble = memo(function AgentBubble({
                   setThoughtExpandedInline(false);
                   setThoughtOpen(true);
                 }}
-                className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors duration-[120ms] hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors duration-[120ms] hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
                 <Maximize2 className="size-3" aria-hidden="true" />
               </button>
             </div>
-            <div
-              className={cn(
-                "max-h-[min(34dvh,22rem)] overflow-y-auto overscroll-contain px-3.5 py-2.5 text-[13px] leading-[1.6] text-muted-foreground",
-              )}
-            >
-              <div
-                className={cn(
-                  "border-l-2 pl-3",
-                  isThinkingStreaming
-                    ? "border-[color:var(--app-accent)]/45"
-                    : "border-[color:var(--app-separator)]/80",
-                )}
-              >
-                <AgentMarkdown text={thinkingSummary} />
-              </div>
-            </div>
+          ) : null}
+        </div>
+        {thoughtExpandedInline ? (
+          <div
+            data-testid="agent-thought-process-sheet"
+            className="mt-1.5 ml-1 max-h-[min(34dvh,22rem)] overflow-y-auto overscroll-contain border-l border-foreground/[0.09] pl-3.5 pr-1 text-[12.5px] leading-[1.6] text-muted-foreground/85 dark:border-white/[0.1]"
+          >
+            <AgentMarkdown text={thinkingSummary} />
           </div>
         ) : null}
       </div>
@@ -821,6 +795,7 @@ export const AgentBubble = memo(function AgentBubble({
             </>
           ) : shouldRenderStreamPanel ? (
             <AgentTurnStreamPanel
+              showAgentTrace={showAgentTrace}
               conversationId={conversationId}
               nativeSurfaces={nativeSurfaces}
               allowNativePortfolioRead={Boolean(nativeSurfaces?.size)}

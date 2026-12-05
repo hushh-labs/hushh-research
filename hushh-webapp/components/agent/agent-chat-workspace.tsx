@@ -54,6 +54,7 @@ import {
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary";
+import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import { useRotatingWakeMessage } from "@/components/app-ui/boot-surface";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
@@ -1814,6 +1815,8 @@ export function AgentChatWorkspace({
   const planningCredentials = useMemo(() => applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
     ? { userId: applicationOwnerId, vaultKey, vaultOwnerToken } : null,
   [applicationOwnerId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
+  const [appSettings] = useSettings();
+  const showAgentTrace = appSettings?.showAgentTrace === true;
   const [pendingAppAction, setPendingAppAction] = useState<{
     anchorMessageId?: string;
     event: AgentChatToolEvent;
@@ -4462,13 +4465,17 @@ export function AgentChatWorkspace({
           vaultOwnerToken: token,
           requestIds: [normalizedRequestId],
         });
-        if (cancelled) return;
+        if (cancelled) {
+          inlineConsentRequestIdsRef.current.delete(normalizedRequestId);
+          return;
+        }
         const item = result.items
           .map(pendingConsentLookupItemToCardItem)
           .find((candidate): candidate is SpecialistPendingConsentRequestItem =>
             Boolean(candidate),
           );
         if (!item) {
+          inlineConsentRequestIdsRef.current.delete(normalizedRequestId);
           return;
         }
 
@@ -10799,7 +10806,11 @@ export function AgentChatWorkspace({
           {timeSeparators.has(message.id) ? (
             <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
           ) : null}
-          <AgentBubble message={message} animateEntrance={!initialMessageIds.has(message.id)} />
+          <AgentBubble
+            message={message}
+            animateEntrance={!initialMessageIds.has(message.id)}
+            showAgentTrace={showAgentTrace}
+          />
         </>
       )}
       onConnect={(action, trigger) => {
@@ -12951,6 +12962,7 @@ export function AgentChatWorkspace({
                     <AgentBubble
                       message={message}
                       animateEntrance={!initialMessageIds.has(message.id)}
+                      showAgentTrace={showAgentTrace}
                       pendingPhase={
                         message.status === "streaming"
                           ? isTurnWaking || chatWake.isWaking || slowNoticeState === "waking"
@@ -14342,6 +14354,7 @@ export function AgentChatWorkspace({
                   <AgentBubble
                     message={message}
                     animateEntrance={!initialMessageIds.has(message.id)}
+                    showAgentTrace={showAgentTrace}
                     onOpenConnections={openConnectorSurface}
                     onRefreshClient={handleRefreshClient}
                     activeConnectorActionId={null}

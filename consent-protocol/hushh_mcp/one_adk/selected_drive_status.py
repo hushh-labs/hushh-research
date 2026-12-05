@@ -86,8 +86,41 @@ async def inspect_selected_drive_files(
         )
         return result
 
-    owner = await _owner(tool_context) if tool_context is not None else None
-    if tool_context is None or owner is None:
+    if tool_context is None:
+        return finish(
+            {
+                "status": "blocked",
+                "message": "Unlock One to check Drive status. This does not mean Drive is disconnected.",
+            },
+            "owner_not_admitted",
+        )
+    from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent
+    from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime, private_pod_runtime
+
+    if private_pod_runtime() and not (owner_cloud_agent() or hosted_ace_runtime()):
+        return finish(
+            {
+                "status": "unavailable",
+                "reason": "hosted_pod_unavailable",
+                "message": (
+                    "Google Drive status isn't available inside a hussh-hosted pod. "
+                    "Switch to Shared or an owner-cloud pod to check or connect Google Drive."
+                ),
+            },
+            "hosted_pod_unavailable",
+        )
+    owner = await _owner(tool_context)
+    if owner is None:
+        user_id = str(tool_context.state.get("hussh:user_id") or "").strip()
+        if user_id and not connector_feature_enabled("google_drive_chat_reads", user_id):
+            return finish(
+                {
+                    "status": "unavailable",
+                    "reason": "feature_disabled",
+                    "message": "Drive chat status checks are turned off for this session.",
+                },
+                "feature_disabled",
+            )
         return finish(
             {
                 "status": "blocked",
