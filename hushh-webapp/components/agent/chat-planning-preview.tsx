@@ -4,20 +4,28 @@ import { useId, useMemo } from "react";
 import Link from "next/link";
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
 import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import { goalHref } from "@/lib/goals/goal-navigation";
 import { ROUTES } from "@/lib/navigation/routes";
 import { scheduledTaskHref } from "@/lib/services/pod-scheduled-tasks";
 
 export type ChatPlanningOutcome =
-  | { kind: "goal"; state: "saved" | "dismissed" }
+  | { kind: "goal"; state: "saved"; goalId: string }
+  | { kind: "goal"; state: "dismissed" }
   | { kind: "files"; state: "dismissed" }
   | { kind: "files"; state: "scheduled" | "running" | "completed"; taskId: string };
 
 export function ChatPlanningReceipt({ outcome }: { outcome: ChatPlanningOutcome }) {
-  const label = outcome.kind === "goal"
-    ? outcome.state === "saved" ? "Goal saved" : "Goal proposal dismissed"
-    : { dismissed: "File schedule dismissed", scheduled: "File organization scheduled",
+  if (outcome.kind === "goal") return (
+    <p className="my-2 flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
+      <span>{outcome.state === "saved" ? "Goal saved" : "Goal proposal dismissed"}</span>
+      {outcome.state === "saved" ? (
+        <Link className="font-medium text-primary hover:underline" href={goalHref(outcome.goalId)}>View goal</Link>
+      ) : null}
+    </p>
+  );
+  const label = { dismissed: "File schedule dismissed", scheduled: "File organization scheduled",
         running: "File run started", completed: "File run completed" }[outcome.state];
-  const href = outcome.kind === "files" && "taskId" in outcome
+  const href = "taskId" in outcome
     ? scheduledTaskHref(outcome.taskId) : ROUTES.ONE_TASKS;
 
   return <p className="my-2 flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">

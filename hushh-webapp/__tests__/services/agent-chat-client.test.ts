@@ -152,6 +152,24 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
+  it("delivers the first valid native goal draft once through the review handler", async () => {
+    const proposal = { status: "proposal_ready", type: "goals.plan", title: "Plan launch",
+      outcome: "Agenda approved", category: null, steps: ["Draft agenda"], taskIds: ["untrusted"] };
+    const frame = (response: typeof proposal) => `data: ${JSON.stringify({ author: "one", content: { parts: [
+      { functionResponse: { name: "propose_goal_plan", response } },
+    ] } })}\n\n`;
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      'event: start\ndata: {"sessionId":"native-thread"}\n\n' + frame({ ...proposal, steps: [""] }) +
+      frame(proposal) + frame(proposal) + 'event: done\ndata: {}\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const onGoalPlanProposal = vi.fn();
+    await streamAgentChat({ ...input, mainChat: true, message: "Help me plan the launch", handlers: { onGoalPlanProposal } });
+    expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({ title: "Plan launch", outcome: "Agenda approved",
+      category: null, steps: ["Draft agenda"], taskIds: [] });
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
   it("uses the inline-capable AG-UI transport on a pod that only supports native text and visuals", async () => {
     await streamAgentChat({ ...input, locationChatReview: true });
     expect(mockTransport.runAgent.mock.calls[0][0].forwardedProps).toMatchObject({ locationChatReview: true });

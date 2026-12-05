@@ -13,6 +13,8 @@ import type { TodoItem } from "@/lib/todos/todo-list-model";
 const mocks = vi.hoisted(() => ({
   native: false,
   push: vi.fn(),
+  replace: vi.fn(),
+  search: "",
   projection: vi.fn<(props: ComponentProps<typeof NativeWorkspaceRoute>) => void>(),
   owner: "owner-a",
   unlocked: true,
@@ -24,7 +26,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("next/navigation", async (original) => ({
   ...await original<typeof import("next/navigation")>(),
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
+  useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 vi.mock("@/lib/capacitor/native-presentation-policy", async (original) => ({
   ...await original<typeof import("@/lib/capacitor/native-presentation-policy")>(),
@@ -72,6 +75,7 @@ describe("Goals workspace", () => {
     publishValidatedAuthSessionOwner(mocks.owner);
     mocks.unlocked = true;
     mocks.native = false;
+    mocks.search = "";
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [task] });
   });
 
@@ -86,7 +90,7 @@ describe("Goals workspace", () => {
     expect(current().contentKey).toBe(goal.id);
     expect(row("task:task-a")).toMatchObject({ label: task.title, trailing: "Done" });
     act(() => { row("tasks").run!(); });
-    expect(mocks.push).toHaveBeenCalledWith("/one/tasks?from=goals");
+    expect(mocks.push).toHaveBeenCalledWith("/one/tasks?from=goals&goal=goal-a");
     expect(row("edit").web).toBe(true);
     act(() => { row("edit").run!(); });
     expect(current().webChild).toBe(true);
@@ -185,14 +189,39 @@ describe("Goals workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add task" }));
     expect(screen.getByLabelText("Task 2")).toHaveFocus();
     fireEvent.change(screen.getByLabelText("Task 2"), { target: { value: " Send the agenda " } });
-    fireEvent.click(screen.getByRole("checkbox", { name: /Draft agenda/ }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Draft agenda/ }));
     expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
-    expect(await screen.findByRole("link", { name: "View in Tasks" })).toHaveAttribute("href", "/one/tasks");
+    expect(await screen.findByRole("link", { name: "View goal" })).toHaveAttribute("href", "/one/goals?goal=goal-a");
     expect(screen.queryByRole("button", { name: "Review plan" })).not.toBeInTheDocument();
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ category: "Work", steps: ["Organize the notes", "Send the agenda"], taskIds: [task.id] }),
       expect.objectContaining({ confirmedByUser: true, draftId: expect.any(String) }),
     );
+  });
+
+  it("opens the saved goal from Chat and unwinds the link to the collection", async () => {
+    mocks.search = "goal=goal-a";
+    mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [task] });
+    render(<GoalsWorkspace />);
+    expect(screen.queryByText("This goal is unavailable.")).not.toBeInTheDocument();
+    expect(await screen.findByText("1 of 1 done")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals&goal=goal-a");
+    act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
+    expect(mocks.replace).toHaveBeenCalledWith("/one/goals", { scroll: false });
+    expect(screen.getByRole("button", { name: /Plan launch/ })).toBeVisible();
+  });
+
+  it("keeps the draft editable when existing tasks cannot load", async () => {
+    mocks.loadWorkspace.mockRejectedValueOnce(new Error("offline"));
+    const proposal = { title: goal.title, outcome: goal.outcome, taskIds: [], steps: [task.title] };
+    render(<ChatGoalPlanCard proposal={proposal} credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review plan" }));
+    fireEvent.change(screen.getByLabelText("Task 1"), { target: { value: "Review the notes" } });
+    expect(await screen.findByText("Saved tasks couldn’t load.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("checkbox", { name: /Draft agenda/ })).toBeVisible();
+    expect(screen.getByLabelText("Task 1")).toHaveValue("Review the notes");
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 });
