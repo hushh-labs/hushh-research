@@ -755,7 +755,7 @@ describe("Smart Reply", () => {
 describe("files on a reply", () => {
   // A send whose outcome was never learned is remembered for the tab; these start with none.
   beforeEach(() => {
-    sessionStorage.clear();
+    window.sessionStorage.clear();
     // Filing a confirmed send on its card: the same stored task the plain send test uses.
     const task = { id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
     const stored = { ...task, revision: 2, mailFollowup: { ...finding, draft: { to: "morgan@example.test", subject: "Re: Payment terms", body: "Thirty days works for us." } } };
