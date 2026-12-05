@@ -47,6 +47,7 @@ ModelStreamTransport = Callable[
 ]
 VertexTokenProvider = Callable[[], str]
 DnsResolver = Callable[[str, int], list[str]]
+LiveWsDialer = Callable[[str, int], socket.socket]
 
 DEFAULT_PROXY_PORT = 3128
 DEFAULT_CONTROL_PORT = 8081
@@ -102,6 +103,108 @@ _VERTEX_MODEL_PATH_RE = re.compile(
     r"^/(v1|v1beta1)/projects/([a-z][a-z0-9-]{4,28}[a-z0-9])/locations/([a-z0-9-]+)/"
     r"publishers/google/models/([A-Za-z0-9._-]+):(generateContent|streamGenerateContent|countTokens)$"
 )
+_VERTEX_LIVE_WS_PATH_RE = re.compile(
+    r"^/ws/google\.cloud\.aiplatform\.(v1|v1beta1)\.LlmBidiService/BidiGenerateContent$"
+)
+_VERTEX_LIVE_LOCATION_RE = re.compile(r"^[a-z]+-[a-z]+[0-9]+$")
+_LIVE_WS_FORWARD_HEADERS: tuple[str, ...] = (
+    "Sec-WebSocket-Protocol",
+    "Sec-WebSocket-Extensions",
+    "User-Agent",
+    "x-goog-api-client",
+)
+_LIVE_WS_IDLE_TIMEOUT_S = 600.0
+_LIVE_WS_MAX_HEADER_BYTES = 16384
+
+
+def _default_tls_ws_dialer(host: str, port: int) -> socket.socket:
+    """Open a verified TLS socket to the regional Vertex AI Live WebSocket endpoint."""
+    raw = socket.create_connection((host, port), timeout=15.0)
+    try:
+        cafile: str | None = None
+        try:
+            import certifi  # noqa: PLC0415
+
+            cafile = certifi.where()
+        except ImportError:
+            cafile = None
+        ctx = ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
+        return ctx.wrap_socket(raw, server_hostname=host)
+    except Exception:
+        raw.close()
+        raise
+
+
+def _sanitize_header_value(raw: str | None, *, max_len: int = 512) -> str:
+    clean = str(raw or "").strip()
+    if not clean or len(clean) > max_len or "\r" in clean or "\n" in clean:
+        return ""
+    return clean
+
+
+def _read_http_response_head(sock: socket.socket) -> tuple[bytes, bytes]:
+    """Read HTTP/1.1 response status + headers up to CRLFCRLF, returning (head, trailing)."""
+    buf = bytearray()
+    sock.settimeout(15.0)
+    while len(buf) < _LIVE_WS_MAX_HEADER_BYTES:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        marker = buf.find(b"\r\n\r\n")
+        if marker != -1:
+            end = marker + 4
+            return bytes(buf[:end]), bytes(buf[end:])
+    raise OSError("Incomplete upstream WebSocket upgrade response")
+
+
+def _drain_tls_pending(sock: socket.socket, dest: socket.socket) -> int:
+    """Flush bytes already decrypted inside OpenSSL buffers so select() never stalls."""
+    sent = 0
+    pending_fn = getattr(sock, "pending", None)
+    while callable(pending_fn) and pending_fn() > 0:
+        data = sock.recv(16384)
+        if not data:
+            break
+        dest.sendall(data)
+        sent += len(data)
+    return sent
+
+
+def _pump_ws_tunnel(
+    client_sock: socket.socket,
+    upstream_sock: socket.socket,
+    *,
+    idle_timeout_s: float = _LIVE_WS_IDLE_TIMEOUT_S,
+) -> tuple[int, int]:
+    """Bidirectionally relay RFC 6455 WebSocket bytes until either endpoint closes."""
+    bytes_in = 0
+    bytes_out = 0
+    client_sock.settimeout(None)
+    upstream_sock.settimeout(None)
+    sockets = [client_sock, upstream_sock]
+    while True:
+        bytes_in += _drain_tls_pending(upstream_sock, client_sock)
+        readable, _, _ = select.select(sockets, [], [], idle_timeout_s)
+        if not readable:
+            break
+        for sock in readable:
+            try:
+                data = sock.recv(16384)
+            except (OSError, ssl.SSLError):
+                return bytes_in, bytes_out
+            if not data:
+                return bytes_in, bytes_out
+            if sock is client_sock:
+                upstream_sock.sendall(data)
+                bytes_out += len(data)
+            else:
+                client_sock.sendall(data)
+                bytes_in += len(data)
+                bytes_in += _drain_tls_pending(upstream_sock, client_sock)
+    return bytes_in, bytes_out
+
+
 SENTINEL_REPLICA_HEADER = "X-Sentinel-Replica"
 _CONTROL_POLICY_PATH_RE = re.compile(r"^/v1/leases/([^/]+)/policy$")
 _CONTROL_SURROGATE_PATH_RE = re.compile(r"^/v1/leases/([^/]+)/model-surrogate$")
@@ -441,6 +544,7 @@ class SentinelProxyRuntime:
         upstream_transport: UpstreamTransport | None = None,
         model_upstream_transport: ModelStreamTransport | None = None,
         vertex_token_provider: VertexTokenProvider | None = None,
+        live_ws_dialer: LiveWsDialer | None = None,
         dns_resolver: DnsResolver | None = None,
         clock_s: Callable[[], int] | None = None,
         replica_id: str | None = None,
@@ -470,6 +574,7 @@ class SentinelProxyRuntime:
         self._upstream = upstream_transport or _default_https_transport
         self._model_upstream = model_upstream_transport or _default_model_stream_transport
         self._vertex_token_provider = vertex_token_provider or _CachedVertexTokenProvider()
+        self._live_ws_dialer = live_ws_dialer or _default_tls_ws_dialer
         self._dns = dns_resolver or _default_dns_resolver
         self._lock = threading.Lock()
         # Names this replica in every control answer, so a caller that reaches Sentinel through a
@@ -1464,7 +1569,151 @@ class SentinelProxyRuntime:
                     code, body = runtime.handle_plaid_ready()
                     self._send_json(code, body, no_store=True)
                     return
+                ws_match = _VERTEX_LIVE_WS_PATH_RE.fullmatch(parsed_path)
+                if ws_match:
+                    self._handle_vertex_live_ws_upgrade(parsed_path, api_version=ws_match.group(1))
+                    return
                 self._reject_path("GET")
+
+            def _handle_vertex_live_ws_upgrade(self, parsed_path: str, *, api_version: str) -> None:
+                """Upgrade allowlisted Vertex AI LlmBidiService Live WebSockets outside the pod."""
+                upgrade_hdr = str(self.headers.get("Upgrade") or "").strip().lower()
+                ws_key = _sanitize_header_value(self.headers.get("Sec-WebSocket-Key"), max_len=128)
+                ws_ver = (
+                    _sanitize_header_value(self.headers.get("Sec-WebSocket-Version"), max_len=16)
+                    or "13"
+                )
+                if upgrade_hdr != "websocket" or not ws_key:
+                    self._send_json(
+                        400,
+                        {
+                            "code": "INVALID_WEBSOCKET_UPGRADE",
+                            "detail": "Valid WebSocket upgrade headers are required",
+                        },
+                        no_store=True,
+                    )
+                    return
+                grant = self._authorize_surrogate()
+                if grant is None:
+                    return
+                location = (
+                    _sanitize_header_value(
+                        self.headers.get("X-Hussh-Vertex-Location"), max_len=32
+                    ).lower()
+                    or "us-central1"
+                )
+                if not _VERTEX_LIVE_LOCATION_RE.fullmatch(location):
+                    self._send_json(
+                        400,
+                        {
+                            "code": "INVALID_VERTEX_LOCATION",
+                            "detail": "Live voice requires a valid regional Vertex AI location",
+                        },
+                        no_store=True,
+                    )
+                    return
+                try:
+                    gcp_token = runtime._vertex_token_provider()
+                except Exception:
+                    self._send_json(
+                        503,
+                        {
+                            "code": MODEL_GATEWAY_UNAVAILABLE,
+                            "detail": "Upstream model credential authority unavailable",
+                        },
+                        no_store=True,
+                    )
+                    return
+                clean_token = _sanitize_header_value(gcp_token, max_len=4096)
+                if not clean_token:
+                    self._send_json(
+                        503,
+                        {
+                            "code": MODEL_GATEWAY_UNAVAILABLE,
+                            "detail": "Upstream model credential unavailable",
+                        },
+                        no_store=True,
+                    )
+                    return
+                upstream_host = f"{location}-aiplatform.googleapis.com"
+                try:
+                    runtime.audit_sink.append(
+                        lease_id=grant.lease_id,
+                        owner_id=grant.owner_id,
+                        event_type="MODEL_GATEWAY_LIVE_OPEN",
+                        payload={
+                            "api_version": api_version,
+                            "location": location,
+                            "upstream_host": upstream_host,
+                            "path": parsed_path,
+                        },
+                    )
+                except SentinelEgressError as exc:
+                    self._send_json(exc.status, {"code": exc.code, "detail": str(exc)})
+                    return
+                try:
+                    upstream_sock = runtime._live_ws_dialer(upstream_host, 443)
+                except OSError:
+                    self._send_json(
+                        502,
+                        {
+                            "code": MODEL_GATEWAY_UNAVAILABLE,
+                            "detail": "Could not connect to regional Vertex AI Live endpoint",
+                        },
+                        no_store=True,
+                    )
+                    return
+                bytes_in = 0
+                bytes_out = 0
+                self.close_connection = True
+                try:
+                    req_lines = [
+                        f"GET {parsed_path} HTTP/1.1",
+                        f"Host: {upstream_host}",
+                        f"Authorization: Bearer {clean_token}",
+                        "Upgrade: websocket",
+                        "Connection: Upgrade",
+                        f"Sec-WebSocket-Key: {ws_key}",
+                        f"Sec-WebSocket-Version: {ws_ver}",
+                    ]
+                    for hdr_name in _LIVE_WS_FORWARD_HEADERS:
+                        hdr_val = _sanitize_header_value(self.headers.get(hdr_name))
+                        if hdr_val:
+                            req_lines.append(f"{hdr_name}: {hdr_val}")
+                    upstream_sock.sendall(("\r\n".join(req_lines) + "\r\n\r\n").encode("ascii"))
+                    head_bytes, trailing = _read_http_response_head(upstream_sock)
+                    status_line = head_bytes.split(b"\r\n", 1)[0]
+                    parts = status_line.split(b" ", 2)
+                    status_code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 502
+                    self.connection.sendall(head_bytes)
+                    if trailing:
+                        self.connection.sendall(trailing)
+                        bytes_in += len(trailing)
+                    if status_code != 101:
+                        return
+                    in_c, out_c = _pump_ws_tunnel(self.connection, upstream_sock)
+                    bytes_in += in_c
+                    bytes_out += out_c
+                except (OSError, ssl.SSLError):
+                    return
+                finally:
+                    try:
+                        upstream_sock.close()
+                    except OSError:
+                        pass
+                    try:
+                        runtime.audit_sink.append(
+                            lease_id=grant.lease_id,
+                            owner_id=grant.owner_id,
+                            event_type="MODEL_GATEWAY_LIVE_CLOSE",
+                            payload={
+                                "location": location,
+                                "bytes_in": bytes_in,
+                                "bytes_out": bytes_out,
+                            },
+                        )
+                    except SentinelEgressError:
+                        pass
 
             def do_PUT(self) -> None:  # noqa: N802
                 self._reject_path("PUT")

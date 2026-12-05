@@ -127,6 +127,7 @@ def configured_one_live_model() -> str:
     return (
         os.getenv("ONE_LIVE_MODEL_OVERRIDE")
         or os.getenv("AGENT_ONE_ADK_MODEL")
+        or os.getenv("VERTEX_LIVE_MODEL_ID")
         or _authored_one_live_model()
     ).strip()
 
