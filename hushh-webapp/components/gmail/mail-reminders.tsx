@@ -227,7 +227,7 @@ export function MailReminders({
         <ul className={styles.timeline} data-testid="reminders-list">
           {shown.map((item) => (
             <ReminderLine
-              key={item.key}
+              key={`${item.origin?.account ?? ""}/${item.key}`}
               row={item}
               now={now}
               onRemind={() => open("remind", item)}
