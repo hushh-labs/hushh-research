@@ -15,12 +15,14 @@ import type { TodoItem } from "@/lib/todos/todo-list-model";
 type DraftTask = { id: number; title: string };
 
 /** Shared review form for a manual plan or a proposal supplied by a caller. */
-export function GoalEditor({ initial, tasks, editing, saving, error, onSave, onCancel }: {
+export function GoalEditor({ initial, tasks, editing, saving, error, savedTasksState = "ready", onRetrySavedTasks, onSave, onCancel }: {
   initial: GoalPlanInput;
   tasks: readonly TodoItem[];
   editing: boolean;
   saving: boolean;
   error: string | null;
+  savedTasksState?: "loading" | "failed" | "ready";
+  onRetrySavedTasks?: () => void;
   onSave: (plan: GoalPlanInput) => void;
   onCancel: () => void;
 }) {
@@ -142,7 +144,17 @@ export function GoalEditor({ initial, tasks, editing, saving, error, onSave, onC
         ) : null}
         <fieldset className="min-w-0 space-y-2">
           <legend className="text-sm font-medium">Linked tasks</legend>
-          {tasks.length === 0 && visibleIds.length === 0 ? <HelperText>No saved tasks to link yet.</HelperText> : null}
+          {savedTasksState === "loading" ? <HelperText role="status">Loading saved tasks…</HelperText> : null}
+          {savedTasksState === "failed" ? (
+            <div className="flex flex-wrap items-center gap-x-2">
+              <HelperText role="status">Saved tasks couldn’t load.</HelperText>
+              <Button type="button" size="compact" className="min-h-11" variant="none"
+                onClick={onRetrySavedTasks}>Retry</Button>
+            </div>
+          ) : null}
+          {savedTasksState === "ready" && tasks.length === 0 && visibleIds.length === 0 ? (
+            <HelperText>No saved tasks to link yet.</HelperText>
+          ) : null}
           {tasks.length > 16 ? (
             <Input type="search" value={query} onChange={event => setQuery(event.target.value)}
               aria-label="Find a saved task" placeholder="Find a saved task" />

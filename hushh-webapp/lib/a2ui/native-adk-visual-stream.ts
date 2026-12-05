@@ -1,6 +1,8 @@
 import { parseSSEBlocks } from "../streaming/sse-parser";
 import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
+import { readGoalPlanProposal } from "../goals/goal-plan-proposal";
+import type { GoalPlanInput } from "../services/goals-pkm-service";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
 const ONE_ROOT = "one";
@@ -30,6 +32,7 @@ export type NativeAdkTurnOutput = {
   serverMessageId?: string;
   activity?: string[];
   locationChatProposal?: MainLocationProposal;
+  goalPlanProposal?: GoalPlanInput;
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
 };
 
@@ -67,8 +70,13 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   }
   let surfaces = output.surfaces;
   let locationChatProposal = output.locationChatProposal;
+  let goalPlanProposal = output.goalPlanProposal;
   for (const part of projected) {
     const response = object(part?.functionResponse);
+    if (output.sessionId && response?.name === "propose_goal_plan") {
+      goalPlanProposal ??= readGoalPlanProposal(response.response) ?? undefined;
+      continue;
+    }
     if (locationChatReview && output.sessionId && response?.name === "propose_location_action") {
       locationChatProposal = parseMainLocationProposal(response.response) ?? locationChatProposal;
       continue;
@@ -78,13 +86,15 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     if (!Array.isArray(messages) || messages.length > 24) continue;
     for (const message of messages) surfaces = applyA2uiMessage(surfaces, message);
   }
-  if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal) return output;
-  if (!text) return { ...output, surfaces, locationChatProposal };
+  if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal &&
+      goalPlanProposal === output.goalPlanProposal) return output;
+  const next = { ...output, surfaces, locationChatProposal, goalPlanProposal };
+  if (!text) return next;
   // ADK's settled text is the aggregate from the model call. Replace its
   // provisional chunks instead of appending the same answer twice.
   const eventId = typeof event.id === "string" && /^[A-Za-z0-9_.:-]{1,160}$/.test(event.id)
     ? event.id : undefined;
-  return { ...output, surfaces, locationChatProposal, settledText: output.settledText + text, partialText: "", serverMessageId: eventId };
+  return { ...next, settledText: output.settledText + text, partialText: "", serverMessageId: eventId };
 }
 
 export function consumeNativeAdkFrames(
