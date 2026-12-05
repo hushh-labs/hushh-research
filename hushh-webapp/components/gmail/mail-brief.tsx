@@ -36,6 +36,7 @@ import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import styles from "./mail-brief.module.css";
 import { MailCardMenu, type CardActions } from "./mail-card-menu";
 import { MailReminders, type ReminderActions } from "./mail-reminders";
+import { MailOriginTag } from "./mail-origin-tag";
 import { MailScanWindowChoice } from "./mail-scan-window";
 import type { WhyTarget } from "./mail-brief-why";
 
@@ -140,6 +141,7 @@ export function AttentionCard({
     <li className={styles.cardItem}>
       <article className={styles.card} aria-labelledby={titleId} data-testid="attention-card">
         <p className={styles.cardLabel}>{label}</p>
+        <MailOriginTag origin={item.origin} />
         <h3 id={titleId} className={styles.cardTitle}>
           {item.title}
           <button type="button" className={styles.cardOpen} aria-label={`Open email: ${item.title}`} onClick={openMail} />
@@ -322,6 +324,7 @@ function UpdateRow({
       <div className={styles.rowText}>
         <h3 className={styles.rowTitle}>{item.title}</h3>
         <p className={styles.rowLine}>{item.line}</p>
+        <MailOriginTag origin={item.origin} />
         {mark ? (
           <p className={styles.priorityNote} data-testid="update-priority" data-level={mark.level}>
             <span className={styles.priorityDot} aria-hidden="true" />
