@@ -254,3 +254,28 @@ it("carries on by itself when a scan pauses to save its place, and calls repeate
     vi.useRealTimers();
   }
 });
+
+it("counts only what is waiting on the owner: a snoozed or dismissed card is not counted", async () => {
+  localStorage.clear();
+  mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+  mocks.list.mockResolvedValue([{accountId: "A", credentialId: "grant-A", email: "A@example.test", status: "connected", capabilities: {read: true}}]);
+  const card = (id: string) => ({id, person: "Maya", action: {kind: "draft_reply", sourceId: "ms1." + id, draft: null}});
+  const decision = (item: string, state: string, over: object) => ({
+    id: "t_" + item, status: "pending", sourceAgent: "gmail",
+    mailReminder: {account: "A", connection: "grant-A", subject: "attention", item, state, stamp: "ms1." + item, source: null}, ...over,
+  });
+  const later = new Date(Date.now() + 3_600_000).toISOString();
+  mocks.tasks.mockResolvedValue({tasks: [
+    decision("b", "snoozed", {personalReminder: {id: "r", dueAt: later, state: "pending"}}),
+    decision("c", "dismissed", {status: "deleted"}),
+    // Another mailbox's decision about a card with the same id changes nothing here.
+    {...decision("a", "dismissed", {status: "deleted"}), mailReminder: {account: "other", connection: "grant-A", subject: "attention", item: "a", state: "dismissed", stamp: "ms1.a", source: null}},
+  ]});
+  mocks.brief.mockResolvedValue({account: "A", attention: [card("a"), card("b"), card("c")], updates: [], reminders: []});
+  function Count() {
+    const session = usePrivateMailSession()!;
+    return <p>{"count:" + (session.attentionCounts.A ?? "none") + " items:" + session.mailItems.length}</p>;
+  }
+  render(<PrivateMailSessionProvider><Count /></PrivateMailSessionProvider>);
+  await screen.findByText("count:1 items:3");
+});

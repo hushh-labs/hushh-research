@@ -8,7 +8,9 @@ import { TodoListPkmService, type TodoListState } from "@/lib/services/todo-list
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { TODO_LIST_PKM_DOMAIN } from "@/lib/services/todo-list-pkm-service";
 import { deleteEncryptedOwnerUiRecords, readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
-import { parseMailBrief, type MailBrief } from "./mail-brief-client";
+import { parseMailBrief, type MailBrief, type ScanWindowDays } from "./mail-brief-client";
+import { visibleAttention } from "./mail-reminder-model";
+import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { PRIVATE_MAIL_GRANTS_CHANGED, privateMailAccounts, type PrivateMailAccount } from "@/lib/services/private-google-connections";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -43,11 +45,16 @@ type Session = {
   /** Mailboxes whose Google permission lapsed. Mail cannot be read from them until the owner reconnects. */
   expired: PrivateMailAccount[]; reconnectMailbox: PrivateMailAccount | null;
   savedTasks?: Promise<TodoListState>;
+  /** The owner's decisions about the Overview, for every mailbox: reminders set or written, snoozes, dismissals. */
+  mailItems: TodoItem[];
+  /** The owner's one-time answer to "How far back should One look?". The scan starts when it is given. */
+  chooseScanWindow: (days: ScanWindowDays) => void;
   brief?: MailBrief; briefUpdating: boolean; briefError: boolean; retryBrief: () => void;
   /** What needs the owner in each mailbox One has read this session, by mailbox. A mailbox not yet read has no entry. */
   attentionCounts: Readonly<Record<string, number>>;
   choose: (slot: string) => void; refresh: () => void;
 };
+const NO_ITEMS: TodoItem[] = [];
 const Context = createContext<Session | null>(null);
 export const usePrivateMailSession = () => useContext(Context);
 
@@ -179,19 +186,28 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const address = selected?.email;
   const briefScope = JSON.stringify([scope, account, connection]);
   const [tasks, setTasks] = useState<{scope: string; value: Promise<TodoListState>}>();
+  const [items, setItems] = useState<{scope: string; value: TodoItem[]}>();
   useEffect(() => {
-    if (!owner || !vaultKey || !vaultOwnerToken || !account || !connection) { setTasks(undefined); return; }
+    if (!owner || !vaultKey || !vaultOwnerToken || !account || !connection) { setTasks(undefined); setItems(undefined); return; }
+    let live = true;
     const restore = () => {
-      const value = TodoListPkmService.load({userId: owner, vaultKey, vaultOwnerToken}).then(result => ({
+      const loaded = TodoListPkmService.load({userId: owner, vaultKey, vaultOwnerToken});
+      const value = loaded.then(result => ({
         ...result, tasks: result.tasks.filter(task => task.mailFollowup?.account === account && task.mailFollowup.connection === connection),
       }));
       void value.catch(() => {});
       setTasks({scope: briefScope, value});
+      // The same read also gives the owner's decisions about the Overview; no second read.
+      void loaded.then(result => {
+        // Every mailbox's decisions: each mailbox's count and screen read only their own.
+        if (live) setItems({scope: briefScope, value: result.tasks.filter(task => task.mailReminder)});
+      }).catch(() => {});
     };
     restore();
-    return subscribeToPkmDomainChanges(({userId, domain}) => {
+    const stop = subscribeToPkmDomainChanges(({userId, domain}) => {
       if (userId === owner && (domain === TODO_LIST_PKM_DOMAIN || domain === "*")) restore();
     });
+    return () => { live = false; stop(); };
   }, [owner, account, connection, vaultKey, vaultOwnerToken, briefScope]);
   const [briefRevision, setBriefRevision] = useState(0);
   // Visible results belong to one authenticated session, mailbox and grant generation.
@@ -213,6 +229,16 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const [summary, setSummary] = useState<{scope: string; updating: boolean; error: boolean}>();
   const manualRefresh = useRef(false);
   const retryBrief = useCallback(() => {
+    manualRefresh.current = true;
+    setBriefRevision(n => n + 1);
+  }, []);
+  // The owner's answer belongs to the mailbox it was given for, and is sent until the pod confirms
+  // it saved it (a dropped request must not lose it), then forgotten.
+  const windowChoice = useRef(new Map<string, ScanWindowDays>());
+  const scopeNow = useRef(briefScope);
+  useEffect(() => { scopeNow.current = briefScope; }, [briefScope]);
+  const chooseScanWindow = useCallback((days: ScanWindowDays) => {
+    windowChoice.current.set(scopeNow.current, days);
     manualRefresh.current = true;
     setBriefRevision(n => n + 1);
   }, []);
@@ -245,6 +271,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       }
       pending = true;
       setSummary({scope: briefScope, updating: true, error: false});
+      const chosen = windowChoice.current.get(briefScope);
       void MailFollowupsService.brief({account, connection, address}, abort.signal, (wire, partial) => {
         if (!current()) return;
         if (partial) {
@@ -264,8 +291,10 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
           return;
         }
         void writeEncryptedOwnerUiRecord({ ...cache, value: wire }).catch(() => {});
-      }).then(brief => {
+      }, chosen ? {scanWindowDays: chosen} : undefined).then(brief => {
         if (!current()) return;
+        // Once the pod says the mailbox has its window, the answer is saved there and is not sent again.
+        if (chosen && brief.window && !brief.window.needed) windowChoice.current.delete(briefScope);
         failedScans = 0;
         lastRecheckAt.current = 0;
         autoRechecks.current = 0;
@@ -331,10 +360,13 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     }
   }, [owner, grantSet]);
   const visible = summary?.scope === briefScope ? summary : undefined;
+  const decided = items?.scope === briefScope ? items.value : NO_ITEMS;
   const attentionCounts = Object.fromEntries(available.flatMap(row => {
     const brief = saved[JSON.stringify([scope, row.accountId, row.credentialId])]?.brief;
-    return brief ? [[row.accountId, brief.attention.length]] : [];
+    // What the owner snoozed or dismissed is not waiting on them, so it is not counted.
+    return brief ? [[row.accountId, visibleAttention(brief.attention, decided, {account: row.accountId, connection: row.credentialId}, new Date()).length]] : [];
   }));
   return <Context.Provider value={{ recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, resolving: Boolean(isAuthenticated && !current), private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, refresh: retryNow,
-    attentionCounts, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief }}>{children}</Context.Provider>;
+    attentionCounts, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
+    mailItems: decided, chooseScanWindow, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief }}>{children}</Context.Provider>;
 }

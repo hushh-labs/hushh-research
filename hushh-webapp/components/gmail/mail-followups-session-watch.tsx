@@ -201,6 +201,36 @@ async function deliverDueReminder(
   if (pending) notify(pending, sessionSignal);
 }
 
+/**
+ * A reminder the owner set on the Mail Overview, or a snooze of theirs, that has come due. It is the
+ * owner's own Task, so no mailbox is read and no model is asked: it is claimed once through the same
+ * cross-device claim as every other reminder, and announced only after that claim is confirmed. A
+ * snooze that ended is not announced: its card is simply back on the Overview.
+ *
+ * One item per pass. The claim publishes a Tasks change, which starts the next pass at once.
+ */
+async function deliverDueMailItems(
+  session: TodoWriteParams, items: TodoItem[],
+  signal: AbortSignal, sessionSignal: AbortSignal, notify: ReminderNotice,
+) {
+  const now = new Date();
+  const task = items.find((row) => Date.parse(row.personalReminder?.dueAt ?? "") <= now.getTime());
+  const reminder = task?.personalReminder;
+  if (!task || !reminder) return;
+  signal.throwIfAborted();
+  const epoch = snapshotVaultSessionEpoch();
+  const current = () => !sessionSignal.aborted && isVaultSessionEpochCurrent(epoch);
+  if (!current()) return;
+  const claimed = await tasks.claimReminder(session, task, now.toISOString(), current);
+  // The claim's own write interrupts this pass, so only the session's lifetime is checked from here.
+  if (!claimed || !current() || task.mailReminder?.subject !== "reminder") return;
+  const saved = await tasks.load(session);
+  if (!current()) return;
+  const delivered = saved.tasks.find((row) => row.id === task.id && row.status === "pending" &&
+    row.personalReminder?.id === reminder.id && row.personalReminder.state === "delivered");
+  if (delivered) notify(delivered, sessionSignal);
+}
+
 async function prepareDueDraft(
   session: TodoWriteParams, task: TodoItem, box: FollowupMailbox, signal: AbortSignal,
 ) {
@@ -223,7 +253,12 @@ async function checkWatchedTasks(
   const watched = saved.filter((task) =>
     task.sourceAgent === "gmail" && task.status === "pending" && (task.mailFollowup?.watching || task.mailFollowup?.draftPlan),
   );
-  if (!watched.length) return false;
+  const overviewItems = saved.filter((task) =>
+    task.sourceAgent === "gmail" && task.status === "pending" && task.mailReminder && task.personalReminder?.state === "pending",
+  );
+  if (!watched.length && !overviewItems.length) return false;
+  if (overviewItems.length) await deliverDueMailItems(session, overviewItems, signal, sessionSignal, notify);
+  if (!watched.length) return true;
 
   const { hostingMode } = await ApiService.getPersonalAgentStatusForRouting({ signal });
   signal.throwIfAborted();

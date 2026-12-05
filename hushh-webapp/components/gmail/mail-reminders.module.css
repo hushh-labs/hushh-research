@@ -1,0 +1,109 @@
+/* Reminders: one compact grouped timeline. App tokens only. */
+
+.headActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 18px; }
+.timeline {
+  margin: 0;
+  padding: 4px 18px;
+  list-style: none;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 22px;
+  background: var(--app-card-surface-default-solid);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -22px rgb(16 24 40 / 0.24);
+}
+.row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  grid-template-areas: "tile text actions";
+  align-items: center;
+  gap: 4px 14px;
+  padding-block: 14px;
+}
+.row + .row { border-top: 1px solid var(--app-separator); }
+.tile {
+  display: flex;
+  grid-area: tile;
+  width: 44px;
+  height: 50px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--app-accent-tint);
+  color: var(--app-accent);
+}
+.tileMonth { font-size: 10px; line-height: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.tileDay { font-size: 20px; line-height: 24px; font-weight: 700; }
+.text { grid-area: text; min-width: 0; }
+.title {
+  margin: 0;
+  --foundation-headline-size: var(--type-row-label-size);
+  --foundation-headline-line: var(--type-row-label-line);
+  --foundation-headline-weight: var(--type-row-label-weight);
+  --foundation-headline-tracking: normal;
+  overflow-wrap: anywhere;
+}
+.line { margin: 2px 0 0; color: var(--app-secondary-label); font-size: var(--type-row-description-size); line-height: var(--type-row-description-line); overflow-wrap: anywhere; }
+.view {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-accent);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.actions { grid-area: actions; display: flex; align-items: center; gap: 6px; }
+.remind,
+.chip {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-inline: 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--app-accent-tint);
+  color: var(--app-accent);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chip { background: var(--app-neutral-fill); color: var(--app-label); font-weight: 550; }
+.row[data-state="delivered"] .chip { color: var(--app-secondary-label); }
+.more {
+  display: inline-grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-secondary-label);
+  cursor: pointer;
+}
+.view:focus-visible,
+.remind:focus-visible,
+.chip:focus-visible,
+.more:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.view:active, .remind:active, .chip:active, .more:active { opacity: 0.7; }
+.problem { margin: 8px 0 0; color: var(--app-destructive); font-size: 14px; line-height: 20px; }
+.note { margin: 12px 0 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
+
+@media (max-width: 620px) {
+  .timeline { padding-inline: 14px; }
+  .row {
+    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-areas: "tile text" ". actions";
+  }
+  .actions { justify-content: space-between; }
+  .actions .more { margin-left: auto; }
+}

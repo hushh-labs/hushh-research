@@ -364,3 +364,59 @@ it.each(["open", "fulfilled", "future", "revoked"] as const)(
     }
   },
 );
+
+const overview = (subject: "reminder" | "attention", over: Record<string, unknown> = {}) => ({
+  id: `mail_item:${subject}`, title: subject === "reminder" ? "Passport expires" : "Reply to Maya", sourceAgent: "gmail", status: "pending", revision: 4,
+  mailReminder: { account: box.account, connection: box.connection, subject, item: "item_1", state: subject === "reminder" ? "set" : "snoozed", stamp: null, source: null },
+  personalReminder: reminder, ...over,
+});
+
+it("announces a due Overview reminder after the claim is confirmed, and reads no mailbox for it", async () => {
+  const pending = overview("reminder");
+  const delivered = { ...pending, personalReminder: { ...reminder, state: "delivered" } };
+  mocks.load.mockResolvedValueOnce({ tasks: [pending] }).mockResolvedValue({ tasks: [delivered] });
+  mocks.claim.mockResolvedValue(true);
+  mocks.alert.mockReturnValue(72);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.alert).toHaveBeenCalledOnce());
+  expect(mocks.claim).toHaveBeenCalledOnce();
+  // No mailbox, no model, no scheduler: this is the owner's own reminder.
+  expect(mocks.claim.mock.calls[0]!.length).toBe(4);
+  expect(mocks.routing).not.toHaveBeenCalled();
+  expect(mocks.grants).not.toHaveBeenCalled();
+  expect(mocks.account).not.toHaveBeenCalled();
+  expect(mocks.check).not.toHaveBeenCalled();
+  expect(mocks.alert.mock.calls[0]![0]).toBe("Task reminder");
+  expect(mocks.alert.mock.calls[0]![1].description).toBe("Passport expires");
+});
+
+it("says nothing when another device already claimed the Overview reminder", async () => {
+  mocks.load.mockResolvedValue({ tasks: [overview("reminder")] });
+  mocks.claim.mockResolvedValue(false);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
+  expect(mocks.alert).not.toHaveBeenCalled();
+});
+
+it("claims a snooze that ended without announcing it: its card is just back on the Overview", async () => {
+  mocks.load.mockResolvedValue({ tasks: [overview("attention")] });
+  mocks.claim.mockResolvedValue(true);
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.claim).toHaveBeenCalledOnce());
+  expect(mocks.alert).not.toHaveBeenCalled();
+  expect(mocks.grants).not.toHaveBeenCalled();
+});
+
+it("leaves a reminder that is not due yet alone, and a finished or deleted one", async () => {
+  const future = { ...reminder, dueAt: "2099-01-01T10:00:00.000Z" };
+  mocks.load.mockResolvedValue({ tasks: [
+    overview("reminder", { personalReminder: future }),
+    overview("attention", { id: "gone", status: "deleted" }),
+    overview("attention", { id: "done", status: "done" }),
+  ] });
+  render(<MailFollowupsVaultBridge />);
+  await waitFor(() => expect(mocks.load).toHaveBeenCalled());
+  await act(async () => { await Promise.resolve(); });
+  expect(mocks.claim).not.toHaveBeenCalled();
+  expect(mocks.alert).not.toHaveBeenCalled();
+});

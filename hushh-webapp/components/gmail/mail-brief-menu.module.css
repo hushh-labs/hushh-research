@@ -1,0 +1,77 @@
+/* The "…" dialogs of the Mail Overview: a short list of what can be done, and a time to choose. */
+
+.list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.list > li + li { border-top: 1px solid var(--app-separator); }
+.item {
+  display: flex;
+  width: 100%;
+  min-height: 56px;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.item:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: 12px; }
+.item:active { opacity: 0.7; }
+.item:disabled { opacity: 0.55; }
+.item[data-danger="true"] .itemLabel { color: var(--app-destructive); }
+.itemIcon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--app-neutral-fill);
+  color: var(--app-secondary-label);
+}
+.itemText { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; }
+.itemLabel { font-size: 16px; line-height: 22px; font-weight: 550; overflow-wrap: anywhere; }
+.itemNote { color: var(--app-secondary-label); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.itemChevron { flex: none; width: 18px; height: 18px; color: var(--app-secondary-label); }
+
+.custom { display: flex; flex-direction: column; gap: 10px; }
+.fieldLabel { color: var(--app-secondary-label); font-size: 14px; line-height: 20px; font-weight: 550; }
+.field {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 14px;
+  background: var(--app-card-surface-default-solid);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  line-height: 24px;
+}
+.field:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 4px; }
+.primary,
+.quiet {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 22px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.primary { background: var(--app-accent); color: var(--app-accent-fg); }
+.quiet { background: var(--app-accent-tint); color: var(--app-accent); }
+.primary:disabled,
+.quiet:disabled { opacity: 0.55; cursor: default; }
+.primary:focus-visible,
+.quiet:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.primary:active,
+.quiet:active { opacity: 0.7; }

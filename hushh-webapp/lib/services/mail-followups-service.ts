@@ -1,4 +1,4 @@
-import { parseMailBrief } from "@/lib/mail/mail-brief-client";
+import { parseMailBrief, type ScanWindowDays } from "@/lib/mail/mail-brief-client";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { z } from "zod";
 import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
@@ -148,8 +148,19 @@ function mailFollowupsClient() {
     connection,
   });
   return {
-    brief: async (box: FollowupMailbox, signal: AbortSignal, onVerified?: (wire: unknown, partial?: boolean) => void) => {
-      const response = await responseFor("brief", selection(box), signal, true);
+    brief: async (
+      box: FollowupMailbox,
+      signal: AbortSignal,
+      onVerified?: (wire: unknown, partial?: boolean) => void,
+      /** The owner's one-time answer to "How far back should One look?". Sent only with that answer. */
+      choice?: { scanWindowDays: ScanWindowDays },
+    ) => {
+      const response = await responseFor(
+        "brief",
+        { ...selection(box), ...(choice && { scan_window_days: choice.scanWindowDays }) },
+        signal,
+        true,
+      );
       const accept = (wire: unknown, partial: boolean) => {
         signal.throwIfAborted();
         const brief = parseMailBrief(wire);
@@ -185,7 +196,8 @@ function mailFollowupsClient() {
             if (frame.event !== "brief" || typeof wire.scan?.complete !== "boolean") throw new Error("Invalid mail scan.");
             const brief = accept(wire, !wire.scan.complete);
             // A paused scan ends its stream on purpose, with its place saved: the caller asks again.
-            if (wire.scan.complete || wire.scan.paused === true) return brief;
+            // A mailbox waiting to be told how far back to look also ends here, having read nothing.
+            if (wire.scan.complete || wire.scan.paused === true || brief.window?.needed) return brief;
           }
         }
       } finally {

@@ -8,7 +8,9 @@ import {
   FileText,
   Loader2,
   Mail,
+  MoreHorizontal,
   PenLine,
+  Star,
   TrendingUp,
   Workflow,
 } from "@/components/icons";
@@ -17,10 +19,13 @@ import type { ReactNode } from "react";
 import type {
   AttentionItem,
   BriefEvidence,
+  BriefSignals,
   MailBrief,
   Obligation,
+  ScanWindowDays,
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
+import type { ReminderRow } from "@/lib/mail/mail-reminder-model";
 import {
   mailBriefFailureCopy,
   type MailFailureCopy,
@@ -28,13 +33,16 @@ import {
 import type { ReceiptPriceUpdate } from "@/lib/mail/receipt-price-update";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import styles from "./mail-brief.module.css";
+import { MailCardMenu, type CardActions } from "./mail-card-menu";
+import { MailReminders, type ReminderActions } from "./mail-reminders";
+import { MailScanWindowChoice } from "./mail-scan-window";
 import type { WhyTarget } from "./mail-brief-why";
 
 /** What a draft button asks for. `key` ties the button to its busy and failure state. */
 export type DraftRequest = { key: string; sourceId: string; draft: string | null };
 
-/** How many attention cards the Overview shows before "All N in Follow-ups". */
-export const OVERVIEW_ATTENTION_LIMIT = 3;
+/** How many attention cards the Overview shows before "Show all N": two full rows of two. */
+export const OVERVIEW_ATTENTION_LIMIT = 4;
 
 function initials(name: string): string {
   const parts = name.replace(/[<>"]/g, "").trim().split(/\s+/).filter(Boolean);
@@ -47,6 +55,16 @@ function initials(name: string): string {
 function firstName(name: string): string {
   const head = (name.split(/[,<]/)[0] ?? "").trim().split(/\s+/)[0] ?? "";
   return head || "them";
+}
+
+/** What the owner's own mailbox says about the conversation, as short lines. Only ever a hint. */
+function signalLines(signals: BriefSignals | undefined): { key: string; star: boolean; text: string }[] {
+  if (!signals) return [];
+  const lines: { key: string; star: boolean; text: string }[] = [];
+  if (signals.starred) lines.push({ key: "starred", star: true, text: "Starred" });
+  else if (signals.important) lines.push({ key: "important", star: false, text: "Marked important" });
+  if (signals.reaction) lines.push({ key: "reaction", star: false, text: `${firstName(signals.reaction.by)} reacted ${signals.reaction.emoji}` });
+  return lines;
 }
 
 const DRAFT_LABEL = { draft_reply: "Draft reply", draft_followup: "Draft follow-up" } as const;
@@ -71,6 +89,7 @@ export function AttentionCard({
   failure,
   onWhy,
   onDraft,
+  onMore,
 }: {
   /** Which surface this card is on, so the same item on two retained panes never shares an id. */
   scope: "overview" | "followups";
@@ -81,6 +100,8 @@ export function AttentionCard({
   failure: string | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  /** Opens the card's "…" menu. Surfaces that offer none leave it out and the card is unchanged. */
+  onMore?: (item: AttentionItem) => void;
 }) {
   const label = item.context
     ? `${item.context} · ${item.kind === "follow_up" ? "Follow-up" : "Reply"}`
@@ -156,6 +177,12 @@ export function AttentionCard({
                 <span>{item.term}</span>
               </span>
             ) : null}
+            {signalLines(item.signals).map(line => (
+              <span key={line.key} className={styles.fact} data-testid="attention-signal" data-signal={line.key}>
+                {line.star ? <Star aria-hidden="true" className="size-4 shrink-0" weight="fill" /> : <span className={styles.signalDot} aria-hidden="true" />}
+                <span>{line.text}</span>
+              </span>
+            ))}
           </div>
           <div className={styles.metaFoot}>
             <div className={styles.people} aria-hidden="true" data-testid="attention-people">
@@ -168,23 +195,37 @@ export function AttentionCard({
             </button>
           </div>
         </div>
-        <button
-          type="button"
-          className={`${styles.pill} ${primary ? styles.pillPrimary : ""}`}
-          disabled={busy}
-          aria-busy={busy}
-          onClick={() =>
-            onDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft })
-          }
-          data-testid="attention-action"
-        >
-          {busy ? (
-            <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-          ) : (
-            <PenLine aria-hidden="true" className="size-4" />
-          )}
-          {busy ? "Preparing…" : DRAFT_LABEL[item.action.kind]}
-        </button>
+        <div className={styles.actionRow}>
+          <button
+            type="button"
+            className={`${styles.pill} ${primary ? styles.pillPrimary : ""}`}
+            disabled={busy}
+            aria-busy={busy}
+            onClick={() =>
+              onDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft })
+            }
+            data-testid="attention-action"
+          >
+            {busy ? (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            ) : (
+              <PenLine aria-hidden="true" className="size-4" />
+            )}
+            {busy ? "Preparing…" : DRAFT_LABEL[item.action.kind]}
+          </button>
+          {onMore ? (
+            <button
+              type="button"
+              className={styles.moreButton}
+              aria-label={`More for ${item.title}`}
+              aria-haspopup="dialog"
+              onClick={() => onMore(item)}
+              data-testid="attention-more"
+            >
+              <MoreHorizontal aria-hidden="true" className="size-5" />
+            </button>
+          ) : null}
+        </div>
         {failure ? (
           <p className={styles.fail} role="alert">
             {failure}
@@ -248,6 +289,8 @@ function UpdateRow({
 }) {
   const Icon = UPDATE_ICON[item.kind];
   const thank = item.action.kind === "thank" ? item.action : null;
+  // The message the update is about, shown as the owner's own mail. The line above already says why.
+  const source = item.evidence[0];
   return (
     <li className={styles.row} data-testid="update-row">
       <span className={styles.rowIcon} aria-hidden="true">
@@ -256,15 +299,16 @@ function UpdateRow({
       <div className={styles.rowText}>
         <h3 className={styles.rowTitle}>{item.title}</h3>
         <p className={styles.rowLine}>{item.line}</p>
-        <button
-          type="button"
-          className={styles.link}
-          onClick={() => onWhy({ title: item.title, reason: item.line, evidence: item.evidence })}
-          data-testid="why-this"
-        >
-          <Workflow aria-hidden="true" className="size-4" />
-          Why this?
-        </button>
+        {source ? (
+          <button
+            type="button"
+            className={styles.link}
+            onClick={() => onWhy({ title: item.title, reason: item.line, evidence: [source], openFirst: true })}
+            data-testid="update-view-email"
+          >
+            View email
+          </button>
+        ) : null}
         {failure ? (
           <p className={styles.fail} role="alert">
             {failure}
@@ -340,6 +384,19 @@ export type MailBriefSectionsProps = {
   onRetry: () => void;
   onReconnect: () => void;
   onUnlock: () => void;
+  /**
+   * The cards to show, already ranked, with what the owner snoozed or dismissed taken out. Without
+   * it every card in the brief is shown.
+   */
+  attention?: AttentionItem[];
+  /** The owner's "…" menu on each card. Without it a card has none. */
+  cardActions?: CardActions;
+  /** Reminders and what can be done with them. Without it there is no Reminders section. */
+  reminders?: { rows: ReminderRow[]; actions: ReminderActions; canWrite: boolean };
+  /** The one-time "How far back should One look?" answer, for a mailbox that is waiting for it. */
+  scanWindow?: { onChoose: (days: ScanWindowDays) => void; updating: boolean };
+  /** The time the menus count from. Defaults to the moment of rendering. */
+  now?: Date;
 };
 
 /** While a mailbox is read for the first time: how far it has got, when the size is known. */
@@ -359,12 +416,31 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const failureOf = (part: BriefPart<unknown>) =>
     part.error ? mailBriefFailureCopy(part.error, { kept: Boolean(part.data) }) : null;
   const briefFailure = failureOf(brief);
-  const attention = brief.data?.attention ?? [];
+  const attention = props.attention ?? brief.data?.attention ?? [];
   const updates = brief.data?.updates ?? [];
   const [expanded, setExpanded] = useState(false);
+  const [menuCard, setMenuCard] = useState<AttentionItem | null>(null);
+  const [chosen, setChosen] = useState(false);
   const shown = props.inlineSuggestions && expanded ? attention : attention.slice(0, OVERVIEW_ATTENTION_LIMIT);
   const state = { onRetry: props.onRetry, onReconnect: props.onReconnect, onUnlock: props.onUnlock };
   const briefLoading = brief.status === "loading" && !brief.data;
+
+  // A mailbox that was just connected is not read until the owner says how far back to look.
+  if (brief.data?.window?.needed && props.scanWindow) {
+    const { onChoose, updating } = props.scanWindow;
+    return (
+      <div className={styles.brief} data-testid="mail-brief">
+        <MailScanWindowChoice
+          busy={chosen && updating}
+          onChoose={(days) => {
+            setChosen(true);
+            onChoose(days);
+          }}
+        />
+        {briefFailure ? <SectionState failure={briefFailure} {...state} /> : null}
+      </div>
+    );
+  }
 
   return (
     <div className={styles.brief} data-testid="mail-brief">
@@ -401,7 +477,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
           </p>
         ) : null}
         {brief.data && shown.length ? (
-          <ul className={styles.cards} data-stacked={attention.length > OVERVIEW_ATTENTION_LIMIT && !expanded} data-testid="attention-list">
+          <ul className={styles.cards} data-testid="attention-list">
             {shown.map((item, index) => (
               <AttentionCard
                 key={item.id}
@@ -413,6 +489,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                 failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                 onWhy={props.onWhy}
                 onDraft={props.onDraft}
+                {...(props.cardActions ? { onMore: setMenuCard } : {})}
               />
             ))}
           </ul>
@@ -424,6 +501,16 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
           </SectionState>
         ) : null}
       </section>
+
+      {props.reminders && brief.data ? (
+        <MailReminders
+          rows={props.reminders.rows}
+          now={props.now ?? new Date()}
+          actions={props.reminders.actions}
+          canWrite={props.reminders.canWrite}
+          onUnlock={props.onUnlock}
+        />
+      ) : null}
 
       <div className={styles.lower}>
         <section className={styles.section} aria-labelledby="brief-updates-title">
@@ -465,6 +552,16 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
 
       </div>
 
+      {props.cardActions ? (
+        <MailCardMenu
+          card={menuCard}
+          now={props.now ?? new Date()}
+          actions={props.cardActions}
+          canWrite={props.reminders?.canWrite ?? true}
+          onUnlock={props.onUnlock}
+          onClose={() => setMenuCard(null)}
+        />
+      ) : null}
     </div>
   );
 }

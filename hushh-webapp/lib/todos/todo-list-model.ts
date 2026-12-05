@@ -1,4 +1,5 @@
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
+import type { MailReminder } from "@/lib/mail/mail-reminder-model";
 
 /** Import-safe task values and projections. Persistence remains in the existing
  * encrypted PKM service; a renderer imports no authentication or native SDK. */
@@ -97,6 +98,8 @@ export type TodoItem = {
   deletedAt: string | null;
   revision?: number;
   mailFollowup?: MailFollowup;
+  /** The owner's decision about one Mail Overview item: a reminder, a snooze or a dismissal. */
+  mailReminder?: MailReminder;
   personalReminder?: PersonalTaskReminder;
   focusBlock?: FocusBlock;
   meetingFollowup?: MeetingFollowup;
