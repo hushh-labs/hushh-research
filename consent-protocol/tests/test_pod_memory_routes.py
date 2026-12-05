@@ -1384,8 +1384,11 @@ class _ScriptedReviewRunner:
 
     script: list = []
 
-    def __init__(self, *, app_name, agent, session_service, memory_service=None):
-        self.agent = agent
+    def __init__(
+        self, *, app=None, app_name=None, agent=None, session_service, memory_service=None
+    ):
+        del app_name, session_service, memory_service
+        self.agent = app.root_agent if app is not None else agent
 
     async def run_async(self, *, user_id, session_id, new_message, run_config):
         from google.adk.events import Event

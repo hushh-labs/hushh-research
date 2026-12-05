@@ -686,6 +686,21 @@ def deduplicate_root_roster_tools(tools: list[Any]) -> list[Any]:
                 seen_names.update(getattr(tool, "exposed_tool_names", ()))
             deduped.append(tool)
             continue
+        if cls_name in {
+            "WorkspaceDomainToolset",
+            "CalendarToolset",
+            "GmailToolset",
+            "DriveToolset",
+            "ContactsToolset",
+        }:
+            provider = str(getattr(tool, "provider", cls_name))
+            key = f"WorkspaceDomainToolset:{provider}"
+            if key in seen_singleton_toolsets:
+                continue
+            seen_singleton_toolsets.add(key)
+            seen_names.update(getattr(tool, "declared_names", ()))
+            deduped.append(tool)
+            continue
         if cls_name == "AGUIToolset":
             raw_filter = getattr(tool, "tool_filter", None)
             if isinstance(raw_filter, list):

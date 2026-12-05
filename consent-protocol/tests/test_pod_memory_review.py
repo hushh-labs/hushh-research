@@ -87,13 +87,17 @@ class _ScriptedRunner:
     boom: Exception | None = None
     observed: dict[str, Any] = {}
 
-    def __init__(self, *, app_name, agent, session_service, memory_service=None):
+    def __init__(
+        self, *, app=None, app_name=None, agent=None, session_service, memory_service=None
+    ):
+        resolved_app_name = app.name if app is not None else app_name
+        resolved_agent = app.root_agent if app is not None else agent
         type(self).observed = {
-            "app_name": app_name,
-            "agent": agent,
+            "app_name": resolved_app_name,
+            "agent": resolved_agent,
             "memory_service": memory_service,
         }
-        self.agent = agent
+        self.agent = resolved_agent
 
     async def run_async(self, *, user_id, session_id, new_message, run_config):
         from google.adk.events import Event

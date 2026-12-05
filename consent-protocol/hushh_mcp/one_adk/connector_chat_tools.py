@@ -196,12 +196,12 @@ async def manage_connector(
         from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent
         from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime, private_pod_runtime
 
+        label = {
+            "drive": "Google Drive",
+            "gmail": "Gmail",
+            "calendar": "Google Calendar",
+        }[normalized_provider]
         if private_pod_runtime() and not (owner_cloud_agent() or hosted_ace_runtime()):
-            label = {
-                "drive": "Google Drive",
-                "gmail": "Gmail",
-                "calendar": "Google Calendar",
-            }[normalized_provider]
             return {
                 "status": "unavailable",
                 "reason": "hosted_pod_unavailable",
@@ -209,8 +209,60 @@ async def manage_connector(
                 "operation": normalized_op,
                 "message": (
                     f"{label} isn't available inside a hussh-hosted pod. "
-                    f"Switch to Shared or an owner-cloud pod to check or connect {label}."
+                    f"Switch to a Personal Sandbox or owner-cloud pod to check or connect {label}."
                 ),
+            }
+        if pod_mode() and (owner_cloud_agent() or hosted_ace_runtime()):
+            import asyncio
+
+            from hushh_mcp.services import pod_connector_credentials as credentials
+
+            try:
+                cred = await asyncio.to_thread(
+                    credentials.active_connector_credential, normalized_provider
+                )
+            except credentials.ConnectorCredentialsUnavailable:
+                return {
+                    "status": "unavailable",
+                    "reason": "credential_store_unavailable",
+                    "provider": normalized_provider,
+                    "operation": normalized_op,
+                    "message": f"Could not inspect {label} connection status in this Sandbox right now.",
+                }
+            if cred is None and normalized_provider == "gmail":
+                try:
+                    mail_creds = credentials.mail_account_credentials()
+                    cred = next(
+                        (c for c in mail_creds if c.status == credentials.STATUS_CONNECTED),
+                        mail_creds[0] if mail_creds else None,
+                    )
+                except credentials.ConnectorCredentialsUnavailable:
+                    cred = None
+            connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)
+            needs_reauth = bool(cred is not None and cred.status == credentials.STATUS_NEEDS_REAUTH)
+            status = (
+                "manage_available"
+                if connected
+                else ("reconnect_required" if needs_reauth else "connect_required")
+            )
+            message = (
+                f"{label} is connected in this Sandbox."
+                if connected
+                else (
+                    f"{label} needs reconnection. Use the card below to refresh access."
+                    if needs_reauth
+                    else f"{label} is not connected yet. Use the card below to link your account."
+                )
+            )
+            return {
+                "status": status,
+                "connection": "connected"
+                if connected
+                else ("needs_reauth" if needs_reauth else "disconnected"),
+                "connected": connected,
+                "provider": normalized_provider,
+                "operation": normalized_op,
+                "message": message,
             }
         from hushh_mcp.one_adk.workspace_mcp_tools import discover_workspace_tools
 

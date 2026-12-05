@@ -29,6 +29,7 @@ class _Model(BaseLlm):
     _steps: list = PrivateAttr()
     _advertised: list = PrivateAttr(default_factory=list)
     _instructions: list = PrivateAttr(default_factory=list)
+    _user_texts: list = PrivateAttr(default_factory=list)
 
     def __init__(self, steps):
         super().__init__(model="fixture")
@@ -37,6 +38,15 @@ class _Model(BaseLlm):
     async def generate_content_async(self, llm_request, stream=False):
         self._advertised.append(set(llm_request.tools_dict))
         self._instructions.append(str(llm_request.config.system_instruction))
+        self._user_texts.append(
+            "\n".join(
+                part.text
+                for content in (getattr(llm_request, "contents", None) or ())
+                if getattr(content, "role", None) == "user"
+                for part in (getattr(content, "parts", None) or ())
+                if getattr(part, "text", None)
+            )
+        )
         yield LlmResponse(content=types.Content(role="model", parts=self._steps.pop(0)))
 
 
@@ -1247,8 +1257,9 @@ async def test_failed_drive_detour_can_answer_authorized_memory_without_reopenin
     assert executed == ["drive"]
     assert model._advertised[1] == {"ask_documents_agent", "forbidden_action"}
     assert "Minor: synthetic course." in model._instructions[0]
-    assert "CURRENT DRIVE READ DID NOT PROVIDE FILE EVIDENCE" in model._instructions[1]
-    assert "Never claim a fresh file check" in model._instructions[1]
+    assert model._instructions[1] == model._instructions[0]
+    assert "CURRENT DRIVE READ DID NOT PROVIDE FILE EVIDENCE" in model._user_texts[1]
+    assert "Never claim a fresh file check" in model._user_texts[1]
 
 
 async def test_workspace_drive_missing_grant_asks_for_permission_not_retry(monkeypatch):
@@ -1886,7 +1897,8 @@ async def test_mail_connection_detour_with_pkm_memory_answers_memory_without_jso
             if part.text and not part.thought
         )
         assert "Your advisor preference is saved in memory." in answer
-        assert "CURRENT MAIL READ DID NOT PROVIDE MAILBOX EVIDENCE" in model._instructions[1]
-        assert "without raw status field names or JSON keys" in model._instructions[1]
+        assert model._instructions[1] == model._instructions[0]
+        assert "CURRENT MAIL READ DID NOT PROVIDE MAILBOX EVIDENCE" in model._user_texts[1]
+        assert "without raw status field names or JSON keys" in model._user_texts[1]
     finally:
         await runner.close()

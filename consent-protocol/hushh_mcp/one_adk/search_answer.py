@@ -52,6 +52,37 @@ class _Answer:
 
 
 _MAX_PREVIEW_BYTES = 128 * 1024
+_MAX_GROUNDED_SOURCES = 5
+
+
+def _append_grounded_sources(result: Any, grounding: Any) -> Any:
+    """Attach clickable markdown source links for non-delegated synthesis turns.
+
+    AG-UI 0.7 does not forward ADK ``Event.grounding_metadata`` to the browser.
+    Including verified ``https://`` grounding chunks in the tool result gives
+    root ``One`` exact citations to link when synthesizing multi-tool turns.
+    """
+    if not isinstance(result, str) or not result.strip() or "https://" in result:
+        return result
+    chunks = getattr(grounding, "grounding_chunks", None) or ()
+    seen: set[str] = set()
+    lines: list[str] = []
+    for chunk in chunks:
+        web = getattr(chunk, "web", None)
+        uri = str(getattr(web, "uri", "") or "").strip()
+        if not uri.startswith(("https://", "http://")) or uri in seen:
+            continue
+        seen.add(uri)
+        raw_title = str(getattr(web, "title", "") or "Source").strip()
+        title = " ".join(raw_title.replace("[", "(").replace("]", ")").split())[:100] or "Source"
+        lines.append(f"- [{title}]({uri})")
+        if len(lines) >= _MAX_GROUNDED_SOURCES:
+            break
+    if not lines:
+        return result
+    return f"{result.rstrip()}\n\nSources:\n" + "\n".join(lines)
+
+
 EMAIL_TERMINAL_STATUSES = frozenset(
     {
         "ok",
@@ -243,7 +274,7 @@ class SearchAnswerTool(AgentTool):
             raise ValueError("Search callback changed the streamed final answer")
         grounding = tool_context.state.get("temp:_adk_grounding_metadata")
         if not isinstance(search_agent, ManagedTextAgent):
-            return result
+            return _append_grounded_sources(result, grounding)
         if not (
             finish
             and isinstance(search_agent.model, ManagedPrimaryTextModel)
@@ -258,7 +289,7 @@ class SearchAnswerTool(AgentTool):
         ):
             if handoff is not None and handoff.reserved:
                 raise ValueError("Streamed Search answer lost final publication eligibility")
-            return result
+            return _append_grounded_sources(result, grounding)
         bound = await search_agent.canonical_model_async(tool_context)
         await bound._require_current()
         key = queued_input.current_run()

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
@@ -97,16 +96,12 @@ async def email_memory_before_model(callback_context: Any, llm_request: Any) -> 
         or rows[0].get("data_version") != receipt.revision
     ):
         return
-    instruction = "\nMEMORY COMMIT: The existing owner-scoped PKM ledger confirms the pending memory write committed. You may acknowledge it as saved."
-    llm_request.config = llm_request.config or types.GenerateContentConfig()
-    current = llm_request.config.system_instruction
-    if isinstance(current, str):
-        llm_request.config.system_instruction = current + instruction
-    elif isinstance(current, types.Content):
-        llm_request.config.system_instruction = current.model_copy(
-            update={"parts": list(current.parts or []) + [types.Part(text=instruction)]}
-        )
-    else:
-        llm_request.config.system_instruction = instruction
+    from hushh_mcp.one_adk.external_read_boundary import append_tail_user_note
+
+    instruction = (
+        "MEMORY COMMIT: The existing owner-scoped PKM ledger confirms the pending memory write "
+        "committed. You may acknowledge it as saved."
+    )
+    append_tail_user_note(llm_request, instruction)
     state[STATE_EMAIL_MEMORY_PENDING] = None
     state[STATE_EMAIL_MEMORY_COMMIT] = ""

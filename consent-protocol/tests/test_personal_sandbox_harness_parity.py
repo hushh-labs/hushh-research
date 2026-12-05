@@ -588,10 +588,11 @@ def test_all_59_root_adk_tools_verified_across_tier1_stems_and_tier2_dynamic_unl
         activate_capability_pack,
         scope_leaf_tools_before_model,
     )
+    from hushh_mcp.one_adk.workspace_toolsets import expand_declared_tool_names
 
     monkeypatch.setenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "1")
     roster = _one_roster_tools(allow_receipt_tools=True)
-    roster_names = [str(getattr(t, "name", None) or getattr(t, "__name__", "")) for t in roster]
+    roster_names = sorted(expand_declared_tool_names(roster))
     assert len(roster_names) >= 59
     always_on_names = {n for n in roster_names if n not in ALL_SCOPED_LEAF_TOOLS}
     assert len(always_on_names) >= 23

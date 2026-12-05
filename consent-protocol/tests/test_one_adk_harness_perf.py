@@ -908,14 +908,8 @@ def test_native_browser_notice_composes_with_gated_location_and_visual_output(lo
 
 
 def test_context_cache_config_targets_native_gemini_only(monkeypatch):
-    from hushh_mcp.one_adk import chat_adk_app
-
     monkeypatch.setenv("HUSHH_ADK_CONTEXT_CACHE_FORCE_TEST", "1")
     monkeypatch.delenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", raising=False)
-
-    if chat_adk_app.ContextCacheConfig is None or not chat_adk_app._APP_ACCEPTS_CONTEXT_CACHE:
-        assert _adk_context_cache_config(SimpleNamespace(model="gemini-2.5-flash")) is None
-        return
 
     assert _adk_context_cache_config(SimpleNamespace(model="gemini-2.5-flash")) is not None
     gemini_model = Gemini.model_construct(model="gemini-2.5-flash")

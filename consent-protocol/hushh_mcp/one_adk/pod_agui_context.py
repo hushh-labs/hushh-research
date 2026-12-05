@@ -372,6 +372,8 @@ class PodChatContext:
         from hushh_mcp.one_adk.native_pod_chat import run_native_pod_chat
 
         async def prepare():
+            from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+
             head, memory, prepare_memory = await self._prepare_text_head(
                 options, include_client_receipt_tools=False
             )
@@ -382,7 +384,10 @@ class PodChatContext:
             app = build_native_visual_chat_app(
                 head,
                 app_name=ONE_APP_NAME,
-                plugins=[_PrivateLiveAccessPlugin(self.require_access)],
+                plugins=[
+                    _PrivateLiveAccessPlugin(self.require_access),
+                    *product_activity_plugins("agent_one"),
+                ],
                 finance_only=turn.state.get(STATE_DEV_FINANCE_VISUALS) is True,
             )
             return app, memory, prepare_memory
@@ -390,6 +395,7 @@ class PodChatContext:
         return run_native_pod_chat(self, turn, prepare=prepare, settle=self._finish_turn)
 
     async def build_agent(self, options: PodTurnRequest):
+        from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
         from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME, _PrivateLiveAccessPlugin
         from hushh_mcp.one_adk.agui_factory import build_authenticated_agui
         from hushh_mcp.one_adk.pod_agui_lifetime import PodTimedADKAgent
@@ -405,7 +411,10 @@ class PodChatContext:
             max_concurrent_executions=1,
             memory_service=memory,
             artifact_service=PodEncryptedArtifactService(owner_id=self.owner),
-            plugins=[_PrivateLiveAccessPlugin(self.require_access)],
+            plugins=[
+                _PrivateLiveAccessPlugin(self.require_access),
+                *product_activity_plugins("agent_one"),
+            ],
         )
         agent.configure_pod_turn(
             require_access=self.require_access,

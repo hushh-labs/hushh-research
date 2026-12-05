@@ -1,0 +1,203 @@
+"""Connection-gated ADK 2.15 ``BaseToolset`` wrappers for Google Workspace domains.
+
+Exposing flat Gmail, Calendar, Drive, and Contacts function declarations on every
+turn ships ~10k-14k tokens of unreachable tool schemas for owners who have not
+connected those services, and ~5.7k tokens of unconditionally blocked Calendar
+schemas inside legacy hussh-hosted pods.
+
+Each domain ``BaseToolset`` preserves exact existing tool names, schemas, and
+call-time security boundaries while emitting **zero** declarations whenever:
+- the runtime is a legacy hussh-hosted pod where Workspace OAuth is unsupported;
+- a Personal Sandbox (``virgin_pool_v1``) or owner-cloud pod has no connected
+  credential for that domain; or
+- the caller supplies an explicit ``temp:hussh:connected_workspace_providers``
+  allowlist in turn state that omits the domain.
+
+When disconnected, ``manage_connector`` remains directly on root ``One`` so the
+agent can still inspect status and open an inline connection card in Chat.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterable, Sequence
+from typing import Any, Literal
+
+from google.adk.agents.readonly_context import ReadonlyContext
+from google.adk.tools import FunctionTool
+from google.adk.tools.base_tool import BaseTool
+from google.adk.tools.base_toolset import BaseToolset
+
+from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.services.pod_owner_cloud import (
+    hosted_ace_runtime,
+    owner_cloud_agent,
+    personal_sandbox_workspace_runtime,
+    private_pod_runtime,
+)
+
+WorkspaceDomain = Literal["calendar", "gmail", "drive", "contacts"]
+STATE_CONNECTED_WORKSPACE_PROVIDERS = "temp:hussh:connected_workspace_providers"
+_LIVE_SURFACES = frozenset({"typed_chat", "scheduled_task"})
+
+
+def _to_adk_tool(entry: Any) -> BaseTool:
+    if isinstance(entry, BaseTool):
+        return entry
+    return FunctionTool(entry)
+
+
+def _tool_name(entry: Any) -> str:
+    return str(getattr(entry, "name", None) or getattr(entry, "__name__", "") or "")
+
+
+def _state_connected_set(state: Any) -> frozenset[str] | None:
+    if state is None:
+        return None
+    getter = getattr(state, "get", None)
+    raw = getter(STATE_CONNECTED_WORKSPACE_PROVIDERS) if callable(getter) else None
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        return frozenset(str(item).strip().lower() for item in raw if str(item).strip())
+    return None
+
+
+def _is_verified_live_pod_turn(state: Any) -> bool:
+    if state is None:
+        return False
+    getter = getattr(state, "get", None)
+    if not callable(getter):
+        return False
+    if getter("temp:one_execution_surface") not in _LIVE_SURFACES:
+        return False
+    consent_ref = str(getter("hussh:consent_token") or "")
+    return consent_ref.startswith("one_secret_ref:")
+
+
+async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool:
+    """Zero-socket in-memory check first, with TTL-cached hub bridge on live Sandbox turns."""
+    from hushh_mcp.services import pod_connector_credentials as credentials
+
+    if provider == "contacts" and not owner_cloud_agent():
+        return False
+
+    try:
+        states = credentials.connector_states()
+    except Exception:  # noqa: BLE001 - fail closed when credential log is unreadable
+        return False
+    if states is None:
+        return False
+    if states.get(provider) == credentials.STATUS_CONNECTED:
+        return True
+    if provider == "gmail":
+        try:
+            if any(
+                cred.status == credentials.STATUS_CONNECTED
+                for cred in credentials.mail_account_credentials()
+            ):
+                return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    if not hosted_ace_runtime() or owner_cloud_agent() or not _is_verified_live_pod_turn(state):
+        return False
+
+    from hushh_mcp.services.pod_hub_client import hub_base_url
+
+    if not hub_base_url():
+        return False
+    try:
+        bridged = await asyncio.to_thread(credentials.active_connector_credential, provider)
+    except Exception:  # noqa: BLE001 - fail closed to avoid leaking unreachable schemas
+        return False
+    return bool(bridged is not None and bridged.status == credentials.STATUS_CONNECTED)
+
+
+class WorkspaceDomainToolset(BaseToolset):
+    """Native ADK ``BaseToolset`` gating one Google Workspace domain on live connection."""
+
+    provider: WorkspaceDomain
+
+    def __init__(self, provider: WorkspaceDomain, tools: Sequence[Any]) -> None:
+        super().__init__()
+        self.provider = provider
+        self._tools: tuple[BaseTool, ...] = tuple(_to_adk_tool(entry) for entry in tools)
+        self.declared_names: tuple[str, ...] = tuple(
+            name for name in (_tool_name(tool) for tool in self._tools) if name
+        )
+
+    async def get_tools(
+        self,
+        readonly_context: ReadonlyContext | None = None,
+    ) -> list[BaseTool]:
+        if private_pod_runtime() and not personal_sandbox_workspace_runtime():
+            return []
+        if readonly_context is None:
+            return list(self._tools)
+
+        state = getattr(readonly_context, "state", None)
+        explicit = _state_connected_set(state)
+        if explicit is not None:
+            if self.provider == "contacts" and pod_mode() and not owner_cloud_agent():
+                return []
+            return list(self._tools) if self.provider in explicit else []
+
+        if pod_mode():
+            if not personal_sandbox_workspace_runtime():
+                return []
+            return list(self._tools) if await _pod_provider_connected(self.provider, state) else []
+
+        # Shared Hub turns without an explicit connected-provider set retain the
+        # existing roster so legacy hub tests and callers stay unaffected.
+        return list(self._tools)
+
+
+class CalendarToolset(WorkspaceDomainToolset):
+    """Connection-gated Google Calendar read and proposal tools."""
+
+    def __init__(self, tools: Sequence[Any]) -> None:
+        super().__init__("calendar", tools)
+
+
+class GmailToolset(WorkspaceDomainToolset):
+    """Connection-gated direct Gmail read, draft, and mailbox-change tools."""
+
+    def __init__(self, tools: Sequence[Any]) -> None:
+        super().__init__("gmail", tools)
+
+
+class DriveToolset(WorkspaceDomainToolset):
+    """Connection-gated Google Drive read, write, and reviewed share tools."""
+
+    def __init__(self, tools: Sequence[Any]) -> None:
+        super().__init__("drive", tools)
+
+
+class ContactsToolset(WorkspaceDomainToolset):
+    """Connection-gated Google Contacts search tool (owner-cloud only)."""
+
+    def __init__(self, tools: Sequence[Any]) -> None:
+        super().__init__("contacts", tools)
+
+
+def expand_declared_tool_names(tools: Iterable[Any]) -> set[str]:
+    """Return every declared tool name across flat tools and ``WorkspaceDomainToolset``s."""
+    names: set[str] = set()
+    for tool in tools:
+        if isinstance(tool, WorkspaceDomainToolset):
+            names.update(tool.declared_names)
+            continue
+        name = _tool_name(tool) or type(tool).__name__
+        names.add(name)
+    return names
+
+
+__all__ = [
+    "CalendarToolset",
+    "ContactsToolset",
+    "DriveToolset",
+    "GmailToolset",
+    "STATE_CONNECTED_WORKSPACE_PROVIDERS",
+    "WorkspaceDomain",
+    "WorkspaceDomainToolset",
+    "expand_declared_tool_names",
+]
