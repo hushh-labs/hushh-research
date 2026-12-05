@@ -783,6 +783,13 @@ if gcloud iam service-accounts describe "hussh-sandbox-task-worker@${PROJECT_ID}
   TASK_WORKER_EMAIL="hussh-sandbox-task-worker@${PROJECT_ID}.iam.gserviceaccount.com"
 fi
 
+# Calendar private meeting files stay off unless the lane explicitly sends the exact value "true".
+# Only the gateway reads this: it refuses the file doors per request and forwards "true" to warm-pool pods.
+case "${ONE_PRIVATE_MEETING_FILES_ENABLED:-false}" in
+  true) PRIVATE_MEETING_FILES_ENABLED="true" ;;
+  *) PRIVATE_MEETING_FILES_ENABLED="false" ;;
+esac
+
 ENV_FILE="${WORK_DIR}/edge-env.yaml"
 cat > "${ENV_FILE}" <<EOF
 CORS_ALLOWED_ORIGINS: "${CORS_ORIGINS}"
@@ -800,6 +807,7 @@ HUSSH_SANDBOX_PREFIX_STORAGE_ENABLED: "true"
 HUSSH_SANDBOX_TASK_WORKER_EMAIL: "${TASK_WORKER_EMAIL}"
 HUSSH_SENTINEL_VERTEX_LOCATION: "global"
 HUSSH_SENTINEL_VERTEX_PROJECT: "${PROJECT_ID}"
+ONE_PRIVATE_MEETING_FILES_ENABLED: "${PRIVATE_MEETING_FILES_ENABLED}"
 SENTINEL_CONTROL_URL: "http://${SENTINEL_ILB_IP}:8081"
 SENTINEL_MODEL_GATEWAY_URL: "http://sentinel-egress-proxy.hussh-sandbox-system.svc.cluster.local:8082"
 EOF

@@ -3028,6 +3028,9 @@ jobs:
         shell: bash
         env:
           HUSSH_EXPECTED_POD_TAG: ${{ steps.build-uat-pod-image.outputs.pod_tag }}
+          # Calendar private meeting files: off unless the repository variable is exactly "true", and only
+          # after the security approval recorded in docs/development/contracts/api-connectors-and-external.md.
+          ONE_PRIVATE_MEETING_FILES_ENABLED: ${{ vars.ONE_PRIVATE_MEETING_FILES_ENABLED_UAT || 'false' }}
         run: |
           set -euo pipefail
           bash scripts/deploy/reconcile-uat-sandbox-edge.sh
