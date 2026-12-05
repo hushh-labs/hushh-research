@@ -52,10 +52,12 @@ function cards(): AttentionItem[] {
   };
   return [
     card("sen", { kind: "follow_up", title: "Get the signed document", context: "IIT KGP", person: "Prof. Sen", due: due(-1, "promised"), signals: { starred: true },
+      priority: { level: "important", why: "A signed document is overdue." },
       action: { kind: "draft_followup", sourceId: id("sen"), draft: null } }),
+    // The order the product sends them: what is due soonest first, then what has no date.
+    card("sam", { title: "Confirm the venue booking and send the revised floor plan to the whole events team before Friday", person: "Sam Iyer", due: due(2, "needed_by") }),
     card("offer", { title: "Reply to the offer letter", person: "People Operations", due: due(4, "due"), signals: { important: true } }),
     card("morgan", { title: "Choose the payment term", person: "Morgan Lee", term: "30 to 45 days", signals: { reaction: { emoji: "👍", by: "Sam Iyer" } } }),
-    card("sam", { title: "Confirm the venue booking and send the revised floor plan to the whole events team before Friday", person: "Sam Iyer", due: due(2, "needed_by") }),
     card("e5", { title: "Reply to request 5", person: "Asha Nair" }),
     card("e6", { title: "Reply to request 6", person: "Ravi Menon" }),
   ];
@@ -97,6 +99,7 @@ function briefFor(name: string, windowDays: number | null): MailBrief {
       { id: "upd_priya", kind: "approval", title: "Proposal approved", line: "Scope and the budget are confirmed.", person: "Priya Nair", on: day(-1),
         action: { kind: "thank", sourceId: id("priya"), draft: "Thank you, Priya." }, evidence: [evidence("priya", "Priya Nair", "Approved. Scope and budget confirmed.")] },
       { id: "upd_rent", kind: "change", title: "Rent due date changed", line: "The landlord moved the due date to the 3rd.", person: "Maple Homes", on: day(-2),
+        priority: { level: "important", why: "Rent is now due sooner." },
         action: { kind: "none", sourceId: null, draft: null }, evidence: [evidence("rent", "Maple Homes", "The due date is now the 3rd.")] },
     ],
     reminders: empty || few ? [] : dense ? [...reminders(), ...reminders().slice(0, 2).map((item) => ({ ...item, id: `${item.id}_b`, title: `${item.title} (second)` }))] : reminders(),

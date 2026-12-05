@@ -27,9 +27,24 @@ type Active = { mode: Mode; row: ReminderRow | null };
 
 const MONTH = new Intl.DateTimeFormat(undefined, { month: "short" });
 
-function tileOf(day: string): { month: string; date: string } {
-  const when = localInstant(day, "12:00");
-  return when ? { month: MONTH.format(when), date: String(when.getDate()) } : { month: "", date: "" };
+/** The tile shows when the owner is reminded, not the date of the event: the two are different things. */
+function tileOf(when: Date): { month: string; date: string } {
+  return { month: MONTH.format(when), date: String(when.getDate()) };
+}
+
+const KIND_LABEL: Record<NonNullable<ReminderRow["kind"]>, string> = {
+  deadline: "Deadline",
+  expiry: "Expires",
+  event: "Event",
+  expected: "Expected",
+  delivery: "Delivery",
+};
+
+/** What the date is, and which day: the event's own date, kept apart from the time of the reminder. */
+function kickerOf(row: ReminderRow, now: Date): string {
+  if (row.manual) return "Your reminder";
+  const label = row.kind ? KIND_LABEL[row.kind] : "Date";
+  return `${label} ${dayLabel(row.date, now)}`;
 }
 
 function dayLabel(day: string, now: Date): string {
@@ -47,9 +62,10 @@ function remindOptions(row: ReminderRow, now: Date): { options: WhenOption[]; la
 }
 
 function ReminderLine({ row, now, onRemind, onMore, onOpen }: { row: ReminderRow; now: Date; onRemind: () => void; onMore: () => void; onOpen: () => void }) {
-  const tile = tileOf(row.date);
+  const tile = tileOf(row.effectiveAt);
   const titleId = useId();
   const when = row.remindAt;
+  const suggested = !when && !row.manual;
   return (
     <li className={styles.row} data-testid="reminder-row" data-state={row.delivered ? "delivered" : when ? "set" : "open"}>
       <span className={styles.tile} aria-hidden="true">
@@ -57,10 +73,18 @@ function ReminderLine({ row, now, onRemind, onMore, onOpen }: { row: ReminderRow
         <span className={styles.tileDay}>{tile.date}</span>
       </span>
       <div className={styles.text}>
+        <p className={styles.kicker} data-testid="reminder-kicker">
+          {kickerOf(row, now)}
+        </p>
         <h3 id={titleId} className={styles.title}>
           {row.title}
         </h3>
         <p className={styles.line}>{row.reason ?? dayLabel(row.date, now)}</p>
+        {suggested ? (
+          <p className={styles.schedule} data-testid="reminder-suggested-time">
+            Suggested reminder {whenLabel(row.effectiveAt, now)}
+          </p>
+        ) : null}
         {row.source ? (
           <button type="button" className={styles.view} onClick={onOpen} data-testid="reminder-view-email">
             View email

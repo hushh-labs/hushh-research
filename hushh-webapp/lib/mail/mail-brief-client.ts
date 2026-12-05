@@ -65,11 +65,20 @@ export type Obligation = {
   resolution: BriefEvidence | null;
 };
 
+/**
+ * How much a conversation matters to the owner, as One read it from the whole conversation. Only a level
+ * above routine carries a reason, and only those are labelled on the screen.
+ */
+export type PriorityLevel = "urgent" | "important" | "routine" | "low";
+export type BriefPriority = { level: PriorityLevel; why: string | null };
+
 export type AttentionItem = {
   id: string;
   kind: AttentionKind;
   title: string;
   reason: string;
+  /** Absent on a finding saved before levels existed: it counts as routine. */
+  priority?: BriefPriority;
   context: string | null;
   /** Who it is with, from the message header. */
   person: string;
@@ -96,6 +105,7 @@ export type UpdateItem = {
   kind: UpdateKind;
   title: string;
   line: string;
+  priority?: BriefPriority;
   person: string;
   on: string;
   action:
@@ -159,6 +169,11 @@ export type MailBrief = {
   /** Present for a private mailbox: how far back it is read, and whether it is still waiting to be told. */
   window?: ScanWindow;
   incomplete?: ("attention" | "updates" | "reminders")[];
+  /**
+   * What could not be verified and whether One is still looking at it again. While it is, the screen
+   * says so; only once the attempts are used does it say that something could not be verified.
+   */
+  verification?: { threads: number; recovering: boolean };
 };
 
 export type CompletedItem = {
@@ -314,6 +329,7 @@ function parseAttention(value: unknown): AttentionItem {
     action: { kind: action.kind, sourceId, draft },
     evidence,
     obligations,
+    ...priorityOf(item),
     ...signalsOf(item),
   };
 }
@@ -356,8 +372,22 @@ function parseUpdate(value: unknown): UpdateItem {
     on,
     action: parsedAction,
     evidence: parseEvidenceList(item.evidence),
+    ...priorityOf(item),
     ...signalsOf(item),
   };
+}
+
+const PRIORITY_LEVELS: readonly string[] = ["urgent", "important", "routine", "low"];
+
+/** A level the product did not send is left out (the item counts as routine), never an error. */
+function priorityOf(item: Record<string, unknown>): { priority?: BriefPriority } {
+  const row = record(item.priority);
+  const level = typeof row?.level === "string" && PRIORITY_LEVELS.includes(row.level) ? (row.level as PriorityLevel) : null;
+  if (!level) return {};
+  const why = typeof row?.why === "string" && row.why.trim() ? text(row.why, 140) : null;
+  // A level above routine is only believed with its reason.
+  if ((level === "urgent" || level === "important") && !why) return {};
+  return { priority: { level, why: level === "urgent" || level === "important" ? why : null } };
 }
 
 function signalsOf(item: Record<string, unknown>): { signals?: BriefSignals } {
@@ -491,7 +521,14 @@ export function parseMailBrief(body: unknown): MailBrief {
       }),
     ),
     ...windowOf(root),
+    ...verificationOf(root),
   };
+}
+
+function verificationOf(root: Record<string, unknown>): { verification?: { threads: number; recovering: boolean } } {
+  const row = record(root.verification);
+  if (!row || typeof row.recovering !== "boolean" || typeof row.threads !== "number" || row.threads < 0) return {};
+  return { verification: { threads: Math.floor(row.threads), recovering: row.recovering } };
 }
 
 export function parseMailCompleted(body: unknown): MailCompleted {
