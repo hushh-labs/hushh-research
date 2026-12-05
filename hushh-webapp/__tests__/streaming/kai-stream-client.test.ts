@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { consumeCanonicalKaiStream } from "@/lib/streaming/kai-stream-client";
 import type { KaiStreamEnvelope } from "@/lib/streaming/kai-stream-types";
@@ -70,5 +70,30 @@ describe("consumeCanonicalKaiStream", () => {
         { idleTimeoutMs: 10 }
       )
     ).rejects.toThrow("Stream timeout - no data received");
+  });
+
+  it("does not time out a suspended import and grants a fresh idle window on return", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
+    const events: string[] = [];
+    const result = consumeCanonicalKaiStream(new Response(body), item => events.push(item.event), {
+      idleTimeoutMs: 100,
+      pauseIdleTimeoutWhenHidden: true,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(90);
+      controller.enqueue(frame("decision", 1, true));
+      controller.close();
+      await result;
+      expect(events).toEqual(["decision"]);
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

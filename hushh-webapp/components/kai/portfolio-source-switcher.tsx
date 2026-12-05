@@ -12,6 +12,7 @@ import {
   SettingsRow,
 } from "@/components/app-ui/settings-ui";
 import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { PORTFOLIO_REVIEW_DISCLOSURE } from "@/lib/finance-sharing/portfolio-review-authorization";
 import type {
   PortfolioFreshness,
   PortfolioSource,
@@ -147,7 +148,9 @@ export function PortfolioSourceSwitcher({
           icon={activeSource === "plaid" ? Building2 : ScrollText}
           iconTone={activeSource === "plaid" ? "blue" : "accent"}
           title={activeSource === "plaid" ? brokerageTitle : statementTitle}
-          description={nowUsingDescription}
+          description={sourceOptions.length > 1 && canChangePortfolioSource
+            ? `${nowUsingDescription} ${PORTFOLIO_REVIEW_DISCLOSURE}`
+            : nowUsingDescription}
           stackTrailingOnMobile
           trailing={
             sourceOptions.length > 1 ? (
@@ -168,6 +171,7 @@ export function PortfolioSourceSwitcher({
             icon={ScrollText}
             iconTone="accent"
             title="Switch statement"
+            description={canChangePortfolioSource ? PORTFOLIO_REVIEW_DISCLOSURE : undefined}
             stackTrailingOnMobile
             trailing={
               <Select

@@ -1,0 +1,1 @@
+Energy Transfer's mark comes from its [official site favicon](https://www.energytransfer.com/static/img/favicons/favicon-32x32.png). Company marks identify holdings and belong to their respective owners.
