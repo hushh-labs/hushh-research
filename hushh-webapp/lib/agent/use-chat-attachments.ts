@@ -100,7 +100,7 @@ export function useChatAttachments(threadId: string | null) {
                   byteSize: uploaded.byteSize,
                   lane: uploaded.lane,
                   expiresAt: uploaded.expiresAt,
-                  promoted: uploaded.promoted,
+                  promoted: source === "one_files" ? true : Boolean(uploaded.promoted),
                   status: "ready",
                   progress: 100,
                   error: undefined,

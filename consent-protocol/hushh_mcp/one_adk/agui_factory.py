@@ -66,6 +66,7 @@ def build_authenticated_agui(
     agent_class: type[TimedADKAgent] = TimedADKAgent,
     max_concurrent_executions: int = 64,
     memory_service: Any = None,
+    artifact_service: Any = None,
     plugins: list | None = None,
 ) -> TimedADKAgent:
     return agent_class.from_app(
@@ -80,8 +81,9 @@ def build_authenticated_agui(
             save_session_to_memory_on_cleanup=False,
             use_thread_id_as_session_id=True,
         ),
-        use_in_memory_services=True,
+        use_in_memory_services=artifact_service is None,
         **({"memory_service": memory_service} if memory_service is not None else {}),
+        **({"artifact_service": artifact_service} if artifact_service is not None else {}),
         use_thread_id_as_session_id=True,
         emit_messages_snapshot=True,
         capabilities=_authenticated_capabilities,

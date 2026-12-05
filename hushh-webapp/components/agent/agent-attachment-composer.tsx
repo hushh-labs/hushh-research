@@ -112,6 +112,14 @@ const ACCEPTED_DEVICE_FILES = [
   ".js",
   ".jsx",
   ".sql",
+  ".sh",
+  ".swift",
+  ".kt",
+  ".go",
+  ".rs",
+  ".java",
+  ".log",
+  ".html",
 ].join(",");
 
 export function AgentAttachmentLeadingControls({
@@ -1112,9 +1120,23 @@ export function AgentAttachmentDraftTray({
         const isBusy =
           item.status === "optimizing" || isWaking || item.status === "uploading";
         const isError = item.status === "error";
-        const canPromote = Boolean(
-          item.status === "ready" && item.fileId && onPromote,
+        const isCoreMarkdown = (CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(
+          item.name.toLowerCase(),
         );
+        const isAlreadySavedInLibrary =
+          item.source === "one_files" || Boolean(item.promoted);
+        const canPromote = Boolean(
+          item.status === "ready" &&
+            item.fileId &&
+            onPromote &&
+            !isCoreMarkdown &&
+            item.source !== "one_files",
+        );
+        const readyLabel = isCoreMarkdown
+          ? "Core file"
+          : isAlreadySavedInLibrary
+            ? "In One Files"
+            : "Encrypted 90d";
         const subtitle = isBusy ? (
           <>
             <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
@@ -1135,8 +1157,7 @@ export function AgentAttachmentDraftTray({
           <>
             <Check className="size-3 shrink-0 text-emerald-500" aria-hidden="true" />
             <span className="truncate">
-              {formatAttachmentSize(item.byteSize)} ·{" "}
-              {item.promoted ? "Saved in Files" : "Encrypted 90d"}
+              {formatAttachmentSize(item.byteSize)} · {readyLabel}
             </span>
           </>
         );

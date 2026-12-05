@@ -595,6 +595,25 @@ async def read_file(file_id: str) -> dict[str, Any]:
                     }
                 resolved_id = str(top_matches[0]["id"])
 
+            entry = await library.stat(resolved_id)
+            from hushh_mcp.services.pod_files.chat_staging import (
+                CHAT_STAGING_PARENT_ID,
+                read_attachment_bytes,
+            )
+
+            if entry.get("parent") == CHAT_STAGING_PARENT_ID and not require_bg:
+                staged_entry, raw_bytes = await read_attachment_bytes(
+                    library, resolved_id, max_bytes=_MAX_READ_BYTES
+                )
+                extracted = _extract_file_content(str(staged_entry["name"]), raw_bytes)
+                await require_files_access()
+                return {
+                    "status": "ok",
+                    "file": staged_entry,
+                    "source": "chat_attachment",
+                    **extracted,
+                }
+
             consent = (
                 await library.analysis_allowed(resolved_id)
                 if require_bg
@@ -602,7 +621,6 @@ async def read_file(file_id: str) -> dict[str, Any]:
                     library, resolved_id, require_background_analysis=False
                 )
             )
-            entry = await library.stat(resolved_id)
             if entry["kind"] == "folder":
                 return {
                     "status": "ok",
