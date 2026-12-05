@@ -30,10 +30,14 @@ export function holdingTableColumns(total: number, onEntries?: (id: string) => v
         </div>;
       },
     },
-    { id: "shares", header: () => <span className={numeric}>Shares</span>, cell: ({ row }) =>
-      <span className={numeric}>{toHoldingViewModel(row.original, total).shares.toLocaleString("en-US", { maximumFractionDigits: 4 })}</span> },
-    { accessorKey: "price", header: () => <span className={numeric}>Price</span>, cell: ({ row }) =>
-      <span className={numeric}>{money(toHoldingViewModel(row.original, total).currentPrice, row.original.currency || row.original.iso_currency_code)}</span> },
+    { id: "shares", header: () => <span className={numeric}>Shares</span>, cell: ({ row }) => {
+      const vm = toHoldingViewModel(row.original, total);
+      return <span className={numeric}>{vm.isCash && vm.shares === 0 ? "—" : vm.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })}</span>;
+    } },
+    { accessorKey: "price", header: () => <span className={numeric}>Price</span>, cell: ({ row }) => {
+      const vm = toHoldingViewModel(row.original, total);
+      return <span className={numeric}>{vm.isCash && (vm.currentPrice === null || vm.currentPrice === 0) ? "—" : money(vm.currentPrice, row.original.currency || row.original.iso_currency_code)}</span>;
+    } },
     { accessorKey: "market_value", header: () => <span className={numeric}>Market value</span>, cell: ({ row }) =>
       <span className={cn(numeric, "font-semibold")}>{money(toHoldingViewModel(row.original, total).marketValue, row.original.currency || row.original.iso_currency_code)}</span> },
     { id: "weight", header: () => <span className={numeric}>Weight</span>, cell: ({ row }) =>

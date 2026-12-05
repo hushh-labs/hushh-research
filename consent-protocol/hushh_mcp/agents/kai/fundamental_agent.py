@@ -96,17 +96,34 @@ class FundamentalAgent(HushhAgent):
             fetch_market_data,
             fetch_sec_filings,
         )
+        from hushh_mcp.services.market_refresh_policy import MarketPriceRefreshPaused
 
         sec_filings = None
         sec_unavailable_reason: str | None = None
+        market_data: dict[str, Any] = {}
         try:
             sec_filings = await fetch_sec_filings(
                 ticker=ticker, user_id=user_id, consent_token=consent_token
             )
-            # We also need market data for context
-            market_data = await fetch_market_data(
-                ticker=ticker, user_id=user_id, consent_token=consent_token
-            )
+            # Market quote provides supplementary price context; SEC filings remain valid off-hours.
+            try:
+                market_data = await fetch_market_data(
+                    ticker=ticker, user_id=user_id, consent_token=consent_token
+                )
+            except (MarketPriceRefreshPaused, RealtimeDataUnavailable) as market_error:
+                logger.warning(
+                    "[Fundamental] Proceeding with SEC filings for %s without live quote: %s",
+                    ticker,
+                    market_error,
+                )
+                market_data = {
+                    "ticker": ticker.upper(),
+                    "market_state": "closed"
+                    if isinstance(market_error, MarketPriceRefreshPaused)
+                    else "unavailable",
+                    "is_stale": True,
+                    "source": "SEC EDGAR (quote unavailable off-hours)",
+                }
         except PermissionError as e:
             logger.error(f"[Fundamental] External data access denied: {e}")
             raise
@@ -129,15 +146,19 @@ class FundamentalAgent(HushhAgent):
                 market_data = await fetch_market_data(
                     ticker=ticker, user_id=user_id, consent_token=consent_token
                 )
-            except RealtimeDataUnavailable as market_error:
+            except (MarketPriceRefreshPaused, RealtimeDataUnavailable) as market_error:
                 logger.warning(
                     "[Fundamental] Market snapshot also unavailable for %s fallback: %s",
                     ticker,
-                    market_error.detail,
+                    getattr(market_error, "detail", str(market_error)),
                 )
                 market_data = {
                     "source": "Market data fallback unavailable",
-                    "fallback_reason": market_error.detail,
+                    "fallback_reason": (
+                        "US markets are currently closed and no cached close price is available"
+                        if isinstance(market_error, MarketPriceRefreshPaused)
+                        else getattr(market_error, "detail", str(market_error))
+                    ),
                 }
 
         # Step 2: Gemini Deep Analysis (HYBRID v2)

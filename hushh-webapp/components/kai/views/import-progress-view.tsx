@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PortfolioReviewFrame } from "./portfolio-review-layout";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,7 @@ const stageRange = {
 
 const EASE_SECONDS = 15;
 const STILL_WORKING_AFTER_SECONDS = 8;
+const STALLED_STARTUP_SECONDS = 25;
 
 function useImportProgress(stage: keyof typeof stageLabels) {
   // The shared clock wakes every consumer together, after a frame and never
@@ -60,7 +61,15 @@ function useImportProgress(stage: keyof typeof stageLabels) {
   const [start, ceiling] = stageRange[stage];
   const inStage = current.stage === stage ? Math.max(0, now - current.at) / 1000 : 0;
   const percent = Math.round(start + (ceiling - start) * (1 - Math.exp(-inStage / EASE_SECONDS)));
-  return { percent, slow: !failed && (now - began) / 1000 >= STILL_WORKING_AFTER_SECONDS };
+  const stalledStartup =
+    !failed &&
+    (stage === "idle" || stage === "uploading") &&
+    inStage >= STALLED_STARTUP_SECONDS;
+  return {
+    percent,
+    slow: !failed && (now - began) / 1000 >= STILL_WORKING_AFTER_SECONDS,
+    stalledStartup,
+  };
 }
 
 function fileSizeLabel(bytes: number): string {
@@ -79,15 +88,16 @@ interface ImportProgressViewProps {
   extractionProgress?: ImportExtractionProgress | null;
   onCancel?: () => void;
   onRetry?: () => void;
+  onChooseFile?: (file: File) => void;
 }
 
 type ImportStatusProps = Pick<ImportProgressViewProps, "stage" | "fileName" | "fileSize" | "errorMessage">;
 
-function ImportStatusContent({ stage, fileName, fileSize, errorMessage, percent, slow }: ImportStatusProps & { percent: number; slow: boolean }) {
+function ImportStatusContent({ stage, fileName, fileSize, errorMessage, percent, slow, stalledStartup }: ImportStatusProps & { percent: number; slow: boolean; stalledStartup?: boolean }) {
   const failed = stage === "error";
   return <section aria-label="Statement import status" className="space-y-2">
     <div role="status" className="min-h-10 ui-text-row-description text-muted-foreground">
-      <p>{failed ? errorMessage || "Try again or choose a different statement." : stage === "complete" ? "Ready to review" : slow ? `${stageLabels[stage]}. Still working. Larger statements take a little longer.` : stageLabels[stage]}</p>
+      <p>{failed ? errorMessage || "Try again or choose a different statement." : stage === "complete" ? "Ready to review" : stalledStartup ? "Connection is taking longer than expected. You can keep waiting or retry." : slow ? `${stageLabels[stage]}. Still working. Larger statements take a little longer.` : stageLabels[stage]}</p>
       <p className="min-h-4 truncate">{fileName}{typeof fileSize === "number" && fileSize > 0 ? ` · ${fileSizeLabel(fileSize)}` : ""}</p>
     </div>
     {!failed ? <AppStreamProgressMeter value={percent} label="Statement import progress" className="h-1.5 bg-muted" indicatorClassName="bg-[var(--app-accent)] motion-safe:duration-300 motion-safe:ease-out" /> : null}
@@ -102,17 +112,41 @@ function ActiveImportStatus(props: ImportStatusProps) {
 export function ImportProgressStatus(props: ImportStatusProps) {
   // A completed review (or stopped import) has no running clock to subscribe to.
   return props.stage === "complete" || props.stage === "error"
-    ? <ImportStatusContent {...props} percent={props.stage === "complete" ? 100 : 0} slow={false} />
+    ? <ImportStatusContent {...props} percent={props.stage === "complete" ? 100 : 0} slow={false} stalledStartup={false} />
     : <ActiveImportStatus {...props} />;
 }
 
-export function ImportProgressView({ stage, errorMessage, fileName, fileSize, liveHoldings, holdingsTotal, extractionProgress, onCancel, onRetry }: ImportProgressViewProps) {
+export function ImportProgressView({ stage, errorMessage, fileName, fileSize, liveHoldings, holdingsTotal, extractionProgress, onCancel, onRetry, onChooseFile }: ImportProgressViewProps) {
   const failed = stage === "error";
+  const progress = useImportProgress(stage);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const showRetry = Boolean(onRetry && (failed || progress.stalledStartup));
   return <PortfolioReviewFrame
-    status={<ImportProgressStatus stage={stage} fileName={fileName} fileSize={fileSize} errorMessage={errorMessage} />}
-    actions={<div className="flex min-h-11 items-center gap-2">
+    status={stage === "complete" || stage === "error"
+      ? <ImportStatusContent stage={stage} fileName={fileName} fileSize={fileSize} errorMessage={errorMessage} percent={stage === "complete" ? 100 : 0} slow={false} stalledStartup={false} />
+      : <ImportStatusContent stage={stage} fileName={fileName} fileSize={fileSize} errorMessage={errorMessage} {...progress} />}
+    actions={<div className="flex min-h-11 flex-wrap items-center gap-2">
+      {onChooseFile ? (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".csv,.pdf"
+          className="sr-only"
+          aria-label="Choose another PDF or CSV brokerage statement"
+          onChange={(event) => {
+            const nextFile = event.target.files?.[0];
+            event.currentTarget.value = "";
+            if (nextFile) onChooseFile(nextFile);
+          }}
+        />
+      ) : null}
       {onCancel ? <ShellActionSurface variant="pill" className="min-h-11" onClick={onCancel}>{failed ? "Back" : "Cancel"}</ShellActionSurface> : null}
-      {failed && onRetry ? <Button size="compact" onClick={onRetry}>Try again</Button> : null}
+      {failed && onChooseFile ? (
+        <ShellActionSurface variant="pill" className="min-h-11" onClick={() => fileInputRef.current?.click()}>
+          Choose another file
+        </ShellActionSurface>
+      ) : null}
+      {showRetry ? <Button size="compact" onClick={onRetry}>Try again</Button> : null}
     </div>}
   >
     {!failed ? <ImportReviewPlaceholder rows={liveHoldings} total={holdingsTotal} extraction={extractionProgress} /> : null}

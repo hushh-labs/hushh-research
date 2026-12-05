@@ -235,6 +235,8 @@ interface PersistedImportBackgroundSnapshot {
   startedAt: string;
   updatedAt: string;
   errorMessage: string | null;
+  fileName?: string;
+  fileSize?: number;
   streaming: StreamingState;
   parsedPortfolio?: ReviewPortfolioData;
 }
@@ -310,6 +312,14 @@ function loadImportBackgroundSnapshot(
         parsed.errorMessage.trim().length > 0
           ? parsed.errorMessage
           : null,
+      fileName:
+        typeof parsed.fileName === "string" && parsed.fileName.trim().length > 0
+          ? parsed.fileName.trim()
+          : undefined,
+      fileSize:
+        typeof parsed.fileSize === "number" && Number.isFinite(parsed.fileSize) && parsed.fileSize > 0
+          ? parsed.fileSize
+          : undefined,
       streaming: {
         ...createInitialStreamingState(),
         ...(parsed.streaming as StreamingState),
@@ -767,6 +777,11 @@ export function KaiFlow({
     };
   }, [userId, vaultKey]);
   const lastImportFileRef = useRef<File | null>(null);
+  const [resumedImportFileMeta, setResumedImportFileMeta] = useState<{
+    fileName?: string;
+    fileSize?: number;
+  }>({});
+  const saveCompletedNavRef = useRef(false);
   const importResumeAppliedRef = useRef(false);
   const importSnapshotUpdatedAtRef = useRef<string | null>(null);
   const activeImportTaskIdRef = useRef<string | null>(null);
@@ -967,8 +982,13 @@ export function KaiFlow({
     role: voicePublisherRole,
   });
 
+  const importRecoveryActive =
+    mode === "import" ||
+    requestedStage === "importing" ||
+    state === "importing";
+
   useEffect(() => {
-    if (mode !== "import") return;
+    if (!importRecoveryActive) return;
     const snapshot = loadImportBackgroundSnapshot(userId);
     if (!snapshot) {
       importResumeAppliedRef.current = false;
@@ -979,6 +999,12 @@ export function KaiFlow({
       return;
     }
 
+    if (snapshot.fileName || snapshot.fileSize) {
+      setResumedImportFileMeta({
+        fileName: snapshot.fileName,
+        fileSize: snapshot.fileSize,
+      });
+    }
     importResumeAppliedRef.current =
       snapshot.status === "running" || snapshot.status === "completed";
     importSnapshotUpdatedAtRef.current = snapshot.updatedAt;
@@ -1025,10 +1051,10 @@ export function KaiFlow({
         setState("import_required");
       }
     }
-  }, [mode, requestedStage, setState, userId]);
+  }, [importRecoveryActive, requestedStage, setState, userId]);
 
   useEffect(() => {
-    if (mode !== "import") return;
+    if (!importRecoveryActive) return;
     const interval = window.setInterval(() => {
       const snapshot = loadImportBackgroundSnapshot(userId);
       if (!snapshot) return;
@@ -1071,10 +1097,10 @@ export function KaiFlow({
     }, 700);
 
     return () => window.clearInterval(interval);
-  }, [mode, setState, userId]);
+  }, [importRecoveryActive, setState, userId]);
 
   useEffect(() => {
-    if (mode !== "import") return;
+    if (!importRecoveryActive) return;
     if (!effectiveVaultOwnerToken) return;
     if (resumeImportStreamInFlightRef.current || importStartInFlightRef.current || statementPreparationInFlight.current) return;
 
@@ -1131,6 +1157,8 @@ export function KaiFlow({
         startedAt: snapshot.startedAt,
         updatedAt: new Date().toISOString(),
         errorMessage: options?.errorMessage ?? null,
+        fileName: snapshot.fileName,
+        fileSize: snapshot.fileSize,
         streaming: streamShadow,
         parsedPortfolio: options?.parsedPortfolio,
       });
@@ -1494,7 +1522,7 @@ export function KaiFlow({
         }
       }
     })();
-  }, [effectiveVaultOwnerToken, mode, resetExtractionProgress, setBusyOperation, setState, userId]);
+  }, [effectiveVaultOwnerToken, importRecoveryActive, resetExtractionProgress, setBusyOperation, setState, userId]);
 
   const runDeferredPostSaveSync = useCallback(() => {
     if (!effectiveVaultOwnerToken || !vaultKey) return;
@@ -1865,10 +1893,19 @@ export function KaiFlow({
         setIsPreparingStatement(false);
       }
       lastImportFileRef.current = file;
-      // Hard reset visual import state before any snapshot/resume branching so
-      // previous-run completion bars never bleed into a new upload attempt.
+      setResumedImportFileMeta({ fileName: file.name, fileSize: file.size });
+      saveCompletedNavRef.current = false;
+      // Hard reset visual import state to "uploading" immediately so the UI
+      // never stalls on a blank "idle" skeleton during active-run pre-checks.
       setError(null);
-      setStreaming(createInitialStreamingState());
+      const initialUploadingState: StreamingState = {
+        ...createInitialStreamingState(),
+        stage: "uploading",
+        stageTrail: ["[UPLOADING] Preparing statement upload..."],
+        rawStreamLines: ["[UPLOADING] Preparing statement upload..."],
+        statusMessage: "Uploading your statement...",
+      };
+      setStreaming(initialUploadingState);
       setState("importing");
       let lastStreamEventAt = Date.now();
       let streamStallWarningShown = false;
@@ -1876,7 +1913,7 @@ export function KaiFlow({
       let stallMonitorId: number | null = null;
       let importTaskId: string | null = null;
       const startedAt = new Date().toISOString();
-      let streamShadow: StreamingState = createInitialStreamingState();
+      let streamShadow: StreamingState = initialUploadingState;
       const persistBackgroundSnapshot = (
         status: ImportBackgroundStatus,
         options?: {
@@ -1894,6 +1931,8 @@ export function KaiFlow({
           startedAt,
           updatedAt: new Date().toISOString(),
           errorMessage: options?.errorMessage ?? null,
+          fileName: file.name,
+          fileSize: file.size,
           streaming: streamShadow,
           parsedPortfolio: options?.parsedPortfolio,
         };
@@ -1976,7 +2015,12 @@ export function KaiFlow({
         }
       } else {
         const snapshot = loadImportBackgroundSnapshot(userId);
-        if (snapshot?.status === "running") {
+        const snapshotUpdatedTs = snapshot ? Date.parse(snapshot.updatedAt) : Number.NaN;
+        const snapshotIsFreshRunning =
+          snapshot?.status === "running" &&
+          Number.isFinite(snapshotUpdatedTs) &&
+          Date.now() - snapshotUpdatedTs < 25_000;
+        if (snapshotIsFreshRunning && snapshot) {
           importResumeAppliedRef.current = true;
           importSnapshotUpdatedAtRef.current = snapshot.updatedAt;
           activeImportTaskIdRef.current = snapshot.taskId;
@@ -1987,6 +2031,17 @@ export function KaiFlow({
           setState("importing");
           toast.message("Portfolio import is already running.");
           return;
+        }
+        if (snapshot?.status === "running" && !snapshotIsFreshRunning) {
+          if (snapshot.taskId) {
+            AppBackgroundTaskService.dismissTask(snapshot.taskId);
+          }
+          clearImportBackgroundSnapshot(userId);
+          importResumeAppliedRef.current = false;
+          importSnapshotUpdatedAtRef.current = null;
+          activeImportTaskIdRef.current = null;
+          activeImportRunIdRef.current = null;
+          activeImportCursorRef.current = 0;
         }
         if (snapshot?.status === "completed") {
           if (snapshot.taskId) {
@@ -2069,37 +2124,50 @@ export function KaiFlow({
       };
 
       try {
-        // Fresh import intent: proactively cancel any lingering active backend run.
+        // Fresh import intent: proactively cancel any lingering active backend run,
+        // bounded to 3.5s so a slow network check never blocks upload start.
         try {
-          const activeRunResponse =
-            await ApiService.getActivePortfolioImportRun({
-              userId,
-              vaultOwnerToken: tokenForImport,
-              signal: controller.signal,
-            });
-          if (!isCurrentAttempt()) return;
-          if (activeRunResponse.ok) {
-            const activePayload = (await activeRunResponse
-              .json()
-              .catch(() => null)) as {
-              run?: { run_id?: unknown; status?: unknown };
-            } | null;
-            if (!isCurrentAttempt()) return;
-            const activeRunId =
-              typeof activePayload?.run?.run_id === "string"
-                ? activePayload.run.run_id.trim()
-                : "";
-            const activeRunStatus =
-              typeof activePayload?.run?.status === "string"
-                ? activePayload.run.status.trim().toLowerCase()
-                : "";
-            if (activeRunId && activeRunStatus === "running") {
-              await ApiService.cancelPortfolioImportRun({
-                runId: activeRunId,
+          const precheckController = new AbortController();
+          const onParentAbort = () => precheckController.abort();
+          controller.signal.addEventListener("abort", onParentAbort, { once: true });
+          const precheckTimeoutId = window.setTimeout(() => precheckController.abort(), 3_500);
+          try {
+            const activeRunResponse =
+              await ApiService.getActivePortfolioImportRun({
                 userId,
                 vaultOwnerToken: tokenForImport,
+                signal: precheckController.signal,
               });
+            if (!isCurrentAttempt()) return;
+            if (activeRunResponse.ok) {
+              const activePayload = (await activeRunResponse
+                .json()
+                .catch(() => null)) as {
+                run?: { run_id?: unknown; status?: unknown };
+              } | null;
+              if (!isCurrentAttempt()) return;
+              const activeRunId =
+                typeof activePayload?.run?.run_id === "string"
+                  ? activePayload.run.run_id.trim()
+                  : "";
+              const activeRunStatus =
+                typeof activePayload?.run?.status === "string"
+                  ? activePayload.run.status.trim().toLowerCase()
+                  : "";
+              if (activeRunId && activeRunStatus === "running") {
+                await Promise.race([
+                  ApiService.cancelPortfolioImportRun({
+                    runId: activeRunId,
+                    userId,
+                    vaultOwnerToken: tokenForImport,
+                  }),
+                  new Promise<void>((resolve) => window.setTimeout(resolve, 2_500)),
+                ]);
+              }
             }
+          } finally {
+            window.clearTimeout(precheckTimeoutId);
+            controller.signal.removeEventListener("abort", onParentAbort);
           }
         } catch (activeRunError) {
           if (!isCurrentAttempt()) return;
@@ -3173,9 +3241,17 @@ export function KaiFlow({
 
   // Handle retry import after stream error/stall.
   const handleRetryImport = useCallback(() => {
+    extractionEpochRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    importStartInFlightRef.current = false;
+    resumeImportStreamInFlightRef.current = false;
     importResumeAppliedRef.current = false;
     importSnapshotUpdatedAtRef.current = null;
-    activeImportTaskIdRef.current = null;
+    if (activeImportTaskIdRef.current) {
+      AppBackgroundTaskService.dismissTask(activeImportTaskIdRef.current);
+      activeImportTaskIdRef.current = null;
+    }
     activeImportRunIdRef.current = null;
     activeImportCursorRef.current = 0;
     clearImportBackgroundSnapshot(userId);
@@ -3205,6 +3281,7 @@ export function KaiFlow({
       setPortfolioData(userId, portfolioData);
       CacheSyncService.onPortfolioUpserted(userId, portfolioData);
 
+      saveCompletedNavRef.current = true;
       setFlowData({
         hasFinancialData: true,
         holdingsCount: savedData.holdings?.length || 0,
@@ -3213,6 +3290,7 @@ export function KaiFlow({
         parsedPortfolio: undefined, // Clear parsed data
       });
       clearImportBackgroundSnapshot(userId);
+      setResumedImportFileMeta({});
       importResumeAppliedRef.current = false;
       importSnapshotUpdatedAtRef.current = null;
       activeImportRunIdRef.current = null;
@@ -3233,7 +3311,8 @@ export function KaiFlow({
           return;
         }
         setOnboardingFlowActiveCookie(false);
-        router.push(ROUTES.KAI_DASHBOARD);
+        setState("dashboard");
+        router.replace(ROUTES.KAI_DASHBOARD);
         return;
       }
 
@@ -3701,10 +3780,16 @@ export function KaiFlow({
   // A stale ?stage=reviewing (back button, reload) with nothing to review
   // would otherwise render the "Preparing your review" loader forever.
   useEffect(() => {
-    if (state !== "reviewing" || flowData.parsedPortfolio || isPreloadingSchema) {
+    if (
+      saveCompletedNavRef.current ||
+      state !== "reviewing" ||
+      flowData.parsedPortfolio ||
+      isPreloadingSchema
+    ) {
       return;
     }
     const timer = window.setTimeout(() => {
+      if (saveCompletedNavRef.current) return;
       setState(mode === "import" ? "import_required" : "dashboard");
     }, 1500);
     return () => window.clearTimeout(timer);
@@ -3756,12 +3841,15 @@ export function KaiFlow({
         <ImportProgressView
           stage={streaming.stage}
           errorMessage={streaming.errorMessage}
-          fileName={lastImportFileRef.current?.name}
-          fileSize={lastImportFileRef.current?.size}
+          fileName={lastImportFileRef.current?.name ?? resumedImportFileMeta.fileName}
+          fileSize={lastImportFileRef.current?.size ?? resumedImportFileMeta.fileSize}
           liveHoldings={streaming.liveHoldings}
           holdingsTotal={streaming.holdingsTotal}
           extractionProgress={extractionProgress?.ownerId === userId ? extractionProgress : null}
-          onRetry={streaming.stage === "error" ? handleRetryImport : undefined}
+          onRetry={handleRetryImport}
+          onChooseFile={(nextFile) => {
+            void handleFileUpload(nextFile);
+          }}
           onCancel={handleCancelImport}
         />
       )}
@@ -3769,7 +3857,7 @@ export function KaiFlow({
       {state === "reviewing" && flowData.parsedPortfolio && (
         <PortfolioReviewView
           portfolioData={flowData.parsedPortfolio}
-          importFileName={lastImportFileRef.current?.name}
+          importFileName={lastImportFileRef.current?.name ?? resumedImportFileMeta.fileName}
           preserveScroll={streaming.stage === "complete"}
           userId={userId}
           vaultKey={vaultKey ?? undefined}

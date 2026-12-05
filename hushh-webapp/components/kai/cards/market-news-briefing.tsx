@@ -131,7 +131,13 @@ export function OneMarketNewsRow({ row, showSummary = false, className }: {
 }
 
 export function OneMarketNewsBriefing({ rows, loading = false }: { rows: KaiHomeNewsItem[]; loading?: boolean }) {
-  const stories = rows.slice(0, 4);
+  const stories = rows
+    .slice(0, 4)
+    .sort((a, b) => {
+      const ta = a.published_at ? Date.parse(a.published_at) : 0;
+      const tb = b.published_at ? Date.parse(b.published_at) : 0;
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+    });
   const showSummaries = stories.some((story) => Boolean(story.summary));
   if (!stories.length && loading) return (
     <div className={cn(marketBriefingStyles.typography, "grid sm:grid-cols-2 sm:gap-x-6")} role="status" aria-label="Loading market news" aria-busy="true">

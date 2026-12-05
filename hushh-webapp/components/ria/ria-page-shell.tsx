@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type { LucideIcon } from "@/components/icons";
-import { BriefcaseBusiness, ShieldAlert, ShieldCheck, TriangleAlert } from "@/components/icons";
+import { BriefcaseBusiness, ShieldAlert, ShieldCheck } from "@/components/icons";
 import { usePathname, useRouter } from "next/navigation";
 
 import { usePersonaState } from "@/lib/persona/persona-context";
@@ -49,7 +49,8 @@ import { isRiaVerified, riaVerificationStatusOf } from "@/lib/ria/ria-verificati
 const RIA_AGENT_HEADER_CLASSNAME =
   "[&>div:first-child]:!gap-3.5 [&_[data-slot=page-header-actions]]:!self-center [&_[data-slot=page-header-row]]:!items-center";
 
-const COMPATIBILITY_NOTICE = "This surface is running in degraded compatibility mode until the full IAM contract is available in the active environment.";
+const ADVISOR_SETUP_NOTICE =
+  "Complete your advisor onboarding and credential verification to unlock client management and advisor tools.";
 
 const RiaPrimaryWorkspaceContext = createContext(false);
 
@@ -121,10 +122,10 @@ function AdvisorGateProjection({ frame, selection, children }: {
   const active = !loading && (picks ? !setup && verification : pathname === ROUTES.RIA_CLIENTS && (setup || verification));
   const gate = setup ? RIA_COPY.clients.setupGate : RIA_COPY.clients.verifyGate;
   const sections: NativeWorkspaceSurfaceSection[] = [{
-    key: "advisor-access", title: setup ? "Compatibility Mode" : RIA_COPY.clients.verifyGate.eyebrow,
+    key: "advisor-access", title: setup ? "Advisor Setup" : RIA_COPY.clients.verifyGate.eyebrow,
     rows: [
-      { key: "reason", label: gate.title, detail: gate.description, symbol: setup ? "exclamationmark.triangle" : "lock.shield" },
-      { key: "status", label: setup ? COMPATIBILITY_NOTICE : RIA_COPY.clients.verifyGate.body },
+      { key: "reason", label: gate.title, detail: gate.description, symbol: setup ? "person.badge.shield.checkmark" : "lock.shield" },
+      { key: "status", label: setup ? ADVISOR_SETUP_NOTICE : RIA_COPY.clients.verifyGate.body },
       ...(setup ? [] : [{ key: "verify", label: RIA_COPY.clients.verifyGate.cta, prominent: true,
         web: true, run: () => router.push(ROUTES.RIA_ONBOARDING) }]),
     ],
@@ -281,19 +282,29 @@ export function RiaCompatibilityState({
     dataState: NativeTestDataState;
   };
 }) {
+  const router = useRouter();
   const content = (
-    <section className="space-y-3">
+    <section className="space-y-4">
       {nativeTest ? <NativeTestBeacon {...nativeTest} /> : null}
       <SectionHeader
-        eyebrow="Compatibility Mode"
+        eyebrow="Advisor Setup"
         title={title}
         description={description}
-        icon={TriangleAlert}
+        icon={ShieldCheck}
       />
-      <RiaSurface tone="warning" className="border-dashed">
+      <RiaSurface className="space-y-4 p-5 sm:p-6">
         <p className="text-sm leading-6 text-muted-foreground">
-          {COMPATIBILITY_NOTICE}
+          {ADVISOR_SETUP_NOTICE}
         </p>
+        <div>
+          <Button
+            className="h-11 rounded-full bg-[color:var(--ria-gold,var(--app-accent))] px-6 text-sm font-semibold text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent-hover)] cursor-pointer"
+            onClick={() => router.push(ROUTES.RIA_ONBOARDING)}
+            data-testid="ria-setup-onboarding-cta"
+          >
+            Start advisor onboarding
+          </Button>
+        </div>
       </RiaSurface>
     </section>
   );

@@ -1189,10 +1189,13 @@ def _compose_one_instruction_parts(
             "\n\nFINANCE IN CHAT: Keep these in Chat. Call show_market_gainers for U.S. or "
             "unspecified gainers; acknowledge the card without claiming quotes or ranks. "
             "To import/upload a statement or portfolio, call show_portfolio_upload and say "
-            "upload is available in Chat (the card reports processing/save). For brokerage "
-            "connections, use its setup flow. To preview/research/analyze/debate a stock, "
-            "call show_stock_preview with its ticker and say it is ready for review "
-            "(the person confirms in the card before debate starts)."
+            "upload is available in the card here (avoid saying 'below' since cards may appear "
+            "above text). For brokerage connections, use its setup flow. To preview/research/"
+            "analyze/debate a stock, call show_stock_preview with its ticker and say it is "
+            "ready for review in the card (the person confirms before debate starts). "
+            "To share a portfolio, respond immediately without searching unrelated connectors "
+            "or files: guide the person to Finance -> Portfolio -> Share portfolio (or ask "
+            "which connection or verified advisor they want to share with)."
         )
         if state_getter(STATE_PORTFOLIO_CONTEXT_ENABLED):
             identity_instruction += (

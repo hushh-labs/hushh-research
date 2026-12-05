@@ -27,6 +27,7 @@ type ImportRequest = {
 const listeners = new Set<() => void>();
 let state: ImportState | null = null;
 let releaseEpoch: (() => void) | undefined;
+let activeAbortController: AbortController | null = null;
 
 function publish(value: ImportState | null) {
   state = value;
@@ -40,6 +41,14 @@ export function subscribeChatStatementImport(listener: () => void): () => void {
 
 export function readChatStatementImport(): ImportState | null {
   return state;
+}
+
+export function cancelChatStatementImport(userId: string, offerId: string): void {
+  if (state?.userId === userId && state.offerId === offerId && state.phase === "processing") {
+    activeAbortController?.abort();
+    activeAbortController = null;
+    publish(null);
+  }
 }
 
 export function markChatStatementSaved(userId: string, offerId: string): void {
@@ -60,6 +69,7 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
   releaseEpoch?.();
   const epoch = snapshotVaultSessionEpoch();
   const controller = new AbortController();
+  activeAbortController = controller;
   const mayPublish = () => isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted;
   const requireCurrent = async () => {
     if (!mayPublish()) throw new DOMException("Import session ended", "AbortError");
@@ -128,10 +138,11 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
     });
     update({ phase: "saved" });
   } catch {
-    if (isVaultSessionEpochCurrent(epoch)) {
+    if (isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted) {
       publish({ phase: "failed", userId, offerId, message: failureMessage });
     }
   } finally {
+    if (activeAbortController === controller) activeAbortController = null;
     clearTimeout(deadline);
   }
 }

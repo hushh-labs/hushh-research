@@ -88,12 +88,17 @@ function resolveOwnsPosition(entry: AnalysisHistoryEntry, userId?: string): bool
         : [];
   const targetTicker = String(entry.ticker || "").trim().toUpperCase();
   if (!targetTicker) return null;
+  const targetVariants = new Set([
+    targetTicker,
+    targetTicker.replace(/\./g, "-"),
+    targetTicker.replace(/-/g, "."),
+  ]);
   const found = holdingsRaw.some((row) => {
     if (!row || typeof row !== "object") return false;
     const symbol = String((row as Record<string, unknown>).symbol || "")
       .trim()
       .toUpperCase();
-    return symbol === targetTicker;
+    return targetVariants.has(symbol);
   });
   return found;
 }
@@ -159,7 +164,7 @@ function ScoreBar({
   description?: string;
   value: number | null;
   valueLabel?: string;
-  tone: "neutral" | "positive" | "warning";
+  tone: "neutral" | "positive" | "warning" | "negative";
 }) {
   const clamped = value === null ? null : Math.max(0, Math.min(10, value));
   return (
@@ -175,6 +180,7 @@ function ScoreBar({
           className={cn(
             "h-full w-full rounded-full transition-transform duration-150",
             tone === "positive" && "bg-emerald-500",
+            tone === "negative" && "bg-rose-500",
             tone === "warning" && "bg-blue-500",
             tone === "neutral" && "bg-zinc-900 dark:bg-zinc-100"
           )}
@@ -280,13 +286,45 @@ export function AnalysisSummaryView({
     "Company fundamentals summary is being refreshed."
   );
   const marketTrendDetail = pickString(
-    [entryRecord.sentiment_summary, rawCard.debate_digest, entry.final_statement],
-    "Market trend context is being refreshed."
+    [
+      (rawCard.sentiment_insight as Record<string, unknown> | undefined)?.summary,
+      entryRecord.sentiment_summary,
+      rawCard.sentiment_summary,
+    ],
+    marketTrendLabel !== "Trend unavailable"
+      ? `Market sentiment currently reads ${marketTrendLabel.toLowerCase()}.`
+      : "Market trend context is being refreshed."
   );
   const fairValueDetail = pickString(
-    [entryRecord.valuation_summary, rawCard.debate_digest, entry.final_statement],
-    "Fair value context is being refreshed."
+    [
+      (rawCard.valuation_insight as Record<string, unknown> | undefined)?.summary,
+      entryRecord.valuation_summary,
+      rawCard.valuation_summary,
+    ],
+    fairValueGapLabel
+      ? `Valuation assessment: ${fairValueLabel} (${fairValueGapLabel}).`
+      : fairValueLabel !== "Fair value unavailable"
+        ? `Valuation assessment: ${fairValueLabel}.`
+        : "Fair value context is being refreshed."
   );
+  const marketTrendLower = marketTrendLabel.toLowerCase();
+  const marketTrendTone: "neutral" | "positive" | "warning" | "negative" =
+    marketTrendLower.includes("bear") ||
+    marketTrendLower.includes("negative") ||
+    marketTrendLower.includes("down")
+      ? "negative"
+      : marketTrendLower.includes("bull") ||
+          marketTrendLower.includes("positive") ||
+          marketTrendLower.includes("up")
+        ? "positive"
+        : "neutral";
+  const fairValueLower = fairValueLabel.toLowerCase();
+  const fairValueTone: "neutral" | "positive" | "warning" | "negative" =
+    fairValueLower.includes("under")
+      ? "positive"
+      : fairValueLower.includes("over")
+        ? "negative"
+        : "warning";
   const shortRecommendation = String(
     rawCard.short_recommendation || entry.final_statement || "Recommendation unavailable."
   );
@@ -392,7 +430,7 @@ export function AnalysisSummaryView({
             label="Market Trend"
             value={marketTrendScore}
             valueLabel={marketTrendLabel}
-            tone="positive"
+            tone={marketTrendTone}
             description={compact ? undefined : marketTrendDetail}
           />
 
@@ -400,7 +438,7 @@ export function AnalysisSummaryView({
             label="Fair Value"
             value={fairValueScore}
             valueLabel={fairValueLabel}
-            tone="warning"
+            tone={fairValueTone}
             description={compact ? undefined : fairValueDetail}
           />
         </SurfaceCardContent>

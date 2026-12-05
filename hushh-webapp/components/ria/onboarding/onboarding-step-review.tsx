@@ -258,7 +258,7 @@ export function OnboardingStepReview({
 }: OnboardingStepReviewProps) {
   return (
     <div className="space-y-[14px]">
-      <SectionCard label="Licence" onEdit={() => onEditSection("license")}>
+      <SectionCard label="License" onEdit={() => onEditSection("license")}>
         <ReviewRow label="Advisor" value={advisorName} />
         <ReviewRow label="Firm" value={firmName} />
         <ReviewRow label="CRD" value={crdNumber} />
@@ -295,7 +295,7 @@ export function OnboardingStepReview({
           strokeWidth={1.7}
         />
         <span className="text-[13.5px] font-medium leading-[1.45]">
-          Goes live as Pending Verification. Verified unlocks after Phase 2.
+          Your profile goes live as Pending Verification while credential verification is completed.
         </span>
       </div>
 
