@@ -59,7 +59,7 @@
       "text_locations": [
         "global"
       ],
-      "live_model": "gemini-live-2.5-flash-native-audio",
+      "live_model": "gemini-3.8-live",
       "live_location": "us-central1",
       "embedding_model": "gemini-embedding-001"
     },
@@ -70,7 +70,7 @@
       "text_locations": [
         "global"
       ],
-      "live_model": "gemini-live-2.5-flash-native-audio",
+      "live_model": "gemini-3.8-live",
       "live_location": "us-central1",
       "embedding_model": "gemini-embedding-001"
     },
@@ -81,7 +81,7 @@
       "text_locations": [
         "global"
       ],
-      "live_model": "gemini-live-2.5-flash-native-audio",
+      "live_model": "gemini-3.8-live",
       "live_location": "us-central1",
       "embedding_model": "gemini-embedding-001"
     },
@@ -92,7 +92,7 @@
       "text_locations": [
         "global"
       ],
-      "live_model": "gemini-live-2.5-flash-native-audio",
+      "live_model": "gemini-3.8-live",
       "live_location": "us-central1",
       "embedding_model": "gemini-embedding-001"
     }

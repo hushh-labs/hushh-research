@@ -15,6 +15,23 @@ export type ComputerUsePhase =
   | "unavailable" | "running" | "needs_owner"
   | "outcome_uncertain" | "completed" | "cancelled";
 
+export type ComputerUsePauseReason =
+  | "login_required"
+  | "captcha_challenge"
+  | "mfa_required"
+  | "payment_confirmation"
+  | "irreversible_action"
+  | "owner_requested"
+  | "review_required";
+
+export type ComputerUseSiteSessionExport = Readonly<{
+  siteDomain: string;
+  cookieCount: number;
+  originCount: number;
+  approvedOrigins: readonly string[];
+  remembered: boolean;
+}>;
+
 export type BrowserLoginCaptureOffer = Readonly<{
   canSaveLogin: true;
   origin: string;
@@ -44,6 +61,8 @@ export type ComputerUseSnapshot = Readonly<{
   nextSequence: number;
   revision: number;
   code?: string;
+  pauseReason?: ComputerUsePauseReason;
+  linkedRequestId?: string;
   inputPending?: boolean;
   goalCompleted?: boolean;
   savedLoginsAvailable?: boolean;
@@ -87,6 +106,7 @@ export type ManualBrowserInput =
   | { operation: "navigate"; url: string }
   | { operation: "back" }
   | { operation: "forward" }
+  | { operation: "reload" }
   | { operation: "new_tab"; url?: string }
   | { operation: "switch_tab"; tab_id: string }
   | { operation: "close_tab"; tab_id: string }
@@ -108,6 +128,14 @@ export interface ComputerUseTransport {
   prepareCredential?(binding: ComputerUseBinding, handle: string, operationId: string, epoch: number, selection: BrowserLoginSelection, signal: AbortSignal): Promise<ComputerUseSnapshot>;
   claimCapturedLogin?(binding: ComputerUseBinding, signal: AbortSignal): Promise<ClaimedBrowserLogin>;
   dismissCapturedLogin?(binding: ComputerUseBinding, signal: AbortSignal): Promise<ComputerUseSnapshot>;
+  listTabs?(binding: ComputerUseBinding, signal: AbortSignal): Promise<readonly BrowserTabInfo[]>;
+  releaseControl?(binding: ComputerUseBinding, controlEpoch: number, signal: AbortSignal): Promise<ComputerUseSnapshot>;
+  exportSiteSession?(
+    binding: ComputerUseBinding,
+    siteDomain: string,
+    signal: AbortSignal,
+    options?: { remember?: boolean; origin?: string; accountId?: string },
+  ): Promise<ComputerUseSiteSessionExport>;
   saveDownload?(binding: ComputerUseBinding, id: string, name: string, parent: string,
     signal: AbortSignal): Promise<{ fileId: string; bytes: number; sha256: string }>;
   read(binding: ComputerUseBinding, signal: AbortSignal): Promise<ComputerUseSnapshot>;

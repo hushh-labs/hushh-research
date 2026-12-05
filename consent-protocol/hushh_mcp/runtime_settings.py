@@ -1521,6 +1521,26 @@ def managed_ai_settings() -> ManagedAISettings:
     )
 
 
+def managed_live_model_override() -> str:
+    """Resolve the managed AI Live model pin inside the approved settings module.
+
+    Hosted Cloud Run revisions and Confidential Sandbox pods inject
+    `VERTEX_LIVE_MODEL_ID` from `config/managed-ai-runtime.json`. When a pod
+    routes through the Sentinel model gateway without an explicit pin, use
+    `managed_ai_settings().live_model`. Local non-Sentinel callers without an
+    explicit pin return `""` so callers fall back to the authored manifest.
+    """
+    explicit = str(os.getenv("VERTEX_LIVE_MODEL_ID") or "").strip()
+    if explicit:
+        return explicit
+    if pod_sentinel_model_enabled():
+        try:
+            return str(managed_ai_settings().live_model or "").strip()
+        except RuntimeError:
+            return ""
+    return ""
+
+
 # Compatibility exports retain the public runtime settings API.
 one_business_directory_enabled = one_feature_settings.one_business_directory_enabled
 one_profile_research_enabled = one_feature_settings.one_profile_research_enabled

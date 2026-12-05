@@ -87,6 +87,33 @@ def test_all_morphy_one_builders_emit_valid_v1_surfaces() -> None:
         assert validated["createSurface"]["catalogId"] == ONE_A2UI_CATALOG_ID
         assert validated["createSurface"]["components"][0]["id"] == "root"
 
+    ask_components = {c["id"]: c for c in surfaces[0]["createSurface"]["components"]}
+    assert not ({"format_choice", "period_range", "remind_monthly"} & set(ask_components))
+    assert "institutionBadge" not in ask_components["root"]
+
+    arrival_details = next(
+        c for c in surfaces[1]["createSurface"]["components"] if c["id"] == "details"
+    )
+    assert all(row["label"] != "Format" for row in arrival_details["rows"])
+
+    fulfill_components = {c["id"]: c for c in surfaces[2]["createSurface"]["components"]}
+    assert "monthly_toggle" not in fulfill_components
+    assert "institutionBadge" not in fulfill_components["root"]
+    fulfill_intents = {a["intent"] for a in fulfill_components["actions"]["actions"]}
+    assert "open_plaid_link" not in fulfill_intents
+
+    release_components = {c["id"]: c for c in surfaces[3]["createSurface"]["components"]}
+    assert "monthly_toggle" not in release_components
+    assert "institutionBadge" not in release_components["doc_tile"]
+
+    # Every sibling button inside every ActionRow keeps uniform density for visual symmetry.
+    for message in surfaces:
+        for comp in message["createSurface"]["components"]:
+            if comp.get("component") == "ActionRow":
+                densities = {a.get("density", "default") for a in comp.get("actions", [])}
+                assert len(densities) <= 1, f"Asymmetric ActionRow densities: {densities}"
+                assert densities <= {"default"}
+
 
 def test_validate_surface_message_fails_closed_on_unknown_catalog_or_component() -> None:
     with pytest.raises(ValueError, match="catalogId"):

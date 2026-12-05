@@ -90,9 +90,9 @@ describe("notification-backed Feed projection renderers", () => {
   });
 
   it.each([
-    ["hashcoins_credited", "Hussh Coins credited"],
-    ["hashcoins_held", "Hussh Coins under review"],
-    ["hashcoins_reversed", "Hussh Coins reversed"],
+    ["hashcoins_credited", "hussh Coins credited"],
+    ["hashcoins_held", "hussh Coins under review"],
+    ["hashcoins_reversed", "hussh Coins reversed"],
   ] as const)("shows %s settlement accurately in the owner's Feed", (status, label) => {
     const result = presentFeedItem(feedItem("document_share_outcome", {
       request_id: "11111111-1111-4111-8111-111111111111",

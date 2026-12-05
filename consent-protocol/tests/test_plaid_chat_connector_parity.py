@@ -102,6 +102,15 @@ def test_plaid_posture_admission_and_number_scrubbing():
     assert "sync_plaid_connector" in rendered
     assert "read_plaid_mirror" in rendered
     assert "Never claim no bank or portfolio holdings are imported" in rendered
+    assert "list_information_shared_with_me" in rendered
+    assert "`finance`" in rendered
+    assert "read_shared_information" not in rendered
+    assert "agent_kai" not in rendered
+    assert "\u2014" not in rendered
+    for tool_name in PLAID_TOOL_NAMES:
+        decl_desc = plaid_tool_declaration(tool_name)["description"]
+        assert "list_information_shared_with_me" in decl_desc
+        assert "read_shared_information" not in decl_desc
 
 
 @pytest.mark.asyncio

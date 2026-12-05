@@ -225,6 +225,7 @@ class HushhAgent(LlmAgent):
         if not _ADK_AVAILABLE:
             raise RuntimeError(LlmAgent._INSTALL_HINT)
 
+        from google.adk.apps import App
         from google.adk.runners import Runner
         from google.adk.sessions.in_memory_session_service import InMemorySessionService
         from google.genai import types as genai_types
@@ -235,10 +236,12 @@ class HushhAgent(LlmAgent):
         session_id = f"turn_{uuid.uuid4().hex}"
         session_service = InMemorySessionService()
         runner = Runner(
-            app_name=app_name,
-            agent=self,
+            app=App(
+                name=app_name,
+                root_agent=self,
+                plugins=product_activity_plugins(),
+            ),
             session_service=session_service,
-            plugins=product_activity_plugins(),
         )
         await session_service.create_session(
             app_name=app_name,

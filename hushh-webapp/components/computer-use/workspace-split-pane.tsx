@@ -38,10 +38,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   isComputerUseActivelyStreaming,
+  isComputerUseTerminal,
   type BrowserTabInfo,
   type ComputerUseSnapshot,
 } from "@/lib/computer-use/contracts";
 import type { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
+import { PAUSE_REASON_COPY } from "@/lib/computer-use/ws-frame-stream";
 import { ComputerUsePreview } from "./computer-use-preview";
 import {
   BROWSER_VIEWPORT_PRESETS,
@@ -325,10 +327,19 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
     (op: "back" | "forward" | "reload") => {
       if (!ownerCanInteract) return;
       if (op === "reload") {
-        const target = urlDraft.trim() || activeTabUrl || (domain ? `https://${domain}` : "");
-        if (!target) return;
-        const normalized = /^https?:\/\//i.test(target) ? target : `https://${target}`;
-        void controller.input({ operation: "navigate", url: normalized }).catch(() => undefined);
+        const typed = urlDraft.trim();
+        if (typed && typed !== activeTabUrl) {
+          const normalized = /^https?:\/\//i.test(typed) ? typed : `https://${typed}`;
+          setUrlDraft("");
+          void controller.input({ operation: "navigate", url: normalized }).catch(() => undefined);
+          return;
+        }
+        void controller.input({ operation: "reload" }).catch(() => {
+          const target = activeTabUrl || (domain ? `https://${domain}` : "");
+          if (!target) return;
+          const normalized = /^https?:\/\//i.test(target) ? target : `https://${target}`;
+          void controller.input({ operation: "navigate", url: normalized }).catch(() => undefined);
+        });
         return;
       }
       void controller.input({ operation: op }).catch(() => undefined);
@@ -526,7 +537,10 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
         {/* Unmistakable Control Ownership Pill + primary controls */}
         <div className="mb-1 flex shrink-0 items-center gap-1.5">
           <span className="sr-only" role="status">
-            {statusMessage} · {subtitle}
+            {statusMessage.replace(/\.$/, "").trim().toLowerCase() ===
+            subtitle.replace(/\.$/, "").trim().toLowerCase()
+              ? statusMessage
+              : `${statusMessage} · ${subtitle}`}
           </span>
           <span
             data-testid="browser-control-ownership-badge"
@@ -543,6 +557,22 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
             />
             {stateLabel}
           </span>
+          {ownerCanInteract && !snapshot?.goalCompleted && snapshot?.phase === "needs_owner" ? (
+            <button
+              type="button"
+              data-testid="browser-release-control-button"
+              onClick={() => {
+                const release =
+                  typeof controller.releaseControl === "function"
+                    ? controller.releaseControl()
+                    : controller.control("resume");
+                void release.catch(() => undefined);
+              }}
+              className="inline-flex h-6 items-center rounded-full border border-[color:var(--app-separator)] bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors duration-[120ms] hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Release control
+            </button>
+          ) : null}
           {controls}
         </div>
       </div>
@@ -639,7 +669,11 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
           </div>
         ) : (
           <div className="min-w-0 flex-1 truncate px-1.5 text-xs text-muted-foreground">
-            {statusMessage}
+            {!canPreview
+              ? snapshot && isComputerUseTerminal(snapshot.phase)
+                ? "No active page"
+                : "Waiting for page…"
+              : statusMessage}
           </div>
         )}
 
@@ -717,6 +751,27 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
                   Saved logins
                 </Link>
               </DropdownMenuItem>
+              {domain && snapshot?.rememberedSessionsAvailable && typeof controller.exportSiteSession === "function" ? (
+                <DropdownMenuItem
+                  data-testid="browser-remember-site-session-item"
+                  onSelect={() => {
+                    const origin = activeTabUrl
+                      ? (() => {
+                          try {
+                            return new URL(activeTabUrl).origin;
+                          } catch {
+                            return `https://${domain}`;
+                          }
+                        })()
+                      : `https://${domain}`;
+                    void controller
+                      .exportSiteSession(domain, { remember: true, origin })
+                      .catch(() => undefined);
+                  }}
+                >
+                  Remember session for {domain}
+                </DropdownMenuItem>
+              ) : null}
               {sessionsSlot ? (
                 <>
                   <DropdownMenuSeparator />
@@ -741,6 +796,24 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
                 <Code2 className="size-3.5" aria-hidden />
                 Sandbox terminal
               </DropdownMenuItem>
+              {typeof window !== "undefined" &&
+              (window.location.hostname === "localhost" ||
+                window.location.hostname === "127.0.0.1") ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel
+                    data-testid="browser-dev-pod-target"
+                    className="flex items-center justify-between px-2 py-1 text-[11px] font-normal text-muted-foreground"
+                  >
+                    <span>Pod target</span>
+                    <span className="font-mono text-[10.5px] text-foreground">
+                      {process.env.NEXT_PUBLIC_LOCAL_SANDBOX_EDGE_URL?.trim()
+                        ? "Local pod"
+                        : "Dev cloud pod"}
+                    </span>
+                  </DropdownMenuLabel>
+                </>
+              ) : null}
               {onEndSession ? (
                 <>
                   <DropdownMenuSeparator />
@@ -777,6 +850,32 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
         </div>
       </div>
 
+      {/* Calm typed human-takeover banner for mandatory gates (login, MFA, CAPTCHA, payment) */}
+      {snapshot?.pauseReason &&
+      snapshot.phase === "needs_owner" &&
+      snapshot.pauseReason !== "owner_requested" &&
+      snapshot.pauseReason !== "review_required" ? (
+        <div
+          role="status"
+          data-testid={`browser-pause-banner-${snapshot.pauseReason}`}
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color:var(--app-separator)] bg-amber-500/[0.08] px-3 py-1.5 text-xs"
+        >
+          <div className="min-w-0">
+            <span className="font-medium text-foreground">
+              {PAUSE_REASON_COPY[snapshot.pauseReason].title}:{" "}
+            </span>
+            <span className="text-muted-foreground">
+              {PAUSE_REASON_COPY[snapshot.pauseReason].detail}
+            </span>
+          </div>
+          {snapshot.linkedRequestId ? (
+            <span className="shrink-0 rounded-full border border-[color:var(--app-separator)] bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+              Linked to request
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* Main edge-to-edge Browser Viewport (kept mounted across view switches for 0ms return) */}
       <div
         role="tabpanel"
@@ -791,7 +890,28 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
         {loginCaptureBanner}
         {canPreview ? (
           <>
-            {!activeStreaming && snapshot?.phase === "needs_owner" ? (
+            {snapshot?.phase === "needs_owner" &&
+            (snapshot.code === "BROWSER_NATIVE_ACTION_UNSUPPORTED" ||
+              snapshot.code === "BROWSER_COORDINATES_INVALID" ||
+              snapshot.code === "BROWSER_ACTION_INVALID" ||
+              snapshot.code === "BROWSER_WAIT_LIMIT" ||
+              snapshot.code === "BROWSER_MODEL_RESULT_MISSING" ||
+              snapshot.code === "BROWSER_CONTINUATION_LIMIT") ? (
+              <div
+                role="status"
+                data-testid="browser-recoverable-pause-banner"
+                className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color:var(--app-separator)] bg-amber-500/[0.08] px-3 py-1.5 text-xs text-muted-foreground"
+              >
+                <span>{statusMessage}</span>
+              </div>
+            ) : null}
+            {!activeStreaming &&
+            snapshot?.phase === "needs_owner" &&
+            !(
+              snapshot.pauseReason &&
+              snapshot.pauseReason !== "owner_requested" &&
+              snapshot.pauseReason !== "review_required"
+            ) ? (
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[color:var(--app-separator)] bg-foreground/[0.025] px-3 py-2 text-xs text-muted-foreground">
                 <p role="status">
                   {snapshot.review && onOpenReview

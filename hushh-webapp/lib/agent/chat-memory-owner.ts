@@ -462,12 +462,24 @@ export function ownerChatMemory(input: {
     }
   };
 
+  let lastWikiMigrateConflict: { markdown: string; untilMs: number } | null = null;
+  const WIKI_MIGRATE_CONFLICT_COOLDOWN_MS = 5 * 60_000;
+
   const syncPrivatePodWikiAndProjections = async (input: {
     markdown: string;
     reason: ChatMemoryTrigger;
   }) => {
     const session = getSession();
     if (!session) return;
+    const now = Date.now();
+    if (
+      input.reason !== "remember" &&
+      lastWikiMigrateConflict &&
+      lastWikiMigrateConflict.markdown === input.markdown &&
+      now < lastWikiMigrateConflict.untilMs
+    ) {
+      return;
+    }
     const { ApiService } = await import("@/lib/services/api-service");
     const { syncWikiPagesToPkmProjections } = await import(
       "@/lib/files/wiki/pkm-projection-sync"
@@ -531,16 +543,30 @@ export function ownerChatMemory(input: {
       return;
     }
 
-    await podJson("wiki/migrate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "compile_and_verify",
-        v1_markdown: input.markdown,
-        chat_key_verified: true,
-        request_id: crypto.randomUUID(),
-      }),
-    });
+    try {
+      await podJson("wiki/migrate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "compile_and_verify",
+          v1_markdown: input.markdown,
+          chat_key_verified: true,
+          request_id: crypto.randomUUID(),
+        }),
+      });
+      lastWikiMigrateConflict = null;
+    } catch (error) {
+      // A 409 refusal (schema/revision conflict or pod files not ready) must back off
+      // instead of hammering POST /wiki/migrate on every background consolidation tick.
+      if (error instanceof Error && error.message === "POD_FILES_409") {
+        lastWikiMigrateConflict = {
+          markdown: input.markdown,
+          untilMs: Date.now() + WIKI_MIGRATE_CONFLICT_COOLDOWN_MS,
+        };
+        return;
+      }
+      throw error;
+    }
 
     if (!current()) return;
     const podAccess: SharedFilesAccess = {

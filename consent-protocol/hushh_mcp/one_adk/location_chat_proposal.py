@@ -407,6 +407,10 @@ LEGACY_LOCATION_CHAT_ACTIONS = frozenset(
         "location.nearby_check_in",
         "location.confirm_nearby_check_in",
         "location.checkout_nearby",
+        "location.open_now",
+        "location.open_people",
+        "location.open_map",
+        "location.onboarding.choose_place",
     }
 )
 

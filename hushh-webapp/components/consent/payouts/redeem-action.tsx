@@ -167,7 +167,7 @@ export function RedeemAction({ wallet, redeem, "data-voice-control-id": voiceCon
     ? `${money(redeemAmount)} of ${money(ready)} ready · one paid request at a time` : null;
   const receiptId = receipt && receipt.scope === wallet.scope ? receipt.id : null;
   return <>
-    {shown || reason || last || redeem.error ? <section aria-label="Redeem Hussh Coins" className="space-y-2">
+    {shown || reason || last || redeem.error ? <section aria-label="Redeem hussh Coins" className="space-y-2">
       {shown ? <Button data-consent-role="compact-action" type="button" size="standard" data-voice-control-id={voiceControlId}
         disabled={busy || refreshing || wallet.failed || !data || data.live.held || (newRedemption && (redeemAmount < 1 || Boolean(cashOutBlocked) || !fresh)) || Boolean(unsettled && !unsettled.clientRequestId && !retryIntent)}
         onClick={() => void redeem.redeem()}>

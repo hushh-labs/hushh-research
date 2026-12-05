@@ -2060,6 +2060,7 @@
       "data_class": "workflow_state",
       "lifecycle_status": "customer0",
       "exact_tables": [
+        "hussh_coin_escrows",
         "pkm_answer_payment_obligations",
         "pkm_answer_payment_orders",
         "pkm_answer_payment_webhook_events"

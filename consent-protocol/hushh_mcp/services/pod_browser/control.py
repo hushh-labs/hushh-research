@@ -50,6 +50,7 @@ class BrowserControl:
         self._epoch = 1
         self._sequence = 0
         self._actions = 0
+        self._max_actions = 60
         self._native_calls: set[str] = set()
         self._active_seconds = 0.0
         self._agent_started = clock()
@@ -75,8 +76,24 @@ class BrowserControl:
         active_seconds = self._active_seconds + (
             max(0.0, self._clock() - self._agent_started) if actor == "agent" else 0
         )
-        if actor == "agent" and (self._actions >= 60 or active_seconds >= 900):
+        if actor == "agent" and (self._actions >= self._max_actions or active_seconds >= 900):
             raise BrowserRefused("BROWSER_CONTINUATION_REQUIRED")
+
+    def extend_action_budget(self, bonus: int = 60) -> int:
+        """Grant +60 continuation steps on explicit owner handback (capped at 240 total)."""
+        step = max(0, min(int(bonus), 60))
+        self._max_actions = min(240, max(self._max_actions, self._actions + step))
+        return self._max_actions
+
+    async def refresh_tabs(self):
+        """Fetch fresh tab metadata across in-process or IPC-connected executors."""
+        async_fn = getattr(self._executor, "refresh_tabs", None)
+        if callable(async_fn):
+            try:
+                return tuple(await async_fn())
+            except BrowserRefused:
+                return self.tabs
+        return self.tabs
 
     def admit_native_call(self, call_id: str) -> None:
         if not isinstance(call_id, str) or not 1 <= len(call_id) <= 256:
@@ -176,11 +193,16 @@ class BrowserControl:
                 raise BrowserRefused("BROWSER_MODEL_OBSERVATION_PAUSED")
             if actor != self._mode or action.control_epoch != self._epoch:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
-            qualified_native_focus = (
-                native_focus
-                and self.readiness.cloud == "azure"
-                and self.readiness.model_transport
-                == "hushh_mcp.runtime_providers.azure_browser_adk.AzureBrowserAdkModel"
+            qualified_native_focus = native_focus and (
+                (
+                    self.readiness.cloud == "azure"
+                    and self.readiness.model_transport
+                    == "hushh_mcp.runtime_providers.azure_browser_adk.AzureBrowserAdkModel"
+                )
+                or (
+                    self.readiness.model_transport_verified
+                    and self.readiness.model_transport == "google.adk.models.google_llm.Gemini"
+                )
             )
             if actor != "owner" and (
                 action.operation == "resize" or action.focus_existing and not qualified_native_focus

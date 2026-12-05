@@ -22,7 +22,7 @@ import { readyCoins, readyCoinsWait } from "./redemption-copy";
 export function coinSummary(live: HashcoinBalance, liveRedeemEnabled: boolean, bank: PayoutAccountState | null): string {
   const holds = live.holds?.length ?? 0;
   if (live.held || holds > 0) return holds > 1 ? `Under review · ${holds} items` : "Under review";
-  if (!liveRedeemEnabled) return "100 Hussh Coins = $1";
+  if (!liveRedeemEnabled) return "100 hussh Coins = $1";
   const ready = readyCoins(live);
   // Ready coins never read as ready while the bank or Stripe can't take them.
   return ready > 0 ? `${money(ready)} ${readyCoinsWait(bank) ?? "ready to redeem"}` : "Nothing ready to redeem";
@@ -39,7 +39,7 @@ export function holdDetail(hold: HashcoinHold): string {
 }
 
 /**
- * "Your money": Hussh Coins (and why any are under review), money already in
+ * "Your money": hussh Coins (and why any are under review), money already in
  * Stripe, and the payout bank.
  * Each row reads its own source, so a wallet failure never hides the bank.
  * The coin row opens coin activity; nothing here moves money.
@@ -70,7 +70,7 @@ export function YourMoneyCard({ wallet, bank, liveRedeemEnabled, bankRows, fresh
   return <section ref={card} aria-label="Document and answer earnings" className="space-y-2">
     <SettingsGroup title="Document/answer earnings" density="compact" description={wallet.failed ? undefined : freshness}>
       <SettingsRow testId="payout-coins-row" icon={ProfileAccountWalletIcon} iconTone="capability"
-        title={data ? coins(data.live.balanceCoins) : "Hussh Coins"}
+        title={data ? coins(data.live.balanceCoins) : "hussh Coins"}
         description={data ? coinSummary(data.live, liveRedeemEnabled, bank) : wallet.loading ? "Loading…" : undefined}
         trailing={data && data.live.amountCents !== 0 ? <span className="tabular-nums">{money(data.live.amountCents)}</span> : undefined}
         chevron onClick={() => { setCoinsSeen(true); setCoinsOpen(true); }} />
@@ -80,7 +80,7 @@ export function YourMoneyCard({ wallet, bank, liveRedeemEnabled, bankRows, fresh
       <InStripeRow onClosed={() => refocus("payout-in-stripe-row")} />
       {bankRows}
     </SettingsGroup>
-    {wallet.failed ? <div><HelperText role="alert" className="profile-account-note">{data ? "Couldn't refresh." : "Couldn't load Hussh Coins."}{updateApp ? " Update the app." : ""}</HelperText>
+    {wallet.failed ? <div><HelperText role="alert" className="profile-account-note">{data ? "Couldn't refresh." : "Couldn't load hussh Coins."}{updateApp ? " Update the app." : ""}</HelperText>
       {updateApp ? null : <Button data-consent-role="compact-action" type="button" size="compact" variant="none" effect="fade" onClick={outdated ? reloadWindow : wallet.retry}>
         {outdated ? "Reload" : data ? "Retry" : "Retry balance"}
       </Button>}</div> : null}

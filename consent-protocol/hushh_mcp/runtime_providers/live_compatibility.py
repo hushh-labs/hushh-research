@@ -124,9 +124,12 @@ def _authored_one_live_model() -> str:
 
 def configured_one_live_model() -> str:
     """Resolve the authored Live model with explicit kill-switch/override precedence."""
+    from hushh_mcp.runtime_settings import managed_live_model_override  # noqa: PLC0415
+
     return (
         os.getenv("ONE_LIVE_MODEL_OVERRIDE")
         or os.getenv("AGENT_ONE_ADK_MODEL")
+        or managed_live_model_override()
         or _authored_one_live_model()
     ).strip()
 

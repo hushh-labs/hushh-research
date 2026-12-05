@@ -43,15 +43,36 @@ CREATE OR REPLACE FUNCTION calendar_email_followup_grant_current(
   ) END;
 $$;
 
-ALTER TABLE system_push_outbox DROP CONSTRAINT IF EXISTS system_push_outbox_source_kind_check;
-ALTER TABLE system_push_outbox ADD CONSTRAINT system_push_outbox_source_kind_check
-  CHECK (source_kind IN ('share','location_request','circle_member','connection_request',
-                        'calendar_email_followup'));
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    WHERE c.conrelid = 'public.system_push_outbox'::regclass
+      AND c.contype = 'c'
+      AND c.conname = 'system_push_outbox_source_kind_check'
+      AND c.convalidated
+      AND strpos(pg_get_constraintdef(c.oid), 'calendar_email_followup') > 0
+  ) THEN
+    ALTER TABLE system_push_outbox DROP CONSTRAINT IF EXISTS system_push_outbox_source_kind_check;
+    ALTER TABLE system_push_outbox ADD CONSTRAINT system_push_outbox_source_kind_check
+      CHECK (source_kind IN ('share','location_request','circle_member','connection_request',
+                            'calendar_email_followup'));
+  END IF;
 
-ALTER TABLE feed_events DROP CONSTRAINT IF EXISTS feed_events_source_domain_check;
-ALTER TABLE feed_events ADD CONSTRAINT feed_events_source_domain_check
-  CHECK (source_domain IN ('consent','location','kai','kyc','connected_systems',
-                          'connections','pwm','calendar_email_followup'));
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    WHERE c.conrelid = 'public.feed_events'::regclass
+      AND c.contype = 'c'
+      AND c.conname = 'feed_events_source_domain_check'
+      AND c.convalidated
+      AND strpos(pg_get_constraintdef(c.oid), 'calendar_email_followup') > 0
+  ) THEN
+    ALTER TABLE feed_events DROP CONSTRAINT IF EXISTS feed_events_source_domain_check;
+    ALTER TABLE feed_events ADD CONSTRAINT feed_events_source_domain_check
+      CHECK (source_domain IN ('consent','location','kai','kyc','connected_systems',
+                              'connections','pwm','calendar_email_followup'));
+  END IF;
+END $$;
 
 SELECT install_account_deletion_write_guards();
 COMMIT;

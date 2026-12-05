@@ -243,6 +243,37 @@ export class ComputerUseTaskController {
     }, true, false, action === "cancel");
   };
 
+  /** Explicit owner handback calling POST /release-control when exposed, else resume. */
+  releaseControl = (): Promise<void> => {
+    const { snapshot, verified } = this.state;
+    if (!snapshot || !verified || isComputerUseTerminal(snapshot.phase)
+      || snapshot.capability !== "ready" || snapshot.controlOwner !== "owner") {
+      return Promise.reject(new Error("BROWSER_CONTROL_REFUSED"));
+    }
+    const dedicated = this.transport.releaseControl;
+    if (!dedicated) return this.control("resume");
+    return this.perform(async (signal) => {
+      const receipt = await dedicated(this.binding, snapshot.controlEpoch, signal);
+      if (receipt.controlOwner !== "agent" || receipt.controlEpoch <= snapshot.controlEpoch) {
+        throw new Error("BROWSER_CONTROL_UNCONFIRMED");
+      }
+      return receipt;
+    }, true, false, false);
+  };
+
+  /** Inspect or remember encrypted cookies filtered to one approved eTLD+1 site domain. */
+  exportSiteSession = async (
+    siteDomain: string,
+    options?: { remember?: boolean; origin?: string; accountId?: string },
+  ): Promise<import("./contracts").ComputerUseSiteSessionExport> => {
+    const exportFn = this.transport.exportSiteSession;
+    if (!this.state.verified || !exportFn) {
+      throw new Error("BROWSER_SESSION_UNAVAILABLE");
+    }
+    const ac = new AbortController();
+    return exportFn(this.binding, siteDomain, ac.signal, options);
+  };
+
   input = (action: ManualBrowserInput): Promise<void> => {
     const { snapshot, verified } = this.state;
     if (!snapshot || !verified || snapshot.review || this.state.controlling || !manualBrowserInputAllowed(snapshot)) {

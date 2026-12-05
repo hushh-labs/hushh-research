@@ -159,6 +159,11 @@ import {
   closeProfilePane,
   resolveProfilePaneUrlState,
 } from "@/lib/navigation/profile-pane";
+import {
+  SIDE_PANE_CLOSE_EVENT,
+  type SidePaneCloseDetail,
+  requestOtherSidePanesClose,
+} from "@/components/app-ui/side-pane-surface";
 
 interface ProvidersProps {
   children: ReactNode;
@@ -721,6 +726,20 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     searchParams,
   ]);
 
+  const profilePaneOpenRafRef = useRef<number | null>(null);
+  const profilePaneOptimisticOpenRef = useRef(false);
+  useEffect(() => {
+    if (!profilePaneUrlState.open && !profilePaneOptimisticOpen) {
+      profilePaneOptimisticOpenRef.current = false;
+    }
+  }, [profilePaneOptimisticOpen, profilePaneUrlState.open]);
+  const cancelPendingProfilePaneOpen = useCallback(() => {
+    if (profilePaneOpenRafRef.current !== null && typeof window !== "undefined") {
+      window.cancelAnimationFrame(profilePaneOpenRafRef.current);
+      profilePaneOpenRafRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     const handleProfilePaneOpen = (event: Event) => {
       // Answer the requester so a caller that must know (voice) never reports
@@ -735,19 +754,28 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       // Next's concurrent query snapshot may still describe the just-closed
       // pane; it must not discard a fresh Open as already_open.
       const entrySearch = new URLSearchParams(window.location.search);
-      if (resolveProfilePaneUrlState(entrySearch).open) {
+      if (
+        profilePaneOptimisticOpenRef.current ||
+        resolveProfilePaneUrlState(entrySearch).open
+      ) {
         report?.("already_open");
         return;
       }
+      // Close any opposite edge drawer (Chat History) before sliding Profile in.
+      requestOtherSidePanesClose("right");
       const target = (event as CustomEvent<ProfilePaneOpenDetail>).detail?.returnFocus;
       profileReturnFocus.current = target?.isConnected ? { owner: userId, target } : null;
+      profilePaneOptimisticOpenRef.current = true;
       setProfilePaneOptimisticOpen(true);
       const nextPathname = window.location.pathname || pathname || ROUTES.ONE_HOME;
       const nextLocation = detail?.destination?.location ?? profilePaneResumeLocation;
       const nextReturnsToOrigin = detail?.destination?.returnsToOrigin;
       // Defer URL history + root searchParams cascade one frame behind the
       // optimistic GPU transform flip so the slide never stalls mid-flight.
+      cancelPendingProfilePaneOpen();
       const syncUrl = () => {
+        profilePaneOpenRafRef.current = null;
+        if (!profilePaneOptimisticOpenRef.current) return;
         startTransition(() => {
           openProfilePane(
             nextPathname,
@@ -758,7 +786,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
         });
       };
       if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-        window.requestAnimationFrame(syncUrl);
+        profilePaneOpenRafRef.current = window.requestAnimationFrame(syncUrl);
       } else {
         syncUrl();
       }
@@ -767,12 +795,14 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     };
     window.addEventListener(PROFILE_PANE_OPEN_EVENT, handleProfilePaneOpen);
     return () => {
+      cancelPendingProfilePaneOpen();
       window.removeEventListener(
         PROFILE_PANE_OPEN_EVENT,
         handleProfilePaneOpen,
       );
     };
   }, [
+    cancelPendingProfilePaneOpen,
     pathname,
     profilePaneEnabled,
     profilePaneResumeLocation,
@@ -784,6 +814,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       const entryPathname = window.location.pathname || pathname || ROUTES.ONE_HOME;
       const entrySearch = new URLSearchParams(window.location.search);
       if (nextOpen) {
+        requestOtherSidePanesClose("right");
+        profilePaneOptimisticOpenRef.current = true;
         setProfilePaneOptimisticOpen(true);
         if (!resolveProfilePaneUrlState(entrySearch).open) {
           openProfilePane(
@@ -794,13 +826,34 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
         }
         return;
       }
+      cancelPendingProfilePaneOpen();
+      profilePaneOptimisticOpenRef.current = false;
       setProfilePaneOptimisticOpen(false);
       startTransition(() => {
         closeProfilePane(entryPathname, entrySearch);
       });
     },
-    [pathname, profilePaneResumeLocation],
+    [cancelPendingProfilePaneOpen, pathname, profilePaneResumeLocation],
   );
+
+  useEffect(() => {
+    const handleOtherSidePaneOpening = (event: Event) => {
+      const detail = (event as CustomEvent<SidePaneCloseDetail>).detail;
+      if (detail?.openingSide !== "left") return;
+      const entrySearch = new URLSearchParams(window.location.search);
+      if (
+        profilePaneOptimisticOpenRef.current ||
+        profilePaneOpenRafRef.current !== null ||
+        resolveProfilePaneUrlState(entrySearch).open
+      ) {
+        handleProfilePaneOpenChange(false);
+      }
+    };
+    window.addEventListener(SIDE_PANE_CLOSE_EVENT, handleOtherSidePaneOpening);
+    return () => {
+      window.removeEventListener(SIDE_PANE_CLOSE_EVENT, handleOtherSidePaneOpening);
+    };
+  }, [handleProfilePaneOpenChange]);
 
   const retainedDeckEnabledRef = useRef(retainedDeckEnabled);
   retainedDeckEnabledRef.current = retainedDeckEnabled;

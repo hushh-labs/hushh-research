@@ -770,6 +770,8 @@ export function NativeHistoryOpener({ owner, context, eligible, open, pendingAtt
       // keyboard and synthetic activation fall through cleanly to onClick.
       onPointerDown={(event) => {
         if (!isPrimarySidePanePointerDown(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
         lastPointerActivationRef.current = nowSidePaneTimestamp();
         appHaptic("light");
         onActivate(true, event.currentTarget);

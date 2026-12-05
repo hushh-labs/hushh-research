@@ -110,6 +110,9 @@ class _Segment:
             vault_only=True,
         )
         stack.push_async_callback(self.scope.close)
+        from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+        from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
+
         head = build_scheduled_one_agent(
             model=model, consent_bundle_lookup=PodConsentReadPort(self.owner).lookup
         )
@@ -120,7 +123,11 @@ class _Segment:
                     name="hussh_one",
                     root_agent=head,
                     resumability_config=ResumabilityConfig(is_resumable=True),
-                    plugins=[_AccessPlugin(self.check)],
+                    plugins=[
+                        _AccessPlugin(self.check),
+                        SafeSchemaRetryToolPlugin(),
+                        *product_activity_plugins("agent_one"),
+                    ],
                 ),
                 session_service=self.sessions,
                 memory_service=PodChatMemory(self.owner, memory) if memory is not None else None,
@@ -141,6 +148,7 @@ class _Segment:
                 "hussh:user_id": self.owner.owner,
                 "hussh:conversation_id": self.storage.session_id,
                 "hussh:timezone": self.lease.claimed["timezone"],
+                "temp:hussh:split_dynamic_context": True,
             },
         )
         return types.Content(

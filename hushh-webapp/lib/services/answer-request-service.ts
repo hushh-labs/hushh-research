@@ -59,11 +59,64 @@ export type AnswerRequestStatus =
   | "declined"
   | "answering"
   | "answered"
+  | "not_found"
   | "expired"
   | "cancelled";
 
+export type AnswerNegotiationState =
+  | "none"
+  | "proposed"
+  | "countered_by_owner"
+  | "countered_by_requester"
+  | "accepted"
+  | "declined";
+
+export interface AnswerNegotiationTurn {
+  round: number;
+  actor: "owner" | "requester";
+  action?: "accepted";
+  amountCents: number;
+  note?: string | null;
+  at: string;
+}
+
+export interface AnswerEscrowQuote {
+  requestId: string;
+  requestStatus: AnswerRequestStatus;
+  currencyLabel: string;
+  amountCoins: number;
+  amountUsd: string;
+  availableWalletCoins: number;
+  walletFundedCoins: number;
+  stripeShortfallCents: number;
+  stripeShortfallUsd: string;
+  fullyCoveredByWallet: boolean;
+  requiresStripeCheckout: boolean;
+  stripeMode?: "test" | "live";
+}
+
+export interface AnswerEscrowPayResult {
+  requestId: string;
+  status: AnswerRequestStatus;
+  paid: boolean;
+  currencyLabel: string;
+  amountCoins: number;
+  escrowId: string;
+  escrowStatus: string;
+}
+
+export const HUSSH_COIN_LABEL = "hussh Coin";
+export const HUSSH_COIN_PLURAL_LABEL = "hussh Coins";
+
+export function formatHusshCoinAmount(coins: number): string {
+  const safe = Math.max(0, Math.round(Number(coins || 0)));
+  const unit = safe === 1 ? HUSSH_COIN_LABEL : HUSSH_COIN_PLURAL_LABEL;
+  return `${safe.toLocaleString()} ${unit} ($${(safe / 100).toFixed(2)})`;
+}
+
 export type AnswerEngagementMode = "immediate" | "owner_deferred";
 export type AnswerFormatPreference = "pdf" | "structured" | "either";
+export type AnswerDeliverySourceKind = "pkm_answer" | "vault_blob" | "unified_reply";
 
 export interface OpenEndedVaultBlobRef {
   fileId: string;
@@ -88,7 +141,7 @@ export interface DeliveredAnswerEnvelope {
   algorithm: string;
   sourceRevisions?: Record<string, unknown>;
   hasContent?: boolean;
-  sourceKind?: "pkm_answer" | "vault_blob";
+  sourceKind?: AnswerDeliverySourceKind;
   vaultBlobRef?: OpenEndedVaultBlobRef | null;
 }
 
@@ -148,7 +201,21 @@ export interface AnswerRequestState {
   question: string;
   /** Present only after the owner fixes the priced scope set. No values or absence claim. */
   coverage?: AnswerRequestCoverage;
-  answerSourceKind?: "pkm_answer" | "vault_blob";
+  answerSourceKind?: AnswerDeliverySourceKind;
+  engagementMode?: AnswerEngagementMode;
+  formatPreference?: AnswerFormatPreference;
+  remindMonthly?: boolean;
+  amountCents?: number | null;
+  offeredAmountCents?: number | null;
+  agreedAmountCents?: number | null;
+  negotiationState?: AnswerNegotiationState;
+  negotiationRound?: number;
+  negotiationHistory?: AnswerNegotiationTurn[];
+  escrowId?: string | null;
+  steeringPrompt?: string | null;
+  linkedBrowserTaskId?: string | null;
+  notFoundReason?: string | null;
+  currencyLabel?: string;
   /** Participant-scoped receiving readiness; never contains a key or PKM value. */
   requesterKeyReady?: boolean;
   deliveryRecipientKeyId?: string | null;
@@ -216,6 +283,15 @@ export interface PendingAnswerRequest {
   engagementMode?: AnswerEngagementMode;
   formatPreference?: AnswerFormatPreference;
   offeredAmountCents?: number | null;
+  agreedAmountCents?: number | null;
+  negotiationState?: AnswerNegotiationState;
+  negotiationRound?: number;
+  negotiationHistory?: AnswerNegotiationTurn[];
+  escrowId?: string | null;
+  steeringPrompt?: string | null;
+  linkedBrowserTaskId?: string | null;
+  notFoundReason?: string | null;
+  currencyLabel?: string;
   remindMonthly?: boolean;
   vaultBlobRef?: OpenEndedVaultBlobRef | null;
   institutionName?: string;
@@ -628,7 +704,11 @@ export class AnswerRequestService {
   static async engage(
     firebaseIdToken: string,
     requestId: string,
-    options?: { requesterName?: string; institutionName?: string },
+    options?: {
+      requesterName?: string;
+      institutionName?: string;
+      steeringPrompt?: string;
+    },
   ): Promise<EngageAnswerRequestResult> {
     if (!firebaseIdToken) throw new Error("Sign in to review this request");
     const response = await ApiService.apiFetch(`${requestPath(requestId)}/engage`, {
@@ -641,6 +721,9 @@ export class AnswerRequestService {
       body: JSON.stringify({
         ...(options?.requesterName ? { requesterName: options.requesterName } : {}),
         ...(options?.institutionName ? { institutionName: options.institutionName } : {}),
+        ...(options?.steeringPrompt?.trim()
+          ? { steeringPrompt: options.steeringPrompt.trim().slice(0, 1000) }
+          : {}),
       }),
     });
     if (!response.ok) {
@@ -662,7 +745,7 @@ export class AnswerRequestService {
     };
   }
 
-  /** Stage or release an encrypted Owner Vault Blob PDF ($0 free or priced). */
+  /** Stage or release an encrypted artifact or unified reply ($0 free or priced). */
   static async releaseVaultBlob(
     firebaseIdToken: string,
     requestId: string,
@@ -670,10 +753,12 @@ export class AnswerRequestService {
       vaultBlobRef: OpenEndedVaultBlobRef;
       releasePriceCents: number;
       remindMonthly?: boolean;
+      sourceKind?: "vault_blob" | "unified_reply";
+      linkedBrowserTaskId?: string | null;
       envelope?: Record<string, unknown>;
     },
   ): Promise<VaultBlobReleaseResult> {
-    if (!firebaseIdToken) throw new Error("Sign in to release this statement");
+    if (!firebaseIdToken) throw new Error("Sign in to release this reply");
     const response = await ApiService.apiFetch(
       `${requestPath(requestId)}/vault-blob-release`,
       {
@@ -687,7 +772,7 @@ export class AnswerRequestService {
       },
     );
     if (!response.ok) {
-      throw new Error("Could not release this statement. Check the terms and try again.");
+      throw new Error("Could not release this reply. Check the terms and try again.");
     }
     const value = await readJson(response);
     dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
@@ -700,6 +785,164 @@ export class AnswerRequestService {
       remindMonthly: Boolean(value.remindMonthly),
       monthlyReminderPrompt:
         typeof value.monthlyReminderPrompt === "string" ? value.monthlyReminderPrompt : null,
+    };
+  }
+
+  /** Propose a counter-offer (0 or $1..$500 whole USD / hussh Coins). */
+  static async counterOffer(
+    firebaseIdToken: string,
+    requestId: string,
+    body: { amountCents: number; note?: string },
+  ): Promise<{
+    requestId: string;
+    negotiationState: AnswerNegotiationState;
+    negotiationRound: number;
+    offeredAmountCents: number;
+    negotiationHistory: AnswerNegotiationTurn[];
+  }> {
+    if (!firebaseIdToken) throw new Error("Sign in to counter-offer");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/counter-offer`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      throw new Error(
+        response.status === 409
+          ? "Waiting for the other person to respond to your last offer."
+          : "Enter $0 or a whole-dollar offer up to $500.",
+      );
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return value as unknown as {
+      requestId: string;
+      negotiationState: AnswerNegotiationState;
+      negotiationRound: number;
+      offeredAmountCents: number;
+      negotiationHistory: AnswerNegotiationTurn[];
+    };
+  }
+
+  /** Accept the counterpart's latest hussh Coin offer. */
+  static async acceptOffer(
+    firebaseIdToken: string,
+    requestId: string,
+  ): Promise<{
+    requestId: string;
+    negotiationState: AnswerNegotiationState;
+    negotiationRound: number;
+    agreedAmountCents: number;
+    negotiationHistory: AnswerNegotiationTurn[];
+  }> {
+    if (!firebaseIdToken) throw new Error("Sign in to accept this offer");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/accept-offer`, {
+      method: "POST",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+    });
+    if (!response.ok) throw new Error("Could not accept this offer right now.");
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return value as unknown as {
+      requestId: string;
+      negotiationState: AnswerNegotiationState;
+      negotiationRound: number;
+      agreedAmountCents: number;
+      negotiationHistory: AnswerNegotiationTurn[];
+    };
+  }
+
+  /** Read requester's live hussh Coin balance split versus Stripe shortfall. */
+  static async quoteEscrow(
+    firebaseIdToken: string,
+    requestId: string,
+  ): Promise<AnswerEscrowQuote> {
+    if (!firebaseIdToken) throw new Error("Sign in to view your hussh Coin balance");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/escrow/quote`, {
+      method: "GET",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+    });
+    if (!response.ok) throw new Error("Could not check hussh Coin balance.");
+    return (await readJson(response)) as unknown as AnswerEscrowQuote;
+  }
+
+  /** Settle an approved staged reply directly with hussh Coin wallet escrow. */
+  static async payWithEscrow(
+    firebaseIdToken: string,
+    requestId: string,
+  ): Promise<AnswerEscrowPayResult> {
+    if (!firebaseIdToken) throw new Error("Sign in to pay with hussh Coins");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/escrow/pay`, {
+      method: "POST",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+    });
+    if (!response.ok) {
+      throw new Error(
+        response.status === 402
+          ? "Not enough hussh Coins. Continue with card checkout instead."
+          : "Could not settle with hussh Coins. Try again.",
+      );
+    }
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return value as unknown as AnswerEscrowPayResult;
+  }
+
+  /** Close a request honestly as not_found with zero charge and full escrow refund. */
+  static async markNotFound(
+    firebaseIdToken: string,
+    requestId: string,
+    reason?: string,
+  ): Promise<{ requestId: string; status: "not_found"; notFoundReason: string; charged: boolean }> {
+    if (!firebaseIdToken) throw new Error("Sign in to update this request");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/not-found`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(reason?.trim() ? { reason: reason.trim().slice(0, 280) } : {}),
+    });
+    if (!response.ok) throw new Error("Could not mark this request as not found.");
+    const value = await readJson(response);
+    dispatchConsentStateChanged({ requestId: `answer_request:${requestId}` });
+    return value as unknown as {
+      requestId: string;
+      status: "not_found";
+      notFoundReason: string;
+      charged: boolean;
+    };
+  }
+
+  /** Link an owner's Sandbox Browser task to a pending open-ended request. */
+  static async linkBrowserTask(
+    firebaseIdToken: string,
+    requestId: string,
+    browserTaskId: string,
+  ): Promise<{ requestId: string; linkedBrowserTaskId: string; status: string }> {
+    if (!firebaseIdToken) throw new Error("Sign in to link a browser task");
+    const response = await ApiService.apiFetch(`${requestPath(requestId)}/link-browser-task`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ browserTaskId }),
+    });
+    if (!response.ok) throw new Error("Could not link browser task.");
+    return (await readJson(response)) as unknown as {
+      requestId: string;
+      linkedBrowserTaskId: string;
+      status: string;
     };
   }
 
@@ -737,6 +980,7 @@ export class AnswerRequestService {
       "declined",
       "answering",
       "answered",
+      "not_found",
       "expired",
       "cancelled",
     ]);

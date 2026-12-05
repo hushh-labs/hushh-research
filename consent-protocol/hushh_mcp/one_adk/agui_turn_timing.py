@@ -234,6 +234,27 @@ def _ms_since(started_at: float, at: float | None) -> int | None:
     return round((at - started_at) * 1000)
 
 
+def _tool_schema_chars(tool_entries: Any) -> int:
+    """Exact authored tool-schema byte count (avoids ``google.genai`` repr truncation)."""
+    total = 0
+    for entry in tool_entries or ():
+        dumper = getattr(entry, "model_dump_json", None)
+        if callable(dumper):
+            try:
+                total += len(dumper(exclude_none=True))
+                continue
+            except TypeError:
+                try:
+                    total += len(dumper())
+                    continue
+                except Exception:  # noqa: BLE001
+                    pass
+            except Exception:  # noqa: BLE001
+                pass
+        total += len(repr(entry))
+    return total
+
+
 @dataclass
 class TurnTiming:
     """Counters for one AG-UI run. Holds no identifying records by construction."""
@@ -351,9 +372,11 @@ class TurnTiming:
             for content in contents
             for part in (getattr(content, "parts", None) or [])
         )
-        # Tool declarations contain authored schemas only; repr length avoids
-        # serializing request contents or retaining any private text.
-        schema_chars = len(repr(tool_entries))
+        # Tool declarations contain authored schemas only. ``google.genai`` truncates
+        # ``repr()`` on large ``Tool`` lists (~3-6k chars), hiding ~100k+ chars of
+        # function declarations; serialize declarations via ``model_dump_json`` so
+        # telemetry accurately reflects actual billed schema payload size.
+        schema_chars = _tool_schema_chars(tool_entries)
         self.prompt_chars_peak = max(self.prompt_chars_peak or 0, instruction_chars + history_chars)
         self.tool_schema_chars_peak = max(self.tool_schema_chars_peak or 0, schema_chars)
         self.history_items_peak = max(self.history_items_peak or 0, len(contents))
@@ -980,8 +1003,10 @@ def _prune_turn_conditional_tools(callback_context: Any, llm_request: Any) -> No
     drop: set[str] = set()
     if not getter("temp:hussh:gmail_information_request_workflow_id"):
         drop.add("open_gmail_information_request_reply")
-    if getter("temp:one_execution_surface") == "typed_chat" and "run_app_action" in tools_dict:
-        drop.add("propose_app_action")
+    if getter("temp:one_execution_surface") == "typed_chat":
+        if "run_app_action" in tools_dict:
+            drop.add("propose_app_action")
+        drop.add("open_screen")
 
     removed = [name for name in drop if name in tools_dict]
     if not removed:

@@ -223,8 +223,12 @@ def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_duplica
         cls_name = type(item).__name__
         if cls_name == "RegisteredMcpToolset":
             continue
+        from hushh_mcp.one_adk.workspace_toolsets import WorkspaceDomainToolset
+
         if isinstance(item, OneSkillToolset):
             concrete_names.extend(item.exposed_tool_names)
+        elif isinstance(item, WorkspaceDomainToolset):
+            concrete_names.extend(item.declared_names)
         elif isinstance(item, AGUIToolset):
             concrete_names.extend(item.tool_filter or [])
         elif getattr(item, "agent", None) is not None:

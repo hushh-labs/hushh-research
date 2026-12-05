@@ -449,18 +449,21 @@ struct NativeAgentDockView: View {
         .tint(Color(uiColor: model.accent))
         .accessibilityElement(children: .contain)
     }
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
     private var attachMenuButton: some View {
         Menu {
-            Button { model.action("attach-camera") } label: {
+            Button { dismissKeyboard(); model.action("attach-camera") } label: {
                 Label("Camera", systemImage: "camera")
             }
-            Button { model.action("attach-photos") } label: {
+            Button { dismissKeyboard(); model.action("attach-photos") } label: {
                 Label("Photos", systemImage: "photo.on.rectangle")
             }
-            Button { model.action("attach-files") } label: {
+            Button { dismissKeyboard(); model.action("attach-files") } label: {
                 Label("Files", systemImage: "folder")
             }
-            Button { model.action("attach-one-files") } label: {
+            Button { dismissKeyboard(); model.action("attach-one-files") } label: {
                 Label("One Files", systemImage: "lock.doc")
             }
         } label: {
@@ -471,6 +474,7 @@ struct NativeAgentDockView: View {
                 .background(Color.primary.opacity(0.08), in: Circle())
                 .contentShape(Circle())
         }
+        .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
         .buttonStyle(.plain)
         .accessibilityLabel("Attach files or media")
     }

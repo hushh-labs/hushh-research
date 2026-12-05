@@ -9,7 +9,9 @@ from uuid import uuid4
 
 from google.adk.agents import LlmAgent
 from google.adk.agents.run_config import RunConfig
+from google.adk.apps import App
 from google.adk.models import Gemini
+from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -22,9 +24,49 @@ from hushh_mcp.runtime_providers.azure_browser_adk import AzureBrowserAdkModel
 from hushh_mcp.runtime_providers.lifecycle import close_owned_adk_model
 
 from .adk_history import require_completed_calls
+from .adk_plugins import BrowserRecoveryPlugin, BrowserScreenshotWindowPlugin
 from .contracts import BrowserRefused
 from .control import BrowserControl
 from .information import BrowserModelProcessing
+
+_DEFAULT_MAX_RECOVERABLE_ERRORS = 3
+_DEFAULT_MAX_SCREENSHOTS_IN_CONTEXT = 6
+
+
+def build_browser_adk_app(
+    root_agent: LlmAgent,
+    *,
+    control: BrowserControl,
+    app_name: str = "pod_browser",
+    is_gemini: bool = True,
+    max_recoverable_errors: int = _DEFAULT_MAX_RECOVERABLE_ERRORS,
+    max_screenshots: int = _DEFAULT_MAX_SCREENSHOTS_IN_CONTEXT,
+) -> App:
+    """Wrap the Browser specialist in a managed ADK 2.15 App.
+
+    ``resumability_config`` and ``events_compaction_config`` stay intentionally
+    unset: Browser enforces exact completed-call continuity via
+    ``require_completed_calls`` without unanswered-tool replay or mutating
+    ``session.events``. Sliding PNG compaction runs transiently via
+    ``BrowserScreenshotWindowPlugin`` (``ContextFilterPlugin``).
+    """
+    plugins: list[BasePlugin] = []
+    if is_gemini:
+        plugins.append(
+            BrowserRecoveryPlugin(control=control, max_recoverable_errors=max_recoverable_errors)
+        )
+        plugins.append(BrowserScreenshotWindowPlugin(max_screenshots=max_screenshots))
+    cache = None
+    if is_gemini:
+        from hushh_mcp.one_adk.chat_adk_app import _adk_context_cache_config
+
+        cache = _adk_context_cache_config(root_agent)
+    return App(
+        name=app_name,
+        root_agent=root_agent,
+        plugins=plugins,
+        **({"context_cache_config": cache} if cache is not None else {}),
+    )
 
 
 @dataclass
@@ -84,17 +126,24 @@ class NativeAdkBrowserModel:
             await sessions.create_session(
                 app_name="pod_browser", user_id=owner_id, session_id=session_id
             )
+            app = build_browser_adk_app(
+                agent,
+                control=control,
+                app_name="pod_browser",
+                is_gemini=isinstance(self._model, Gemini),
+            )
             context = _NativeTask(
                 control,
                 sessions,
                 session_id,
-                Runner(agent=agent, app_name="pod_browser", session_service=sessions),
+                Runner(app=app, session_service=sessions),
                 goal,
             )
             self._tasks[task_id] = context
         if context.goal != goal:
             raise BrowserRefused("BROWSER_PROCESSING_TERMS_MISMATCH")
-        if context.control is not control or context.calls >= 60:
+        max_calls = int(getattr(control, "_max_actions", 60) or 60)
+        if context.control is not control or context.calls >= max_calls:
             raise BrowserRefused("BROWSER_CONTINUATION_LIMIT")
         runner, sessions, session_id = context.runner, context.sessions, context.session_id
         retained_agent = runner.agent
@@ -122,7 +171,7 @@ class NativeAdkBrowserModel:
                 raise BrowserRefused("BROWSER_OWNER_APPROVAL_REQUIRED")
             # Only the host's settled exact operation acknowledges Allow. A
             # later explicit manual handback declines the paused hand instead.
-            resume_observation = list(message.parts)
+            resume_observation = list(message.parts or ())
             message = types.Content(
                 role="user",
                 parts=[
@@ -146,7 +195,8 @@ class NativeAdkBrowserModel:
             context.confirmation = None
         context.segments += 1
         result: BrowserTaskResultV1 | None = None
-        settled_call_ids = set()
+        last_model_text: str | None = None
+        settled_call_ids: set[str | None] = set()
         try:
             with suppress_instrumentation():
                 async with asyncio.timeout(900):
@@ -159,7 +209,7 @@ class NativeAdkBrowserModel:
                             invocation_id=invocation_id,
                             new_message=message,
                             run_config=RunConfig(
-                                max_llm_calls=60 - context.calls,
+                                max_llm_calls=max(1, max_calls - context.calls),
                                 telemetry=telemetry,
                                 # ADK 2.14 retains completed tool context, but
                                 # substitutes the handback for the original
@@ -220,12 +270,30 @@ class NativeAdkBrowserModel:
                                 and not event.partial
                             ):
                                 context.calls += 1
+                                text_chunks = [
+                                    str(part.text).strip()
+                                    for part in (event.content.parts or ())
+                                    if getattr(part, "text", None)
+                                    and not getattr(part, "thought", False)
+                                    and str(part.text).strip()
+                                ]
+                                if text_chunks and not event.get_function_calls():
+                                    last_model_text = "\n".join(text_chunks)
                             # Pinned ADK task completion is event.output,
                             # validated by finish_task. Drain the terminal event
                             # before closing so ADK releases its caller context.
                             if event.author == retained_agent.name and event.output is not None:
                                 await control.require_model_observation()
                                 result = BrowserTaskResultV1.model_validate(event.output)
+            if result is None and last_model_text:
+                # Some native Computer Use models finish with a plain-text summary
+                # instead of invoking finish_task. Seal it safely under the active
+                # observation fence rather than discarding a completed run.
+                await control.require_model_observation()
+                result = BrowserTaskResultV1(
+                    outcome="completed",
+                    summary=last_model_text[:1950],
+                )
             if result is None:
                 raise BrowserRefused("BROWSER_MODEL_RESULT_MISSING")
             if result.outcome != "needs_owner":
@@ -242,7 +310,17 @@ class NativeAdkBrowserModel:
             }:
                 await self.release_task(control.binding)
             raise
-        except Exception:
+        except Exception as exc:
+            # ADK's PluginManager wraps exceptions raised from plugin callbacks
+            # in RuntimeError(...) from <original>; preserve exact BrowserRefused.
+            cause = exc.__cause__
+            if isinstance(cause, BrowserRefused):
+                if cause.code not in {
+                    "BROWSER_MODEL_OBSERVATION_PAUSED",
+                    "BROWSER_OWNER_APPROVAL_REQUIRED",
+                }:
+                    await self.release_task(control.binding)
+                raise cause from None
             await self.release_task(control.binding)
             raise
 

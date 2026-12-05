@@ -65,6 +65,54 @@ class RememberedState(StrictContract):
             update={"cookies": tuple(c for c in self.cookies if c.expires > now)}
         )
 
+    def for_site_domain(
+        self, site_domain: str, approved: frozenset[str], *, now: float | None = None
+    ) -> RememberedState:
+        """Filter remembered cookies/storage to one approved registrable site domain."""
+        now = time.time() if now is None else now
+        clean_domain = normalize_site_domain(site_domain)
+        scoped = self.for_origins(approved, now=now)
+        cookies = tuple(
+            c
+            for c in scoped.cookies
+            if _host_matches_site_domain(c.domain.lstrip(".").lower(), clean_domain)
+        )
+        origins = tuple(
+            entry
+            for entry in scoped.origins
+            if _host_matches_site_domain(
+                (urlsplit(entry.origin).hostname or "").lower(), clean_domain
+            )
+        )
+        return RememberedState(cookies=cookies, origins=origins)
+
+
+_COMMON_MULTI_LABEL_TLDS = frozenset(
+    {"co.uk", "org.uk", "ac.uk", "com.au", "net.au", "co.jp", "co.in", "com.br", "com.sg"}
+)
+
+
+def normalize_site_domain(raw: str) -> str:
+    """Normalize a hostname, URL, or eTLD+1 into a strict lowercase site domain."""
+    text_val = str(raw or "").strip().lower()
+    if "://" in text_val:
+        text_val = (urlsplit(text_val).hostname or "").lower()
+    text_val = text_val.lstrip(".").rstrip(".")
+    labels = [part for part in text_val.split(".") if part]
+    if len(labels) < 2 or any(
+        any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789-" for ch in part) for part in labels
+    ):
+        raise BrowserRefused("BROWSER_SESSION_ORIGINS_REFUSED")
+    tail2 = ".".join(labels[-2:])
+    if tail2 in _COMMON_MULTI_LABEL_TLDS and len(labels) >= 3:
+        return ".".join(labels[-3:])
+    return tail2
+
+
+def _host_matches_site_domain(host: str, site_domain: str) -> bool:
+    clean = host.strip().lower().rstrip(".")
+    return clean == site_domain or clean.endswith(f".{site_domain}")
+
 
 def persistent_state(raw: dict, approved: frozenset[str], *, now: float) -> RememberedState:
     # Called on private in-memory storageState, not an arbitrary file or profile.

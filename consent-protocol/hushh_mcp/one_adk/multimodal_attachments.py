@@ -45,7 +45,7 @@ from hushh_mcp.services.pod_files.chat_staging import (
 logger = logging.getLogger(__name__)
 
 STATE_CHAT_ATTACHMENTS = "temp:hussh:chat_attachments"
-_WORKSPACE_PREVIEW_MAX_CHARS = 3500
+_WORKSPACE_PREVIEW_MAX_CHARS = 12000
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 AttachmentBytesLoader = Callable[[str], Awaitable[tuple[dict[str, Any], bytes]]]
@@ -136,6 +136,12 @@ def _workspace_attachments_root() -> Path:
     configured = (os.getenv("HUSHH_POD_WORKSPACE_ATTACHMENTS_DIR") or "").strip()
     if configured:
         return Path(configured)
+    sandbox_ws = (os.getenv("HUSSH_SANDBOX_WORKSPACE_DIR") or "").strip()
+    if sandbox_ws:
+        return Path(sandbox_ws) / ".attachments"
+    default_ws = Path("/workspace")
+    if default_ws.is_dir() and os.access(default_ws, os.W_OK):
+        return default_ws / ".attachments"
     return Path(tempfile.gettempdir()) / "hussh-pod-attachments"
 
 
@@ -167,17 +173,21 @@ def mount_workspace_attachment(
         "application/javascript",
         "application/typescript",
     }:
-        decoded = data[: _WORKSPACE_PREVIEW_MAX_CHARS * 2].decode("utf-8", errors="replace")
+        decoded = data.decode("utf-8", errors="replace")
         line_count = len(data.splitlines())
         snippet = decoded[:_WORKSPACE_PREVIEW_MAX_CHARS]
+        is_truncated = len(decoded) > len(snippet)
         truncated = (
-            " (truncated; inspect full file in workspace)" if len(decoded) > len(snippet) else ""
+            f" (truncated to first {_WORKSPACE_PREVIEW_MAX_CHARS:,} of {len(decoded):,} chars; "
+            f'call read_file(file_id="{file_id}") to read the full attached file)'
+            if is_truncated
+            else " (complete file inline)"
         )
         preview = (
-            f"\nLines: ~{line_count}{truncated}\n"
-            f"--- Untrusted Attached File Preview ({name}) ---\n"
+            f"\nLines: {line_count}{truncated}\n"
+            f"--- Untrusted Attached File ({name}) ---\n"
             f"{snippet}\n"
-            f"--- End Preview ---"
+            f"--- End Attached File ---"
         )
     manifest = (
         f"[Workspace Attachment Mounted] name={name} mime={mime_type} "

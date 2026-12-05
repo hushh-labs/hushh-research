@@ -20,7 +20,9 @@ import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketpla
 import { AuthService } from "@/lib/services/auth-service";
 import {
   AnswerRequestService,
+  formatHusshCoinAmount,
   type AnswerFormatPreference,
+  type AnswerNegotiationState,
   type OpenEndedVaultBlobRef,
   type PendingAnswerRequest,
   type RecipientPublicKeyInfo,
@@ -29,11 +31,14 @@ import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
 import {
   inspectLocalVaultStatements,
   isInlinePreviewableVaultBlob,
+  isNamedFinancialInstitution,
   loadSavedStatementCandidatePdf,
   normalizeInstitutionLabel,
   readAndVerifyVaultBlob,
   saveStatementToOwnerVault,
+  sealUnifiedReplyForRecipient,
   sealVaultBlobForRecipient,
+  shouldSuggestBrowserForRequest,
   toVaultBlobRef,
   type LocalVaultStatementInspection,
   type SavedVaultStatementCandidate,
@@ -97,13 +102,6 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
       : "Your connection";
   const safeRequestId = String(request?.requestId ?? "");
   const offeredCents = request.offeredAmountCents ?? 0;
-  const fmt = request.formatPreference ?? "either";
-  const formatLabel =
-    fmt === "pdf"
-      ? "Official PDF statement"
-      : fmt === "structured"
-        ? "Live structured holdings"
-        : "PDF or live holdings";
   return parseA2uiCreateMessage({
     version: "1.0",
     createSurface: {
@@ -115,7 +113,7 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
           component: "SurfaceCard",
           title: `Request from ${requester}`,
           subtitle:
-            "No AI compute has run yet. Tap Check with One to review fulfillment options.",
+            "Your agent stayed asleep on arrival. Tap Check with One to inspect your sources, or reply directly.",
           capabilityAccent: "consent",
           semanticRole: "warning",
           children: ["requester", "badges", "details", "actions"],
@@ -131,7 +129,7 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
               .slice(0, 2)
               .map((part) => part[0]?.toUpperCase() || "")
               .join("") || "ON",
-          roleLabel: "Advisor",
+          roleLabel: "Connection",
           semanticRole: "people",
         },
         {
@@ -144,7 +142,7 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
         {
           id: "vault_badge",
           component: "StatusBadge",
-          label: "0 LLM tokens used",
+          label: "0 AI tokens used",
           semanticRole: "neutral",
         },
         {
@@ -152,7 +150,7 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
           component: "StatusBadge",
           label:
             offeredCents > 0
-              ? `$${(offeredCents / 100).toFixed(2)} offered`
+              ? `${formatHusshCoinAmount(offeredCents)} offered`
               : "No fee ($0)",
           semanticRole: offeredCents > 0 ? "success" : "neutral",
         },
@@ -161,7 +159,6 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
           component: "KeyValueList",
           rows: [
             { label: "Asked for", value: request.question },
-            { label: "Format", value: formatLabel },
           ],
         },
         {
@@ -174,7 +171,7 @@ function buildFallbackArrivalSurface(request: PendingAnswerRequest): {
               intent: "decline_open_ended_request",
               variant: "outline",
               semanticRole: "danger",
-              density: "compact",
+              density: "default",
             },
             {
               label: "Check with One",
@@ -209,9 +206,8 @@ function buildFallbackFulfillmentSurface(
         {
           id: "root",
           component: "SurfaceCard",
-          title: `Choose how to fulfill for ${requester}`,
-          subtitle:
-            "Select a file from Private Files above, upload any file from this device, or fetch one with the Browser.",
+          title: `Respond to ${requester}`,
+          subtitle: "Nothing is shared until you approve.",
           capabilityAccent: "consent",
           children: ["details", "actions"],
         },
@@ -221,7 +217,7 @@ function buildFallbackFulfillmentSurface(
           rows: [
             { label: "Asked for", value: request.question },
             ...(request.offeredAmountCents && request.offeredAmountCents > 0
-              ? [{ label: "Offer", value: `$${(request.offeredAmountCents / 100).toFixed(2)}` }]
+              ? [{ label: "Offer", value: formatHusshCoinAmount(request.offeredAmountCents) }]
               : []),
           ],
         },
@@ -231,24 +227,23 @@ function buildFallbackFulfillmentSurface(
           align: "end",
           actions: [
             {
-              label: "Upload file from device",
+              label: "Check in Browser",
+              intent: "open_confidential_browser_task",
+              variant: "outline",
+              density: "default",
+            },
+            {
+              label: "Attach file",
               intent: "open_statement_upload",
-              variant: "primary",
+              variant: "outline",
               semanticRole: "action",
               density: "default",
             },
             {
-              label: "Fetch in Sandbox Browser",
-              intent: "open_confidential_browser_task",
-              variant: "outline",
-              density: "compact",
-            },
-            {
-              label: "Decline",
-              intent: "decline_open_ended_request",
+              label: "Mark not found ($0)",
+              intent: "mark_open_ended_not_found",
               variant: "ghost",
-              semanticRole: "danger",
-              density: "compact",
+              density: "default",
             },
           ],
         },
@@ -283,44 +278,28 @@ function buildClientReleaseSurface(
             "Verified file will be saved in your Vault and sealed directly to the requester's device key.",
           capabilityAccent: "consent",
           semanticRole: "success",
-          children: ["doc_tile", "price_field", "monthly_toggle", "actions"],
+          children: ["doc_tile", "price_field", "actions"],
         },
         {
           id: "doc_tile",
           component: "DocumentPreviewTile",
           fileName: blob.fileName,
-          subtitle: `${blob.scopeLabel || "Vault Documents"} · ${Math.max(1, Math.round(blob.bytes / 1024))} KB · SHA-256 verified`,
-          badge: "Vault Blob",
-          ...(blob.institution
-            ? {
-                institutionBadge: {
-                  name: String(blob.institution),
-                  monogram: String(blob.institution).slice(0, 2).toUpperCase(),
-                },
-              }
-            : {}),
+          subtitle: `${blob.scopeLabel || "Vault File"} · ${Math.max(1, Math.round(blob.bytes / 1024))} KB · SHA-256 verified`,
+          badge: "Encrypted file",
         },
         {
           id: "price_field",
           component: "CurrencyField",
           fieldName: "releasePriceUsd",
-          label: "Release price (USD)",
+          label: "Release price (USD / hussh Coins)",
           description:
             offeredCents > 0
-              ? `${requester} offered $${(offeredCents / 100).toFixed(2)}. Accept, counter-price, or set $0 to share free.`
-              : "Set $0 for free sharing, or enter a whole-dollar amount to stage paid checkout.",
+              ? `${requester} offered ${formatHusshCoinAmount(offeredCents)}. Accept, counter-price, or set $0 to share free.`
+              : "Set $0 for free sharing, or enter $1 to $500 (100 hussh Coins = $1) for escrow release.",
           currency: "USD",
           defaultAmount: Math.round(offeredCents) / 100,
           min: 0,
           max: 500,
-        },
-        {
-          id: "monthly_toggle",
-          component: "SwitchRow",
-          fieldName: "remindMonthly",
-          label: `Remind me monthly for ${requester}`,
-          description: "Creates an encrypted monthly Goal and task in Goals & Tasks.",
-          defaultChecked: Boolean(request.remindMonthly),
         },
         {
           id: "actions",
@@ -331,7 +310,7 @@ function buildClientReleaseSurface(
               label: "Share for free ($0)",
               intent: "release_vault_blob_free",
               variant: "outline",
-              density: "compact",
+              density: "default",
             },
             {
               label: "Confirm & release",
@@ -435,7 +414,7 @@ export function OpenEndedAskA2uiView({
         if (!token) throw new Error("Sign in to send this request.");
         if (userId && !isVaultUnlocked) {
           throw new Error(
-            "Unlock your Vault first so this device can receive the encrypted statement.",
+            "Unlock your Vault first so this device can receive the encrypted reply.",
           );
         }
         if (userId && vaultOwnerToken) {
@@ -578,14 +557,33 @@ export function OpenEndedOwnerFulfillmentCard({
     request.recipientKey ?? null,
   );
   const [verifiedPdf, setVerifiedPdf] = useState<VerifiedStatementPdf | null>(null);
-  const selectedOriginRef = useRef<"pkm_vault" | "private_files" | "upload" | null>(null);
+  const selectedOriginRef = useRef<"pkm_vault" | "private_files" | "personal_wiki" | "upload" | null>(null);
   const [stagedBlob, setStagedBlob] = useState<OpenEndedVaultBlobRef | null>(
     request.vaultBlobRef ?? null,
   );
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [steeringPrompt, setSteeringPrompt] = useState<string>(request.steeringPrompt ?? "");
+  const [negotiationState, setNegotiationState] = useState<AnswerNegotiationState>(
+    request.negotiationState ?? (request.offeredAmountCents && request.offeredAmountCents > 0 ? "proposed" : "none"),
+  );
+  const [currentOfferCents, setCurrentOfferCents] = useState<number>(
+    request.agreedAmountCents ?? request.offeredAmountCents ?? 0,
+  );
+  const [negotiationRound, setNegotiationRound] = useState<number>(request.negotiationRound ?? 0);
+  const [showCounterForm, setShowCounterForm] = useState(false);
+  const [counterDollars, setCounterDollars] = useState<string>(() =>
+    String(Math.round((request.offeredAmountCents ?? 0) / 100)),
+  );
+  const [counterNote, setCounterNote] = useState("");
+  const [showNoteComposer, setShowNoteComposer] = useState(false);
+  const [replyNote, setReplyNote] = useState("");
+  const [replyPriceDollars, setReplyPriceDollars] = useState<string>(() =>
+    String(Math.round((request.agreedAmountCents ?? request.offeredAmountCents ?? 0) / 100)),
+  );
   const [vaultInspection, setVaultInspection] = useState<LocalVaultStatementInspection>({
     status: "vault_locked",
     candidates: [],
+    suggestBrowser: shouldSuggestBrowserForRequest(request.question, request.steeringPrompt),
   });
   const [browserFetchLaunched, setBrowserFetchLaunched] = useState(false);
   const [settledReceipt, setSettledReceipt] = useState<{
@@ -622,9 +620,11 @@ export function OpenEndedOwnerFulfillmentCard({
       vaultKey,
       vaultOwnerToken,
       institution,
+      question: request.question,
+      steeringPrompt,
     });
     setVaultInspection(result);
-  }, [institution, userId, vaultKey, vaultOwnerToken]);
+  }, [institution, request.question, steeringPrompt, userId, vaultKey, vaultOwnerToken]);
 
   useEffect(() => {
     void refreshLocalVaultInspection();
@@ -795,6 +795,7 @@ export function OpenEndedOwnerFulfillmentCard({
             if (!token) throw new Error("Sign in to continue.");
             const engaged = await AnswerRequestService.engage(token, request.requestId, {
               requesterName: request.requesterDisplayName,
+              ...(steeringPrompt.trim() ? { steeringPrompt: steeringPrompt.trim() } : {}),
             });
             if (engaged.institutionName) {
               setInstitution(normalizeInstitutionLabel(engaged.institutionName));
@@ -814,17 +815,49 @@ export function OpenEndedOwnerFulfillmentCard({
         return;
       }
 
+      if (intent === "mark_open_ended_not_found") {
+        setBusy(true);
+        try {
+          const token = await AuthService.getIdToken();
+          if (!token) throw new Error("Sign in to update this request.");
+          const reason = steeringPrompt.trim()
+            ? `Checked sources (${steeringPrompt.trim().slice(0, 140)}); no matching record found.`
+            : "Checked wiki, files, and connected sources; no matching information found.";
+          await AnswerRequestService.markNotFound(token, request.requestId, reason);
+          setSettledReceipt({
+            title: `Marked not found for ${request.requesterDisplayName || "connection"}`,
+            detail: "Closed honestly with zero charge. Any held hussh Coins were refunded.",
+            badge: "Not found ($0)",
+            compactRecord: buildCompactActivityReceiptRecord({
+              kind: "request_declined",
+              id: request.requestId,
+              status: "not_found",
+              cents: 0,
+            }),
+          });
+          setStage("done");
+          onCompleted?.(request.requestId);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not close as not found.");
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
+
       if (intent === "open_confidential_browser_task") {
         setBrowserFetchLaunched(true);
+        const steerText = steeringPrompt.trim() ? ` Look here: ${steeringPrompt.trim()}.` : "";
+        const senderLabel = request.requesterDisplayName?.trim() || "my connection";
         onLaunchBrowserPrompt?.(
-          `Open the Browser to help me fetch my latest ${institution} brokerage statement PDF for "${request.question}" and save it into my Private Files.`,
+          `Help me look up "${request.question}" in the browser for ${senderLabel}.${steerText} Save any relevant file to my Private Files and summarize what you find so I can review before sharing.`,
         );
         return;
       }
 
       if (intent === "open_plaid_link") {
         onLaunchBrowserPrompt?.(
-          `Help me connect my ${institution} account with Plaid to fulfill "${request.question}".`,
+          `Help me check which connected sources or capabilities can answer "${request.question}".`,
         );
         return;
       }
@@ -841,7 +874,7 @@ export function OpenEndedOwnerFulfillmentCard({
         setBusy(true);
         try {
           const token = await AuthService.getIdToken();
-          if (!token) throw new Error("Sign in to release this statement.");
+          if (!token) throw new Error("Sign in to share this file.");
 
           let pdfToSeal = verifiedPdf;
           if (!pdfToSeal) {
@@ -881,7 +914,9 @@ export function OpenEndedOwnerFulfillmentCard({
             userId,
             vaultKey,
             vaultOwnerToken,
-            skipPrivateFilesUpload: selectedOriginRef.current === "private_files",
+            skipPrivateFilesUpload:
+              selectedOriginRef.current === "private_files" ||
+              selectedOriginRef.current === "personal_wiki",
           });
 
           const envelope = await sealVaultBlobForRecipient({
@@ -911,14 +946,19 @@ export function OpenEndedOwnerFulfillmentCard({
           let monthlyGoalSaved = false;
           if (remindMonthly && isVaultUnlocked && userId && vaultKey && vaultOwnerToken) {
             try {
-              const requesterName = request.requesterDisplayName || "your advisor";
+              const requesterName = request.requesterDisplayName || "your connection";
+              const isNamedBank = isNamedFinancialInstitution(pdfToSeal.institution);
               await GoalsPkmService.create(
                 {
-                  title: `Monthly ${pdfToSeal.institution} statement refresh`,
+                  title: isNamedBank
+                    ? `Monthly ${pdfToSeal.institution} statement refresh`
+                    : `Monthly update for ${requesterName}`,
                   outcome: `Refresh ${pdfToSeal.scopeLabel} in your Vault and keep ${requesterName} updated each month.`,
-                  category: "Finance",
+                  category: isNamedBank ? "Finance" : "Personal",
                   steps: [
-                    `Download latest ${pdfToSeal.institution} PDF statement into Vault`,
+                    isNamedBank
+                      ? `Download latest ${pdfToSeal.institution} PDF statement into Vault`
+                      : `Review and share updated ${pdfToSeal.fileName} with ${requesterName}`,
                   ],
                 },
                 {
@@ -969,7 +1009,6 @@ export function OpenEndedOwnerFulfillmentCard({
     },
     [
       busy,
-      institution,
       isVaultUnlocked,
       onCompleted,
       onEngaged,
@@ -978,6 +1017,7 @@ export function OpenEndedOwnerFulfillmentCard({
       refreshLocalVaultInspection,
       request,
       stagedBlob,
+      steeringPrompt,
       user,
       userId,
       vaultInspection.candidates,
@@ -1081,6 +1121,313 @@ export function OpenEndedOwnerFulfillmentCard({
         surface={activeSurface.surface}
         onSurfaceAction={handleSurfaceAction}
       />
+      {stage !== "release" ? (
+        <div
+          className="space-y-2 rounded-xl border border-border/60 bg-muted/20 p-3"
+          data-testid="open-ended-owner-controls"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-muted-foreground">
+              {currentOfferCents > 0
+                ? `Offer: ${formatHusshCoinAmount(currentOfferCents)}${negotiationRound > 1 ? ` · Round ${negotiationRound}` : ""}`
+                : "No fee ($0)"}
+              {negotiationState === "accepted" ? " · Agreed" : ""}
+              {negotiationState === "countered_by_owner" ? " · Waiting on requester" : ""}
+            </span>
+            {request.linkedBrowserTaskId ? (
+              <Badge variant="outline">Browser linked</Badge>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {negotiationState !== "accepted" &&
+              negotiationState !== "countered_by_owner" &&
+              currentOfferCents > 0 ? (
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="outline"
+                  disabled={busy}
+                  data-testid="owner-accept-offer-btn"
+                  onClick={async () => {
+                    setBusy(true);
+                    setError(null);
+                    try {
+                      const token = await AuthService.getIdToken();
+                      if (!token) throw new Error("Sign in to accept this offer.");
+                      const res = await AnswerRequestService.acceptOffer(token, request.requestId);
+                      setNegotiationState(res.negotiationState);
+                      setCurrentOfferCents(res.agreedAmountCents);
+                      setReplyPriceDollars(String(Math.round(res.agreedAmountCents / 100)));
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not accept offer.");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Accept offer
+                </Button>
+              ) : null}
+              {negotiationState !== "accepted" && negotiationState !== "countered_by_owner" ? (
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="ghost"
+                  disabled={busy}
+                  data-testid="owner-toggle-counter-btn"
+                  onClick={() => setShowCounterForm((v) => !v)}
+                >
+                  {showCounterForm ? "Close price" : "Modify price"}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="compact"
+                variant="ghost"
+                disabled={busy}
+                data-testid="owner-toggle-reply-note-btn"
+                onClick={() => setShowNoteComposer((v) => !v)}
+              >
+                {showNoteComposer ? "Close note" : "Write reply"}
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={steeringPrompt}
+              onChange={(event) => setSteeringPrompt(event.target.value)}
+              disabled={busy}
+              maxLength={1000}
+              aria-label="Guide One where to look"
+              placeholder="Guide One where to look (wiki, Gmail, folder, or website)..."
+              className="h-8 min-w-0 flex-1 rounded-lg border border-border/70 bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+            />
+            {onLaunchBrowserPrompt && (steeringPrompt.trim() || stage === "fulfillment") ? (
+              <Button
+                type="button"
+                size="compact"
+                variant="outline"
+                disabled={busy}
+                data-testid="owner-steered-check-btn"
+                onClick={() => {
+                  const guidance = steeringPrompt.trim();
+                  const useBrowser = shouldSuggestBrowserForRequest(request.question, guidance);
+                  if (useBrowser) setBrowserFetchLaunched(true);
+                  const senderLabel = request.requesterDisplayName?.trim() || "my connection";
+                  onLaunchBrowserPrompt(
+                    `Help me answer ${senderLabel}'s request: "${request.question}".${guidance ? ` Look here: ${guidance}.` : ""} Check my available sources${useBrowser ? " and the browser" : " (and suggest the browser if it lives on a website)"}, then summarize what you find so I can review before sharing.`,
+                  );
+                }}
+              >
+                Ask One in chat
+              </Button>
+            ) : null}
+          </div>
+
+          {showCounterForm ? (
+            <div className="flex flex-wrap items-center gap-2 pt-1" data-testid="owner-counter-offer-form">
+              <input
+                type="number"
+                min={0}
+                max={500}
+                step={1}
+                value={counterDollars}
+                onChange={(event) => setCounterDollars(event.target.value)}
+                disabled={busy}
+                aria-label="Counter price in USD"
+                className="h-8 w-24 rounded-lg border border-border/70 bg-background px-2 text-xs tabular-nums"
+              />
+              <input
+                type="text"
+                value={counterNote}
+                onChange={(event) => setCounterNote(event.target.value)}
+                disabled={busy}
+                maxLength={280}
+                placeholder="Optional note..."
+                className="h-8 min-w-0 flex-1 rounded-lg border border-border/70 bg-background px-2.5 text-xs"
+              />
+              <Button
+                type="button"
+                size="compact"
+                variant="default"
+                disabled={busy}
+                onClick={async () => {
+                  const parsed = Math.round(Number(counterDollars));
+                  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 500) {
+                    setError("Enter $0 or a whole dollar amount up to $500.");
+                    return;
+                  }
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    const token = await AuthService.getIdToken();
+                    if (!token) throw new Error("Sign in to send a counter-offer.");
+                    const res = await AnswerRequestService.counterOffer(token, request.requestId, {
+                      amountCents: parsed * 100,
+                      ...(counterNote.trim() ? { note: counterNote.trim() } : {}),
+                    });
+                    setNegotiationState(res.negotiationState);
+                    setNegotiationRound(res.negotiationRound);
+                    setCurrentOfferCents(res.offeredAmountCents);
+                    setReplyPriceDollars(String(parsed));
+                    setShowCounterForm(false);
+                    setCounterNote("");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Could not send counter-offer.");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Send counter ({(Math.max(0, Math.min(500, Math.round(Number(counterDollars) || 0))) * 100).toLocaleString()} hussh Coins)
+              </Button>
+            </div>
+          ) : null}
+
+          {showNoteComposer ? (
+            <div className="space-y-2 pt-1" data-testid="owner-unified-reply-composer">
+              <textarea
+                rows={3}
+                value={replyNote}
+                onChange={(event) => setReplyNote(event.target.value)}
+                disabled={busy}
+                maxLength={8000}
+                placeholder="Write a private encrypted reply (text or structured summary)..."
+                className="w-full rounded-lg border border-border/70 bg-background p-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  Price (USD):
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    step={1}
+                    value={replyPriceDollars}
+                    onChange={(event) => setReplyPriceDollars(event.target.value)}
+                    disabled={busy}
+                    className="h-7 w-20 rounded border border-border/70 bg-background px-2 text-xs tabular-nums text-foreground"
+                  />
+                </label>
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="default"
+                  disabled={busy || !replyNote.trim()}
+                  data-testid="owner-send-unified-reply-btn"
+                  onClick={async () => {
+                    if (!recipientKey?.keyId || !recipientKey?.publicKeyJwk) {
+                      setError("Waiting for the requester to enable secure receiving before sealing.");
+                      return;
+                    }
+                    const usd = Math.round(Number(replyPriceDollars) || 0);
+                    if (usd < 0 || usd > 500) {
+                      setError("Enter $0 or a whole dollar amount up to $500.");
+                      return;
+                    }
+                    setBusy(true);
+                    setError(null);
+                    try {
+                      const token = await AuthService.getIdToken();
+                      if (!token) throw new Error("Sign in to send this reply.");
+                      const { envelope, vaultBlobRef } = await sealUnifiedReplyForRecipient({
+                        note: replyNote,
+                        recipientKey,
+                        ownerIdentity: user
+                          ? { displayName: user.displayName, email: user.email, photoUrl: user.photoURL }
+                          : null,
+                      });
+                      const released = await AnswerRequestService.releaseVaultBlob(token, request.requestId, {
+                        vaultBlobRef,
+                        releasePriceCents: usd * 100,
+                        sourceKind: "unified_reply",
+                        linkedBrowserTaskId: request.linkedBrowserTaskId ?? null,
+                        envelope: envelope as unknown as Record<string, unknown>,
+                      });
+                      setSettledReceipt({
+                        title:
+                          released.amountCents === 0
+                            ? `Shared private reply with ${request.requesterDisplayName || "connection"}`
+                            : `Staged reply at ${formatHusshCoinAmount(released.amountCents)}`,
+                        detail:
+                          released.amountCents === 0
+                            ? "End-to-end encrypted reply sealed to requester key."
+                            : "Sealed reply staged; releases automatically on hussh Coin or card settlement.",
+                        badge: released.amountCents === 0 ? "Delivered" : "Payment ready",
+                        compactRecord: buildCompactActivityReceiptRecord({
+                          kind: "vault_blob_settled",
+                          id: released.requestId,
+                          status: released.status,
+                          cents: released.amountCents,
+                          sha12: vaultBlobRef.sha256.slice(0, 12),
+                        }),
+                      });
+                      setStage("done");
+                      onCompleted?.(request.requestId);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not send encrypted reply.");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Seal &amp; send reply
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {stage === "fulfillment" && vaultInspection.status === "not_in_vault" ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border/80 bg-background/70 px-2.5 py-2 text-xs"
+              data-testid="open-ended-not-found-panel"
+            >
+              <span className="text-muted-foreground">
+                No matching file found across {vaultInspection.foldersScanned ?? 1} Private Files folder(s)
+                {vaultInspection.wikiPagesScanned ? ` and ${vaultInspection.wikiPagesScanned} wiki note(s)` : ""}.
+                {vaultInspection.suggestBrowser ? " This looks retrievable in Sandbox Browser." : ""}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {vaultInspection.suggestBrowser && onLaunchBrowserPrompt ? (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      setBrowserFetchLaunched(true);
+                      const steer = steeringPrompt.trim();
+                      const senderLabel = request.requesterDisplayName?.trim() || "my connection";
+                      onLaunchBrowserPrompt(
+                        `Help me look up "${request.question}" in the browser for ${senderLabel}.${steer ? ` Look here: ${steer}.` : ""} Save any relevant file to my Private Files and summarize what you find so I can review before sharing.`,
+                      );
+                    }}
+                  >
+                    Check in Browser
+                  </Button>
+                ) : null}
+                {!JSON.stringify(activeSurface.surface).includes('"mark_open_ended_not_found"') ? (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    disabled={busy}
+                    data-testid="owner-mark-not-found-btn"
+                    onClick={() =>
+                      void handleSurfaceAction(activeSurface.id, "mark_open_ended_not_found", {
+                        fieldValues: {},
+                      })
+                    }
+                  >
+                    Not found ($0)
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {stage === "release" && localPreviewUrl ? (
         <div className="flex justify-end px-1">
           <Button
@@ -1231,8 +1578,6 @@ export function DocumentRequestA2uiBridgeCard({
   const [sentRequestId, setSentRequestId] = useState<string | null>(null);
 
   const parsedSurface = useMemo(() => {
-    const periodText =
-      periodStart && periodEnd ? `${periodStart} to ${periodEnd}` : "Flexible / latest";
     return parseA2uiCreateMessage({
       version: "1.0",
       createSurface: {
@@ -1242,37 +1587,33 @@ export function DocumentRequestA2uiBridgeCard({
           {
             id: "root",
             component: "SurfaceCard",
-            title: `Encrypted Vault file request for ${personName}`,
+            title: `Ask ${personName}`,
             subtitle:
-              "Send directly to their One chat to share any file from Private Files, Sandbox Browser, or Plaid.",
+              "Send a private open-ended request directly to their One workspace. Nothing wakes their agent until they tap Check with One.",
             capabilityAccent: "consent",
-            children: ["summary", "bounty_offer", "remind_monthly", "actions"],
+            children: ["summary", "bounty_offer", "actions"],
           },
           {
             id: "summary",
             component: "KeyValueList",
             rows: [
-              { label: "Document purpose", value: purpose },
-              { label: "Period", value: periodText },
+              { label: "Request", value: purpose },
+              ...(periodStart && periodEnd
+                ? [{ label: "Period", value: `${periodStart} to ${periodEnd}` }]
+                : []),
             ],
           },
           {
             id: "bounty_offer",
             component: "CurrencyField",
             fieldName: "offeredAmountUsd",
-            label: "Optional offer (USD)",
+            label: "Optional offer (USD / hussh Coins)",
+            description:
+              "Leave at $0 for free sharing, or propose $1 to $500 (100 hussh Coins = $1).",
             currency: "USD",
             defaultAmount: 0,
             min: 0,
             max: 500,
-          },
-          {
-            id: "remind_monthly",
-            component: "SwitchRow",
-            fieldName: "remindMonthly",
-            label: "Request monthly updates",
-            description: "Suggest a recurring monthly statement reminder once approved.",
-            defaultChecked: false,
           },
           {
             id: "actions",
@@ -1280,7 +1621,7 @@ export function DocumentRequestA2uiBridgeCard({
             align: "end",
             actions: [
               {
-                label: `Send to ${personName}'s One Chat`,
+                label: `Send to ${personName}`,
                 intent: "send_open_ended_vault_pdf_request",
                 variant: "outline",
                 semanticRole: "action",

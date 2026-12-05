@@ -6,6 +6,11 @@ reviewable across participant status, preparation, checkout and settlement.
 """
 
 PARTICIPANT_STATE = """SELECT r.owner_user_id, r.status, r.question,
+                   r.engagement_mode, r.format_preference, r.remind_monthly,
+                   r.amount_cents, r.offered_amount_cents, r.agreed_amount_cents,
+                   r.negotiation_state, r.negotiation_round, r.negotiation_history,
+                   r.escrow_id, r.owner_steering_prompt, r.linked_browser_task_id,
+                   r.not_found_reason,
                    COALESCE(d.vault_blob_ref, r.vault_blob_ref) AS vault_blob_ref,
                    d.source_kind AS delivery_source_kind,
                    EXISTS(SELECT 1 FROM marketplace_recipient_keys k
@@ -38,7 +43,7 @@ ANSWERABLE_WITH_RECIPIENT = """SELECT r.request_id, r.question, r.period_start, 
                        LEFT JOIN pkm_answer_deliveries d ON d.request_id = r.request_id
                        WHERE r.owner_user_id = :owner
                          AND r.vault_blob_ref IS NULL
-                         AND COALESCE(d.source_kind, 'pkm_answer') <> 'vault_blob'
+                         AND COALESCE(d.source_kind, 'pkm_answer') NOT IN ('vault_blob', 'unified_reply')
                          AND (d.request_id IS NULL OR
                               (d.has_content AND (r.status='answering'
                                OR d.source_revisions->>'_composition_terms' IS DISTINCT FROM r.terms_digest

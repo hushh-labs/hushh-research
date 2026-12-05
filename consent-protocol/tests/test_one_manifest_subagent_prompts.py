@@ -352,10 +352,12 @@ def test_admitted_drive_instruction_keeps_the_stated_date_window(monkeypatch):
 
 
 def test_selected_drive_status_is_available_only_in_owner_chat_roster():
+    from hushh_mcp.one_adk.workspace_toolsets import expand_declared_tool_names
+
     tools = agent_tree._one_roster_tools(specialist_model="test-model")
-    assert agent_tree.inspect_selected_drive_files in tools
-    assert agent_tree.inspect_selected_drive_files not in agent_tree._one_roster_tools(
-        tool_mode="proposal"
+    assert "inspect_selected_drive_files" in expand_declared_tool_names(tools)
+    assert "inspect_selected_drive_files" not in expand_declared_tool_names(
+        agent_tree._one_roster_tools(tool_mode="proposal")
     )
 
 
