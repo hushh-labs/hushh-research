@@ -120,6 +120,8 @@ const OWNER_POD_ROUTES = new Set([
   "ai-selection/activate",
   "ai-selection/deactivate",
   "actions/gmail/proposals",
+  "actions/gmail/attachments",
+  "actions/gmail/attachments/discard",
   "actions/calendar/proposals",
   "actions/calendar/invitation-response",
   "actions/calendar/invitation-offer",

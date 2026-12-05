@@ -94,3 +94,76 @@ describe("settling a send whose answer was lost", () => {
     expect(JSON.parse(String(init!.body))).toEqual({ account: box.account, connection: box.connection, source: sid("m"), body: draft.body, since: 1_800_000_000 });
   });
 });
+
+describe("files on a reply", () => {
+  const file = (over: Record<string, unknown> = {}) => ({ id: `att_${"A".repeat(24)}`, name: "Plan.pdf", mime: "application/pdf", size: 18, sha256: "a".repeat(64), ...over });
+  const confirmed = () => Response.json({ proposalId: PROPOSAL, kind: "gmail_mailbox", result: { status: "sent", source: sid("sent") } });
+
+  it("holds a chosen file in the owner's own pod and trusts only what the pod names", async () => {
+    pod.mockResolvedValueOnce(Response.json({ attachment: file() }));
+    const chosen = new File(["%PDF-1.4 synthetic"], "Plan.pdf", { type: "application/pdf" });
+    await expect(MailFollowupsService.attach(chosen, new AbortController().signal)).resolves.toEqual(file());
+    const [path, init] = pod.mock.calls[0]!;
+    expect(path).toBe("actions/gmail/attachments");
+    expect(JSON.parse(String(init!.body))).toEqual({ name: "Plan.pdf", mime: "application/pdf", content: btoa("%PDF-1.4 synthetic") });
+    pod.mockReset().mockResolvedValueOnce(Response.json({ attachment: { ...file(), sha256: "short" } }));
+    await expect(MailFollowupsService.attach(chosen, new AbortController().signal)).rejects.toThrow("could not be attached");
+  });
+
+  it("says in words why a file was not kept, and when the private agent is too old for files", async () => {
+    const chosen = new File(["x"], "Plan.pdf");
+    pod.mockResolvedValueOnce(Response.json({ detail: { code: "GMAIL_ATTACHMENT_TYPE_REFUSED" } }, { status: 422 }));
+    await expect(MailFollowupsService.attach(chosen, new AbortController().signal)).rejects.toThrow("does not accept this type of file");
+    pod.mockReset().mockResolvedValueOnce(new Response("not found", { status: 404 }));
+    await expect(MailFollowupsService.attach(chosen, new AbortController().signal)).rejects.toThrow("not available on your private agent yet");
+    pod.mockReset().mockRejectedValueOnce(new Error("network"));
+    await expect(MailFollowupsService.attach(chosen, new AbortController().signal)).rejects.toThrow("Try again");
+  });
+
+  it("sends the reviewed files by id and digest, and confirms only a prepared email that lists exactly them", async () => {
+    pod.mockResolvedValueOnce(prepared({ attachments: [file()] })).mockResolvedValueOnce(confirmed());
+    await expect(send({ attachments: [file()] })).resolves.toEqual({ proposalId: PROPOSAL, source: sid("sent") });
+    const body = JSON.parse(String(pod.mock.calls[0]![1]!.body));
+    expect(body.draft).toEqual({ body: draft.body, attachments: [{ id: file().id, sha256: file().sha256, size: 18 }] });
+    expect(JSON.stringify(body)).not.toContain("Plan.pdf");
+
+    for (const changed of [undefined, [], [file({ sha256: "b".repeat(64) })], [file({ size: 19 })], [file({ name: "Other.pdf" })], [file(), file({ id: `att_${"B".repeat(24)}` })]]) {
+      pod.mockReset().mockResolvedValueOnce(prepared(changed ? { attachments: changed } : {}));
+      await expect(send({ attachments: [file()] })).rejects.toBeInstanceOf(SendRefused);
+      expect(pod).toHaveBeenCalledTimes(1);
+    }
+    // And a prepared email that quietly carries files nobody reviewed is not confirmed either.
+    pod.mockReset().mockResolvedValueOnce(prepared({ attachments: [file()] }));
+    await expect(send()).rejects.toBeInstanceOf(SendRefused);
+    expect(pod).toHaveBeenCalledTimes(1);
+  });
+
+  it("is a refusal, with nothing sent, when a file expired or changed", async () => {
+    for (const code of ["GMAIL_ATTACHMENT_EXPIRED", "GMAIL_ATTACHMENT_CHANGED"]) {
+      pod.mockReset().mockResolvedValueOnce(Response.json({ detail: { code } }, { status: 409 }));
+      await expect(send({ attachments: [file()] })).rejects.toThrow("Remove it, attach it again and send. Nothing was sent.");
+    }
+    pod.mockReset().mockResolvedValueOnce(prepared({ attachments: [file()] })).mockResolvedValueOnce(Response.json({ detail: { code: "GMAIL_ATTACHMENT_EXPIRED" } }, { status: 409 }));
+    await expect(send({ attachments: [file()] })).rejects.toBeInstanceOf(SendRefused);
+  });
+
+  it("asks the pod to count a sent email only when it carries the same files", async () => {
+    pod.mockResolvedValueOnce(Response.json({ state: "not_found" }));
+    await MailFollowupsService.reconcileSend(box, { source: sid("m"), body: draft.body, since: 1_800_000_000, files: [{ name: "Plan.pdf", size: 18 }] }, new AbortController().signal);
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body)).files).toEqual([{ name: "Plan.pdf", size: 18 }]);
+    pod.mockReset().mockResolvedValueOnce(Response.json({ state: "not_found" }));
+    await MailFollowupsService.reconcileSend(box, { source: sid("m"), body: draft.body, since: 1_800_000_000 }, new AbortController().signal);
+    expect(JSON.parse(String(pod.mock.calls[0]![1]!.body))).not.toHaveProperty("files");
+  });
+
+  it("lets go of removed files quietly", async () => {
+    pod.mockResolvedValueOnce(Response.json({ discarded: 1 }));
+    await MailFollowupsService.discardAttachments([file().id]);
+    expect(pod.mock.calls[0]![0]).toBe("actions/gmail/attachments/discard");
+    pod.mockReset().mockRejectedValueOnce(new Error("offline"));
+    await expect(MailFollowupsService.discardAttachments([file().id])).resolves.toBeUndefined();
+    pod.mockReset();
+    await MailFollowupsService.discardAttachments([]);
+    expect(pod).not.toHaveBeenCalled();
+  });
+});

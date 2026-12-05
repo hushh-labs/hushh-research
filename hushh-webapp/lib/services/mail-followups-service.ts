@@ -3,7 +3,10 @@ import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { z } from "zod";
 import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
 import { ApiService } from "./api-service";
+import { fileToBase64 } from "@/lib/mail/mail-attachments";
 import {
+  attachmentSchema,
+  type MailAttachment,
   evidenceSchema,
   followupSchema,
   mailboxSchema,
@@ -45,8 +48,35 @@ const SEND_REFUSALS: Readonly<Record<string, string>> = {
   MAIL_SOURCE_CHANGED: "This email changed. Open the follow-up again.",
   GMAIL_DELIVERY_INVALID: "Review the recipients and try again.",
   GMAIL_DELIVERY_REFUSED: "Gmail did not accept this reply. Review it and try again.",
+  GMAIL_ATTACHMENT_EXPIRED: "An attachment is no longer available. Remove it, attach it again and send. Nothing was sent.",
+  GMAIL_ATTACHMENT_CHANGED: "An attachment is no longer available. Remove it, attach it again and send. Nothing was sent.",
+  GMAIL_ATTACHMENT_TOO_LARGE: "The attachments are too large to send. Remove one and try again. Nothing was sent.",
+  GMAIL_ATTACHMENT_TOO_MANY: "There are too many attachments. Remove one and try again. Nothing was sent.",
+  GMAIL_ATTACHMENT_INVALID: "Review the attachments and try again. Nothing was sent.",
 };
+/** Why a file was not attached, in the owner's words. Nothing was kept. */
+const ATTACH_REFUSALS: Readonly<Record<string, string>> = {
+  GMAIL_ATTACHMENT_TOO_LARGE: "This file is too large to attach.",
+  GMAIL_ATTACHMENT_TYPE_REFUSED: "Gmail does not accept this type of file.",
+  GMAIL_ATTACHMENT_EMPTY: "This file is empty.",
+  GMAIL_ATTACHMENT_STORE_FULL: "Too many files are waiting to be sent. Send or remove some, then try again.",
+  GMAIL_ATTACHMENT_INVALID: "This file could not be attached.",
+};
+const ATTACH_FAILED = "This file could not be attached. Try again.";
+const ATTACH_OLDER_POD = "Attachments are not available on your private agent yet. Nothing was attached.";
 const NOT_SENT = "This reply could not be sent. Nothing was sent. Try again.";
+
+/** The prepared review lists exactly the files that were reviewed: same ids, digests, sizes and names. */
+function sameFiles(prepared: unknown, reviewed: readonly MailAttachment[]): boolean {
+  const list = Array.isArray(prepared) ? prepared : [];
+  return (
+    list.length === reviewed.length &&
+    reviewed.every((file, index) => {
+      const item = list[index];
+      return item && item.id === file.id && item.sha256 === file.sha256 && item.size === file.size && item.name === file.name;
+    })
+  );
+}
 
 /** The pod answered that it does not know a field this build sent: it is an older revision. */
 class OlderPodRefusedRequest extends Error {}
@@ -327,12 +357,53 @@ function mailFollowupsClient() {
      * the prepared message must match what was reviewed or nothing is confirmed. Resolves only once
      * Gmail has confirmed the send.
      */
+    /**
+     * Hands one chosen file to the owner's own pod to hold until the reply goes out. The pod keeps
+     * it in memory only; what comes back names it by digest. An agent that does not know the door is
+     * said to be too old for attachments, and nothing is kept anywhere else.
+     */
+    attach: async (file: File, signal: AbortSignal): Promise<MailAttachment> => {
+      const content = await fileToBase64(file);
+      signal.throwIfAborted();
+      let response: Response;
+      try {
+        response = await ApiService.ownerPodRequest("actions/gmail/attachments", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify({ name: file.name, mime: file.type || "", content }),
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        throw new Error(ATTACH_FAILED);
+      }
+      if (!response.ok) {
+        if (response.status === 404 || response.status === 405) throw new Error(ATTACH_OLDER_POD);
+        const code = (await response.json().catch(() => null))?.detail?.code;
+        throw new Error(ATTACH_REFUSALS[String(code)] ?? ATTACH_FAILED);
+      }
+      const held = attachmentSchema.safeParse((await response.json().catch(() => null))?.attachment);
+      if (!held.success) throw new Error(ATTACH_FAILED);
+      return held.data;
+    },
+    /** Lets the pod drop files the owner removed. Best effort: they also expire on their own. */
+    discardAttachments: async (ids: string[]): Promise<void> => {
+      if (!ids.length) return;
+      try {
+        await ApiService.ownerPodRequest("actions/gmail/attachments/discard", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: ids.slice(0, 10) }),
+        });
+      } catch { /* The files expire by themselves. */ }
+    },
     sendReply: async (
       box: FollowupMailbox,
       input: { source: string; draft: NonNullable<MailFollowup["draft"]> },
       signal: AbortSignal,
     ): Promise<{ proposalId: string; source: string | null }> => {
       const { draft } = input;
+      const files = draft.attachments ?? [];
       const prepared = await ApiService.ownerPodRequest("actions/gmail/proposals", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -343,6 +414,7 @@ function mailFollowupsClient() {
             body: draft.body,
             ...(draft.cc?.length ? { cc: draft.cc } : {}),
             ...(draft.bcc?.length ? { bcc: draft.bcc } : {}),
+            ...(files.length ? { attachments: files.map(({ id, sha256, size }) => ({ id, sha256, size })) } : {}),
           },
           reply: {
             account: box.account,
@@ -368,7 +440,8 @@ function mailFollowupsClient() {
         !same(list(preview.to), [draft.to.toLowerCase()]) ||
         !same(list(preview.cc), (draft.cc ?? []).map((a) => a.toLowerCase())) ||
         !same(list(preview.bcc), (draft.bcc ?? []).map((a) => a.toLowerCase())) ||
-        preview.body !== draft.body
+        preview.body !== draft.body ||
+        !sameFiles(preview.attachments, files)
       ) throw new SendRefused("The prepared reply differs from what you reviewed. Review it and try again.");
       if (preview.subject !== draft.subject)
         throw new SendRefused("The subject follows the conversation and cannot be changed here.");
@@ -394,10 +467,20 @@ function mailFollowupsClient() {
       return { proposalId, source: sealed };
     },
     /** Did a reply with these words go out after `since`? Reads the owner's own sent mail; never sends. */
-    reconcileSend: (box: FollowupMailbox, input: { source: string; body: string; since: number }, signal: AbortSignal) =>
+    reconcileSend: (
+      box: FollowupMailbox,
+      input: { source: string; body: string; since: number; files?: { name: string; size: number }[] },
+      signal: AbortSignal,
+    ) =>
       read(
         "reconcile",
-        { ...selection(box), source: input.source, body: input.body, since: input.since },
+        {
+          ...selection(box),
+          source: input.source,
+          body: input.body,
+          since: input.since,
+          ...(input.files?.length ? { files: input.files } : {}),
+        },
         z.object({ state: z.enum(["sent", "not_found"]), source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/).optional() }),
         signal,
       ),
