@@ -503,6 +503,17 @@ _BRIEF_QUOTE: dict[str, Any] = {
     "required": ["ref", "quote"],
 }
 
+# How much a conversation matters to the owner, as the model reads it from the whole conversation and
+# the context around it. The reason is plain words the service checks; code orders the list from it.
+_BRIEF_PRIORITY: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "level": {"type": "STRING", "enum": ["urgent", "important", "routine", "low"]},
+        "why": _NS,
+    },
+    "required": ["level", "why"],
+}
+
 EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
     "type": "OBJECT",
     "properties": {
@@ -532,6 +543,7 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     },
                     "term": _NS,
                     "draft": _NS,
+                    "priority": _BRIEF_PRIORITY,
                     "status": {"type": "STRING", "enum": ["open", "resolved"]},
                     "resolution": {
                         "type": "OBJECT",
@@ -550,6 +562,7 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "due",
                     "term",
                     "draft",
+                    "priority",
                     "status",
                     "resolution",
                 ],
@@ -588,8 +601,10 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                         "required": ["ref", "quote"],
                     },
                     "after": _BRIEF_QUOTE,
+                    "also": {"type": "ARRAY", "items": _BRIEF_QUOTE},
                     "action": {"type": "STRING", "enum": ["thank", "none"]},
                     "draft": _NS,
+                    "priority": _BRIEF_PRIORITY,
                 },
                 "required": [
                     "kind",
@@ -598,8 +613,10 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "line",
                     "before",
                     "after",
+                    "also",
                     "action",
                     "draft",
+                    "priority",
                 ],
             },
         },
