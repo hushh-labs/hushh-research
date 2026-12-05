@@ -165,10 +165,18 @@ async function resolveRemotePodLiveReadiness(
     return null;
   }
   try {
-    const response = await apiService.ownerPodRequest("live/readiness", {
+    let response = await apiService.ownerPodRequest("live/readiness", {
       method: "GET",
       headers: { Accept: "application/json" },
     });
+    // Retry once on transient cold-wake gateway responses while a sleeping pod boots.
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 1200));
+      response = await apiService.ownerPodRequest("live/readiness", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+      });
+    }
     if (!response.ok) return null;
     const body = (await response.json()) as {
       enabled?: unknown;

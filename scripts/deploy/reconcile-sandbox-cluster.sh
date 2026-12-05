@@ -696,6 +696,10 @@ spec:
               value: "1"
             - name: HUSSH_SANDBOX_PROFILE
               value: virgin_pool_v1
+            - name: VERTEX_LIVE_MODEL_ID
+              value: "${SANDBOX_VERTEX_LIVE_MODEL_ID:-gemini-live-2.5-flash-native-audio}"
+            - name: VERTEX_LIVE_LOCATION
+              value: "${SANDBOX_VERTEX_LIVE_LOCATION:-us-central1}"
             - name: TMPDIR
               value: /run/hussh-tmp
             - name: HTTP_PROXY
