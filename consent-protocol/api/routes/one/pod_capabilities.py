@@ -53,8 +53,12 @@ def _capability(reason: str) -> dict[str, Any]:
 
 
 def vertex_model_configured() -> bool:
-    """A Vertex project rendered for this pod (every Google Cloud pod has one)."""
-    return bool(_env("GENAI_GOOGLE_CLOUD_PROJECT") or _env("GOOGLE_CLOUD_PROJECT"))
+    """A Vertex project rendered for this pod (direct GCP or Sentinel model gateway)."""
+    if _env("GENAI_GOOGLE_CLOUD_PROJECT") or _env("GOOGLE_CLOUD_PROJECT"):
+        return True
+    from hushh_mcp.runtime_settings import pod_sentinel_model_enabled  # noqa: PLC0415
+
+    return bool(pod_sentinel_model_enabled())
 
 
 def voice_hosting_allowed() -> bool:

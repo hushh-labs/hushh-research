@@ -106,6 +106,14 @@ def test_all_morphy_one_builders_emit_valid_v1_surfaces() -> None:
     assert "monthly_toggle" not in release_components
     assert "institutionBadge" not in release_components["doc_tile"]
 
+    # Every sibling button inside every ActionRow keeps uniform density for visual symmetry.
+    for message in surfaces:
+        for comp in message["createSurface"]["components"]:
+            if comp.get("component") == "ActionRow":
+                densities = {a.get("density", "default") for a in comp.get("actions", [])}
+                assert len(densities) <= 1, f"Asymmetric ActionRow densities: {densities}"
+                assert densities <= {"default"}
+
 
 def test_validate_surface_message_fails_closed_on_unknown_catalog_or_component() -> None:
     with pytest.raises(ValueError, match="catalogId"):

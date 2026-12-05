@@ -36,7 +36,7 @@ def test_flag_on_uses_profile_model_when_no_local_override(monkeypatch):
     monkeypatch.setenv(ONE_VOICE_LIVE_ENABLED_ENV, "true")
     monkeypatch.delenv(VERTEX_LIVE_MODEL_ID_ENV, raising=False)
     monkeypatch.setenv(VERTEX_LIVE_LOCATION_ENV, "us-central1")
-    assert OneVoiceLiveConfig.from_environment().model_id == "gemini-live-2.5-flash-native-audio"
+    assert OneVoiceLiveConfig.from_environment().model_id == "gemini-3.8-live"
 
 
 @pytest.mark.parametrize("location", ["global", "us", "eu", "US-CENTRAL1!"])

@@ -245,16 +245,46 @@ def _content_key(content: Any) -> str | None:
     return json.dumps(keys, default=str, sort_keys=True)
 
 
-def _person_key(content: Any) -> str | None:
-    """The key of a message the person sent: user role, no thought and no tool part."""
+def _person_part_keys(content: Any) -> list[list[Any]] | None:
+    """Normalized part keys for a message the person sent (user role, no thought/tool parts)."""
     if getattr(content, "role", None) != "user":
         return None
-    for part in getattr(content, "parts", None) or []:
+    parts = getattr(content, "parts", None) or []
+    if not parts:
+        return None
+    for part in parts:
         if getattr(part, "thought", None):
             return None
         if getattr(part, "function_call", None) or getattr(part, "function_response", None):
             return None
-    return _content_key(content)
+    keys = [_part_key(part) for part in parts]
+    if not any(any(value not in (None, False) for value in key) for key in keys):
+        return None
+    return keys
+
+
+def _person_key(content: Any) -> str | None:
+    """The key of a message the person sent: user role, no thought and no tool part."""
+    keys = _person_part_keys(content)
+    if keys is None:
+        return None
+    return json.dumps(keys, default=str, sort_keys=True)
+
+
+def _person_parts_match(request_keys: list[list[Any]], stored_keys: list[list[Any]]) -> bool:
+    """Match an owner user message exactly or with server-appended trailing parts.
+
+    Before-model plugins such as ``PodMultimodalAttachmentPlugin`` append inline
+    attachment bytes/manifests onto the active ``user`` message after ADK loads
+    the sealed event. Prefix matching preserves alignment with the owner's sealed
+    turn so fail-closed consent redaction never wipes out the current prompt or
+    attached files while still rejecting spoofed/empty messages and agent turns.
+    """
+    if request_keys == stored_keys:
+        return True
+    if not stored_keys or len(request_keys) <= len(stored_keys):
+        return False
+    return request_keys[: len(stored_keys)] == stored_keys
 
 
 def _has_function_parts(content: Any, field: str) -> bool:
@@ -334,22 +364,31 @@ def _align_turns(contents: list[Any], events: list[Any]) -> tuple[list[str | Non
     content before the first aligned message has no known turn (``None``).
     """
     person_events = [
-        (str(getattr(event, "invocation_id", "") or ""), key)
+        (str(getattr(event, "invocation_id", "") or ""), keys)
         for event in events
         if getattr(event, "author", "") == "user"
-        and (key := _person_key(getattr(event, "content", None)))
+        and (keys := _person_part_keys(getattr(event, "content", None))) is not None
     ]
     turns: list[str | None] = []
     person: set[int] = set()
     cursor = 0
     current: str | None = None
     for index, content in enumerate(contents):
-        key = _person_key(content)
-        if key is not None:
+        keys = _person_part_keys(content)
+        if keys is not None and not _has_shared_fence(content):
             match = next(
-                (at for at in range(cursor, len(person_events)) if person_events[at][1] == key),
+                (at for at in range(cursor, len(person_events)) if person_events[at][1] == keys),
                 None,
             )
+            if match is None:
+                match = next(
+                    (
+                        at
+                        for at in range(cursor, len(person_events))
+                        if _person_parts_match(keys, person_events[at][1])
+                    ),
+                    None,
+                )
             if match is not None:
                 current = person_events[match][0]
                 cursor = match + 1

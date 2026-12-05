@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import { TopBarRouteAccessoryHost } from "./top-bar-route-accessory";
+import { TopBarRouteExtensionHost } from "./top-bar-route-extension";
 import { visitFeedSearchRoute } from "@/lib/feed/feed-search-memory";
 import { OnboardingRouteActions } from "@/components/onboarding/onboarding-route-actions";
 import { useNativePresentationRegions } from "@/lib/capacitor/native-presentation-regions";
@@ -1014,6 +1015,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       >
         <div
           aria-hidden
+          data-testid="top-app-shell-mask-frame"
           className="pointer-events-none absolute inset-x-0 top-0 overflow-visible"
           style={{
             height:
@@ -1300,6 +1302,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
               <TopShellTabs tabSet={model.tabs} />
             </div>
           ) : null}
+          <TopBarRouteExtensionHost />
         </div>
       </div>
       <span

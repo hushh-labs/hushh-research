@@ -54,6 +54,7 @@ import {
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary";
+import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import { useRotatingWakeMessage } from "@/components/app-ui/boot-surface";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
@@ -224,9 +225,12 @@ import {
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
+  SIDE_PANE_CLOSE_EVENT,
+  type SidePaneCloseDetail,
   isDuplicateSidePaneClick,
   isPrimarySidePanePointerDown,
   nowSidePaneTimestamp,
+  requestOtherSidePanesClose,
 } from "@/components/app-ui/side-pane-surface";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { loadPkmAgentLabContext } from "@/lib/profile/pkm-agent-lab-capture";
@@ -1578,9 +1582,23 @@ export function AgentChatWorkspace({
       { open: isHistoryDrawerOpen, mode: drawerMode },
       { type: "set-open", open },
     );
+    if (next.open) {
+      requestOtherSidePanesClose("left");
+    }
     setIsHistoryDrawerOpen(next.open);
     setDrawerMode(next.mode);
   }, [drawerMode, isHistoryDrawerOpen]);
+  useEffect(() => {
+    const handleOtherSidePaneOpening = (event: Event) => {
+      const detail = (event as CustomEvent<SidePaneCloseDetail>).detail;
+      if (detail?.openingSide !== "right") return;
+      setIsHistoryDrawerOpen(false);
+    };
+    window.addEventListener(SIDE_PANE_CLOSE_EVENT, handleOtherSidePaneOpening);
+    return () => {
+      window.removeEventListener(SIDE_PANE_CLOSE_EVENT, handleOtherSidePaneOpening);
+    };
+  }, []);
   // Chat cards and History's footer use Profile's connector destination
   // without replacing the Chat workspace or its draft.
   const calendarChatRecoveryRef = useRef<() => void>(() => undefined);
@@ -1814,6 +1832,8 @@ export function AgentChatWorkspace({
   const planningCredentials = useMemo(() => applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
     ? { userId: applicationOwnerId, vaultKey, vaultOwnerToken } : null,
   [applicationOwnerId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
+  const [appSettings] = useSettings();
+  const showAgentTrace = appSettings?.showAgentTrace === true;
   const [pendingAppAction, setPendingAppAction] = useState<{
     anchorMessageId?: string;
     event: AgentChatToolEvent;
@@ -4462,13 +4482,17 @@ export function AgentChatWorkspace({
           vaultOwnerToken: token,
           requestIds: [normalizedRequestId],
         });
-        if (cancelled) return;
+        if (cancelled) {
+          inlineConsentRequestIdsRef.current.delete(normalizedRequestId);
+          return;
+        }
         const item = result.items
           .map(pendingConsentLookupItemToCardItem)
           .find((candidate): candidate is SpecialistPendingConsentRequestItem =>
             Boolean(candidate),
           );
         if (!item) {
+          inlineConsentRequestIdsRef.current.delete(normalizedRequestId);
           return;
         }
 
@@ -10799,7 +10823,7 @@ export function AgentChatWorkspace({
           {timeSeparators.has(message.id) ? (
             <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
           ) : null}
-          <AgentBubble message={message} animateEntrance={!initialMessageIds.has(message.id)} />
+          <AgentBubble message={message} animateEntrance={!initialMessageIds.has(message.id)} showAgentTrace={showAgentTrace} />
         </>
       )}
       onConnect={(action, trigger) => {
@@ -11269,6 +11293,9 @@ export function AgentChatWorkspace({
       { open: isHistoryDrawerOpen, mode: drawerMode },
       { type: "toggle-chats" },
     );
+    if (next.open) {
+      requestOtherSidePanesClose("left");
+    }
     setIsHistoryDrawerOpen(next.open);
     setDrawerMode(next.mode);
     if (next.open && !isPuppySurface) {
@@ -12279,7 +12306,10 @@ export function AgentChatWorkspace({
           presentationKey={`${pathname}:${renderedWorkspaceOwnerId}:${agentSurface}:${isVaultUnlocked}`}
           gestureSurfaceRef={transcriptRef}
           gestureEnabled={isCanonicalChatActive && hasChatAccess && !isPuppySurface}
-          onGestureOpen={() => { historyPrefersNativeFocus.current = true; toggleHistoryDrawer(); }}
+          onGestureOpen={() => {
+            historyPrefersNativeFocus.current = true;
+            handleHistoryDrawerOpenChange(true);
+          }}
           triggerRef={historyDrawerTriggerRef}
           fallbackFocusRef={historyDrawerFallbackRef}
           onRestoreHistoryFocus={restoreHistoryFocus}
@@ -12533,6 +12563,8 @@ export function AgentChatWorkspace({
                 onFocus={requestProfilePanePrewarm}
                 onPointerDown={(event) => {
                   if (!isPrimarySidePanePointerDown(event)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
                   profileTriggerPointerDownAtRef.current = nowSidePaneTimestamp();
                   appHaptic("light");
                   requestProfilePaneOpen("tap", event.currentTarget);
@@ -12951,6 +12983,7 @@ export function AgentChatWorkspace({
                     <AgentBubble
                       message={message}
                       animateEntrance={!initialMessageIds.has(message.id)}
+                      showAgentTrace={showAgentTrace}
                       pendingPhase={
                         message.status === "streaming"
                           ? isTurnWaking || chatWake.isWaking || slowNoticeState === "waking"
@@ -14342,6 +14375,7 @@ export function AgentChatWorkspace({
                   <AgentBubble
                     message={message}
                     animateEntrance={!initialMessageIds.has(message.id)}
+                    showAgentTrace={showAgentTrace}
                     onOpenConnections={openConnectorSurface}
                     onRefreshClient={handleRefreshClient}
                     activeConnectorActionId={null}

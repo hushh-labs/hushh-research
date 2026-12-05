@@ -653,6 +653,50 @@ describe("AgentTurnStreamPanel", () => {
     expect(screen.getByText("Needs Google Calendar access.")).toBeInTheDocument();
   });
 
+  it("hides completed activity trace when showAgentTrace is false, keeping live shimmer and error rows", () => {
+    const doneStep: AgentVisibleStreamEvent = {
+      id: "step-done",
+      label: "Connections",
+      message: "9 connections found.",
+      toolBadge: "list_my_connections",
+      status: "done",
+      createdAtMs: 1_000,
+      durationMs: 420,
+    };
+    const { rerender } = render(
+      <AgentTurnStreamPanel
+        showAgentTrace={false}
+        streamEvents={[doneStep]}
+        responseText="Here are your connections."
+        isStreaming={false}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Used 1 tool/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Here are your connections.")).toBeInTheDocument();
+
+    rerender(
+      <AgentTurnStreamPanel
+        showAgentTrace={false}
+        streamEvents={[{ ...doneStep, status: "running", message: "Checking connections." }]}
+        responseText=""
+        isStreaming
+      />,
+    );
+    expect(screen.getByTestId("quiet-inline-tool-status")).toHaveTextContent(
+      /Connections · Checking connections\./i,
+    );
+
+    rerender(
+      <AgentTurnStreamPanel
+        showAgentTrace={false}
+        streamEvents={[{ ...doneStep, status: "error", message: "Could not load connections." }]}
+        responseText="Something went wrong."
+        isStreaming={false}
+      />,
+    );
+    expect(screen.getByText("Could not load connections.")).toBeInTheDocument();
+  });
+
   it("renders validated AG-UI scope discovery as a Morphy information surface", async () => {
     render(
       <AgentTurnStreamPanel

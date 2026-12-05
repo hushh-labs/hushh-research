@@ -929,7 +929,7 @@ async def test_scoped_voice_probe_requires_the_parth_project_to_connect(
     assert report["one_voice_project"] == "hushh-pda-uat"
     assert report["one_voice_probe_ok"] is connects
     assert report["ok"] is connects
-    assert seen and seen[0]["model"] == "gemini-live-2.5-flash-native-audio"
+    assert seen and seen[0]["model"] == "gemini-3.8-live"
 
 
 def test_scoped_vertex_diagnostic_reads_are_bounded_and_close_output(monkeypatch):

@@ -229,10 +229,40 @@ def wrap_plaid_posture_text(raw: str, *, max_chars: int = PLAID_POSTURE_MAX_CHAR
     return f"{prefix}{body[:budget].rstrip()}{suffix}"
 
 
-def plaid_posture_instruction(raw_posture_ref: Any, *, tools_available: bool) -> str:
+PLAID_TOOLS_STATIC_RULE = (
+    "\n\nPLAID CONNECTOR EXECUTION IN CHAT (signed-in owner's OWN banks ONLY):\n"
+    "- CRITICAL PERSON BOUNDARY: `sync_plaid_connector` and `read_plaid_mirror` read ONLY "
+    "the signed-in owner's own Plaid bank connection. When the user asks about ANOTHER "
+    "named person's accounts, balances, or financial data (e.g., 'fetch latest accounts "
+    "from Kushal'), NEVER call `sync_plaid_connector` or `read_plaid_mirror`; always use "
+    "`list_information_shared_with_me` or `propose_information_request` instead.\n"
+    "- When the signed-in owner asks to fetch, pull, refresh, or sync live financial "
+    "information from their own Plaid / linked banks, call `sync_plaid_connector` "
+    "(omit `institution_filter` to sync all linked institutions in one call). It executes "
+    "the live sync in their unlocked browser, updates all 5 mirrors and active shares, and "
+    "returns the fresh snapshot in this same turn.\n"
+    "- When the signed-in owner asks for their own itemized accounts, checking/savings "
+    "balances, credit cards, loans, brokerage/IRA/401k holdings, or recurring bills beyond "
+    "the headline totals, call `read_plaid_mirror` (`mirror` in `'all'`, `'summary'`, "
+    "`'accounts'`, `'liabilities'`, `'portfolio'`, `'cashflow'`).\n"
+    "- Call `manage_connector(provider='plaid', operation='connect' | 'add_account')` ONLY "
+    "when no bank is linked yet for the owner or they ask to link/add another bank.\n"
+    "- Do NOT call `list_app_actions`, do NOT redirect bank/Plaid questions to Profile > Net "
+    "Worth Score, and do NOT delegate owner balance-sheet or Plaid questions to `finance` "
+    "(reserve `finance` strictly for public-market stock/ticker equity analysis)."
+)
+
+
+def plaid_posture_instruction(
+    raw_posture_ref: Any,
+    *,
+    tools_available: bool,
+    include_static_tool_rule: bool = True,
+) -> str:
     posture_text = resolve_request_secret(raw_posture_ref, preserve_whitespace=True)
     has_posture = isinstance(posture_text, str) and bool(posture_text.strip())
-    if not has_posture and not tools_available:
+    emit_tool_rule = tools_available and include_static_tool_rule
+    if not has_posture and not emit_tool_rule:
         return ""
 
     blocks: list[str] = []
@@ -246,29 +276,8 @@ def plaid_posture_instruction(raw_posture_ref: Any, *, tools_available: bool) ->
             "recurring-bill totals directly from it in one pass. Never claim no bank or portfolio "
             "holdings are imported when this posture shows linked institutions or balances."
         )
-    if tools_available:
-        blocks.append(
-            "\n\nPLAID CONNECTOR EXECUTION IN CHAT (signed-in owner's OWN banks ONLY):\n"
-            "- CRITICAL PERSON BOUNDARY: `sync_plaid_connector` and `read_plaid_mirror` read ONLY "
-            "the signed-in owner's own Plaid bank connection. When the user asks about ANOTHER "
-            "named person's accounts, balances, or financial data (e.g., 'fetch latest accounts "
-            "from Kushal'), NEVER call `sync_plaid_connector` or `read_plaid_mirror`; always use "
-            "`list_information_shared_with_me` or `propose_information_request` instead.\n"
-            "- When the signed-in owner asks to fetch, pull, refresh, or sync live financial "
-            "information from their own Plaid / linked banks, call `sync_plaid_connector` "
-            "(omit `institution_filter` to sync all linked institutions in one call). It executes "
-            "the live sync in their unlocked browser, updates all 5 mirrors and active shares, and "
-            "returns the fresh snapshot in this same turn.\n"
-            "- When the signed-in owner asks for their own itemized accounts, checking/savings "
-            "balances, credit cards, loans, brokerage/IRA/401k holdings, or recurring bills beyond "
-            "the headline totals, call `read_plaid_mirror` (`mirror` in `'all'`, `'summary'`, "
-            "`'accounts'`, `'liabilities'`, `'portfolio'`, `'cashflow'`).\n"
-            "- Call `manage_connector(provider='plaid', operation='connect' | 'add_account')` ONLY "
-            "when no bank is linked yet for the owner or they ask to link/add another bank.\n"
-            "- Do NOT call `list_app_actions`, do NOT redirect bank/Plaid questions to Profile > Net "
-            "Worth Score, and do NOT delegate owner balance-sheet or Plaid questions to `finance` "
-            "(reserve `finance` strictly for public-market stock/ticker equity analysis)."
-        )
+    if emit_tool_rule:
+        blocks.append(PLAID_TOOLS_STATIC_RULE)
     return "".join(blocks)
 
 

@@ -82,7 +82,7 @@ export function resolveTopShellGeometryStyle(params: {
       "calc(var(--top-shell-visual-height) - var(--top-chrome-collapse-px, 0px))",
     "--top-shell-mask-tabs-gap": "0px",
     "--top-shell-mask-solid-height":
-      "calc(var(--top-shell-reserved-height) - var(--top-shell-mask-tabs-gap) - var(--top-chrome-collapse-px, 0px))",
+      "calc(var(--top-shell-reserved-height) + var(--top-shell-extension-h, 0px) - var(--top-shell-mask-tabs-gap) - var(--top-chrome-collapse-px, 0px))",
     "--top-shell-mask-visible-height":
       "calc(var(--top-shell-mask-solid-height) + var(--top-fade-active))",
     "--top-shell-h": "var(--top-shell-reserved-height)",

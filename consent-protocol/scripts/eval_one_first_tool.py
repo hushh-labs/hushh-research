@@ -220,9 +220,13 @@ def _canonical_roster() -> list[Any]:
         model="eval-first-tool-dummy-model", allow_workspace_tools=True
     )
     from hushh_mcp.one_adk.receipt_client_tools import RECEIPT_TOOL_NAMES
+    from hushh_mcp.one_adk.workspace_toolsets import WorkspaceDomainToolset
 
     roster: list[Any] = []
     for entry in agent.tools:
+        if isinstance(entry, WorkspaceDomainToolset):
+            roster.extend(entry.declared_tools)
+            continue
         if isinstance(entry, BaseToolset):
             # Connector toolsets resolve their tools per turn against the
             # authenticated owner's connections; they have no static

@@ -820,12 +820,17 @@ def test_typed_chat_reply_ref_succeeds_even_when_voice_reply_switch_is_off(monke
 
 
 def test_reveal_ephemeral_and_schedule_routes_enforce_owner_and_single_consume():
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     from hushh_mcp.services.gmail_sensitive_content import (
         clear_ephemeral_store_for_tests,
         redact_sensitive_mail_items,
     )
+
+    future_utc = (datetime.now(timezone.utc) + timedelta(days=7)).replace(
+        hour=3, minute=30, second=0, microsecond=0
+    )
+    future_ist_iso = f"{future_utc.date().isoformat()}T09:00:00"
 
     clear_ephemeral_store_for_tests()
     _, exp, _ = redact_sensitive_mail_items(
@@ -852,7 +857,7 @@ def test_reveal_ephemeral_and_schedule_routes_enforce_owner_and_single_consume()
         return_value={
             "action_id": "sched-1",
             "state": "scheduled",
-            "send_at": datetime(2026, 12, 5, 3, 30, tzinfo=timezone.utc),
+            "send_at": future_utc,
             "created": True,
         }
     )
@@ -862,7 +867,7 @@ def test_reveal_ephemeral_and_schedule_routes_enforce_owner_and_single_consume()
                 "action_id": "sched-1",
                 "recipient_display": "ext@example.com",
                 "subject": "Reminder",
-                "send_at": datetime(2026, 12, 5, 3, 30, tzinfo=timezone.utc),
+                "send_at": future_utc,
                 "created_at": datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc),
             }
         ]
@@ -880,7 +885,7 @@ def test_reveal_ephemeral_and_schedule_routes_enforce_owner_and_single_consume()
             json={
                 **_envelope(),
                 "to": "ext@example.com",
-                "send_at": "2026-12-05T09:00:00",
+                "send_at": future_ist_iso,
                 "timezone": "Asia/Kolkata",
             },
         )
