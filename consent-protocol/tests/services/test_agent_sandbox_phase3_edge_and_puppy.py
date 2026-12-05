@@ -81,6 +81,7 @@ def _clean_pod_env() -> Generator[None, None, None]:
         "ONE_PRIVATE_MEETING_FILES_ENABLED",
         "HUSHH_DEPLOY_ENV",
         "POD_AGENT_MEMORY_ENABLED",
+        "POD_LOCAL_PKM_ENABLED",
         "POD_DIRECTIVE_TRANSPORT_ENABLED",
         "HUSSH_POD_BROWSER_ENABLED",
         "POD_DATA_DOOR_ENABLED",
