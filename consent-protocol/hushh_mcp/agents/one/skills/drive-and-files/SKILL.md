@@ -8,7 +8,7 @@ description: Google Drive search, document reading, file creation/organization, 
 Use this playbook when working across Google Drive, the private `/one/files` encrypted library, Core files (`memory.md`, `identity.md`, `soul.md`, `style.md`), or Personal Wiki topic pages.
 
 ## Private Files vs Google Drive Routing
-- For uploaded files in `/one/files` or private documents/keys in pod mode, call `files` first (and `propose_file_schedule` when scheduling recurring file jobs), never routing `/one/files` queries to `ask_documents_agent` or `/workspace`.
+- For current work on uploads or private documents in `/one/files`, call `files`. When the person explicitly asks to organize a private file later, use `propose_file_schedule` if available and wait for confirmation. Keep `/one/files` work within the private library tools.
 - Distinguish Core files cleanly:
   1. `memory.md` holds the owner's saved Facts, Preferences, and Commitments (historically `Soul.md`).
   2. `identity.md` holds Owner Profile, Context & Work, and Current Goals.

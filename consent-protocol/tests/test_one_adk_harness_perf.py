@@ -851,6 +851,30 @@ def test_native_location_review_only_emits_a_valid_proposal_for_an_admitted_turn
     assert encode_native_chat_output(malformed, location_chat_review=True) == b""
 
 
+def test_native_goal_plan_projects_only_valid_review_fields():
+    from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, propose_goal_plan
+
+    proposal = propose_goal_plan("Plan launch", "Agenda approved", ["Draft agenda"])
+
+    def event(result):
+        return Event(
+            author="one",
+            content=genai_types.Content(
+                parts=[
+                    genai_types.Part.from_function_response(name=GOAL_PLAN_TOOL, response=result)
+                ]
+            ),
+        )
+
+    source = event({"result": {**proposal, "taskIds": ["untrusted-id"]}})
+    projected = json.loads(encode_native_chat_output(source)[6:])
+    assert projected["content"]["parts"] == [
+        {"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}}
+    ]
+    assert encode_native_chat_output(event({**proposal, "steps": [""]})) == b""
+    assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
+
+
 @pytest.mark.parametrize("location_chat_review", [False, True])
 def test_native_browser_notice_composes_with_gated_location_and_visual_output(location_chat_review):
     from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, propose_location_action
