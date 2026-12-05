@@ -33,7 +33,7 @@ export async function commitStatementPortfolio(params: {
   fileName?: string;
   beforeEffect?: () => Promise<void>;
   mayPublish?: () => boolean;
-}): Promise<void> {
+}): Promise<string | undefined> {
   const savedAt = new Date().toISOString();
   const portfolio = params.portfolio;
   const accountInfo = asRecord(portfolio.account_info);
@@ -145,4 +145,5 @@ export async function commitStatementPortfolio(params: {
 
   if (params.mayPublish?.() === false) return;
   CacheSyncService.onPortfolioUpserted(params.userId, portfolio as never);
+  return snapshotId;
 }

@@ -1,4 +1,6 @@
 "use client";
+import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
+import { authorizeSelectedPortfolioReview } from "@/lib/finance-sharing/portfolio-review-authorization";
 
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -159,6 +161,7 @@ function OwnerCloudSetupPage({
   const vaultKey = vaultContext?.vaultKey ?? null;
   const vaultOwnerToken = vaultContext?.vaultOwnerToken ?? null;
   const isVaultUnlocked = vaultContext?.isVaultUnlocked ?? false;
+  const { capture: capturePortfolioReviewOwner } = useFinanceShareContext();
   const queueEntryWelcome = useOneConversationSession((state) => state.queueEntryWelcome);
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   const [pendingDirectVaultFinish, setPendingDirectVaultFinish] = useState(false);
@@ -737,6 +740,12 @@ function OwnerCloudSetupPage({
         userId: ownerId,
         vaultKey,
         vaultOwnerToken,
+        onStatementCommitted: (snapshotId) => {
+          const owner = capturePortfolioReviewOwner();
+          if (owner?.userId === ownerId) {
+            void authorizeSelectedPortfolioReview(owner, { kind: "statement", snapshotId }).catch(() => undefined);
+          }
+        },
       });
       notifyGeminiRuntimeConfigurationChanged(ownerId);
       const completion = acknowledgeOneSetupExit({
@@ -780,6 +789,7 @@ function OwnerCloudSetupPage({
     }
   }, [
     ownerCurrent,
+    capturePortfolioReviewOwner,
     ownerId,
     queueEntryWelcome,
     resolveDirectOnboardingHref,
