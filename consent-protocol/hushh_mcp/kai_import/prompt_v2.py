@@ -59,7 +59,7 @@ Rules:
   quantity, price, market_value, cost_basis,
   unrealized_gain_loss, unrealized_gain_loss_pct,
   asset_type, sector, industry, account_id, currency, acquisition_date
-- if unknown, set null (do not invent)
+- omit unknown row fields (do not invent); include every field explicitly printed for the position
 - fill account_id, currency and acquisition_date only when explicitly printed; use an ISO currency code and YYYY-MM-DD for the date
 - do not synthesize ticker from security name
 

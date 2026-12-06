@@ -21,7 +21,11 @@ from .incremental_contracts import (
 from .pdf_pages import PdfPages, PdfPageSplitUnsupported
 from .strict_json import ImportStrictParseError
 from .structured_csv import structured_csv
-from .structured_pdf import MAX_STRUCTURED_PDF_PAGES, MAX_STRUCTURED_PDF_SECONDS, structured_pdf
+from .structured_pdf import (
+    MAX_STRUCTURED_PDF_PAGES,
+    MAX_STRUCTURED_PDF_SECONDS,
+    StructuredPdfReader,
+)
 
 Guard = Callable[[], Awaitable[None]]
 Cancelled = Callable[[], Awaitable[bool]]
@@ -157,13 +161,13 @@ async def _read_structured_pdf(
         return None
     try:
         async with asyncio.timeout(MAX_STRUCTURED_PDF_SECONDS):
-            pages = []
+            reader = StructuredPdfReader()
             for index in range(source.count):
                 await guard()
-                pages.append(await source.page_text(index, layout=True))
-                if not pages[-1].strip():
+                text = await source.page_text(index, layout=True)
+                if not await _thread_call(reader.add_page, index + 1, text):
                     return None
-            return await _thread_call(structured_pdf, pages)
+            return await _thread_call(reader.reconcile)
     except TimeoutError as exc:
         # A cancelled frame may remain on the pipe. Close the worker before any
         # further requests and send the original document to the existing gene.

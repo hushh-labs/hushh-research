@@ -555,8 +555,8 @@ button.interactiveRow::before {
   --foundation-title1-line: var(--type-page-title-line);
 }
 .reviewTable {
-  min-width: 20rem;
-  table-layout: fixed;
+  min-width: 42rem;
+  table-layout: auto;
   font-variant-numeric: tabular-nums;
 }
 .reviewTable th:nth-child(1) { width: 34%; }
@@ -564,9 +564,10 @@ button.interactiveRow::before {
 .reviewTable th:nth-child(3) { width: 20%; }
 .reviewTable th:nth-child(4) { width: 27%; padding-inline-end: calc(max(10px, var(--data-table-cell-px) - 2px) + 52px); }
 .reviewTable :is(th, td) {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
+.reviewTable td:first-child { max-width: 14rem; }
 .reviewTable :is(th, td):not(:first-child) { text-align: end; }
 .reviewTable td[colspan] { text-align: center; }
 @media (max-width: 639px) {

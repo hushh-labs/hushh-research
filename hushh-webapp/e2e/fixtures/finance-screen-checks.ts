@@ -44,6 +44,29 @@ export async function expectMarketMiniCharts(page: Page): Promise<void> {
 export function registerFinanceScreenChecks(
   mount: (page: Page, width?: number) => Promise<void>
 ): void {
+  for (const width of [320, 430, 1024]) {
+    test(`Income and fees fits at ${width}px`, async ({ page }) => {
+      await mount(page, width);
+      const card = page.getByLabel("Income and fees", { exact: true });
+      await expect(card.locator("dd")).toHaveText(["+$694", "+$694", "$0", "+$1,543,200", "+$500"]);
+      expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      if (width < 640) {
+        const rows = await card.locator("dt").evaluateAll(labels => labels.map(label => ({
+          label: label.getBoundingClientRect().toJSON(),
+          amount: label.nextElementSibling!.getBoundingClientRect().toJSON(),
+        })));
+        const heading = (await card.getByText("Income and fees", { exact: true }).boundingBox())!;
+        expect(rows[0].label.left).toBeCloseTo(heading.x);
+        for (const { label, amount } of rows) {
+          expect(label.left).toBeCloseTo(rows[0].label.left);
+          expect(amount.right).toBeCloseTo(rows[0].amount.right);
+          expect(amount.left).toBeGreaterThanOrEqual(label.right);
+          expect(Math.abs(label.top - amount.top)).toBeLessThan(5);
+        }
+      }
+      await card.screenshot({ path: test.info().outputPath(`income-and-fees-${width}.png`) });
+    });
+  }
   for (const width of [360, 393, 430, 1024, 1440]) {
     for (const theme of ["light", "dark"]) {
       test(`Finance complete screens ${width}px ${theme}`, async ({ page }) => {
@@ -219,7 +242,25 @@ export function registerHoldingEntryChecks(mount: (page: Page, width?: number) =
         const container = element.parentElement!;
         return { scrollWidth: container.scrollWidth, clientWidth: container.clientWidth };
       });
-      expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+      if (width < 640) expect(scrollWidth).toBeGreaterThan(clientWidth);
+      else expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+      const cells = row.getByRole("cell");
+      for (const index of [1, 2, 3]) {
+        const lineCounts = await cells.nth(index).evaluate((cell) => {
+          const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+          const counts: number[] = [];
+          while (walker.nextNode()) {
+            if (!walker.currentNode.textContent?.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(walker.currentNode);
+            counts.push(range.getClientRects().length);
+          }
+          return counts;
+        });
+        expect(lineCounts.length).toBeGreaterThan(0);
+        expect(lineCounts.every(count => count === 1)).toBe(true);
+        expect(await cells.nth(index).evaluate(cell => cell.scrollWidth <= cell.clientWidth)).toBe(true);
+      }
 
       await trigger.click();
       const entries = page.getByRole("dialog", { name: "Manage entries" });

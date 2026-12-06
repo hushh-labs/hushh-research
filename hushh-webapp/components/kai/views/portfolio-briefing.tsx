@@ -37,13 +37,14 @@ export function portfolioBriefingFacts(model?: DashboardViewModel, portfolio?: P
   return { largest, leadingSector, cashShare, ringReady };
 }
 
-export function PortfolioBriefing({ review, preferences, model, netDeposits, onOpen, missing }: {
+export function PortfolioBriefing({ review, preferences, model, netDeposits, onOpen, missing, reviewing }: {
   review?: Pick<PortfolioReviewResponse, "takeaway">;
   preferences?: PersonaPreferences;
   model?: DashboardViewModel;
   netDeposits?: number | null;
   onOpen: () => void;
   missing?: string;
+  reviewing?: boolean;
 }) {
   const takeaway = typeof review?.takeaway === "string" ? review.takeaway.trim() : undefined;
   return (
@@ -58,6 +59,7 @@ export function PortfolioBriefing({ review, preferences, model, netDeposits, onO
           </span>
           {preferences ? <FinancePersonaBadge preferences={preferences} /> : null}
         </header>
+        {reviewing && <p role="status" className={styles.description}>Reviewing your portfolio…</p>}
         <PortfolioReviewCarousel takeaway={takeaway} model={model} netDeposits={netDeposits} missing={missing} onOpen={onOpen} />
       </section>
     </SurfaceCard>

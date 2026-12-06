@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
+FINANCE_SHARE_MAX_DURATION_SECONDS = 36_525 * 86_400
+
 
 class StrictObject(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -24,7 +26,7 @@ class FinanceSharePolicy(StrictObject):
     selectionHash: str = Field(pattern=r"^[a-f0-9]{64}$")
     showAmounts: StrictBool = False
     model_processing: ProcessingPermission = Field(default_factory=ProcessingPermission)
-    durationSeconds: StrictInt | None = Field(ge=60, le=604800)
+    durationSeconds: StrictInt | None = Field(ge=60, le=FINANCE_SHARE_MAX_DURATION_SECONDS)
 
     @model_validator(mode="after")
     def validate_selection(self):

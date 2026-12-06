@@ -98,6 +98,8 @@ vi.mock("@/lib/services/owner-pod-endpoint", () => ({
 }));
 
 import { ApiService } from "@/lib/services/api-service";
+import { Kai } from "@/lib/capacitor/kai";
+import { consumeCanonicalKaiStream } from "@/lib/streaming/kai-stream-client";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mockFetch = global.fetch as ReturnType<typeof vi.fn>;
@@ -133,6 +135,19 @@ function json(body: unknown, status = 200) {
 }
 
 describe("ApiService owner-direct pod path", () => {
+  it("exposes a native import resume ending without a terminal event as a recoverable stream interruption", async () => {
+    capacitorMocks.isNativePlatform.mockReturnValue(true);
+    vi.mocked(Kai.addListener).mockResolvedValueOnce({ remove: vi.fn() } as never);
+    vi.mocked(Kai.streamPortfolioImportRun).mockResolvedValueOnce({ success: true } as never);
+    try {
+      const response = await ApiService.streamPortfolioImportRun({
+        runId: "synthetic-run", userId: "uid-owner", vaultOwnerToken: "synthetic-owner", cursor: 4,
+      });
+      await expect(consumeCanonicalKaiStream(response, () => undefined)).rejects.toThrow("Stream ended without terminal event");
+    } finally {
+      capacitorMocks.isNativePlatform.mockReturnValue(false);
+    }
+  });
   it("opens a Shared chat stream for a validated native-only session", async () => {
     vi.useRealTimers();
     capacitorMocks.isNativePlatform.mockReturnValue(true);

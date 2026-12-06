@@ -55,8 +55,21 @@
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 0; }
 .tiles dt { font-size: 12px; line-height: 18px; color: var(--muted-foreground); }
-.tiles dd { margin: 4px 0 0; font-size: 14px; line-height: 21px; font-weight: 550; font-variant-numeric: tabular-nums; }
-.incomeLayout { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr); align-items: center; gap: 16px; }
+.tiles dd { margin: 4px 0 0; font-size: 14px; line-height: 21px; font-weight: 550; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.incomeLayout.incomeLayout { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr); align-items: center; gap: 16px; }
 .incomeLayout .tiles { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); }
 .incomeLayout .tiles > div { border-inline-start: 1px solid var(--border); padding-inline-start: 16px; }
-@media (max-width: 639px) { .incomeLayout { grid-template-columns: 1fr; } .incomeLayout .tiles > div:first-child { border: 0; padding-inline-start: 0; } }
+@media (max-width: 639px) {
+  .incomeLayout.incomeLayout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .incomeLayout .tiles { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .incomeLayout .tiles > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    column-gap: 12px;
+    padding: 8px 0;
+    border-inline-start: 0;
+  }
+  .incomeLayout .tiles > div + div { border-block-start: 1px solid var(--border); }
+  .incomeLayout .tiles dd { margin: 0; text-align: end; }
+}
