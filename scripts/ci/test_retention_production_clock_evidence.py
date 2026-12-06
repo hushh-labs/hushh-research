@@ -1078,40 +1078,45 @@ class DynamicProductionProfileEvidenceTest(unittest.TestCase):
                 case[0].api.assert_not_called()
 
     def test_partitioned_history_refusal_clears_only_no_mutation_custody(self):
-        # Capacity Maintenance 46064638714 stopped in publication admission
-        # without a checkpoint after the history and restoration readers changed.
-        source = "b1d5470f175876aaf349fb43aaecad99dc923150"
-        case, anchor = self._static_refusal(source)
-        owner, _, run, job = case[:4]
-        owner.api.side_effect = None
-        owner.api.return_value = {"total_count": 1, "jobs": [job]}
-        owner.guard_only_preflight_proof.side_effect = (
-            lambda *_: self._qualify_static(case, anchor)
-        )
-        proofs = []
-        self.assertFalse(publication._attempt(
-            owner, base.REPOSITORY, run, 1, "production", proof_lines=proofs,
-        ))
-        self.assertEqual([proof["qualification"] for proof in proofs],
-                         ["no_provider_mutation"])
-        self.assertEqual(proofs[0]["checkout_sha"], run["head_sha"])
-        command = profile_evidence.STATIC_GUARD_PREPARE_COMMANDS[source][5]
-        for changed in ("", command + "; unexpected-provider-command"):
-            with self.subTest(command=changed):
-                drifted = copy.deepcopy(case)
-                drifted[4] = drifted[4].replace(command, changed)
-                try:
-                    proof = self._qualify_static(drifted, anchor)
-                except _UnsafeProfileState:
-                    proof = None
-                self.assertIsNone(proof)
-        # Removing the exact source approval reproduces the original refusal;
-        # another reviewed tuple cannot authorize this changed execution source.
-        with mock.patch.object(profile_evidence, "STATIC_GUARD_SOURCES", tuple(
-            ref for ref in profile_evidence.STATIC_GUARD_SOURCES if ref != source
-        )):
-            with self.assertRaises(_UnsafeProfileState):
-                self._qualify_static(case, anchor)
+        # Capacity Maintenance 46064638714 (b1d5470f17) and 47119855911..47675405527
+        # (1c5e37c2b0, after 9236487d3f) stopped in publication admission without
+        # a checkpoint or provider mutation after reviewed reader updates.
+        for source in (
+            "b1d5470f175876aaf349fb43aaecad99dc923150",
+            "1c5e37c2b0f649e9858b4b59479b274090bcfd33",
+        ):
+            with self.subTest(source=source):
+                case, anchor = self._static_refusal(source)
+                owner, _, run, job = case[:4]
+                owner.api.side_effect = None
+                owner.api.return_value = {"total_count": 1, "jobs": [job]}
+                owner.guard_only_preflight_proof.side_effect = (
+                    lambda *_, _c=case, _a=anchor: self._qualify_static(_c, _a)
+                )
+                proofs = []
+                self.assertFalse(publication._attempt(
+                    owner, base.REPOSITORY, run, 1, "production", proof_lines=proofs,
+                ))
+                self.assertEqual([proof["qualification"] for proof in proofs],
+                                 ["no_provider_mutation"])
+                self.assertEqual(proofs[0]["checkout_sha"], run["head_sha"])
+                command = profile_evidence.STATIC_GUARD_PREPARE_COMMANDS[source][5]
+                for changed in ("", command + "; unexpected-provider-command"):
+                    with self.subTest(command=changed):
+                        drifted = copy.deepcopy(case)
+                        drifted[4] = drifted[4].replace(command, changed)
+                        try:
+                            proof = self._qualify_static(drifted, anchor)
+                        except _UnsafeProfileState:
+                            proof = None
+                        self.assertIsNone(proof)
+                # Removing the exact source approval reproduces the original refusal;
+                # another reviewed tuple cannot authorize this changed execution source.
+                with mock.patch.object(profile_evidence, "STATIC_GUARD_SOURCES", tuple(
+                    ref for ref in profile_evidence.STATIC_GUARD_SOURCES if ref != source
+                )):
+                    with self.assertRaises(_UnsafeProfileState):
+                        self._qualify_static(case, anchor)
 
     def test_static_refusal_rejects_source_and_execution_changes(self):
         for source, mutation in product(profile_evidence.STATIC_GUARD_SOURCES,
