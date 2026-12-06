@@ -43,7 +43,12 @@ export async function saveOneName({
       if (oneNameFromIdentity(domainData) === displayName) return { domainData, summary: {}, unchanged: true };
       if (displayName === null) delete domainData[ONE_NAME_BRANCH];
       else domainData[ONE_NAME_BRANCH] = { display_name: displayName };
-      return { domainData, summary: {}, mergeDecision: { merge_mode: "replace_domain" } };
+      return {
+        domainData,
+        summary: {},
+        scopePath: ONE_NAME_BRANCH,
+        mergeDecision: { merge_mode: "replace_domain" },
+      };
     },
   });
   return result.success;
