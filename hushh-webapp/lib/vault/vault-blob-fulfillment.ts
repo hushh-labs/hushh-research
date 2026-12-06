@@ -15,7 +15,22 @@ import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 
 export const MAX_VAULT_BLOB_BYTES = 12 * 1024 * 1024;
+export const MAX_UNIFIED_VAULT_BLOB_BYTES = 25 * 1024 * 1024;
 export const MAX_VAULT_STATEMENT_PDF_BYTES = MAX_VAULT_BLOB_BYTES;
+
+/** Pre-flight byte size check executed BEFORE reading a File into browser RAM. */
+export function assertVaultBlobSizeWithinLimit(
+  sizeBytes: number,
+  maxBytes: number = MAX_VAULT_BLOB_BYTES,
+): void {
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+    throw new Error("Selected file is empty and cannot be shared.");
+  }
+  if (sizeBytes > maxBytes) {
+    const mb = Math.round(maxBytes / (1024 * 1024));
+    throw new Error(`File exceeds the ${mb} MB encrypted share limit.`);
+  }
+}
 export const PRIVATE_FILES_ROOT_PARENT = "root";
 const MAX_INLINE_PKM_STATEMENT_BLOBS = 3;
 const BASE64_CHUNK_BYTES = 8_192;
@@ -316,16 +331,29 @@ async function readBlobArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
 
 export async function readAndVerifyVaultBlob(
   input: File | Uint8Array,
-  options: { fileName: string; mimeType?: string | null; institution?: string | null },
+  options: {
+    fileName: string;
+    mimeType?: string | null;
+    institution?: string | null;
+    maxBytes?: number;
+    skipBase64?: boolean;
+  },
 ): Promise<VerifiedStatementPdf> {
+  const effectiveMaxBytes =
+    typeof options.maxBytes === "number" && options.maxBytes > 0
+      ? Math.min(options.maxBytes, MAX_UNIFIED_VAULT_BLOB_BYTES)
+      : MAX_VAULT_BLOB_BYTES;
   let blobBytes: Uint8Array<ArrayBuffer>;
   let explicitMime = options.mimeType ?? null;
   if (input instanceof Uint8Array || ArrayBuffer.isView(input)) {
+    assertVaultBlobSizeWithinLimit(input.byteLength, effectiveMaxBytes);
     const view = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
     const copy = new ArrayBuffer(view.byteLength);
     blobBytes = new Uint8Array(copy);
     blobBytes.set(view);
   } else {
+    // Enforce pre-flight limit BEFORE loading bytes into RAM (prevents mobile WebView OOM).
+    assertVaultBlobSizeWithinLimit(input.size, effectiveMaxBytes);
     if (!explicitMime && input.type) explicitMime = input.type;
     const rawBuffer = await readBlobArrayBuffer(input);
     const copy = new ArrayBuffer(rawBuffer.byteLength);
@@ -333,12 +361,7 @@ export async function readAndVerifyVaultBlob(
     blobBytes.set(new Uint8Array(rawBuffer));
   }
 
-  if (blobBytes.byteLength <= 0) {
-    throw new Error("Selected file is empty and cannot be shared.");
-  }
-  if (blobBytes.byteLength > MAX_VAULT_BLOB_BYTES) {
-    throw new Error("File exceeds the 12 MB Vault Blob release limit.");
-  }
+  assertVaultBlobSizeWithinLimit(blobBytes.byteLength, effectiveMaxBytes);
 
   const safeFileName = (options.fileName || "vault-file").trim().slice(0, 180) || "vault-file";
   const mimeType = inferVaultBlobMimeType(safeFileName, explicitMime);
@@ -349,7 +372,7 @@ export async function readAndVerifyVaultBlob(
   const sha256 = await sha256Hex(blobBytes);
   const institution = normalizeInstitutionLabel(options.institution);
   const scopeLabel = buildStatementScopeLabel(institution);
-  const encoded = encodeBytesToBase64(blobBytes);
+  const encoded = options.skipBase64 ? "" : encodeBytesToBase64(blobBytes);
 
   return {
     fileId: `vault_${sha256.slice(0, 24)}`,
@@ -1002,5 +1025,253 @@ export async function verifyDecryptedUnifiedReplyPayload(
     note,
     document: hasAttachment ? verifiedDoc : note ? null : verifiedDoc,
     ownerIdentity: verifiedDoc.ownerIdentity,
+  };
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  return encodeBytesToBase64(bytes)
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/u, "");
+}
+
+function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
+  const padded = value
+    .replaceAll("-", "+")
+    .replaceAll("_", "/")
+    .padEnd(Math.ceil(value.length / 4) * 4, "=");
+  return decodeBase64ToBytes(padded);
+}
+
+export interface EncryptedBinaryObjectPayload {
+  ciphertext: Uint8Array<ArrayBuffer>;
+  dekBase64Url: string;
+  blobIvBase64Url: string;
+}
+
+/**
+ * Encrypt raw binary file bytes under a fresh random 256-bit AES-GCM DEK.
+ * Zero base64 inflation on the ciphertext payload uploaded to object storage.
+ */
+export async function encryptBytesWithFreshDek(
+  plaintext: Uint8Array,
+): Promise<EncryptedBinaryObjectPayload> {
+  if (plaintext.byteLength <= 0) {
+    throw new Error("Cannot encrypt an empty file.");
+  }
+  const dekRaw = new Uint8Array(new ArrayBuffer(32));
+  const iv = new Uint8Array(new ArrayBuffer(12));
+  crypto.getRandomValues(dekRaw);
+  crypto.getRandomValues(iv);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    dekRaw,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"],
+  );
+  const plainCopy = new ArrayBuffer(plaintext.byteLength);
+  new Uint8Array(plainCopy).set(plaintext);
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plainCopy);
+  const ctBuf = new ArrayBuffer(encrypted.byteLength);
+  const ciphertext = new Uint8Array(ctBuf);
+  ciphertext.set(new Uint8Array(encrypted));
+  return {
+    ciphertext,
+    dekBase64Url: bytesToBase64Url(dekRaw),
+    blobIvBase64Url: bytesToBase64Url(iv),
+  };
+}
+
+/** Decrypt raw AES-256-GCM ciphertext bytes in memory using the unwrapped DEK + IV. */
+export async function decryptBytesWithDek(params: {
+  ciphertext: Uint8Array;
+  dekBase64Url: string;
+  blobIvBase64Url: string;
+}): Promise<Uint8Array<ArrayBuffer>> {
+  const dekRaw = base64UrlToBytes(params.dekBase64Url);
+  const iv = base64UrlToBytes(params.blobIvBase64Url);
+  if (dekRaw.byteLength !== 32 || iv.byteLength !== 12) {
+    throw new Error("Invalid file decryption key parameters.");
+  }
+  const key = await crypto.subtle.importKey(
+    "raw",
+    dekRaw,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"],
+  );
+  const ctCopy = new ArrayBuffer(params.ciphertext.byteLength);
+  new Uint8Array(ctCopy).set(params.ciphertext);
+  const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ctCopy);
+  const outBuf = new ArrayBuffer(decrypted.byteLength);
+  const out = new Uint8Array(outBuf);
+  out.set(new Uint8Array(decrypted));
+  return out;
+}
+
+export interface SharedCipherRefEnvelopePayload {
+  version: 2;
+  answerMode: "shared_cipher_ref";
+  objectId: string;
+  dekBase64Url: string;
+  blobIvBase64Url: string;
+  dekEpoch: number;
+  fileId: string;
+  fileName: string;
+  mimeType: string;
+  bytes: number;
+  sha256: string;
+  institution: string | null;
+  scopeLabel: string;
+  note: string | null;
+  ownerIdentity?: DecryptedVaultBlobDocument["ownerIdentity"];
+}
+
+/** Wrap a tiny (< 1 KB) DEK + object reference pointer to a recipient's ECDH-P256 key. */
+export async function sealSharedCipherRefForRecipient(params: {
+  objectId: string;
+  dekBase64Url: string;
+  blobIvBase64Url: string;
+  dekEpoch?: number;
+  document: Pick<
+    VerifiedStatementPdf,
+    "fileId" | "fileName" | "mimeType" | "bytes" | "sha256" | "institution" | "scopeLabel"
+  >;
+  recipientKey: RecipientPublicKeyInfo;
+  note?: string | null;
+  ownerIdentity?: DecryptedVaultBlobDocument["ownerIdentity"];
+}): Promise<MarketplaceEncryptedEnvelope> {
+  if (!params.recipientKey?.keyId || !params.recipientKey?.publicKeyJwk) {
+    throw new Error(
+      "The requester has not enabled secure receiving yet. Ask them to open the request on their device.",
+    );
+  }
+  const cleanNote = String(params.note ?? "").trim() || null;
+  const payload: SharedCipherRefEnvelopePayload = {
+    version: 2,
+    answerMode: "shared_cipher_ref",
+    objectId: params.objectId,
+    dekBase64Url: params.dekBase64Url,
+    blobIvBase64Url: params.blobIvBase64Url,
+    dekEpoch: Math.max(1, Math.round(params.dekEpoch ?? 1)),
+    fileId: params.document.fileId,
+    fileName: params.document.fileName,
+    mimeType: params.document.mimeType,
+    bytes: params.document.bytes,
+    sha256: params.document.sha256,
+    institution: params.document.institution,
+    scopeLabel: params.document.scopeLabel,
+    note: cleanNote,
+    ...(params.ownerIdentity ? { ownerIdentity: params.ownerIdentity } : {}),
+  };
+  return encryptSliceForRecipient({
+    recipientKeyId: params.recipientKey.keyId,
+    recipientPublicKeyJwk: params.recipientKey.publicKeyJwk,
+    payload: payload as unknown as Record<string, unknown>,
+    metadata: {
+      answerMode: "shared_cipher_ref",
+      objectId: params.objectId,
+      fileName: params.document.fileName,
+      mimeType: params.document.mimeType,
+      bytes: params.document.bytes,
+      sha256: params.document.sha256,
+    },
+  });
+}
+
+export function parseSharedCipherRefPayload(
+  decrypted: unknown,
+): SharedCipherRefEnvelopePayload | null {
+  const record = asRecord(decrypted);
+  if (!record || record.version !== 2 || record.answerMode !== "shared_cipher_ref") {
+    return null;
+  }
+  if (
+    typeof record.objectId !== "string" ||
+    !record.objectId.trim() ||
+    typeof record.dekBase64Url !== "string" ||
+    !record.dekBase64Url.trim() ||
+    typeof record.blobIvBase64Url !== "string" ||
+    !record.blobIvBase64Url.trim() ||
+    typeof record.sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(record.sha256)
+  ) {
+    throw new Error("Shared file key reference could not be verified.");
+  }
+  const fileName =
+    typeof record.fileName === "string" && record.fileName.trim()
+      ? record.fileName.trim().slice(0, 180)
+      : "shared-file";
+  const mimeType = inferVaultBlobMimeType(
+    fileName,
+    typeof record.mimeType === "string" ? record.mimeType : null,
+  );
+  const institution =
+    typeof record.institution === "string" && record.institution.trim()
+      ? record.institution.trim().slice(0, 80)
+      : null;
+  return {
+    version: 2,
+    answerMode: "shared_cipher_ref",
+    objectId: record.objectId.trim(),
+    dekBase64Url: record.dekBase64Url.trim(),
+    blobIvBase64Url: record.blobIvBase64Url.trim(),
+    dekEpoch:
+      typeof record.dekEpoch === "number" && record.dekEpoch >= 1
+        ? Math.round(record.dekEpoch)
+        : 1,
+    fileId:
+      typeof record.fileId === "string" && record.fileId.trim()
+        ? record.fileId.trim()
+        : `vault_${record.sha256.slice(0, 24)}`,
+    fileName,
+    mimeType,
+    bytes: typeof record.bytes === "number" ? record.bytes : 0,
+    sha256: record.sha256,
+    institution,
+    scopeLabel:
+      typeof record.scopeLabel === "string" && record.scopeLabel.trim()
+        ? record.scopeLabel.trim().slice(0, 120)
+        : buildStatementScopeLabel(institution),
+    note: typeof record.note === "string" && record.note.trim() ? record.note.trim() : null,
+    ownerIdentity: asRecord(record.ownerIdentity) as DecryptedVaultBlobDocument["ownerIdentity"],
+  };
+}
+
+/** Decrypt and SHA-256 verify raw binary ciphertext fetched from the Shared Ciphertext Store. */
+export async function decryptAndVerifySharedCipherObject(
+  ref: SharedCipherRefEnvelopePayload,
+  ciphertext: Uint8Array,
+): Promise<DecryptedVaultBlobDocument> {
+  const blobBytes = await decryptBytesWithDek({
+    ciphertext,
+    dekBase64Url: ref.dekBase64Url,
+    blobIvBase64Url: ref.blobIvBase64Url,
+  });
+  if (blobBytes.byteLength <= 0) {
+    throw new Error("Decrypted file is empty.");
+  }
+  if (ref.bytes > 0 && blobBytes.byteLength !== ref.bytes) {
+    throw new Error("Decrypted file size does not match signed metadata.");
+  }
+  if (isPdfVaultBlob(ref.fileName, ref.mimeType) && !hasPdfMagicHeader(blobBytes)) {
+    throw new Error("Decrypted document is not a valid PDF.");
+  }
+  const computedHash = await sha256Hex(blobBytes);
+  if (computedHash !== ref.sha256) {
+    throw new Error("Document integrity check (SHA-256) failed.");
+  }
+  return {
+    fileId: ref.fileId,
+    fileName: ref.fileName,
+    mimeType: ref.mimeType,
+    bytes: blobBytes.byteLength,
+    sha256: computedHash,
+    institution: ref.institution,
+    scopeLabel: ref.scopeLabel,
+    blobBytes,
+    pdfBytes: blobBytes,
+    ownerIdentity: ref.ownerIdentity,
   };
 }

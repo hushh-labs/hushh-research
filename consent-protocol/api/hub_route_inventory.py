@@ -121,6 +121,8 @@ GET /api/connectors/google_drive/sharing/requests/{request_id}/delivery/package
 GET /api/connectors/google_drive/sharing/requests/{request_id}/delivery/artifacts/{artifact_id}
 PUT /api/connectors/google_drive/sharing/requests/{request_id}/delivery/uploads/{upload_id}
 POST /api/connectors/google_drive/sharing/requests/{request_id}/delivery/uploads/{upload_id}/finalize
+GET /api/one/answer-requests/{request_id}/shared-object
+POST /api/one/answer-requests/shared-objects
 [CONNECTOR_ADMIN]
 GET /api/connectors/google_drive/sharing/delivery-readiness
 GET /api/connectors/features

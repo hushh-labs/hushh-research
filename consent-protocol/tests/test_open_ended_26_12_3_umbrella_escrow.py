@@ -89,7 +89,7 @@ def test_migration_476_registered_with_rollback_and_revocation_checks():
 
     manifest = json.loads((root / "db/release_migration_manifest.json").read_text(encoding="utf-8"))
     fname = "476_open_ended_answer_revocation_and_disposal.sql"
-    assert manifest["ordered_migrations"][-1] == fname
+    assert fname in manifest["ordered_migrations"]
     assert fname in manifest["groups"]["pkm"]
     assert manifest["rollback_migrations"][fname] == f"rollback/{fname[:-4]}.rollback.sql"
 

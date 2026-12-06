@@ -46,6 +46,58 @@ def guard_answer_erasure(conn: Any, *, user_id: str) -> bool:
 def erase_unpaid_answer_content(conn: Any, *, user_id: str) -> None:
     if not guard_answer_erasure(conn, user_id=user_id):
         return
+    # Release any shared ciphertext envelopes first so object refcounts drop and
+    # zero-ref / unattached staging objects transition to `deleting` for the reaper.
+    if conn.execute(text("SELECT to_regclass('public.shared_cipher_envelopes')")).scalar():
+        released = (
+            conn.execute(
+                text(
+                    """DELETE FROM shared_cipher_envelopes
+                       WHERE owner_user_id = :user OR recipient_user_id = :user
+                       RETURNING object_id"""
+                ),
+                {"user": user_id},
+            )
+            .scalars()
+            .all()
+        )
+        for obj_id in set(released):
+            conn.execute(
+                text(
+                    """UPDATE shared_cipher_objects
+                       SET active_ref_count = GREATEST(
+                             0,
+                             (SELECT COUNT(*) FROM shared_cipher_envelopes e WHERE e.object_id = :obj)
+                           ),
+                           state = CASE
+                             WHEN state IN ('staging', 'active')
+                               AND NOT EXISTS (SELECT 1 FROM shared_cipher_envelopes e WHERE e.object_id = :obj)
+                             THEN 'deleting'
+                             ELSE state
+                           END,
+                           next_retry_at = CASE
+                             WHEN NOT EXISTS (SELECT 1 FROM shared_cipher_envelopes e WHERE e.object_id = :obj)
+                             THEN clock_timestamp()
+                             ELSE next_retry_at
+                           END,
+                           updated_at = clock_timestamp()
+                       WHERE object_id = :obj"""
+                ),
+                {"obj": obj_id},
+            )
+    if conn.execute(text("SELECT to_regclass('public.shared_cipher_objects')")).scalar():
+        conn.execute(
+            text(
+                """UPDATE shared_cipher_objects
+                   SET state = 'deleting',
+                       next_retry_at = clock_timestamp(),
+                       updated_at = clock_timestamp()
+                   WHERE owner_user_id = :user
+                     AND state = 'staging'
+                     AND active_ref_count = 0"""
+            ),
+            {"user": user_id},
+        )
     # Scopes and sealed deliveries cascade; no provider-backed order can remain.
     conn.execute(
         text("""DELETE FROM pkm_answer_requests

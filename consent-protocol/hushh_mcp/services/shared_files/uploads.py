@@ -20,6 +20,17 @@ MAX_CIPHERTEXT_BYTES = 4 * 1024 * 1024 + 128 * 1024
 class SharedCipherStore(FilesGcsStore):
     """GCS session completion/cancellation is independent of process lifetime."""
 
+    def __init__(
+        self,
+        bucket: str,
+        *,
+        prefix: str = "",
+        max_ciphertext_bytes: int = MAX_CIPHERTEXT_BYTES,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(bucket, prefix=prefix, **kwargs)
+        self._max_ciphertext_bytes = max(28, int(max_ciphertext_bytes))
+
     def _session_uri(self, uri: str, path: str) -> str:
         try:
             parsed = urlsplit(uri)
@@ -78,7 +89,7 @@ class SharedCipherStore(FilesGcsStore):
             raise FilesRefused("FILES_UPLOAD_PROVIDER_UNAVAILABLE", 503) from None
 
     async def initiate(self, path: str, size: int, expected: str) -> str | None:
-        if not 28 <= size <= MAX_CIPHERTEXT_BYTES:
+        if not 28 <= size <= self._max_ciphertext_bytes:
             raise FilesRefused("FILES_OBJECT_INVALID", 400)
 
         def start() -> str | None:

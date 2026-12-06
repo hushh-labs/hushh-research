@@ -408,7 +408,8 @@
     "473_calendar_holds.sql",
     "474_calendar_sync.sql",
     "475_open_ended_negotiation_escrow_and_push.sql",
-    "476_open_ended_answer_revocation_and_disposal.sql"
+    "476_open_ended_answer_revocation_and_disposal.sql",
+    "477_unified_shared_ciphertext_envelopes.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -621,7 +622,8 @@
       "326_answer_scope_resolution_lease.sql",
       "469_open_ended_fulfillment_and_vault_blob.sql",
       "475_open_ended_negotiation_escrow_and_push.sql",
-      "476_open_ended_answer_revocation_and_disposal.sql"
+      "476_open_ended_answer_revocation_and_disposal.sql",
+      "477_unified_shared_ciphertext_envelopes.sql"
     ],
     "developer": [
       "070_developer_registry.sql",
@@ -873,6 +875,7 @@
     "473_calendar_holds.sql": "rollback/473_calendar_holds.rollback.sql",
     "474_calendar_sync.sql": "rollback/474_calendar_sync.rollback.sql",
     "475_open_ended_negotiation_escrow_and_push.sql": "rollback/475_open_ended_negotiation_escrow_and_push.rollback.sql",
-    "476_open_ended_answer_revocation_and_disposal.sql": "rollback/476_open_ended_answer_revocation_and_disposal.rollback.sql"
+    "476_open_ended_answer_revocation_and_disposal.sql": "rollback/476_open_ended_answer_revocation_and_disposal.rollback.sql",
+    "477_unified_shared_ciphertext_envelopes.sql": "rollback/477_unified_shared_ciphertext_envelopes.rollback.sql"
   }
 }

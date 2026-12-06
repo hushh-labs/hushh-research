@@ -327,12 +327,34 @@ export interface EngageAnswerRequestResult {
   fulfillmentSurface?: unknown;
 }
 
+export interface SharedCipherCapabilities {
+  sharedCipherEnabled: boolean;
+  maxFileBytes: number;
+  ownerQuotaBytes: number;
+  maxRecipientsPerObject: number;
+}
+
+export interface UploadedSharedCipherObject {
+  objectId: string;
+  sha256: string;
+  plaintextBytes: number;
+  ciphertextBytes: number;
+  mimeType: string;
+  state: string;
+  stagingExpiresAt: string;
+  expiresAt: string;
+  quotaUsedBytes: number;
+  quotaLimitBytes: number;
+}
+
 export interface VaultBlobReleaseResult {
   requestId: string;
   status: AnswerRequestStatus;
   amountCents: number;
   termsDigest: string;
   vaultBlobRef: OpenEndedVaultBlobRef;
+  sharedObjectId?: string | null;
+  sharedObjectRefCount?: number | null;
   remindMonthly: boolean;
   monthlyReminderPrompt: string | null;
 }
@@ -769,6 +791,137 @@ export class AnswerRequestService {
     };
   }
 
+  /** Read unified Shared Ciphertext Object Store availability & size limits (fails closed). */
+  static async sharedCipherCapabilities(
+    firebaseIdToken: string,
+  ): Promise<SharedCipherCapabilities> {
+    const fallback: SharedCipherCapabilities = {
+      sharedCipherEnabled: false,
+      maxFileBytes: 12 * 1024 * 1024,
+      ownerQuotaBytes: 250 * 1024 * 1024,
+      maxRecipientsPerObject: 50,
+    };
+    if (!firebaseIdToken) return fallback;
+    try {
+      const response = await ApiService.apiFetch("/api/one/answer-requests/availability", {
+        method: "GET",
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${firebaseIdToken}` },
+      });
+      if (!response.ok) return fallback;
+      const value = await readJson(response);
+      const enabled = value.sharedCipherEnabled === true;
+      const maxFileBytes =
+        typeof value.maxFileBytes === "number" && value.maxFileBytes > 0
+          ? value.maxFileBytes
+          : enabled
+            ? 25 * 1024 * 1024
+            : fallback.maxFileBytes;
+      return {
+        sharedCipherEnabled: enabled,
+        maxFileBytes,
+        ownerQuotaBytes:
+          typeof value.ownerQuotaBytes === "number" && value.ownerQuotaBytes > 0
+            ? value.ownerQuotaBytes
+            : fallback.ownerQuotaBytes,
+        maxRecipientsPerObject:
+          typeof value.maxRecipientsPerObject === "number" && value.maxRecipientsPerObject > 0
+            ? value.maxRecipientsPerObject
+            : fallback.maxRecipientsPerObject,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  /** Upload raw client-encrypted binary ciphertext (`AES-256-GCM`) into the staging object store. */
+  static async uploadSharedCipherObject(
+    firebaseIdToken: string,
+    params: {
+      ciphertext: Uint8Array;
+      sha256: string;
+      plaintextBytes: number;
+      mimeType?: string | null;
+      ttlSeconds?: number;
+    },
+  ): Promise<UploadedSharedCipherObject> {
+    if (!firebaseIdToken) throw new Error("Sign in to upload an encrypted file.");
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${firebaseIdToken}`,
+      "Content-Type": "application/octet-stream",
+      "X-Cipher-Sha256": params.sha256,
+      "X-Cipher-Plaintext-Bytes": String(params.plaintextBytes),
+    };
+    if (params.mimeType) headers["X-Cipher-Mime-Type"] = params.mimeType;
+    if (typeof params.ttlSeconds === "number" && params.ttlSeconds > 0) {
+      headers["X-Cipher-Ttl-Seconds"] = String(Math.round(params.ttlSeconds));
+    }
+    const rawBody = params.ciphertext.buffer.slice(
+      params.ciphertext.byteOffset,
+      params.ciphertext.byteOffset + params.ciphertext.byteLength,
+    ) as ArrayBuffer;
+    const response = await ApiService.apiFetch("/api/one/answer-requests/shared-objects", {
+      method: "POST",
+      cache: "no-store",
+      headers,
+      body: rawBody,
+    });
+    if (!response.ok) {
+      if (response.status === 413) {
+        throw new Error("File exceeds the 25 MB maximum encrypted share size.");
+      }
+      if (response.status === 429) {
+        throw new Error(
+          "Active encrypted share quota reached. Revoke an older share and try again.",
+        );
+      }
+      throw new Error("Could not upload encrypted file. Please try again.");
+    }
+    const value = await readJson(response);
+    return {
+      objectId: String(value.objectId || ""),
+      sha256: String(value.sha256 || params.sha256),
+      plaintextBytes: Number(value.plaintextBytes ?? params.plaintextBytes),
+      ciphertextBytes: Number(value.ciphertextBytes ?? params.ciphertext.byteLength),
+      mimeType: String(value.mimeType || params.mimeType || "application/octet-stream"),
+      state: String(value.state || "staging"),
+      stagingExpiresAt: String(value.stagingExpiresAt || ""),
+      expiresAt: String(value.expiresAt || ""),
+      quotaUsedBytes: Number(value.quotaUsedBytes ?? 0),
+      quotaLimitBytes: Number(value.quotaLimitBytes ?? 250 * 1024 * 1024),
+    };
+  }
+
+  /** Download opaque raw binary ciphertext for an already-delivered shared-object request. */
+  static async downloadSharedCipherObject(
+    firebaseIdToken: string,
+    requestId: string,
+  ): Promise<Uint8Array<ArrayBuffer>> {
+    if (!firebaseIdToken) throw new Error("Sign in to read your shared file.");
+    const response = await ApiService.apiFetch(
+      `${requestPath(requestId)}/shared-object`,
+      {
+        method: "GET",
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${firebaseIdToken}` },
+      },
+    );
+    if (!response.ok) {
+      if (response.status === 410) {
+        throw new Error("This shared file has expired.");
+      }
+      if (response.status === 404) {
+        throw new Error("This shared file is no longer available or has been revoked.");
+      }
+      throw new Error("Could not download the encrypted file. Please try again.");
+    }
+    const buf = await response.arrayBuffer();
+    const copy = new ArrayBuffer(buf.byteLength);
+    const out = new Uint8Array(copy);
+    out.set(new Uint8Array(buf));
+    return out;
+  }
+
   /** Stage or release an encrypted artifact or unified reply ($0 free or priced). */
   static async releaseVaultBlob(
     firebaseIdToken: string,
@@ -779,6 +932,7 @@ export class AnswerRequestService {
       remindMonthly?: boolean;
       sourceKind?: "vault_blob" | "unified_reply";
       linkedBrowserTaskId?: string | null;
+      sharedObjectId?: string | null;
       envelope?: Record<string, unknown>;
     },
   ): Promise<VaultBlobReleaseResult> {
@@ -796,6 +950,12 @@ export class AnswerRequestService {
       },
     );
     if (!response.ok) {
+      if (response.status === 413) {
+        throw new Error("File exceeds the maximum encrypted share size.");
+      }
+      if (response.status === 429) {
+        throw new Error("Maximum recipient limit reached for this shared object.");
+      }
       throw new Error("Could not release this reply. Check the terms and try again.");
     }
     const value = await readJson(response);
@@ -806,6 +966,10 @@ export class AnswerRequestService {
       amountCents: Number(value.amountCents ?? body.releasePriceCents),
       termsDigest: String(value.termsDigest || ""),
       vaultBlobRef: (value.vaultBlobRef as OpenEndedVaultBlobRef) ?? body.vaultBlobRef,
+      sharedObjectId:
+        typeof value.sharedObjectId === "string" ? value.sharedObjectId : body.sharedObjectId ?? null,
+      sharedObjectRefCount:
+        typeof value.sharedObjectRefCount === "number" ? value.sharedObjectRefCount : null,
       remindMonthly: Boolean(value.remindMonthly),
       monthlyReminderPrompt:
         typeof value.monthlyReminderPrompt === "string" ? value.monthlyReminderPrompt : null,
