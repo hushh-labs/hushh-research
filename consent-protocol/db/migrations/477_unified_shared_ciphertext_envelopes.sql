@@ -85,8 +85,14 @@ CREATE TABLE IF NOT EXISTS public.shared_cipher_envelopes (
 CREATE INDEX IF NOT EXISTS idx_shared_cipher_envelopes_object_id
   ON public.shared_cipher_envelopes (object_id);
 
+CREATE INDEX IF NOT EXISTS idx_shared_cipher_envelopes_owner_created
+  ON public.shared_cipher_envelopes (owner_user_id, created_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_shared_cipher_envelopes_recipient_created
   ON public.shared_cipher_envelopes (recipient_user_id, created_at DESC);
+
+ALTER TABLE public.shared_cipher_objects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.shared_cipher_envelopes ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.pkm_answer_deliveries
   ADD COLUMN IF NOT EXISTS shared_object_id UUID
@@ -95,3 +101,10 @@ ALTER TABLE public.pkm_answer_deliveries
 CREATE INDEX IF NOT EXISTS idx_pkm_answer_deliveries_shared_object_id
   ON public.pkm_answer_deliveries (shared_object_id)
   WHERE shared_object_id IS NOT NULL;
+
+DO $$
+BEGIN
+  IF to_regprocedure('public.install_account_deletion_write_guards()') IS NOT NULL THEN
+    PERFORM public.install_account_deletion_write_guards();
+  END IF;
+END $$;

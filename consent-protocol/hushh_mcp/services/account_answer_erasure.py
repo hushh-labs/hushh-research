@@ -48,19 +48,18 @@ def erase_unpaid_answer_content(conn: Any, *, user_id: str) -> None:
         return
     # Release any shared ciphertext envelopes first so object refcounts drop and
     # zero-ref / unattached staging objects transition to `deleting` for the reaper.
-    if conn.execute(text("SELECT to_regclass('public.shared_cipher_envelopes')")).scalar():
-        released = (
-            conn.execute(
-                text(
-                    """DELETE FROM shared_cipher_envelopes
-                       WHERE owner_user_id = :user OR recipient_user_id = :user
-                       RETURNING object_id"""
-                ),
-                {"user": user_id},
-            )
-            .scalars()
-            .all()
+    env_reg = conn.execute(text("SELECT to_regclass('public.shared_cipher_envelopes')")).scalar()
+    if isinstance(env_reg, str) and env_reg:
+        del_res = conn.execute(
+            text(
+                """DELETE FROM shared_cipher_envelopes
+                   WHERE owner_user_id = :user OR recipient_user_id = :user
+                   RETURNING object_id"""
+            ),
+            {"user": user_id},
         )
+        rows = del_res.all() if hasattr(del_res, "all") else del_res.fetchall()
+        released = [row[0] for row in (rows or []) if row]
         for obj_id in set(released):
             conn.execute(
                 text(
@@ -85,7 +84,8 @@ def erase_unpaid_answer_content(conn: Any, *, user_id: str) -> None:
                 ),
                 {"obj": obj_id},
             )
-    if conn.execute(text("SELECT to_regclass('public.shared_cipher_objects')")).scalar():
+    obj_reg = conn.execute(text("SELECT to_regclass('public.shared_cipher_objects')")).scalar()
+    if isinstance(obj_reg, str) and obj_reg:
         conn.execute(
             text(
                 """UPDATE shared_cipher_objects

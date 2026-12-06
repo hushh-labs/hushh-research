@@ -3995,6 +3995,7 @@
       "recipient_key_id",
       "request_id",
       "sender_ephemeral_public_key_jwk",
+      "shared_object_id",
       "source_revisions"
     ],
     "pkm_answer_owner_payouts": [
@@ -4834,6 +4835,41 @@
       "livemode",
       "status",
       "created_at",
+      "updated_at"
+    ],
+    "shared_cipher_envelopes": [
+      "created_at",
+      "dek_epoch",
+      "envelope_id",
+      "object_id",
+      "owner_user_id",
+      "recipient_key_id",
+      "recipient_user_id",
+      "request_id",
+      "updated_at",
+      "wrapped_dek_envelope"
+    ],
+    "shared_cipher_objects": [
+      "active_ref_count",
+      "bucket",
+      "bucket_identity",
+      "ciphertext_bytes",
+      "committed_at",
+      "created_at",
+      "delete_attempts",
+      "deleted_at",
+      "expires_at",
+      "generation",
+      "last_delete_error",
+      "mime_type",
+      "next_retry_at",
+      "object_id",
+      "object_key",
+      "owner_user_id",
+      "plaintext_bytes",
+      "sha256",
+      "staging_expires_at",
+      "state",
       "updated_at"
     ],
     "shared_files_storage": [
