@@ -117,7 +117,7 @@ def build_open_ended_ask_surface(
             "id": "root",
             "component": "SurfaceCard",
             "title": f"Ask {recipient_name}",
-            "subtitle": "Sent privately. Their agent stays asleep until they check.",
+            "subtitle": "Sent privately. Nothing runs or shares until they respond.",
             "capabilityAccent": "consent",
             "surfaceTone": "default",
             "children": [
@@ -188,7 +188,7 @@ def build_owner_arrival_surface(
     question: str,
     format_preference: FormatPreference = "either",
     offered_amount_cents: int = 0,
-    local_vault_hint: str = "0 AI tokens used",
+    local_vault_hint: str = "Private",
     surface_id: str | None = None,
 ) -> dict[str, Any]:
     """Compose the recipient's minimal zero-wake incoming request card."""
@@ -200,7 +200,7 @@ def build_owner_arrival_surface(
             "id": "root",
             "component": "SurfaceCard",
             "title": f"Request from {requester_name}",
-            "subtitle": "Your agent stayed asleep. Check with One or reply directly.",
+            "subtitle": "Private request. Check with One or reply directly.",
             "capabilityAccent": "consent",
             "semanticRole": "warning",
             "children": ["badges", "details", "actions"],
@@ -351,7 +351,7 @@ def build_vault_blob_release_surface(
             "id": "root",
             "component": "SurfaceCard",
             "title": f"Ready to share with {requester_name}",
-            "subtitle": "Saved privately in your encrypted Vault. Confirm your hussh Coin price and release a sealed copy.",
+            "subtitle": "Saved in your Files. Confirm the amount and send a private copy.",
             "capabilityAccent": "consent",
             "semanticRole": "success",
             "children": ["doc_tile", "price_field", "actions"],
@@ -360,8 +360,8 @@ def build_vault_blob_release_surface(
             "id": "doc_tile",
             "component": "DocumentPreviewTile",
             "fileName": file_name,
-            "subtitle": "End-to-end encrypted in your Vault · Sealed to requester key",
-            "badge": "Encrypted file",
+            "subtitle": f"Private copy for {requester_name} · Yours stays in Files",
+            "badge": "Private file",
             "previewIntent": "preview_local_vault_blob",
         },
         {
@@ -661,10 +661,10 @@ def build_revoke_answer_confirmation_surface(
         {
             "id": "root",
             "component": "SurfaceCard",
-            "title": "Revoke access & dispose file",
+            "title": "Remove shared access",
             "subtitle": (
-                "Deletes the delivered encrypted copy immediately. Your own copy in Private Files "
-                "stays untouched. Any copy already downloaded stays local on that device."
+                "Removes the shared copy right away. Your original in Private Files "
+                "stays untouched. Any copy already downloaded remains on that device."
             ),
             "capabilityAccent": "consent",
             "semanticRole": "danger",

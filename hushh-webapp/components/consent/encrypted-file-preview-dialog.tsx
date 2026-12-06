@@ -131,7 +131,7 @@ export function EncryptedFilePreviewDialog({
     <Dialog open={open} onOpenChange={onOpenChange} modal>
       <DialogContent
         data-testid="encrypted-file-preview-dialog"
-        className="flex max-h-[86dvh] w-[min(92vw,720px)] max-w-[720px] flex-col gap-3 overflow-hidden p-4 sm:p-5"
+        className="flex max-h-[88dvh] w-[min(96vw,720px)] max-w-[720px] flex-col gap-3 overflow-hidden p-4 sm:p-5"
       >
         <DialogHeader className="min-w-0 space-y-1 text-left">
           <div className="flex flex-wrap items-center gap-2 pr-7">
@@ -139,20 +139,29 @@ export function EncryptedFilePreviewDialog({
               {fileName}
             </DialogTitle>
             {sha256 ? (
-              <Badge variant="secondary" className="shrink-0 text-[11px]">
-                SHA-256 verified
+              <Badge variant="secondary" className="shrink-0 text-[11px] font-medium">
+                Verified
               </Badge>
             ) : null}
           </div>
           <DialogDescription className="text-xs text-muted-foreground">
-            {[
-              "Decrypted in memory only",
-              sizeLabel,
-              sha256 ? `SHA-256 ${sha256.slice(0, 12)}` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            {["Private preview", sizeLabel].filter(Boolean).join(" · ")}
           </DialogDescription>
+          {sha256 ? (
+            <details
+              data-testid="encrypted-file-preview-details"
+              className="pt-0.5 text-[11px] text-muted-foreground"
+            >
+              <summary className="cursor-pointer select-none font-medium text-muted-foreground/90 transition-colors hover:text-foreground">
+                Verification details
+              </summary>
+              <div className="mt-1.5 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-2 font-mono text-[10.5px] leading-relaxed text-muted-foreground break-all">
+                <div>Unlocked in memory only · Private to this device</div>
+                <div>SHA-256: {sha256}</div>
+                {mimeType ? <div>Type: {mimeType}</div> : null}
+              </div>
+            </details>
+          ) : null}
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border/70 bg-muted/20">
@@ -195,22 +204,13 @@ export function EncryptedFilePreviewDialog({
           )}
         </div>
 
-        <DialogFooter className="flex w-full flex-wrap items-center justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="standard"
-            className="h-9 flex-1 sm:flex-initial"
-            onClick={() => onOpenChange(false)}
-          >
-            Close
-          </Button>
+        <DialogFooter className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end">
           {onSaveToFiles ? (
             <Button
               type="button"
               variant="secondary"
               size="standard"
-              className="h-9 flex-1 sm:flex-initial"
+              className="h-10 w-full sm:h-9 sm:w-auto"
               data-testid="preview-save-to-files-btn"
               disabled={savingToFiles || savedToFiles}
               onClick={onSaveToFiles}
@@ -221,10 +221,20 @@ export function EncryptedFilePreviewDialog({
                   ? "Saving…"
                   : "Save to Files"}
             </Button>
-          ) : null}
-          <Button asChild size="standard" className="h-9 flex-1 sm:flex-initial">
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="standard"
+              className="h-10 w-full sm:h-9 sm:w-auto"
+              onClick={() => onOpenChange(false)}
+            >
+              Close
+            </Button>
+          )}
+          <Button asChild size="standard" className="h-10 w-full sm:h-9 sm:w-auto">
             <a href={blobUrl} download={fileName}>
-              {kind === "pdf" ? "Download PDF" : "Download file"}
+              {kind === "pdf" ? "Download PDF" : "Download"}
             </a>
           </Button>
         </DialogFooter>

@@ -115,7 +115,7 @@ export function InformationExchangeCard({
       : status === "released"
         ? `Sealed and delivered to ${recipientName}. Your vault and Google Drive permissions were not changed.`
         : status === "revoked"
-          ? "Access revoked and sealed ciphertext erased."
+          ? "Access removed and shared copy deleted."
           : status === "cancelled"
             ? "Request cancelled before release."
             : null;
