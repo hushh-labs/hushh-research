@@ -46,6 +46,12 @@ export type BriefSignals = {
   reaction?: { emoji: string; by: string };
 };
 
+/**
+ * Which mailbox an item belongs to. Set only when several mailboxes are shown together (All Mail); an
+ * item shown from one mailbox carries none, because every item there is that mailbox's.
+ */
+export type MailOrigin = { account: string; connection: string; address: string };
+
 export type AttentionKind = "reply" | "follow_up";
 export type DueRole = "promised" | "needed_by" | "due";
 
@@ -96,6 +102,7 @@ export type AttentionItem = {
   /** Every obligation of this conversation, open ones first. At least the one this card leads with. */
   obligations: Obligation[];
   signals?: BriefSignals;
+  origin?: MailOrigin;
 };
 
 export type UpdateKind = "approval" | "confirmation" | "change" | "received";
@@ -113,6 +120,7 @@ export type UpdateItem = {
     | { kind: "thank"; sourceId: string; draft: string | null };
   evidence: BriefEvidence[];
   signals?: BriefSignals;
+  origin?: MailOrigin;
 };
 
 export type ReminderKind = "deadline" | "expiry" | "event" | "expected" | "delivery";

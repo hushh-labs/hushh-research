@@ -107,7 +107,25 @@ function briefFor(name: string, windowDays: number | null): MailBrief {
   };
 }
 
+/** The mailboxes All Mail reads together: two that read fine, one that could not be read. */
+const MAILBOXES = [
+  { accountId: "synthetic-account", credentialId: "synthetic-grant", email: "neha@hushh.ai" },
+  { accountId: "personal-account", credentialId: "personal-grant", email: "neha.personal@example.com" },
+  { accountId: "old-account", credentialId: "old-grant", email: "neha@old-company.example" },
+];
+const prefixed = (brief: MailBrief, prefix: string): MailBrief => ({
+  ...brief,
+  account: prefix,
+  attention: brief.attention.map((item) => ({ ...item, id: `${prefix}_${item.id}`, action: { ...item.action, sourceId: item.action.sourceId ? `${item.action.sourceId.slice(0, 9)}${prefix.slice(0, 3)}${item.action.sourceId.slice(12)}` : item.action.sourceId } as AttentionItem["action"] })),
+  updates: brief.updates.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
+  reminders: brief.reminders.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
+});
+
+export type FixtureLane = { mailbox: (typeof MAILBOXES)[number]; brief?: MailBrief; updating: boolean; error: boolean };
 export type FixtureSession = {
+  viewAll: boolean;
+  lanes: FixtureLane[];
+  choose: (id: string) => void;
   brief: MailBrief;
   briefUpdating: boolean;
   briefError: boolean;
@@ -116,6 +134,8 @@ export type FixtureSession = {
   chooseScanWindow: (days: number) => void;
   /** Set by the spec: the last window the owner chose. */
   chosen: number | null;
+  /** Set by the spec: the mailbox the owner opened alone from the status row. */
+  chosenMailbox: string | null;
 };
 
 let state: FixtureSession | null = null;
@@ -124,7 +144,21 @@ const emit = () => listeners.forEach((listener) => listener());
 
 function create(): FixtureSession {
   const name = scenario();
+  const everyMailbox = name === "allmail";
   return {
+    viewAll: everyMailbox,
+    lanes: everyMailbox
+      ? [
+          { mailbox: MAILBOXES[0]!, brief: briefFor("full", 7), updating: false, error: false },
+          { mailbox: MAILBOXES[1]!, brief: prefixed(briefFor("few", 7), "personal"), updating: false, error: false },
+          { mailbox: MAILBOXES[2]!, brief: undefined, updating: false, error: true },
+        ]
+      : [],
+    choose: (accountId) => {
+      state = { ...state!, viewAll: false, chosenMailbox: accountId };
+      emit();
+    },
+    chosenMailbox: null,
     brief: briefFor(name === "window" ? "full" : name, name === "window" ? null : 7),
     briefUpdating: false,
     briefError: false,

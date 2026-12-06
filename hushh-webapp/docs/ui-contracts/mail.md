@@ -346,6 +346,29 @@ Sources: [Overview brief](../../components/gmail/mail-brief.tsx),
 [connection service](../../lib/services/gmail-receipts-service.ts),
 [shared connector store](../../lib/profile/gmail-connector-store.ts).
 
+## All Mail
+
+With two or more readable mailboxes, Mail opens as **All Mail** unless the owner chose one mailbox before. One mailbox is never All Mail.
+
+| Rendered control/content | Effect and every branch |
+| --- | --- |
+| Header menu | **All Mail** leads the list, above each mailbox, checked when it is the view, with the total that needs the owner. Choosing a mailbox shows that mailbox alone; choosing **All Mail** returns. The choice is remembered per owner on the device. |
+| Needs your attention, Reminders, Recent updates | Every readable mailbox's items in one list, in the order one mailbox uses (how much it matters, what is due, the owner's star, newest). Each item carries its mailbox address on its own line (`mail-origin`). Nothing is merged or deduplicated across mailboxes: the same email in two mailboxes is two items. |
+| Mailbox status | One row per mailbox: **N need you**, **Nothing waiting**, **Checking…**, **Choose how far back** or **Could not check** with **Try again**. Choosing a row opens that mailbox alone. A mailbox that fails never hides or delays the others. |
+| First scan | A mailbox that is waiting for the owner's window choice asks on its own (**For {address}.**); the others are read meanwhile. |
+| Decisions | A snooze, dismissal or reminder on an item is saved for the mailbox that item came from, never for the one open. **Add reminder** has no mailbox of its own and is kept with the working mailbox. |
+| Opening an email, drafting | An email is read from its own mailbox. **Draft reply** moves the working mailbox to that item's mailbox and opens the review there, without leaving All Mail. |
+| Follow-ups and Receipts | Work in one mailbox at a time: a **Follow-ups for** and **Receipts for** picker names the mailbox and changes it in one tap. |
+| Cost | Opening All Mail asks no model question. Each mailbox is read with its own cached check; a mailbox with nothing new costs one cheap read. |
+
+Sources: [All Mail model](../../lib/mail/mail-all-mail.ts),
+[session lanes](../../lib/mail/private-mail-session.tsx),
+[private Overview](../../components/gmail/private-mail-overview.tsx),
+[mailbox status](../../components/gmail/mail-mailbox-status.tsx),
+[mailbox picker](../../components/gmail/mail-mailbox-picker.tsx),
+[mailbox tag](../../components/gmail/mail-origin-tag.tsx),
+[header](../../components/gmail/mail-header.tsx).
+
 ## Follow-ups tab
 
 | Rendered control/content | Effect and every branch |

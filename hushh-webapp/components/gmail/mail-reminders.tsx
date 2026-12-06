@@ -8,6 +8,7 @@ import briefStyles from "./mail-brief.module.css";
 import { BriefDialog, MenuItem, MenuList, WhenChoices, remindChoices, whenLabel, type WhenOption } from "./mail-brief-menu";
 import menuStyles from "./mail-brief-menu.module.css";
 import styles from "./mail-reminders.module.css";
+import { MailOriginTag } from "./mail-origin-tag";
 
 /** How many reminders are shown before "Show all N". */
 export const REMINDER_LIMIT = 4;
@@ -80,6 +81,7 @@ function ReminderLine({ row, now, onRemind, onMore, onOpen }: { row: ReminderRow
           {row.title}
         </h3>
         <p className={styles.line}>{row.reason ?? dayLabel(row.date, now)}</p>
+        <MailOriginTag origin={row.origin} />
         {suggested ? (
           <p className={styles.schedule} data-testid="reminder-suggested-time">
             Suggested reminder {whenLabel(row.effectiveAt, now)}
@@ -225,7 +227,7 @@ export function MailReminders({
         <ul className={styles.timeline} data-testid="reminders-list">
           {shown.map((item) => (
             <ReminderLine
-              key={item.key}
+              key={`${item.origin?.account ?? ""}/${item.key}`}
               row={item}
               now={now}
               onRemind={() => open("remind", item)}
