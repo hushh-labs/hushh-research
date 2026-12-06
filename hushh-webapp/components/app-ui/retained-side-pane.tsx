@@ -21,6 +21,7 @@ import {
   isOpeningScrimSameGesture,
   isPrimarySidePanePointerDown,
   nowSidePaneTimestamp,
+  recordSidePanePointerToggle,
   sidePaneRetainedClassName,
   type SidePaneSide,
 } from "./side-pane-surface";
@@ -252,7 +253,9 @@ export function RetainedSidePane({
           ) {
             return;
           }
-          scrimPointerActivationRef.current = nowSidePaneTimestamp();
+          event.preventDefault();
+          event.stopPropagation();
+          scrimPointerActivationRef.current = recordSidePanePointerToggle(side);
           onOpenChange(false);
         }}
         onClick={(event) => {

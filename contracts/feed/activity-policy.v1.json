@@ -78,6 +78,12 @@
       "operation": "answer_request",
       "scope": "consent"
     },
+    "answer_request_revoked": {
+      "agent": "agent_nav",
+      "kind": "outcome",
+      "operation": "answer_request",
+      "scope": "consent"
+    },
     "calendar_action_failed": {
       "agent": "agent_calendar",
       "kind": "outcome",

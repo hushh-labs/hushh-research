@@ -122,4 +122,8 @@ export function nativeLocationDurationRows(key: string, value: string, change: (
   ] : [])];
 }
 
+export function NativeLocationReactOnly({ children }: { children: ReactNode }) {
+  return useContext(LocationPresentation)?.presentation.status.held ? null : children;
+}
+
 export function useNativeLocationClose() { return useContext(LocationPresentation)?.model.close; }

@@ -156,6 +156,16 @@ export function ComputerUseTaskCard({
     [ownerId, podId, incarnation, taskId, environment, transport]);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const mobile = useIsMobile();
+  const [narrowSplit, setNarrowSplit] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia("(max-width: 1023px)");
+    const update = () => setNarrowSplit(mql.matches);
+    update();
+    mql.addEventListener?.("change", update);
+    return () => mql.removeEventListener?.("change", update);
+  }, []);
+  const overlayBrowser = mobile || narrowSplit;
   const splitPaneHost = useWorkspaceSplitPaneHost();
   const [open, setOpen] = useState(false);
   const [reviewId, setReviewId] = useState<string | null>(null);
@@ -361,7 +371,7 @@ export function ComputerUseTaskCard({
     : snapshot?.code === "BROWSER_DOWNLOAD_READY" ? "Download ready to save."
     : snapshot?.phase === "needs_owner" && stopReasonCopy ? stopReasonCopy
     : interactiveReady ? "Browser ready. Browse directly here or tell One what to do in chat."
-    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Agent stopped on this page. Resume, take over, or close."
+    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Paused on this page. Sign in privately, reply in chat to guide One, or resume."
     : snapshot?.controlOwner === "owner" ? "You’re in control. Agent paused."
     : snapshot?.phase === "unavailable" && snapshot.capability === "ready"
       ? (snapshot.summary || stopReasonCopy || "This browser session stopped unexpectedly. Launch browser to start a fresh one.")
@@ -537,7 +547,7 @@ export function ComputerUseTaskCard({
 
   useEffect(() => {
     if (!splitPaneHost) return;
-    if (open && !mobile) {
+    if (open && !overlayBrowser) {
       splitPaneHost.setPane({
         id: taskId,
         render: () => renderSplitPaneContent(false),
@@ -548,7 +558,7 @@ export function ComputerUseTaskCard({
     return () => {
       splitPaneHost.clearPane(taskId);
     };
-  }, [mobile, open, renderSplitPaneContent, splitPaneHost, taskId]);
+  }, [overlayBrowser, open, renderSplitPaneContent, splitPaneHost, taskId]);
 
   if (state.verified && snapshot?.phase === "cancelled") {
     const receiptText = snapshot.activityReceipt
@@ -568,7 +578,7 @@ export function ComputerUseTaskCard({
     );
   }
 
-  if (open && !mobile && Boolean(splitPaneHost) && !isTerminal) {
+  if (open && !overlayBrowser && Boolean(splitPaneHost) && !isTerminal) {
     const activeDot =
       snapshot?.phase === "running"
         ? "bg-[color:var(--app-accent)] motion-safe:animate-pulse"
@@ -812,12 +822,12 @@ export function ComputerUseTaskCard({
             open={reviewId === snapshot.review.id} onClose={() => setReviewId(null)} onConfirm={confirmReview} />
         </div>
       ) : null}
-      {open && !mobile && !splitPaneHost ? (
+      {open && !overlayBrowser && !splitPaneHost ? (
         <aside className="flex min-h-0 flex-col gap-3" aria-label="Browser preview">
           {renderSplitPaneContent(false)}
         </aside>
       ) : null}
-      {mobile ? (
+      {overlayBrowser ? (
         <Sheet open={open} onOpenChange={setOpen} modal>
           <SheetContent
             side="bottom"
@@ -837,7 +847,7 @@ export function ComputerUseTaskCard({
               <SheetDescription>{message}</SheetDescription>
             </SheetHeader>
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)]">
-              {renderSplitPaneContent(false)}
+              {renderSplitPaneContent(true)}
             </div>
           </SheetContent>
         </Sheet>

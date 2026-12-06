@@ -22,7 +22,7 @@ class PkmAnswerCenterContributor:
                 connection.execute(
                     text("""SELECT r.request_id,r.owner_user_id,r.requester_user_id,
                 r.status,r.created_at,r.question,r.terms_digest,r.composer_consent_digest,
-                r.negotiation_state,
+                r.negotiation_state,r.revoked_at,r.disposed_at,
                 d.source_revisions, d.source_kind, d.vault_blob_ref,
                 o.status AS payment_status,
                 COALESCE(o.amount_cents, r.amount_cents, r.agreed_amount_cents, r.offered_amount_cents) AS amount_cents,
@@ -59,7 +59,8 @@ class PkmAnswerCenterContributor:
                 negotiation_state = row.get("negotiation_state") or "none"
                 source_kind = row.get("source_kind")
                 terminal = (
-                    status in {"answered", "declined", "cancelled", "expired", "not_found"}
+                    status
+                    in {"answered", "declined", "cancelled", "expired", "not_found", "revoked"}
                     or not row["connected"]
                 )
                 staged = bool(row["answer_staged"]) and (
@@ -132,6 +133,13 @@ class PkmAnswerCenterContributor:
                                 if row["answer_has_content"] is None
                                 else bool(row["answer_has_content"])
                             ),
+                            "revoked_at": (
+                                row["revoked_at"].isoformat() if row.get("revoked_at") else None
+                            ),
+                            "disposed_at": (
+                                row["disposed_at"].isoformat() if row.get("disposed_at") else None
+                            ),
+                            "disposed": bool(status == "revoked"),
                         },
                     }
                 )

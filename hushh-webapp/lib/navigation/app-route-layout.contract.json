@@ -1860,6 +1860,14 @@
             "mode": "push",
             "transitionMode": "full"
           }
+        },
+        {
+          "href": "/one/goals?goal=goal_example",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
         }
       ],
       "kind": "parent"
@@ -1922,6 +1930,14 @@
           "href": "/one/tasks?from=goals",
           "expected": {
             "href": "/one/goals",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/tasks?from=goals&goal=goal_example",
+          "expected": {
+            "href": "/one/goals?goal=goal_example",
             "mode": "push",
             "transitionMode": "full"
           }

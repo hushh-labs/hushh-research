@@ -223,13 +223,15 @@ import {
   type EmailDeliveryHistoryItem,
 } from "@/components/agent/email-delivery-history-card";
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
+import { bucketOpenEndedTimelineItems } from "@/lib/agent/open-ended-timeline";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
   SIDE_PANE_CLOSE_EVENT,
   type SidePaneCloseDetail,
+  isCrossControlSidePaneGhostClick,
   isDuplicateSidePaneClick,
   isPrimarySidePanePointerDown,
-  nowSidePaneTimestamp,
+  recordSidePanePointerToggle,
   requestOtherSidePanesClose,
 } from "@/components/app-ui/side-pane-surface";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
@@ -494,7 +496,10 @@ import {
 import { useKaiSession } from "@/lib/stores/kai-session-store";
 import { ROUTES, buildGmailWorkspaceRoute } from "@/lib/navigation/routes";
 import { MailAttentionStack } from "@/components/agent/mail-attention-stack";
-import { OpenEndedArrivalStack } from "@/components/agent/open-ended-fulfillment-card";
+import {
+  OpenEndedOwnerFulfillmentCard,
+  useOpenEndedTimelineRequests,
+} from "@/components/agent/open-ended-fulfillment-card";
 import { receiptSetupExperience } from "@/lib/agent/mail-chat-experiences";
 import { redactReceiptAnswer, retireReceiptAnswer, withoutSyncingReceiptCard } from "@/lib/agent/receipt-answer-redaction";
 import { cn } from "@/lib/utils";
@@ -918,16 +923,26 @@ export function isPersonalCalendarBlockProposal(
 
 export function syncHeaderScrollCompaction(
   scroller: HTMLElement | null,
-  options?: { reset?: boolean },
+  options?: {
+    reset?: boolean;
+    scrollTop?: number;
+    maxScrollTop?: number;
+    hasMeasuredBounds?: boolean;
+  },
 ) {
   if (!scroller) return;
-  const hasMeasuredBounds = scroller.scrollHeight > 0 && scroller.clientHeight > 0;
-  const maxScrollTop = hasMeasuredBounds
-    ? Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-    : Number.POSITIVE_INFINITY;
+  const hasMeasuredBounds =
+    options?.hasMeasuredBounds ?? (scroller.scrollHeight > 0 && scroller.clientHeight > 0);
+  const maxScrollTop =
+    options?.maxScrollTop !== undefined
+      ? options.maxScrollTop
+      : hasMeasuredBounds
+        ? Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+        : Number.POSITIVE_INFINITY;
   // Clamp iOS WKWebView elastic top (< 0) and bottom (> maxScrollTop) overscroll
   // so rubber-band rebound never yanks the header character/pill back out.
-  const scrollTop = Math.min(maxScrollTop, Math.max(0, scroller.scrollTop));
+  const rawScrollTop = options?.scrollTop ?? scroller.scrollTop;
+  const scrollTop = Math.min(maxScrollTop, Math.max(0, rawScrollTop));
   let state = options?.reset
     ? undefined
     : headerScrollCompactionStates.get(scroller);
@@ -1072,7 +1087,7 @@ function AgentChatSplitSection({
       data-agent-surface-mode={surface}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-[color:var(--one-chat-canvas)]",
-        splitOpen ? "flex-1 md:w-[38%] md:min-w-[320px] md:max-w-[480px] md:flex-none" : "flex-1",
+        splitOpen ? "flex-1 lg:w-[38%] lg:min-w-[340px] lg:max-w-[480px] lg:flex-none" : "flex-1",
       )}
     >
       {children}
@@ -2008,7 +2023,9 @@ export function AgentChatWorkspace({
     if (!scroller) return;
     const delta = scroller.scrollHeight - anchor.scrollHeight;
     if (delta > 0) {
-      scroller.scrollTop = anchor.scrollTop + delta;
+      // Shift from live scrollTop (preserving momentum accrued during async decryption)
+      // instead of snapping back to stale pre-fetch anchor.scrollTop.
+      scroller.scrollTop = scroller.scrollTop + delta;
       oneScrollTopRef.current = scroller.scrollTop;
     }
   }, [messages]);
@@ -10878,6 +10895,28 @@ export function AgentChatWorkspace({
     })),
   );
   const timeSeparators = computeChatTimeSeparators(timelineItems);
+  const openEndedTimelineEnabled = Boolean(
+    isOneStreamActive &&
+      !isPuppySurface &&
+      !voiceActive &&
+      !chatOnboarding.turns.length &&
+      hasChatAccess &&
+      isVaultUnlocked &&
+      !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed),
+  );
+  const {
+    requests: openEndedTimelineRequests,
+    markEngaged: markOpenEndedEngaged,
+    markCompleted: markOpenEndedCompleted,
+  } = useOpenEndedTimelineRequests(openEndedTimelineEnabled);
+  const openEndedTimeline = useMemo(
+    () =>
+      bucketOpenEndedTimelineItems(
+        openEndedTimelineEnabled ? openEndedTimelineRequests : [],
+        visibleMessages,
+      ),
+    [openEndedTimelineEnabled, openEndedTimelineRequests, visibleMessages],
+  );
   const emailDeliveryTimeline = useMemo(
     () =>
       bucketEmailDeliveryTimelineItems(
@@ -11327,10 +11366,31 @@ export function AgentChatWorkspace({
       setMessagesBelow(0);
       return;
     }
+    const seenIds = seenTranscriptMessagesRef.current.ids;
+    const messageNodes = transcript.querySelectorAll<HTMLElement>("[data-message-id]");
     // O(1) fast path when the reader is already pinned at the bottom of the
-    // transcript (the 95% case during live streaming and ordinary chatting):
-    // skip the O(N) querySelectorAll + getBoundingClientRect reflow loop.
+    // transcript: mark present IDs seen without any getBoundingClientRect()
+    // reflows so subsequent upward scrolling through read history stays free.
     if (transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 8) {
+      for (let i = 0; i < messageNodes.length; i += 1) {
+        const id = messageNodes[i]?.dataset.messageId;
+        if (id) seenIds.add(id);
+      }
+      setMessagesBelow((current) => (current === 0 ? current : 0));
+      return;
+    }
+    // Collect ONLY message nodes not yet marked seen before triggering any layout
+    // read. Ordinary upward scrolling through history touches zero rects and never
+    // wakes off-screen content-visibility rows on WKWebView.
+    const unseenNodes: HTMLElement[] = [];
+    for (let i = 0; i < messageNodes.length; i += 1) {
+      const node = messageNodes[i];
+      const id = node?.dataset.messageId;
+      if (node && id && !seenIds.has(id)) {
+        unseenNodes.push(node);
+      }
+    }
+    if (unseenNodes.length === 0) {
       setMessagesBelow((current) => (current === 0 ? current : 0));
       return;
     }
@@ -11344,11 +11404,11 @@ export function AgentChatWorkspace({
       setMessagesBelow(0);
       return;
     }
-    const rows = Array.from(transcript.querySelectorAll<HTMLElement>("[data-message-id]"), row => {
+    const rows = unseenNodes.map((row) => {
       const rect = row.getBoundingClientRect();
       return { id: row.dataset.messageId!, top: rect.top, bottom: rect.bottom };
     });
-    const count = countUnseenTranscriptMessages(rows, visibleBottom, seenTranscriptMessagesRef.current.ids);
+    const count = countUnseenTranscriptMessages(rows, visibleBottom, seenIds);
     const end = messagesEndRef.current;
     if (end) {
       const endTargetTop = transcriptRevealScrollTop(
@@ -12565,12 +12625,18 @@ export function AgentChatWorkspace({
                   if (!isPrimarySidePanePointerDown(event)) return;
                   event.preventDefault();
                   event.stopPropagation();
-                  profileTriggerPointerDownAtRef.current = nowSidePaneTimestamp();
+                  profileTriggerPointerDownAtRef.current = recordSidePanePointerToggle("right");
                   appHaptic("light");
                   requestProfilePaneOpen("tap", event.currentTarget);
                 }}
                 onClick={(event) => {
-                  if (isDuplicateSidePaneClick(event, profileTriggerPointerDownAtRef.current)) return;
+                  if (
+                    isDuplicateSidePaneClick(event, profileTriggerPointerDownAtRef.current) ||
+                    isCrossControlSidePaneGhostClick(event, "right")
+                  ) {
+                    event.preventDefault();
+                    return;
+                  }
                   appHaptic("light");
                   requestProfilePaneOpen("tap", event.currentTarget);
                 }}
@@ -12693,15 +12759,20 @@ export function AgentChatWorkspace({
                 if (!isPuppySurface) scheduleMessagesBelowCount();
                 if (!isPuppySurface) {
                   const transcript = event.currentTarget;
+                  // Batch all layout reads ONCE before any style/attribute writes
+                  // inside syncHeaderScrollCompaction to eliminate per-frame thrash.
                   const scrollTop = transcript.scrollTop;
+                  const scrollHeight = transcript.scrollHeight;
+                  const clientHeight = transcript.clientHeight;
+                  const hasMeasuredBounds = scrollHeight > 0 && clientHeight > 0;
+                  const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
                   const previousScrollTop = oneScrollTopRef.current;
                   oneScrollTopRef.current = scrollTop;
-                  syncHeaderScrollCompaction(transcript);
-
-                  const maxScrollTop = Math.max(
-                    0,
-                    transcript.scrollHeight - transcript.clientHeight,
-                  );
+                  syncHeaderScrollCompaction(transcript, {
+                    scrollTop,
+                    maxScrollTop: hasMeasuredBounds ? maxScrollTop : Number.POSITIVE_INFINITY,
+                    hasMeasuredBounds,
+                  });
                   const distanceFromBottom = maxScrollTop - scrollTop;
 
                   // A smooth jump after Send emits intermediate scroll events
@@ -12885,26 +12956,14 @@ export function AgentChatWorkspace({
                 ) : null
               ) : null}
 
-              {isOneStreamActive &&
-              !isPuppySurface &&
-              !voiceActive &&
-              !chatOnboarding.turns.length &&
-              !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed) ? (
-                <ChatAuxiliarySectionErrorBoundary section="open-ended-arrival" resetKey={applicationOwnerId}>
-                  <OpenEndedArrivalStack
-                    enabled={Boolean(hasChatAccess && isVaultUnlocked)}
-                    onLaunchBrowserPrompt={handleWelcomePromptSelect}
-                    onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
-                  />
-                </ChatAuxiliarySectionErrorBoundary>
-              ) : null}
-
               {loadingOlderHistory ? (
-                <div
-                  data-testid="agent-chat-older-history-loading"
-                  className="flex items-center justify-center py-1.5 text-xs text-muted-foreground/75"
-                >
-                  Loading earlier messages…
+                <div className="relative h-0 overflow-visible" aria-live="polite">
+                  <div
+                    data-testid="agent-chat-older-history-loading"
+                    className="pointer-events-none flex -translate-y-full items-center justify-center py-1 text-xs text-muted-foreground/75"
+                  >
+                    Loading earlier messages…
+                  </div>
                 </div>
               ) : null}
 
@@ -12949,6 +13008,24 @@ export function AgentChatWorkspace({
                 }
                 return (
                 <ChatTranscriptRowErrorBoundary key={message.id} resetKey={message.id}>
+                  {(openEndedTimeline.itemsBeforeMessage.get(message.id) ?? []).map((req) => (
+                    <div
+                      key={req.requestId}
+                      className="my-3"
+                      data-testid="open-ended-timeline-item"
+                    >
+                      <OpenEndedOwnerFulfillmentCard
+                        request={req}
+                        onEngaged={markOpenEndedEngaged}
+                        onCompleted={markOpenEndedCompleted}
+                        onLaunchBrowserPrompt={(prompt) => {
+                          markOpenEndedEngaged(req.requestId);
+                          handleWelcomePromptSelect(prompt);
+                        }}
+                        onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+                      />
+                    </div>
+                  ))}
                   {renderChatOnboarding({ kind: "before", messageId: message.id, visibleMessageIds })}
                   {timeSeparators.has(message.id) ? (
                     <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
@@ -14390,6 +14467,24 @@ export function AgentChatWorkspace({
               {pendingReview === "specialist" && calendarConnectDirective &&
                 (!calendarConnectAnchorId || !visibleMessageIds.includes(calendarConnectAnchorId))
                 ? renderCalendarConnectCard(calendarConnectDirective) : null}
+              {openEndedTimeline.trailingItems.length > 0 ? (
+                <div className="my-3 space-y-3" data-testid="open-ended-arrival-stack">
+                  {openEndedTimeline.trailingItems.map((req) => (
+                    <div key={req.requestId} data-testid="open-ended-timeline-item">
+                      <OpenEndedOwnerFulfillmentCard
+                        request={req}
+                        onEngaged={markOpenEndedEngaged}
+                        onCompleted={markOpenEndedCompleted}
+                        onLaunchBrowserPrompt={(prompt) => {
+                          markOpenEndedEngaged(req.requestId);
+                          handleWelcomePromptSelect(prompt);
+                        }}
+                        onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               {emailDeliveryTimeline.trailingItems.map((item) => (
                 <EmailDeliveryHistoryCard
                   key={item.id}
@@ -14660,10 +14755,13 @@ export function AgentChatWorkspace({
                     data-testid={composerExpanded ? "agent-chat-composer-expanded" : "agent-chat-composer"}
                     onClick={(event) => {
                       const target = event.target;
+                      if (!(target instanceof Node) || !event.currentTarget.contains(target)) {
+                        return;
+                      }
                       if (
                         target instanceof Element &&
                         target.closest(
-                          'button, a, input, select, textarea, [role="button"], [role="menuitem"], [data-slot="popover-trigger"], [data-slot="dialog-trigger"]',
+                          'button, a, input, select, textarea, [role="button"], [role="menuitem"], [data-slot="popover-trigger"], [data-slot="dialog-trigger"], [data-slot="sheet-trigger"], .agent-chat-composer-actions',
                         )
                       ) {
                         return;

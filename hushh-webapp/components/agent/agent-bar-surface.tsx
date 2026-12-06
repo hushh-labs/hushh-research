@@ -97,10 +97,15 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
         if (event.defaultPrevented) return;
         if (!(composerVisible || embedded)) return;
         const target = event.target;
+        // Ignore React synthetic clicks bubbling from portaled sheets/popovers/dialogs
+        // (e.g. tapping the attachment sheet overlay or body must never focus textarea).
+        if (!(target instanceof Node) || !event.currentTarget.contains(target)) {
+          return;
+        }
         if (
           target instanceof Element &&
           target.closest(
-            'button, a, input, select, textarea, [role="button"], [role="menuitem"], [data-slot="popover-trigger"], [data-slot="dialog-trigger"]',
+            'button, a, input, select, textarea, [role="button"], [role="menuitem"], [data-slot="popover-trigger"], [data-slot="dialog-trigger"], [data-slot="sheet-trigger"], .agent-chat-composer-actions',
           )
         ) {
           return;

@@ -85,19 +85,25 @@ describe("SecretItemsPanel", () => {
     request.mockResolvedValueOnce(Response.json({ ...forgotten, deletion_requested: false }));
     render(<WebsiteLoginsWorkspace />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "Forget browser sign-in" }));
+    const clickForgetBrowserSignIn = async () => {
+      const trigger = screen.getByRole("button", { name: `Actions for ${browserLogin.label}` });
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      const item = await screen.findByRole("menuitem", { name: "Forget browser sign-in" });
+      fireEvent.click(item);
+    };
+    await clickForgetBrowserSignIn();
     await vi.waitFor(() => expect(screen.getByText(/Browser sign-in removal is incomplete/)).toBeTruthy());
     expect(request).toHaveBeenCalledOnce();
     expect(request.mock.calls[0]).toEqual(["browser/sessions/forget", expect.objectContaining({ method: "POST", signal: expect.any(AbortSignal),
       body: JSON.stringify({ sec_id: browserLogin.id, origins: browserLogin.boundOrigins }) }), false, undefined, "ha1_fixture", expect.any(Function)]);
     expect(credentialFixture.reveal).not.toHaveBeenCalled(); expect(credentialFixture.save).not.toHaveBeenCalled(); expect(credentialFixture.remove).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Forget browser sign-in" }));
+    await clickForgetBrowserSignIn();
     await vi.waitFor(() => expect(screen.getByText(/Forgot browser sign-in for these origins/)).toBeTruthy());
     expect(request).toHaveBeenCalledTimes(2);
     expect(screen.getByText(browserLogin.label)).toBeTruthy();
     expect(screen.getByText(/Website sign-out is not confirmed; cloud retention may apply/)).toBeTruthy();
     request.mockResolvedValueOnce(Response.json({ ...forgotten, unverified: true }));
-    fireEvent.click(screen.getByRole("button", { name: "Forget browser sign-in" }));
+    await clickForgetBrowserSignIn();
     await vi.waitFor(() => expect(screen.getByText(/Browser sign-in removal was not confirmed/)).toBeTruthy());
     expect(screen.queryByText(/Forgot browser sign-in for these origins/)).toBeNull();
   });

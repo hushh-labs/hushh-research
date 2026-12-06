@@ -37,6 +37,7 @@ const requiredIosUsageDescriptionKeys = [
   "NSLocationAlwaysAndWhenInUseUsageDescription",
   "NSContactsUsageDescription",
   "NSPhotoLibraryUsageDescription",
+  "NSPhotoLibraryAddUsageDescription",
   "NSCameraUsageDescription",
 ];
 

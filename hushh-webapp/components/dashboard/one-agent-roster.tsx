@@ -14,8 +14,6 @@ import { AgentSectionIcon } from "@/components/app-ui/agent-section-icon";
 import { SearchClearButton } from "@/components/app-ui/search-clear-button";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { PageTitle } from "@/components/app-ui/typography";
-import { ScheduledTasksPanel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
-import { areGoalsAvailable } from "@/lib/goals/availability";
 import {
   getOneSetupCapability,
   isOneCapabilityEnabled,
@@ -745,11 +743,10 @@ export function OneAgentRoster(props: OneAgentRosterProps) {
   return <OneAgentRosterBody model={useOneAgentRosterModel(props)} />;
 }
 
-export function OneAgentRosterBody({ model, scheduledContent }: {
+export function OneAgentRosterBody({ model }: {
   model: ReturnType<typeof useOneAgentRosterModel>;
-  scheduledContent?: import("react").ReactNode;
 }) {
-  const { modes, visibleModes, view, selectView, animateViewChange, query, setQuery, userId } = model;
+  const { modes, visibleModes, view, selectView, animateViewChange, query, setQuery } = model;
 
   return (
     <section
@@ -775,9 +772,6 @@ export function OneAgentRosterBody({ model, scheduledContent }: {
           Agents ({modes.length})
         </PageTitle>
         <div className="flex shrink-0 items-center gap-2">
-          {!areGoalsAvailable() && (scheduledContent === undefined
-            ? userId && <ScheduledTasksPanel key={userId} ownerId={userId} />
-            : scheduledContent)}
           <AgentRosterViewToggle value={view} onChange={selectView} />
         </div>
       </div>

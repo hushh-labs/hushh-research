@@ -30,8 +30,13 @@ vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => vaultState,
 }));
 
+vi.mock("@/lib/files/use-files-connection", () => ({
+  withUnlockedFilesConnection: async () => null,
+}));
+
 import {
   DocumentRequestA2uiBridgeCard,
+  OpenEndedActionA2uiView,
   OpenEndedArrivalStack,
   OpenEndedAskA2uiView,
   OpenEndedOwnerFulfillmentCard,
@@ -158,6 +163,7 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     vaultState.vaultOwnerToken = "test-vault-owner-token";
     vi.spyOn(AuthService, "getIdToken").mockResolvedValue("mock-firebase-token");
     vi.spyOn(PersonalKnowledgeModelService, "loadDomainData").mockResolvedValue({});
+    vi.spyOn(FilesService, "upload").mockRejectedValue(new Error("files_offline_in_unit_test"));
   });
 
   it("bootstraps Chris's recipient key, registers Morphy AX surface state, and emits a <= 256-byte receipt", async () => {
@@ -623,7 +629,8 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     await waitFor(() => {
       expect(view.getByText("Respond to Chris Mercer")).toBeTruthy();
       expect(view.getByRole("button", { name: "Attach file" })).toBeTruthy();
-      expect(view.getByRole("button", { name: "Check in Browser" })).toBeTruthy();
+      expect(view.queryByRole("button", { name: "Check in Browser" })).toBeNull();
+      expect(view.getByTestId("owner-check-direction-input")).toBeTruthy();
     });
     expect(engageSpy).not.toHaveBeenCalled();
     view.unmount();
@@ -711,5 +718,132 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
       expect(view.getByText("Respond to Chris Mercer")).toBeTruthy();
     });
     view.unmount();
+  });
+
+  it("parses and confirms chat-first counter-offer and revocation A2UI cards with stacked long values", async () => {
+    const reqId = "77777777-7777-4777-8777-777777777777";
+    const longQuestion =
+      "Could you share the Q4 2026 executive product brief including milestones and pricing summary?";
+    const counterParsed = parseAgentToolResultExperience("propose_request_counter_offer", {
+      status: "proposal_ready",
+      openEndedAction: {
+        action: "counter_offer",
+        requestId: reqId,
+        counterpartName: "Chris Mercer",
+        question: longQuestion,
+        amountCents: 1200,
+        surface: {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "counter_test_1",
+            catalogId: ONE_A2UI_CATALOG,
+            components: [
+              {
+                id: "root",
+                component: "SurfaceCard",
+                title: "Counter-offer to Chris Mercer",
+                children: ["summary", "amount", "actions"],
+              },
+              {
+                id: "summary",
+                component: "KeyValueList",
+                rows: [{ label: "Asked for", value: longQuestion }],
+              },
+              {
+                id: "amount",
+                component: "CurrencyField",
+                fieldName: "counterAmountUsd",
+                label: "Proposed price",
+                currency: "USD",
+                defaultAmount: 12,
+                min: 0,
+                max: 500,
+              },
+              {
+                id: "actions",
+                component: "ActionRow",
+                actions: [
+                  { label: "Cancel", intent: "cancel_open_ended_action", variant: "outline" },
+                  { label: "Send counter ($12)", intent: "confirm_open_ended_counter_offer", variant: "primary" },
+                ],
+              },
+            ],
+            dataModel: {},
+          },
+        },
+      },
+    });
+    expect(counterParsed?.type).toBe("one.open_ended_action.v1");
+    if (!counterParsed || counterParsed.type !== "one.open_ended_action.v1") return;
+
+    const counterSpy = vi.spyOn(AnswerRequestService, "counterOffer").mockResolvedValue({
+      requestId: reqId,
+      negotiationState: "countered_by_owner",
+      negotiationRound: 2,
+      offeredAmountCents: 1200,
+      negotiationHistory: [],
+    });
+    const counterView = render(<OpenEndedActionA2uiView experience={counterParsed} />);
+    expect(counterView.container.querySelector('[data-slot="a2ui-kv-stacked"]')).toBeTruthy();
+    expect(counterView.container.querySelector('[data-symmetric-pair="true"]')).toBeTruthy();
+    fireEvent.click(counterView.getByRole("button", { name: "Send counter ($12)" }));
+    await waitFor(() =>
+      expect(counterSpy).toHaveBeenCalledWith("mock-firebase-token", reqId, { amountCents: 1200 }),
+    );
+    counterView.unmount();
+
+    const revokeParsed = parseAgentToolResultExperience("propose_request_revocation", {
+      status: "proposal_ready",
+      openEndedAction: {
+        action: "revoke_and_dispose",
+        requestId: reqId,
+        counterpartName: "Chris Mercer",
+        question: longQuestion,
+        fileName: "Q4-2026-Product-Brief.md",
+        surface: {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "revoke_test_1",
+            catalogId: ONE_A2UI_CATALOG,
+            components: [
+              {
+                id: "root",
+                component: "SurfaceCard",
+                title: "Revoke access & dispose file",
+                children: ["actions"],
+              },
+              {
+                id: "actions",
+                component: "ActionRow",
+                actions: [
+                  { label: "Keep shared", intent: "cancel_open_ended_action", variant: "outline" },
+                  { label: "Revoke & dispose", intent: "confirm_open_ended_revoke", variant: "destructive" },
+                ],
+              },
+            ],
+            dataModel: {},
+          },
+        },
+      },
+    });
+    expect(revokeParsed?.type).toBe("one.open_ended_action.v1");
+    if (!revokeParsed || revokeParsed.type !== "one.open_ended_action.v1") return;
+
+    const revokeSpy = vi.spyOn(AnswerRequestService, "revoke").mockResolvedValue({
+      revoked: true,
+      disposed: true,
+      requestId: reqId,
+      status: "revoked",
+      revokedAt: "2026-12-05T20:00:00Z",
+      disposedAt: "2026-12-05T20:00:00Z",
+      ownerFilePreserved: true,
+    });
+    const revokeView = render(<OpenEndedActionA2uiView experience={revokeParsed} />);
+    fireEvent.click(revokeView.getByRole("button", { name: "Revoke & dispose" }));
+    await waitFor(() =>
+      expect(revokeSpy).toHaveBeenCalledWith("mock-firebase-token", reqId, undefined),
+    );
+    await waitFor(() => expect(revokeView.getByText("Revoked · Disposed")).toBeTruthy());
+    revokeView.unmount();
   });
 });

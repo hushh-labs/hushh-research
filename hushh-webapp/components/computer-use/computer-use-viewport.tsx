@@ -13,8 +13,25 @@ export const BROWSER_VIEWPORT_PRESETS = {
   phone: { label: "Phone", meta: "390 x 700", width: 390, height: 700 },
 } as const;
 
-const AUTO_FIT_DEBOUNCE_MS = 650;
-const AUTO_FIT_MIN_DELTA_PX = 64;
+const AUTO_FIT_DEBOUNCE_MS = 280;
+const AUTO_FIT_RETRY_MS = 350;
+const AUTO_FIT_MAX_RETRIES = 3;
+const AUTO_FIT_MIN_DELTA_PX = 48;
+const AUTO_FIT_GRID_PX = 16;
+
+/** Snap a measured container size to 16px multiples inside the worker viewport envelope. */
+export function snapAutoFitViewport(
+  rawWidth: number,
+  rawHeight: number,
+): { width: number; height: number } {
+  const fitted = fitComputerUseViewport(rawWidth, rawHeight);
+  const snap = (value: number, min: number, max: number) =>
+    Math.max(min, Math.min(max, Math.round(value / AUTO_FIT_GRID_PX) * AUTO_FIT_GRID_PX));
+  return {
+    width: snap(fitted.width, 320, 1920),
+    height: snap(fitted.height, 240, 1080),
+  };
+}
 
 /**
  * Reflow the remote Chromium viewport without noisy loading/success toasts.
@@ -38,21 +55,25 @@ export function resizeBrowserViewport(
 }
 
 /**
- * Automatically matches the remote browser viewport ONLY when the container's
- * actual pixel geometry changes (mount, window resize, fullscreen toggle).
- * Intentionally does NOT re-attach on `pending` flips so clicks/scrolls never
- * trigger spurious `resize` calls or unwanted control-epoch bumps.
+ * Automatically matches the remote Chromium viewport to the live canvas pane
+ * whenever container pixel geometry changes (initial open, window resize,
+ * overlay/split switch, or fullscreen toggle) while the owner holds control.
+ *
+ * Defers safely when a pointer drag, typing burst, or control request is in
+ * flight so clicks and keystrokes are never dropped by an epoch bump.
  */
 export function useAutoFitBrowserViewport({
   controller,
   surface,
   enabled,
   mode,
+  interactingRef,
 }: {
   controller: ComputerUseTaskController;
   surface: RefObject<HTMLDivElement | null>;
   enabled: boolean;
   mode: BrowserDevicePreset;
+  interactingRef?: RefObject<boolean>;
 }): void {
   const timerRef = useRef<number | null>(null);
   const lastObservedBoxRef = useRef<{ width: number; height: number } | null>(null);
@@ -69,7 +90,59 @@ export function useAutoFitBrowserViewport({
       return;
     }
     const node = surface.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (!node) return;
+
+    let cancelled = false;
+
+    const clearTimer = () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+
+    const attemptFit = (boxW: number, boxH: number, retryCount: number) => {
+      if (cancelled) return;
+      const current = controller.getSnapshot();
+      const snapshot = current.snapshot;
+      const viewport = snapshot?.viewport;
+      if (
+        !viewport ||
+        snapshot?.controlOwner !== "owner" ||
+        Boolean(snapshot?.review) ||
+        Boolean(snapshot?.credentialEntryActive)
+      ) {
+        return;
+      }
+      if (current.pending || current.controlling || interactingRef?.current) {
+        if (retryCount < AUTO_FIT_MAX_RETRIES) {
+          clearTimer();
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            attemptFit(boxW, boxH, retryCount + 1);
+          }, AUTO_FIT_RETRY_MS);
+        }
+        return;
+      }
+      let target: { width: number; height: number };
+      try {
+        target = snapAutoFitViewport(boxW, boxH);
+      } catch {
+        return;
+      }
+      const deltaW = Math.abs(target.width - viewport.width);
+      const deltaH = Math.abs(target.height - viewport.height);
+      if (deltaW < AUTO_FIT_MIN_DELTA_PX && deltaH < AUTO_FIT_MIN_DELTA_PX) {
+        lastRequestedRef.current = target;
+        return;
+      }
+      const prevReq = lastRequestedRef.current;
+      if (prevReq && prevReq.width === target.width && prevReq.height === target.height) {
+        return;
+      }
+      lastRequestedRef.current = target;
+      resizeBrowserViewport(controller, target, false, false);
+    };
 
     const scheduleFit = (rawWidth: number, rawHeight: number) => {
       if (rawWidth < 200 || rawHeight < 180) return;
@@ -84,60 +157,34 @@ export function useAutoFitBrowserViewport({
         return;
       }
       lastObservedBoxRef.current = { width: boxW, height: boxH };
+      lastRequestedRef.current = null;
 
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
+      clearTimer();
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
-        const current = controller.getSnapshot();
-        const viewport = current.snapshot?.viewport;
-        if (
-          !viewport ||
-          current.pending ||
-          current.controlling ||
-          // Never auto-resize during active owner takeover: resizing bumps
-          // control_epoch mid-session, clears the painted frame, and rejects
-          // in-flight user pointer/keyboard inputs. Users can still resize via
-          // explicit viewport presets.
-          current.snapshot?.controlOwner === "owner" ||
-          Boolean(current.snapshot?.review)
-        ) {
-          return;
-        }
-        let target: { width: number; height: number };
-        try {
-          target = fitComputerUseViewport(boxW, boxH);
-        } catch {
-          return;
-        }
-        const deltaW = Math.abs(target.width - viewport.width);
-        const deltaH = Math.abs(target.height - viewport.height);
-        if (deltaW < AUTO_FIT_MIN_DELTA_PX && deltaH < AUTO_FIT_MIN_DELTA_PX) {
-          return;
-        }
-        const prevReq = lastRequestedRef.current;
-        if (prevReq && prevReq.width === target.width && prevReq.height === target.height) {
-          return;
-        }
-        lastRequestedRef.current = target;
-        resizeBrowserViewport(controller, target, false, false);
+        attemptFit(boxW, boxH, 0);
       }, AUTO_FIT_DEBOUNCE_MS);
     };
 
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[entries.length - 1];
-      if (!entry) return;
-      scheduleFit(entry.contentRect.width, entry.contentRect.height);
-    });
-    observer.observe(node);
+    const initialRect = node.getBoundingClientRect();
+    if (initialRect.width >= 200 && initialRect.height >= 180) {
+      scheduleFit(initialRect.width, initialRect.height);
+    }
+
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver((entries) => {
+            const entry = entries[entries.length - 1];
+            if (!entry) return;
+            scheduleFit(entry.contentRect.width, entry.contentRect.height);
+          })
+        : null;
+    observer?.observe(node);
 
     return () => {
-      observer.disconnect();
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      cancelled = true;
+      observer?.disconnect();
+      clearTimer();
     };
-  }, [controller, enabled, mode, surface]);
+  }, [controller, enabled, interactingRef, mode, surface]);
 }

@@ -70,6 +70,18 @@ MIGRATIONS.append(
     / "db/migrations/475_open_ended_negotiation_escrow_and_push.sql"
 )
 
+MIGRATIONS.append(
+    Path(__file__).resolve().parents[2]
+    / "db/migrations/476_open_ended_answer_revocation_and_disposal.sql"
+)
+
+MIGRATIONS.append(
+    Path(__file__).resolve().parents[2]
+    / "db/migrations/477_unified_shared_ciphertext_envelopes.sql"
+)
+
+MIGRATIONS.append(Path(__file__).resolve().parents[2] / "db/migrations/478_live_file_grants.sql")
+
 # The owner's registry. attr.financial.holdings is deliberately present so a
 # resolver over-reach can be distinguished from a legitimate narrow answer.
 OWNER_SCOPES = [
@@ -1347,12 +1359,16 @@ async def test_migrations_469_and_475_replay_safely_with_not_found_and_unified_r
     sql_475 = (migrations_dir / "475_open_ended_negotiation_escrow_and_push.sql").read_text(
         encoding="utf-8"
     )
+    sql_476 = (migrations_dir / "476_open_ended_answer_revocation_and_disposal.sql").read_text(
+        encoding="utf-8"
+    )
 
     raw = answer_engine.raw_connection()
     try:
         cursor = raw.cursor()
         cursor.execute(sql_469)
         cursor.execute(sql_475)
+        cursor.execute(sql_476)
         raw.commit()
     finally:
         raw.close()
@@ -1378,3 +1394,4 @@ async def test_migrations_469_and_475_replay_safely_with_not_found_and_unified_r
     assert delivery_kind == "unified_reply"
     assert "not_found" in status_check
     assert "awaiting_owner_engagement" in status_check
+    assert "revoked" in status_check

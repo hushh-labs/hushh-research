@@ -279,21 +279,15 @@ def build_fulfillment_choice_surface(
     suggest_browser: bool = False,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose the recipient's general-agent post-check fulfillment card.
+    """Compose the recipient's calm, first-principles post-check fulfillment card.
 
-    Avoids hardcoded connector buttons (such as Plaid), format banners, brokerage
-    badges, or recurring toggles so One explores available capabilities naturally.
+    Avoids hardcoded tool/connector buttons (such as Browser or Plaid) and
+    multi-step tracker clutter so One inspects available sources naturally in
+    rolling chat and invokes Sandbox Browser only when a web portal is needed.
     """
     _ = (institution_name, format_preference)
     sid = surface_id or f"fulfill_{request_id[:16]}"
     actions: list[dict[str, Any]] = [
-        {
-            "label": "Check in Browser",
-            "intent": "open_confidential_browser_task",
-            "variant": "primary" if suggest_browser else "outline",
-            "semanticRole": "action",
-            "density": "default",
-        },
         {
             "label": "Attach file",
             "intent": "open_statement_upload",
@@ -315,16 +309,7 @@ def build_fulfillment_choice_surface(
             "title": f"Respond to {requester_name}",
             "subtitle": "Nothing is shared until you approve.",
             "capabilityAccent": "consent",
-            "children": ["steps", "actions"],
-        },
-        {
-            "id": "steps",
-            "component": "StepTracker",
-            "steps": [
-                {"label": "Received", "status": "completed"},
-                {"label": "Check with One", "status": "active"},
-                {"label": "Seal & share", "status": "pending"},
-            ],
+            "children": ["actions"],
         },
         {
             "id": "actions",
@@ -567,6 +552,160 @@ def build_deliverable_preview_surface(
                     "threadId": thread_id,
                     "promoted": promoted,
                     "retentionDays": retention_days,
+                },
+            },
+        }
+    )
+
+
+def build_counter_offer_confirmation_surface(
+    *,
+    request_id: str,
+    counterpart_name: str,
+    question: str,
+    proposed_amount_cents: int,
+    current_amount_cents: int | None = None,
+    note: str = "",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a symmetric inline A2UI card to confirm a hussh Coin counter-offer."""
+    sid = surface_id or f"counter_{request_id[:16]}"
+    safe_proposed = max(0, min(50_000, int(proposed_amount_cents)))
+    rows: list[dict[str, str]] = [{"label": "Request", "value": question}]
+    if isinstance(current_amount_cents, int) and current_amount_cents >= 0:
+        rows.append({"label": "Current offer", "value": _format_offer_label(current_amount_cents)})
+    if note.strip():
+        rows.append({"label": "Note", "value": note.strip()[:280]})
+    amount_label = "$0" if safe_proposed == 0 else f"${safe_proposed // 100}"
+    components: list[dict[str, Any]] = [
+        {
+            "id": "root",
+            "component": "SurfaceCard",
+            "title": f"Counter-offer to {counterpart_name}",
+            "subtitle": "Nothing is sent until you confirm. Whole dollars up to $500.",
+            "capabilityAccent": "consent",
+            "children": ["summary", "counter_amount", "actions"],
+        },
+        {
+            "id": "summary",
+            "component": "KeyValueList",
+            "rows": rows,
+        },
+        {
+            "id": "counter_amount",
+            "component": "CurrencyField",
+            "fieldName": "counterAmountUsd",
+            "label": "Proposed price (USD / hussh Coins)",
+            "description": "100 hussh Coins = $1. Enter $0 to share free or a whole dollar amount up to $500.",
+            "currency": "USD",
+            "defaultAmount": round(safe_proposed / 100, 2),
+            "min": 0,
+            "max": 500,
+        },
+        {
+            "id": "actions",
+            "component": "ActionRow",
+            "align": "end",
+            "actions": [
+                {
+                    "label": "Cancel",
+                    "intent": "cancel_open_ended_action",
+                    "variant": "outline",
+                    "density": "default",
+                },
+                {
+                    "label": f"Send counter ({amount_label})",
+                    "intent": "confirm_open_ended_counter_offer",
+                    "variant": "primary",
+                    "semanticRole": "action",
+                    "density": "default",
+                },
+            ],
+        },
+    ]
+    return validate_surface_message(
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": sid,
+                "catalogId": ONE_A2UI_CATALOG_ID,
+                "components": components,
+                "dataModel": {
+                    "requestId": request_id,
+                    "counterpartName": counterpart_name,
+                    "proposedAmountCents": safe_proposed,
+                },
+            },
+        }
+    )
+
+
+def build_revoke_answer_confirmation_surface(
+    *,
+    request_id: str,
+    counterpart_name: str,
+    question: str,
+    file_name: str | None = None,
+    reason: str = "",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a symmetric inline A2UI card to confirm revocation and ciphertext disposal."""
+    sid = surface_id or f"revoke_{request_id[:16]}"
+    rows: list[dict[str, str]] = [{"label": "Shared with", "value": counterpart_name}]
+    if file_name:
+        rows.append({"label": "File", "value": file_name})
+    rows.append({"label": "Request", "value": question})
+    if reason.strip():
+        rows.append({"label": "Note", "value": reason.strip()[:280]})
+    components: list[dict[str, Any]] = [
+        {
+            "id": "root",
+            "component": "SurfaceCard",
+            "title": "Revoke access & dispose file",
+            "subtitle": (
+                "Deletes the delivered encrypted copy immediately. Your own copy in Private Files "
+                "stays untouched. Any copy already downloaded stays local on that device."
+            ),
+            "capabilityAccent": "consent",
+            "semanticRole": "danger",
+            "children": ["summary", "actions"],
+        },
+        {
+            "id": "summary",
+            "component": "KeyValueList",
+            "rows": rows,
+        },
+        {
+            "id": "actions",
+            "component": "ActionRow",
+            "align": "end",
+            "actions": [
+                {
+                    "label": "Keep shared",
+                    "intent": "cancel_open_ended_action",
+                    "variant": "outline",
+                    "density": "default",
+                },
+                {
+                    "label": "Revoke & dispose",
+                    "intent": "confirm_open_ended_revoke",
+                    "variant": "destructive",
+                    "semanticRole": "danger",
+                    "density": "default",
+                },
+            ],
+        },
+    ]
+    return validate_surface_message(
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": sid,
+                "catalogId": ONE_A2UI_CATALOG_ID,
+                "components": components,
+                "dataModel": {
+                    "requestId": request_id,
+                    "counterpartName": counterpart_name,
                 },
             },
         }

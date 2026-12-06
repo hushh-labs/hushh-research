@@ -122,3 +122,36 @@ def test_direct_readiness_honestly_disables_azure_byoc(monkeypatch):
     assert body["platform"] == "azure"
     assert body["reason"] == "voice_disabled"
     assert "Azure" in (body["guidance"] or "")
+
+
+@pytest.mark.asyncio
+async def test_hosted_live_session_requires_consent_token_and_binds_grants(monkeypatch):
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(pod_live_direct, "voice_available", lambda: True)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.agent_tree.resolve_active_live_model",
+        lambda: "gemini-3.8-live",
+    )
+
+    with pytest.raises(HTTPException) as missing:
+        await pod_live_direct.create_pod_live_session(
+            payload=pod_live_direct.PodLiveSessionRequest(),
+            x_consent_token=None,
+            owner=("uid-hosted-1", "ha1_hosted_1", False),
+        )
+    assert missing.value.status_code == 403
+    assert missing.value.detail["code"] == "POD_VOICE_CONSENT_REQUIRED"
+
+    minted = await pod_live_direct.create_pod_live_session(
+        payload=pod_live_direct.PodLiveSessionRequest(
+            data_door_grants={"invoke": "synthetic-invoke"}
+        ),
+        x_consent_token="synthetic-pkm-read",  # noqa: S106
+        owner=("uid-hosted-1", "ha1_hosted_1", False),
+    )
+    record = pod_live_direct.consume_pod_live_ticket(minted.ticket)
+    assert record is not None
+    assert record.consent_token == "synthetic-pkm-read"  # noqa: S105
+    assert record.data_door_grants == {"invoke": "synthetic-invoke"}
+    assert record.local_floci_direct is False
