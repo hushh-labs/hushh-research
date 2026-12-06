@@ -1822,6 +1822,7 @@ tests/test_gmail_private_custody_routes.py
 tests/test_one_live_operons_phase1.py
 tests/test_pod_live_resumption_floci.py
 
-# One Email Collection (alternating Welcome A/B + 1-minute default-ON Subagent Discovery guides).
+# One Email Collection (alternating Welcome A/B + 1-minute default-ON Subagent Discovery guides + Lifecycle Reminders).
 tests/services/test_one_email_collection_templates.py
 tests/services/test_subagent_discovery_email_service.py
+tests/services/test_one_lifecycle_reminder_service.py

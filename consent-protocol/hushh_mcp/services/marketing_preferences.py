@@ -226,6 +226,48 @@ async def choose_preference(
                     address_hash,
                     timeout=5,
                 )
+        if await conn.fetchval(
+            "SELECT to_regclass('public.one_lifecycle_email_preferences') IS NOT NULL",
+            timeout=5,
+        ):
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 476))", user_id, timeout=5
+            )
+            if not enabled:
+                await conn.execute(
+                    """UPDATE public.one_lifecycle_email_preferences
+                          SET enabled = FALSE, revision = revision + 1,
+                              chosen_at = NOW(), updated_at = NOW()
+                        WHERE user_id = $1 AND enabled""",
+                    user_id,
+                    timeout=5,
+                )
+                if await conn.fetchval(
+                    "SELECT to_regclass('public.one_lifecycle_email_outbox') IS NOT NULL",
+                    timeout=5,
+                ):
+                    await conn.execute(
+                        """UPDATE public.one_lifecycle_email_outbox
+                              SET status = 'suppressed',
+                                  suppress_reason = 'global_opted_out',
+                                  updated_at = NOW()
+                            WHERE owner_user_id = $1 AND status = 'pending'""",
+                        user_id,
+                        timeout=5,
+                    )
+            elif renewed and current is not None and not current["enabled"]:
+                await conn.execute(
+                    """UPDATE public.one_lifecycle_email_preferences
+                          SET enabled = TRUE,
+                              revision = revision + 1,
+                              generation = $2,
+                              chosen_at = NOW(),
+                              updated_at = NOW()
+                        WHERE user_id = $1 AND NOT enabled AND NOT delivery_blocked""",
+                    user_id,
+                    uuid.uuid4(),
+                    timeout=5,
+                )
     return public_preference(row)
 
 
@@ -255,6 +297,21 @@ async def revoke_generation(user_hash: str, generation: uuid.UUID):
             generation,
             timeout=5,
         )
+        if changed is not None and await conn.fetchval(
+            "SELECT to_regclass('public.one_lifecycle_email_preferences') IS NOT NULL",
+            timeout=5,
+        ):
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 476))", user_id, timeout=5
+            )
+            await conn.execute(
+                """UPDATE public.one_lifecycle_email_preferences
+                      SET enabled = FALSE, revision = revision + 1,
+                          chosen_at = NOW(), updated_at = NOW()
+                    WHERE user_id = $1 AND enabled""",
+                user_id,
+                timeout=5,
+            )
     return {"revoked": changed is not None}
 
 

@@ -2573,6 +2573,24 @@
       "trust_boundary": "Separate explicit attempt-email choice; marketing permission cannot authorize it. Environment/project/cohort gates, current verified recipient, lifecycle and epoch barriers, generation-bound unsubscribe. No raw email, prompt, result, tool arguments, private names or rendered content in these tables. SDK reports cannot create duplicate notifications. RLS denies browser roles. Worker sees a verified recipient only after claiming; no freeform/BCC request field. Preferences are manual-only and outside Live Memory/attr scopes."
     },
     {
+      "id": "one_lifecycle_email",
+      "owner": "backend-runtime-governance",
+      "data_class": "personal_metadata",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "one_lifecycle_email_preferences",
+        "one_workflow_resume_checkpoints",
+        "one_lifecycle_email_outbox"
+      ],
+      "primary_access_path": "Owner-authenticated GET/PUT lifecycle-email preference and zero-PII workflow checkpoint upsert/resolve. Bounded drain sweeps authoritative server tables and open checkpoints, re-verifies live state inside the claim transaction, and submits each claimed email once via Gmail OAuth.",
+      "retention_policy": "One preference row per owner. Checkpoints expire automatically at expires_at (max 14 days) or resolve immediately on completion/dismissal. Outbox rows are deduplicated per (owner_user_id, dedup_key), expire at expires_at, and stale sending leases transition to uncertain after 2 minutes without automatic retry.",
+      "deletion_behavior": "Rotating preference generation deletes outbox and checkpoint rows via trigger. Full account erasure cascades via ON DELETE CASCADE from actor_profiles across all three tables. Disabling Email updates disables lifecycle reminders and suppresses pending outbox rows.",
+      "plaintext_posture": "closed_metadata_and_hashes_only",
+      "expected_row_growth": "One preference row per active owner, bounded active workflow checkpoints per owner, and bounded deduplicated outbox rows for non-message subagents (Message Agent and Feed permanently excluded by CHECK constraints).",
+      "utilization_policy": "Zero raw email prose, GPS coordinates, venue names, portfolio balances, or private message content persisted in these tables. Public venue labels for post-visit rating prompts are decrypted transiently in RAM only and SENSITIVE_PLACE_TYPES are suppressed completely.",
+      "trust_boundary": "Unified with owner Email updates consent plus generation-fenced signed 1-click lifecycle unsubscribe tokens. RLS denies anon/authenticated browser roles; service_role only."
+    },
+    {
       "id": "direct_call_control",
       "owner": "iam-consent-governance",
       "data_class": "workflow_state",
