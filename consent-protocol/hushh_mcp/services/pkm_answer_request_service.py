@@ -81,7 +81,9 @@ MAX_NEGOTIATION_ROUNDS = 20
 NEGOTIABLE_STATUSES = frozenset(
     {"awaiting_owner_engagement", "pending_resolution", "awaiting_owner"}
 )
-TERMINAL_STATUSES = frozenset({"answered", "declined", "cancelled", "expired", "not_found"})
+TERMINAL_STATUSES = frozenset(
+    {"answered", "declined", "cancelled", "expired", "not_found", "revoked"}
+)
 
 _KNOWN_INSTITUTIONS: tuple[tuple[str, str], ...] = (
     ("charles schwab", "Charles Schwab"),
@@ -1757,6 +1759,12 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     row.get("linked_browser_task_id") if row["owner_user_id"] == user_id else None
                 ),
                 "notFoundReason": row.get("not_found_reason"),
+                "revokedAt": row["revoked_at"].isoformat() if row.get("revoked_at") else None,
+                "disposedAt": row["disposed_at"].isoformat() if row.get("disposed_at") else None,
+                "disposed": bool(
+                    row.get("status") == "revoked" and row.get("disposed_at") is not None
+                ),
+                "revocationReason": row.get("revocation_reason"),
                 "currencyLabel": HUSSH_COIN_DISPLAY_NAME,
                 "requesterKeyReady": bool(row["requester_key_ready"]),
                 "deliveryRecipientKeyId": row["delivery_recipient_key_id"],
@@ -1848,6 +1856,184 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
 
         await self._transaction(write)
         return {"declined": True}
+
+    async def revoke_and_dispose(
+        self,
+        *,
+        owner_user_id: str,
+        request_id: str,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Revoke an approved or delivered answer and purge its server-side ciphertext row.
+
+        Owner-scoped and atomic: deletes the delivered envelope row in
+        ``pkm_answer_deliveries`` (ciphertext, iv, ephemeral key, vault_blob_ref)
+        and clears ``pkm_answer_requests.vault_blob_ref`` while leaving the owner's
+        own Private Files untouched. Any unsettled escrow or pre-delivery payment
+        is refunded in the same transaction. Already-revoked rows return idempotently.
+        """
+        clean_reason = _validate_negotiation_note(reason)
+
+        def write(connection):
+            row = self._row(
+                connection,
+                """SELECT request_id, owner_user_id, requester_user_id, status,
+                          escrow_id, revoked_at, disposed_at, revocation_reason
+                   FROM pkm_answer_requests
+                   WHERE request_id = :request AND owner_user_id = :owner
+                   FOR UPDATE""",
+                {"request": request_id, "owner": owner_user_id},
+            )
+            if row is None:
+                raise AnswerRequestError("request_unavailable")
+            if row["status"] == "revoked":
+                # Ensure no residual staged/delivered envelope remains even on replay.
+                connection.execute(
+                    text("DELETE FROM pkm_answer_deliveries WHERE request_id = :request"),
+                    {"request": request_id},
+                )
+                return None, {
+                    "revoked": True,
+                    "disposed": True,
+                    "alreadyRevoked": True,
+                    "requestId": request_id,
+                    "status": "revoked",
+                    "revokedAt": row["revoked_at"].isoformat() if row.get("revoked_at") else None,
+                    "disposedAt": row["disposed_at"].isoformat()
+                    if row.get("disposed_at")
+                    else None,
+                    "revocationReason": row.get("revocation_reason"),
+                    "deletedDeliveryRows": 0,
+                    "ownerFilePreserved": True,
+                }
+            if row["status"] not in {"approved", "answering", "answered"}:
+                raise AnswerRequestError("request_not_revocable")
+
+            deleted = connection.execute(
+                text("DELETE FROM pkm_answer_deliveries WHERE request_id = :request"),
+                {"request": request_id},
+            ).rowcount
+
+            updated = self._row(
+                connection,
+                """UPDATE pkm_answer_requests
+                   SET status = 'revoked',
+                       vault_blob_ref = NULL,
+                       revoked_at = clock_timestamp(),
+                       disposed_at = clock_timestamp(),
+                       revocation_reason = :reason,
+                       updated_at = clock_timestamp()
+                   WHERE request_id = :request
+                   RETURNING revoked_at, disposed_at""",
+                {"request": request_id, "reason": clean_reason},
+            )
+            escrow_refund = None
+            if row["status"] != "answered":
+                if row.get("escrow_id") is not None:
+                    escrow_refund = refund_escrow(connection, request_id=request_id)
+                file_refund(connection, request_id, "owner_revoked")
+
+            self._feed(
+                connection,
+                user_id=row["requester_user_id"],
+                event_type="answer_request_revoked",
+                request_id=request_id,
+                status="revoked",
+            )
+            return row["requester_user_id"], {
+                "revoked": True,
+                "disposed": True,
+                "alreadyRevoked": False,
+                "requestId": request_id,
+                "status": "revoked",
+                "revokedAt": updated["revoked_at"].isoformat()
+                if updated and updated.get("revoked_at")
+                else None,
+                "disposedAt": updated["disposed_at"].isoformat()
+                if updated and updated.get("disposed_at")
+                else None,
+                "revocationReason": clean_reason,
+                "deletedDeliveryRows": int(deleted or 0),
+                "ownerFilePreserved": True,
+                "escrowRefund": escrow_refund,
+            }
+
+        requester_uid, payload = await self._transaction(write)
+        if requester_uid:
+            await self._emit_zero_pii_event(
+                recipient_user_id=requester_uid,
+                event_type="answer_request_revoked",
+                resource_id=request_id,
+            )
+        return payload
+
+    async def list_owner_requests_for_chat(
+        self,
+        *,
+        owner_user_id: str,
+        statuses: tuple[str, ...] | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Read owner-scoped open-ended requests (active or delivered) with zero ciphertext."""
+        safe_limit = max(1, min(int(limit), 50))
+        allowed = statuses or (
+            "awaiting_owner_engagement",
+            "pending_resolution",
+            "awaiting_owner",
+            "approved",
+            "answering",
+            "answered",
+        )
+
+        def read(connection):
+            rows = (
+                connection.execute(
+                    text(
+                        """SELECT r.request_id, r.requester_user_id, r.question, r.status,
+                                  r.offered_amount_cents, r.agreed_amount_cents, r.amount_cents,
+                                  r.negotiation_state, r.negotiation_round, r.vault_blob_ref,
+                                  r.created_at, r.answered_at, r.revoked_at,
+                                  COALESCE(i.display_name, 'Connected person') AS requester_label
+                           FROM pkm_answer_requests r
+                           LEFT JOIN actor_identity_cache i ON i.user_id = r.requester_user_id
+                           WHERE r.owner_user_id = :owner
+                             AND r.status = ANY(:statuses)
+                           ORDER BY COALESCE(r.answered_at, r.updated_at, r.created_at) DESC
+                           LIMIT :limit"""
+                    ),
+                    {"owner": owner_user_id, "statuses": list(allowed), "limit": safe_limit},
+                )
+                .mappings()
+                .all()
+            )
+            items: list[dict[str, Any]] = []
+            for row in rows:
+                blob = (
+                    row.get("vault_blob_ref")
+                    if isinstance(row.get("vault_blob_ref"), dict)
+                    else None
+                )
+                items.append(
+                    {
+                        "requestId": str(row["request_id"]),
+                        "requesterUserId": str(row["requester_user_id"]),
+                        "requesterLabel": str(row["requester_label"] or "Connected person"),
+                        "question": str(row["question"] or ""),
+                        "status": str(row["status"] or ""),
+                        "offeredAmountCents": row.get("offered_amount_cents"),
+                        "agreedAmountCents": row.get("agreed_amount_cents"),
+                        "amountCents": row.get("amount_cents"),
+                        "negotiationState": str(row.get("negotiation_state") or "none"),
+                        "negotiationRound": int(row.get("negotiation_round") or 0),
+                        "fileName": str(blob.get("fileName") or "").strip() if blob else None,
+                        "answeredAt": row["answered_at"].isoformat()
+                        if row.get("answered_at")
+                        else None,
+                    }
+                )
+            return items
+
+        return await self._transaction(read)
 
     # --------------------------------------------------------------- answer
 

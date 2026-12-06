@@ -61,9 +61,237 @@ def test_migration_475_registered_with_rollback_and_checks():
 
     manifest = json.loads((root / "db/release_migration_manifest.json").read_text(encoding="utf-8"))
     fname = "475_open_ended_negotiation_escrow_and_push.sql"
+    assert fname in manifest["ordered_migrations"]
+    assert fname in manifest["groups"]["pkm"]
+    assert manifest["rollback_migrations"][fname] == f"rollback/{fname[:-4]}.rollback.sql"
+
+
+def test_migration_476_registered_with_rollback_and_revocation_checks():
+    root = Path(__file__).resolve().parents[1]
+    forward = root / "db/migrations/476_open_ended_answer_revocation_and_disposal.sql"
+    rollback = (
+        root / "db/migrations/rollback/476_open_ended_answer_revocation_and_disposal.rollback.sql"
+    )
+    assert forward.is_file()
+    assert rollback.is_file()
+
+    sql = forward.read_text(encoding="utf-8")
+    for token in (
+        "revoked_at",
+        "disposed_at",
+        "revocation_reason",
+        "'revoked'",
+        "pkm_answer_requests_answered_at",
+        "pkm_answer_requests_revoked_at",
+    ):
+        assert token in sql, f"Missing expected SQL token: {token}"
+    assert not sql.lstrip().upper().startswith("BEGIN"), "Migrations must not wrap in outer BEGIN"
+
+    manifest = json.loads((root / "db/release_migration_manifest.json").read_text(encoding="utf-8"))
+    fname = "476_open_ended_answer_revocation_and_disposal.sql"
     assert manifest["ordered_migrations"][-1] == fname
     assert fname in manifest["groups"]["pkm"]
     assert manifest["rollback_migrations"][fname] == f"rollback/{fname[:-4]}.rollback.sql"
+
+
+async def test_revoke_and_dispose_deletes_delivery_and_fails_closed():
+    executed_sql: list[str] = []
+    now = datetime.now(UTC)
+    delivery_exists = {"value": True}
+    row_state = {
+        "request_id": "req-revoke-1",
+        "owner_user_id": "owner_u",
+        "requester_user_id": "req_u",
+        "status": "answered",
+        "escrow_id": None,
+        "revoked_at": None,
+        "disposed_at": None,
+        "revocation_reason": None,
+    }
+
+    class _ExecResult:
+        def __init__(self, row=None, rowcount=0):
+            self._row = row
+            self.rowcount = rowcount
+
+        def mappings(self):
+            return self
+
+        def first(self):
+            return self._row
+
+    class _FakeConn:
+        def execute(self, stmt, params=None):
+            sql_text = str(stmt)
+            executed_sql.append(sql_text)
+            if "FROM pkm_answer_requests" in sql_text and "FOR UPDATE" in sql_text:
+                if params and params.get("owner") != row_state["owner_user_id"]:
+                    return _ExecResult(None)
+                return _ExecResult(dict(row_state))
+            if "DELETE FROM pkm_answer_deliveries" in sql_text:
+                deleted = 1 if delivery_exists["value"] else 0
+                delivery_exists["value"] = False
+                return _ExecResult(rowcount=deleted)
+            if "UPDATE pkm_answer_requests" in sql_text and "status = 'revoked'" in sql_text:
+                row_state["status"] = "revoked"
+                row_state["revoked_at"] = now
+                row_state["disposed_at"] = now
+                row_state["revocation_reason"] = (params or {}).get("reason")
+                return _ExecResult({"revoked_at": now, "disposed_at": now}, rowcount=1)
+            if "FROM pkm_answer_deliveries d" in sql_text:
+                if not delivery_exists["value"]:
+                    return _ExecResult(None)
+                return _ExecResult({"status": row_state["status"]})
+            return _ExecResult(None, rowcount=0)
+
+    service = PkmAnswerRequestService()
+    service._transaction = AsyncMock(side_effect=lambda fn: fn(_FakeConn()))
+    service._feed = Mock()
+    service._emit_zero_pii_event = AsyncMock()
+
+    # Non-owner must be refused with request_unavailable (404).
+    with pytest.raises(AnswerRequestError, match="request_unavailable"):
+        await service.revoke_and_dispose(owner_user_id="intruder_u", request_id="req-revoke-1")
+    assert delivery_exists["value"] is True
+
+    # Owner revoke atomically purges pkm_answer_deliveries and preserves owner pod_files.
+    result = await service.revoke_and_dispose(
+        owner_user_id="owner_u",
+        request_id="req-revoke-1",
+        reason="Quarterly review concluded",
+    )
+    assert result["revoked"] is True
+    assert result["disposed"] is True
+    assert result["alreadyRevoked"] is False
+    assert result["status"] == "revoked"
+    assert result["deletedDeliveryRows"] == 1
+    assert result["ownerFilePreserved"] is True
+    assert delivery_exists["value"] is False
+    assert any("DELETE FROM pkm_answer_deliveries" in s for s in executed_sql)
+    assert not any("pod_files" in s for s in executed_sql)
+    service._emit_zero_pii_event.assert_awaited_once_with(
+        recipient_user_id="req_u",
+        event_type="answer_request_revoked",
+        resource_id="req-revoke-1",
+    )
+
+    # Reload / re-fetch fails closed because row is purged and status is revoked.
+    with pytest.raises(AnswerRequestError, match="answer_unavailable"):
+        await service.fetch_answer(requester_user_id="req_u", request_id="req-revoke-1")
+
+    # Replay is idempotent and does not re-emit duplicate push notification.
+    replay = await service.revoke_and_dispose(owner_user_id="owner_u", request_id="req-revoke-1")
+    assert replay["revoked"] is True
+    assert replay["disposed"] is True
+    assert replay["alreadyRevoked"] is True
+    assert service._emit_zero_pii_event.await_count == 1
+
+
+async def test_revoke_route_maps_owner_and_errors(monkeypatch):
+    rid = uuid4()
+    fake_service = Mock()
+    fake_service.revoke_and_dispose = AsyncMock(
+        return_value={"revoked": True, "disposed": True, "requestId": str(rid), "status": "revoked"}
+    )
+    monkeypatch.setattr(routes, "_requests", lambda: fake_service)
+
+    resp = Response()
+    out = await routes.revoke_answer_request(
+        request_id=rid,
+        response=resp,
+        body={"reason": "Done"},
+        owner_user_id="owner_u",
+    )
+    assert out["status"] == "revoked"
+    assert resp.headers["Cache-Control"] == "private, no-store"
+    fake_service.revoke_and_dispose.assert_awaited_once_with(
+        owner_user_id="owner_u", request_id=str(rid), reason="Done"
+    )
+
+    fake_service.revoke_and_dispose = AsyncMock(
+        side_effect=AnswerRequestError("request_not_revocable")
+    )
+    with pytest.raises(HTTPException) as exc:
+        await routes.revoke_answer_request(
+            request_id=rid, response=Response(), body=None, owner_user_id="owner_u"
+        )
+    assert exc.value.status_code == 409
+
+
+async def test_adk_counter_offer_and_revocation_proposal_tools_build_valid_a2ui(monkeypatch):
+    from hushh_mcp.one_adk import action_tools
+    from hushh_mcp.one_adk.morphy_a2ui import (
+        ONE_A2UI_CATALOG_ID,
+        build_counter_offer_confirmation_surface,
+        build_revoke_answer_confirmation_surface,
+    )
+
+    counter_surf = build_counter_offer_confirmation_surface(
+        request_id="req-1234567890abcdef",
+        counterpart_name="Alex",
+        question="Share Q4 2026 product brief",
+        proposed_amount_cents=1200,
+        current_amount_cents=500,
+        note="Updated executive edition",
+    )
+    assert counter_surf["version"] == "1.0"
+    assert counter_surf["createSurface"]["catalogId"] == ONE_A2UI_CATALOG_ID
+
+    revoke_surf = build_revoke_answer_confirmation_surface(
+        request_id="req-1234567890abcdef",
+        counterpart_name="Alex",
+        question="Share Q4 2026 product brief",
+        file_name="Q4-2026-Product-Brief.md",
+    )
+    assert revoke_surf["version"] == "1.0"
+    assert revoke_surf["createSurface"]["catalogId"] == ONE_A2UI_CATALOG_ID
+
+    monkeypatch.setattr(
+        action_tools,
+        "_information_read_user_id",
+        AsyncMock(return_value=("owner_u", None)),
+    )
+    monkeypatch.setattr(
+        PkmAnswerRequestService,
+        "list_owner_requests_for_chat",
+        AsyncMock(
+            return_value=[
+                {
+                    "requestId": "req-1234567890abcdef",
+                    "requesterUserId": "req_u",
+                    "requesterLabel": "Alex Rivera",
+                    "question": "Share Q4 2026 product brief",
+                    "status": "awaiting_owner_engagement",
+                    "offeredAmountCents": 500,
+                    "agreedAmountCents": None,
+                    "amountCents": None,
+                    "negotiationState": "proposed",
+                    "negotiationRound": 1,
+                    "fileName": "Q4-2026-Product-Brief.md",
+                    "answeredAt": None,
+                }
+            ]
+        ),
+    )
+
+    counter_res = await action_tools.propose_request_counter_offer(
+        amount_usd=12, tool_context=Mock(), person="Alex", note="Executive edition"
+    )
+    assert counter_res["status"] == "proposal_ready"
+    assert counter_res["openEndedAction"]["action"] == "counter_offer"
+    assert counter_res["openEndedAction"]["amountCents"] == 1200
+
+    revoke_res = await action_tools.propose_request_revocation(
+        tool_context=Mock(), person="Alex", reason="Review done"
+    )
+    assert revoke_res["status"] == "proposal_ready"
+    assert revoke_res["openEndedAction"]["action"] == "revoke_and_dispose"
+    assert revoke_res["openEndedAction"]["fileName"] == "Q4-2026-Product-Brief.md"
+
+    bad_amt = await action_tools.propose_request_counter_offer(
+        amount_usd=999, tool_context=Mock(), person="Alex"
+    )
+    assert bad_amt["status"] == "failed"
 
 
 def test_event_umbrella_notify_only_never_wakes_microvm_and_sends_zero_pii(monkeypatch):
