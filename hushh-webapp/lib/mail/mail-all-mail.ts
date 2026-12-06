@@ -119,6 +119,9 @@ export function mergeBriefs(
     attention: [...attention],
     updates: [...updates],
     reminders: briefs.flatMap((brief) => brief.reminders),
+    ...(briefs.some((brief) => brief.closedReminders?.length)
+      ? { closedReminders: briefs.flatMap((brief) => brief.closedReminders ?? []) }
+      : {}),
     ...(incomplete.length ? { incomplete } : {}),
     ...(briefs.some((brief) => brief.verification)
       ? {

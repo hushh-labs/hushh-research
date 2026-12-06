@@ -3,7 +3,7 @@ import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { z } from "zod";
 import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
 import { ApiService } from "./api-service";
-import { fileToBase64 } from "@/lib/mail/mail-attachments";
+import { chosenFiles, fileToBase64 } from "@/lib/mail/mail-attachments";
 import {
   attachmentSchema,
   type MailAttachment,
@@ -37,7 +37,14 @@ export type DraftNotes = {
  * A reply that was not sent: Gmail was never asked, or refused. Safe to try again.
  * `message` is a sentence for the owner, never a code.
  */
-export class SendRefused extends Error {}
+export class SendRefused extends Error {
+  /** The pod's reason, when it gave one. Used only to decide whether a send can be put right and tried again. */
+  readonly code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
 /** A reply whose outcome is not known: it may have gone out. It must be settled before it is sent again. */
 export class SendUnconfirmed extends Error {}
 
@@ -177,6 +184,110 @@ function mailFollowupsClient() {
     account,
     connection,
   });
+  async function attachFile(file: File, signal: AbortSignal): Promise<MailAttachment> {
+    const content = await fileToBase64(file);
+    signal.throwIfAborted();
+    let response: Response;
+    try {
+      response = await ApiService.ownerPodRequest("actions/gmail/attachments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({ name: file.name, mime: file.type || "", content }),
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new Error(ATTACH_FAILED);
+    }
+    if (!response.ok) {
+      if (response.status === 404 || response.status === 405) throw new Error(ATTACH_OLDER_POD);
+      const code = (await response.json().catch(() => null))?.detail?.code;
+      throw new Error(ATTACH_REFUSALS[String(code)] ?? ATTACH_FAILED);
+    }
+    const held = attachmentSchema.safeParse((await response.json().catch(() => null))?.attachment);
+    if (!held.success) throw new Error(ATTACH_FAILED);
+    return held.data;
+  }
+  async function discardFiles(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    try {
+      await ApiService.ownerPodRequest("actions/gmail/attachments/discard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: ids.slice(0, 10) }),
+      });
+    } catch { /* The files expire by themselves. */ }
+  }
+  /** One try at sending exactly this reply: prepare, check it is what was reviewed, confirm. */
+  async function sendOnce(
+    box: FollowupMailbox,
+    input: { source: string; draft: NonNullable<MailFollowup["draft"]> },
+    signal: AbortSignal,
+  ): Promise<{ proposalId: string; source: string | null }> {
+    const { draft } = input;
+    const files = draft.attachments ?? [];
+    const prepared = await ApiService.ownerPodRequest("actions/gmail/proposals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({
+        action: "send_email",
+        draft: {
+          body: draft.body,
+          ...(draft.cc?.length ? { cc: draft.cc } : {}),
+          ...(draft.bcc?.length ? { bcc: draft.bcc } : {}),
+          ...(files.length ? { attachments: files.map(({ id, sha256, size }) => ({ id, sha256, size })) } : {}),
+        },
+        reply: {
+          account: box.account,
+          connection: box.connection,
+          source: input.source,
+          ...(draft.replyAll ? { reply_all: true } : {}),
+        },
+      }),
+    }).catch(() => { throw new SendRefused(NOT_SENT); });
+    if (!prepared.ok) {
+      const code = (await prepared.json().catch(() => null))?.detail?.code;
+      throw new SendRefused(SEND_REFUSALS[String(code)] ?? NOT_SENT, String(code));
+    }
+    const review = await prepared.json().catch(() => null);
+    const preview = review?.preview;
+    const proposalId = String(review?.proposal_id ?? "");
+    const list = (value: unknown) => (Array.isArray(value) ? value.map((v) => String(v).toLowerCase()) : []);
+    const same = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
+    if (
+      review?.status !== "confirmation_required" ||
+      !/^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposalId) ||
+      !preview ||
+      !same(list(preview.to), [draft.to.toLowerCase()]) ||
+      !same(list(preview.cc), (draft.cc ?? []).map((a) => a.toLowerCase())) ||
+      !same(list(preview.bcc), (draft.bcc ?? []).map((a) => a.toLowerCase())) ||
+      preview.body !== draft.body ||
+      !sameFiles(preview.attachments, files)
+    ) throw new SendRefused("The prepared reply differs from what you reviewed. Review it and try again.");
+    if (preview.subject !== draft.subject)
+      throw new SendRefused("The subject follows the conversation and cannot be changed here.");
+    signal.throwIfAborted();
+    let confirmed: Response;
+    try {
+      // Not abortable from here: once confirmation is asked for, the answer is waited for.
+      confirmed = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, { method: "POST" });
+    } catch {
+      throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
+    }
+    if (!confirmed.ok) {
+      const code = (await confirmed.json().catch(() => null))?.detail?.code;
+      if (confirmed.status >= 500 || code === "GMAIL_MAILBOX_OUTCOME_UNKNOWN")
+        throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
+      throw new SendRefused(SEND_REFUSALS[String(code)] ?? NOT_SENT, String(code));
+    }
+    const value = await confirmed.json().catch(() => null);
+    const result = value?.result;
+    if (value?.proposalId !== proposalId || result?.status !== "sent")
+      throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
+    const sealed = typeof result.source === "string" && /^ms1\.[A-Za-z0-9_-]{16,2044}$/.test(result.source) ? result.source : null;
+    return { proposalId, source: sealed };
+  }
   return {
     brief: async (
       box: FollowupMailbox,
@@ -362,109 +473,48 @@ function mailFollowupsClient() {
      * it in memory only; what comes back names it by digest. An agent that does not know the door is
      * said to be too old for attachments, and nothing is kept anywhere else.
      */
-    attach: async (file: File, signal: AbortSignal): Promise<MailAttachment> => {
-      const content = await fileToBase64(file);
-      signal.throwIfAborted();
-      let response: Response;
-      try {
-        response = await ApiService.ownerPodRequest("actions/gmail/attachments", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal,
-          body: JSON.stringify({ name: file.name, mime: file.type || "", content }),
-        });
-      } catch (error) {
-        if (signal.aborted) throw error;
-        throw new Error(ATTACH_FAILED);
-      }
-      if (!response.ok) {
-        if (response.status === 404 || response.status === 405) throw new Error(ATTACH_OLDER_POD);
-        const code = (await response.json().catch(() => null))?.detail?.code;
-        throw new Error(ATTACH_REFUSALS[String(code)] ?? ATTACH_FAILED);
-      }
-      const held = attachmentSchema.safeParse((await response.json().catch(() => null))?.attachment);
-      if (!held.success) throw new Error(ATTACH_FAILED);
-      return held.data;
-    },
+    attach: attachFile,
     /** Lets the pod drop files the owner removed. Best effort: they also expire on their own. */
-    discardAttachments: async (ids: string[]): Promise<void> => {
-      if (!ids.length) return;
-      try {
-        await ApiService.ownerPodRequest("actions/gmail/attachments/discard", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ids: ids.slice(0, 10) }),
-        });
-      } catch { /* The files expire by themselves. */ }
-    },
+    discardAttachments: discardFiles,
     sendReply: async (
       box: FollowupMailbox,
-      input: { source: string; draft: NonNullable<MailFollowup["draft"]> },
+      input: {
+        source: string;
+        draft: NonNullable<MailFollowup["draft"]>;
+        /** Told when the pod had lost the files and they were put back, so the draft carries the new ids. */
+        onRestaged?: (files: MailAttachment[]) => void;
+      },
       signal: AbortSignal,
     ): Promise<{ proposalId: string; source: string | null }> => {
-      const { draft } = input;
-      const files = draft.attachments ?? [];
-      const prepared = await ApiService.ownerPodRequest("actions/gmail/proposals", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal,
-        body: JSON.stringify({
-          action: "send_email",
-          draft: {
-            body: draft.body,
-            ...(draft.cc?.length ? { cc: draft.cc } : {}),
-            ...(draft.bcc?.length ? { bcc: draft.bcc } : {}),
-            ...(files.length ? { attachments: files.map(({ id, sha256, size }) => ({ id, sha256, size })) } : {}),
-          },
-          reply: {
-            account: box.account,
-            connection: box.connection,
-            source: input.source,
-            ...(draft.replyAll ? { reply_all: true } : {}),
-          },
-        }),
-      }).catch(() => { throw new SendRefused(NOT_SENT); });
-      if (!prepared.ok) {
-        const code = (await prepared.json().catch(() => null))?.detail?.code;
-        throw new SendRefused(SEND_REFUSALS[String(code)] ?? NOT_SENT);
-      }
-      const review = await prepared.json().catch(() => null);
-      const preview = review?.preview;
-      const proposalId = String(review?.proposal_id ?? "");
-      const list = (value: unknown) => (Array.isArray(value) ? value.map((v) => String(v).toLowerCase()) : []);
-      const same = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
-      if (
-        review?.status !== "confirmation_required" ||
-        !/^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposalId) ||
-        !preview ||
-        !same(list(preview.to), [draft.to.toLowerCase()]) ||
-        !same(list(preview.cc), (draft.cc ?? []).map((a) => a.toLowerCase())) ||
-        !same(list(preview.bcc), (draft.bcc ?? []).map((a) => a.toLowerCase())) ||
-        preview.body !== draft.body ||
-        !sameFiles(preview.attachments, files)
-      ) throw new SendRefused("The prepared reply differs from what you reviewed. Review it and try again.");
-      if (preview.subject !== draft.subject)
-        throw new SendRefused("The subject follows the conversation and cannot be changed here.");
-      signal.throwIfAborted();
-      let confirmed: Response;
       try {
-        // Not abortable from here: once confirmation is asked for, the answer is waited for.
-        confirmed = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, { method: "POST" });
-      } catch {
-        throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
+        return await sendOnce(box, input, signal);
+      } catch (cause) {
+        // The pod holds files in memory only, so a restart loses them. Nothing has been sent in that
+        // case; with every file still in this tab they are put back once, checked by digest, and the
+        // same reply is prepared again. Anything else is the owner's to decide.
+        const files = input.draft.attachments ?? [];
+        if (
+          !(cause instanceof SendRefused) ||
+          (cause.code !== "GMAIL_ATTACHMENT_EXPIRED" && cause.code !== "GMAIL_ATTACHMENT_CHANGED") ||
+          !files.length ||
+          files.some((file) => !chosenFiles.find(file.id))
+        ) throw cause;
+        const restored: MailAttachment[] = [];
+        for (const file of files) {
+          const original = chosenFiles.find(file.id) as File;
+          const again = await attachFile(original, signal).catch(() => null);
+          if (!again || again.sha256 !== file.sha256 || again.size !== file.size) {
+            if (again) restored.push(again);
+            chosenFiles.forget(restored.map((item) => item.id));
+            void discardFiles(restored.map((item) => item.id));
+            throw cause;
+          }
+          chosenFiles.keep(again.id, original);
+          restored.push(again);
+        }
+        input.onRestaged?.(restored);
+        return await sendOnce(box, { ...input, draft: { ...input.draft, attachments: restored } }, signal);
       }
-      if (!confirmed.ok) {
-        const code = (await confirmed.json().catch(() => null))?.detail?.code;
-        if (confirmed.status >= 500 || code === "GMAIL_MAILBOX_OUTCOME_UNKNOWN")
-          throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
-        throw new SendRefused(SEND_REFUSALS[String(code)] ?? NOT_SENT);
-      }
-      const value = await confirmed.json().catch(() => null);
-      const result = value?.result;
-      if (value?.proposalId !== proposalId || result?.status !== "sent")
-        throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
-      const sealed = typeof result.source === "string" && /^ms1\.[A-Za-z0-9_-]{16,2044}$/.test(result.source) ? result.source : null;
-      return { proposalId, source: sealed };
     },
     /** Did a reply with these words go out after `since`? Reads the owner's own sent mail; never sends. */
     reconcileSend: (

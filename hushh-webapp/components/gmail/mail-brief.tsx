@@ -169,11 +169,13 @@ export function AttentionCard({
                       evidence: obligationEvidence([obligation]),
                     })
                   }
-                  aria-label={`${obligation.status === "resolved" ? "Done" : "Open"}: ${obligation.title}. Why this?`}
+                  aria-label={`${obligation.status === "resolved" ? (obligation.closedBy?.outcome === "cancelled" ? "Withdrawn" : "Done") : "Open"}: ${obligation.title}. Why this?`}
                 >
                   <span className={styles.obligationTitle}>{obligation.title}</span>
                   <span className={styles.obligationNote}>
-                    {obligation.status === "resolved" ? "Done" : obligation.due?.label ?? obligation.term ?? "Open"}
+                    {obligation.status === "resolved"
+                      ? obligation.closedBy?.outcome === "cancelled" ? "Withdrawn" : "Done"
+                      : obligation.due?.label ?? obligation.term ?? "Open"}
                   </span>
                 </button>
               </li>

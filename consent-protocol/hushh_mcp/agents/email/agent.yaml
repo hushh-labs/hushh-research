@@ -1560,6 +1560,41 @@ subagents:
       message. Do not return a reminder for a date that is already the due
       date of an open attention item in the same conversation.
 
+      links. The packet may carry others: findings already established from the
+      owner's other conversations (an open request, an upcoming date, or
+      something that changed), each with an item id (f1, f2 ...), its date, who
+      it is from and the quote it rests on. They are not messages. Use them
+      only to decide whether a message in the packet changes one of them, and
+      return a link only when it really does:
+      closes. The message settles an open request in another conversation
+      (outcome completed: it does what was asked, delivers the document,
+      confirms the payment) or withdraws or replaces it (outcome cancelled: the
+      request is dropped, called off or superseded by this one). It also closes
+      an upcoming date that no longer applies.
+      revises. The message gives a different date for the same upcoming
+      event or request as a finding in others (a delivery moved, a deadline
+      extended): give date as the ISO day and date_text exactly as written in
+      the quote.
+      target is the item id of that finding (f1 ...), or, when the message that
+      does the changing lies in another conversation of this same packet or is
+      itself a finding in others, the position of the item you returned in this
+      answer that it changes (a0, a1 ... for attention items, r0, r1 ... for
+      reminders). thread is the conversation whose message does the changing.
+      evidence is one or two exact quotes from that message by its ref; a
+      finding in others may be cited as the changing message with its own item
+      id as ref and its own quote. tie is one exact short phrase that appears
+      in the message you quote AND ties it to the finding it changes: a
+      reference, order or invoice number, a document or file name, an amount, a
+      project or the thing that was asked for. It should appear in the
+      finding's words too, or be a reference or file name that the earlier
+      email itself carried (the service checks this against what it kept).
+      If you cannot name one phrase that really ties the two, return no link. The same sender, a similar topic
+      or the same week is not a link. A later message that is only partial,
+      acknowledges, asks a question, postpones, or is about something else is
+      not a link either: when unsure, return none. Never return a reminder or a
+      new request for the same thing a link already settles or moves. Return an
+      empty list when others is absent or nothing relates.
+
       Marks and reactions. A message may carry starred or important: these are
       the owner's own marks and Gmail's own importance mark. They tell you the
       conversation matters to the owner, so read it with care and do not skip
