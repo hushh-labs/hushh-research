@@ -87,6 +87,10 @@ def test_visit_place_label_includes_public_venue_and_redacts_sensitive_places():
         "_decrypt_visit_place",
         return_value={"label": "Blue Bottle Coffee", "category": "cafe"},
     ):
+        assert svc.resolve_safe_visit_place_info({"owner_user_id": "u1"}) == (
+            "Blue Bottle Coffee",
+            False,
+        )
         assert svc.resolve_safe_visit_place_label({"owner_user_id": "u1"}) == "Blue Bottle Coffee"
 
     with patch.object(
@@ -94,6 +98,7 @@ def test_visit_place_label_includes_public_venue_and_redacts_sensitive_places():
         "_decrypt_visit_place",
         return_value={"label": "St. Mary Medical Center", "category": "hospital"},
     ):
+        assert svc.resolve_safe_visit_place_info({"owner_user_id": "u1"}) == (None, True)
         assert svc.resolve_safe_visit_place_label({"owner_user_id": "u1"}) is None
 
     with patch.object(
@@ -101,7 +106,15 @@ def test_visit_place_label_includes_public_venue_and_redacts_sensitive_places():
         "_decrypt_visit_place",
         return_value={"label": "Kai Lounge", "category": "bar"},
     ):
+        assert svc.resolve_safe_visit_place_info({"owner_user_id": "u1"}) == (None, False)
         assert svc.resolve_safe_visit_place_label({"owner_user_id": "u1"}) is None
+
+
+def test_enabled_lifecycle_subagents_defaults_to_all_allowed_excluding_messages(monkeypatch):
+    monkeypatch.delenv("ONE_LIFECYCLE_REMINDERS_SUBAGENTS", raising=False)
+    active = svc.enabled_lifecycle_subagents()
+    assert active == frozenset(ALLOWED_LIFECYCLE_SUBAGENTS)
+    assert active.isdisjoint(BLOCKED_LIFECYCLE_SUBAGENTS)
 
 
 def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
@@ -109,16 +122,18 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
     manage_url = f"{origin}/one/profile/account#email-updates"
     unsub_url = f"{origin}/email/unsubscribe/lifecycle.demo"
 
-    # LOC-1 with public place name
+    # LOC-1a: Nearby Check-In auto-checkout -> warm post-visit rating email (never "forget to check out")
     copy_loc1 = svc._build_reminder_copy(
         subagent_key="location",
         trigger_key="location.checkin_expired",
         payload_safe={"duration_minutes": 60},
         place_label="Blue Bottle Coffee",
     )
-    assert "Blue Bottle Coffee" in copy_loc1["subject"]
-    assert "Blue Bottle Coffee" in copy_loc1["body"]
-    assert "1 hour" in copy_loc1["body"]
+    assert copy_loc1["subject"] == "How was your visit at Blue Bottle Coffee?"
+    assert copy_loc1["headline"] == "How was Blue Bottle Coffee?"
+    assert "wrapped up automatically" in copy_loc1["body"]
+    assert "forget to check out" not in copy_loc1["body"].lower()
+    assert copy_loc1["cta_label"] == "Rate Your Visit"
 
     rendered_loc1 = render_lifecycle_reminder_email(
         subagent_key="location",
@@ -130,16 +145,26 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
         context_label=copy_loc1["context_label"],
         context_detail=copy_loc1["context_detail"],
         cta_label=copy_loc1["cta_label"],
-        cta_path="/one/location/check-in?resume=checkout",
+        cta_path="/one/location?action=ratings",
         one_origin=origin,
         manage_url=manage_url,
         unsubscribe_url=unsub_url,
     )
-    assert rendered_loc1.cta_url == "https://one.hussh.ai/one/location/check-in?resume=checkout"
+    assert rendered_loc1.cta_url == "https://one.hussh.ai/one/location?action=ratings"
     imgs = _extract_img_srcs(rendered_loc1.html_body)
     assert len(imgs) == len(set(imgs)), f"Duplicate icon/image found: {imgs}"
     assert not re.search(r"\b(kai|nav)\b", rendered_loc1.html_body, flags=re.IGNORECASE)
     assert "[TEST]" not in rendered_loc1.subject
+
+    # LOC-1b: Circle check-in auto wrap-up (never says "forget to check out")
+    copy_loc1b = svc._build_reminder_copy(
+        subagent_key="location",
+        trigger_key="location.share_checkin_expired",
+        payload_safe={"duration_minutes": 60},
+    )
+    assert "wrapped up" in copy_loc1b["subject"].lower()
+    assert "ended automatically" in copy_loc1b["body"].lower()
+    assert "forget to check out" not in copy_loc1b["body"].lower()
 
     # LOC-2 natural share expiry
     copy_loc2 = svc._build_reminder_copy(
@@ -150,6 +175,72 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
     assert "Aarav" in copy_loc2["subject"]
     assert "2-hour" in copy_loc2["body"]
     assert copy_loc2["cta_label"] == "Ask for More Time"
+
+    # Server-authoritative cross-subagent triggers all render cleanly with zero repetition
+    cross_cases = [
+        (
+            "location",
+            "location.circle_invite_pending",
+            {"inviter_first_name": "Riya"},
+            "/one/location?view=people",
+        ),
+        (
+            "files",
+            "files.share_request_pending",
+            {"requester_first_name": "Sam"},
+            "/one/files",
+        ),
+        (
+            "consent",
+            "consent.scope_proposal_pending",
+            {"counterpart_first_name": "Maya"},
+            "/one/consent",
+        ),
+        (
+            "consent",
+            "consent.answer_request_pending",
+            {"requester_first_name": "Dev"},
+            "/one/consent",
+        ),
+        (
+            "connect",
+            "connect.advisor_review_pending",
+            {"client_first_name": "Neha"},
+            "/one/connect",
+        ),
+        (
+            "wallet",
+            "wallet.card_request_pending",
+            {"requester_first_name": "Kabir"},
+            "/one/wallet",
+        ),
+        ("calendar", "calendar.hold_expiring", {}, "/one/calendar"),
+    ]
+    for subagent_key, trigger_key, payload_safe, cta_path in cross_cases:
+        copy = svc._build_reminder_copy(
+            subagent_key=subagent_key,
+            trigger_key=trigger_key,
+            payload_safe=payload_safe,
+        )
+        rendered = render_lifecycle_reminder_email(
+            subagent_key=subagent_key,
+            trigger_key=trigger_key,
+            subject=copy["subject"],
+            preheader=copy["preheader"],
+            headline=copy["headline"],
+            body=copy["body"],
+            context_label=copy["context_label"],
+            context_detail=copy["context_detail"],
+            cta_label=copy["cta_label"],
+            cta_path=cta_path,
+            one_origin=origin,
+            manage_url=manage_url,
+            unsubscribe_url=unsub_url,
+        )
+        assert rendered.cta_url == f"{origin}{cta_path}"
+        c_imgs = _extract_img_srcs(rendered.html_body)
+        assert len(c_imgs) == len(set(c_imgs)), f"Duplicate images for {trigger_key}: {c_imgs}"
+        assert not re.search(r"\b(kai|nav)\b", rendered.html_body, flags=re.IGNORECASE)
 
     # All 10 allowed subagents render cleanly with unique images and zero legacy brand leakage
     for subagent in sorted(ALLOWED_LIFECYCLE_SUBAGENTS):
@@ -190,7 +281,7 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
                 subagent_key="career",
                 section_label="Career",
                 summary="Review and save your parsed resume draft.",
-                cta_path="/one/career?resume=draft",
+                cta_path="/one/career",
             ),
         ],
         one_origin=origin,
@@ -202,7 +293,7 @@ def test_location_copy_and_templates_zero_repetition_and_no_legacy_names():
         "https://one.hussh.ai/one/location?section=approvals&amp;requestId=req-1"
         in coalesced.html_body
     )
-    assert "https://one.hussh.ai/one/career?resume=draft" in coalesced.html_body
+    assert "https://one.hussh.ai/one/career" in coalesced.html_body
     c_imgs = _extract_img_srcs(coalesced.html_body)
     assert len(c_imgs) == len(set(c_imgs)), f"Duplicate images in coalesced email: {c_imgs}"
 
@@ -262,31 +353,101 @@ async def test_welcome_unsubscribe_dispatcher_routes_lifecycle_tokens():
 
 
 @pytest.mark.asyncio
-async def test_verify_still_actionable_suppresses_revoked_share_and_checked_out():
+async def test_verify_still_actionable_suppresses_rated_visit_revoked_share_and_resolved_requests():
     now = datetime.now(timezone.utc)
-    conn = AsyncMock()
+    visit_id = str(uuid4())
 
-    # LOC-1 already checked out -> suppressed
-    conn.fetchrow.return_value = {
-        "checked_out_at": now - timedelta(minutes=1),
-        "version": 1,
-        "expires_at": now - timedelta(minutes=5),
-    }
-    ok, reason = await svc._verify_still_actionable(
-        conn,
+    # 1. LOC-1a already rated -> suppressed
+    conn_rated = AsyncMock()
+    conn_rated.fetchval = AsyncMock(side_effect=[True])
+    conn_rated.fetchrow = AsyncMock(
+        return_value={
+            "rated_at": now - timedelta(minutes=1),
+            "checked_in_at": now - timedelta(hours=1),
+            "expires_at": now + timedelta(days=6),
+        }
+    )
+    ok_r, reason_r = await svc._verify_still_actionable(
+        conn_rated,
         {
             "trigger_key": "location.checkin_expired",
             "owner_user_id": "u1",
-            "entity_id": str(uuid4()),
+            "entity_id": visit_id,
             "entity_revision": 1,
+            "payload_safe": {"visit_id": visit_id},
         },
         now,
     )
-    assert ok is False
-    assert reason == "already_checked_out"
+    assert ok_r is False
+    assert reason_r == "already_rated"
 
-    # LOC-2 revoked early by owner -> NEVER fires!
-    conn.fetchrow.return_value = {
+    # 2. LOC-1a manually checked out in-app -> suppressed (in-app sheet already prompted rating)
+    conn_co = AsyncMock()
+    conn_co.fetchval = AsyncMock(side_effect=[True, True, False, True])
+    conn_co.fetchrow = AsyncMock(
+        side_effect=[
+            {
+                "rated_at": None,
+                "checked_in_at": now - timedelta(hours=1),
+                "expires_at": now + timedelta(days=6),
+            },
+            {
+                "status": "checked_out",
+                "checked_out_at": now - timedelta(minutes=2),
+                "checked_in_at": now - timedelta(hours=1),
+                "expires_at": now - timedelta(minutes=5),
+            },
+        ]
+    )
+    ok_co, reason_co = await svc._verify_still_actionable(
+        conn_co,
+        {
+            "trigger_key": "location.checkin_expired",
+            "owner_user_id": "u1",
+            "entity_id": visit_id,
+            "entity_revision": 1,
+            "payload_safe": {"visit_id": visit_id},
+        },
+        now,
+    )
+    assert ok_co is False
+    assert reason_co == "already_checked_out"
+
+    # 3. LOC-1a auto-expired & unrated -> actionable!
+    conn_auto = AsyncMock()
+    conn_auto.fetchval = AsyncMock(side_effect=[True, True, False, True])
+    conn_auto.fetchrow = AsyncMock(
+        side_effect=[
+            {
+                "rated_at": None,
+                "checked_in_at": now - timedelta(hours=1),
+                "expires_at": now + timedelta(days=6),
+            },
+            {
+                "status": "expired",
+                "checked_out_at": None,
+                "checked_in_at": now - timedelta(hours=1),
+                "expires_at": now - timedelta(minutes=5),
+            },
+        ]
+    )
+    ok_auto, reason_auto = await svc._verify_still_actionable(
+        conn_auto,
+        {
+            "trigger_key": "location.checkin_expired",
+            "owner_user_id": "u1",
+            "entity_id": visit_id,
+            "entity_revision": 1,
+            "payload_safe": {"visit_id": visit_id},
+        },
+        now,
+    )
+    assert ok_auto is True
+    assert reason_auto is None
+
+    # 4. LOC-2 revoked early by owner -> NEVER fires!
+    conn_share = AsyncMock()
+    conn_share.fetchrow.return_value = {
         "owner_user_id": "owner-1",
         "recipient_user_id": "recip-1",
         "revoked_at": now - timedelta(minutes=10),
@@ -294,17 +455,134 @@ async def test_verify_still_actionable_suppresses_revoked_share_and_checked_out(
         "expires_at": now - timedelta(minutes=5),
     }
     ok2, reason2 = await svc._verify_still_actionable(
-        conn,
+        conn_share,
         {
             "trigger_key": "location.share_expired_recipient",
             "owner_user_id": "recip-1",
             "entity_id": str(uuid4()),
             "entity_revision": 1,
+            "payload_safe": {},
         },
         now,
     )
     assert ok2 is False
     assert reason2 == "share_revoked_by_owner"
+
+    # 5. Cross-subagent resolved items are suppressed before send
+    for trigger_key, row_data, expected_reason in [
+        (
+            "location.circle_invite_pending",
+            {
+                "status": "accepted",
+                "responded_at": now,
+                "cancelled_at": None,
+                "expires_at": now + timedelta(hours=1),
+            },
+            "invite_already_resolved",
+        ),
+        (
+            "files.share_request_pending",
+            {"status": "approved", "expires_at": now + timedelta(hours=1)},
+            "drive_request_resolved",
+        ),
+        (
+            "consent.scope_proposal_pending",
+            {"status": "active", "resolved_at": now, "expires_at": now + timedelta(hours=1)},
+            "proposal_resolved",
+        ),
+        (
+            "consent.answer_request_pending",
+            {
+                "status": "approved",
+                "approved_at": now,
+                "declined_at": None,
+                "cancelled_at": None,
+                "expires_at": now + timedelta(hours=1),
+            },
+            "answer_request_resolved",
+        ),
+        (
+            "connect.advisor_review_pending",
+            {"status": "accepted", "accepted_at": now, "expires_at": now + timedelta(hours=1)},
+            "advisor_review_resolved",
+        ),
+        (
+            "wallet.card_request_pending",
+            {"status": "fulfilled", "resolved_at": now, "expires_at": now + timedelta(hours=1)},
+            "wallet_request_resolved",
+        ),
+        (
+            "calendar.hold_expiring",
+            {
+                "state": "confirmed",
+                "settled_at": now,
+                "confirmed_event_id": "evt-1",
+                "expires_at": now + timedelta(hours=1),
+            },
+            "calendar_hold_settled",
+        ),
+    ]:
+        c_sub = AsyncMock()
+        c_sub.fetchrow.return_value = row_data
+        ok_s, reason_s = await svc._verify_still_actionable(
+            c_sub,
+            {
+                "trigger_key": trigger_key,
+                "owner_user_id": "u1",
+                "entity_id": str(uuid4()),
+                "entity_revision": 1,
+                "payload_safe": {},
+            },
+            now,
+        )
+        assert ok_s is False, f"{trigger_key} should suppress"
+        assert reason_s == expected_reason
+
+
+@pytest.mark.asyncio
+async def test_sweep_location_auto_completes_expired_checkins_and_enqueues_rating():
+    now = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+    presence_id = uuid4()
+    visit_id = uuid4()
+    conn = AsyncMock()
+    # table_exists checks: nearby_presences, nearby_visits, share_grants, access_requests, circle_invites
+    conn.fetchval = AsyncMock(side_effect=[True, True, False, False, False])
+    conn.fetch = AsyncMock(
+        side_effect=[
+            # Auto-expired active check-ins
+            [
+                {
+                    "id": presence_id,
+                    "owner_user_id": "u-auto",
+                    "checked_in_at": now - timedelta(minutes=65),
+                    "expires_at": now - timedelta(minutes=5),
+                }
+            ],
+            # Unrated auto-checked-out visits
+            [
+                {
+                    "presence_id": presence_id,
+                    "owner_user_id": "u-auto",
+                    "checked_in_at": now - timedelta(minutes=65),
+                    "expires_at": now - timedelta(minutes=5),
+                    "visit_id": visit_id,
+                    "visit_expires_at": now + timedelta(days=7),
+                }
+            ],
+        ]
+    )
+    conn.execute = AsyncMock()
+
+    candidates = await svc._sweep_location_candidates(conn, now)
+    assert len(candidates) == 1
+    c = candidates[0]
+    assert c.trigger_key == "location.checkin_expired"
+    assert c.entity_id == str(visit_id)
+    assert c.resume_path == "/one/location?action=ratings"
+    assert c.payload_safe["visit_id"] == str(visit_id)
+    # Verified auto-checkout completed both presence expiry and visit ended_at closure
+    assert conn.execute.await_count == 1
+    assert "SET ended_at = COALESCE(ended_at" in conn.execute.await_args.args[0]
 
 
 @pytest.mark.asyncio
@@ -428,7 +706,7 @@ async def test_claim_and_deliver_single_handles_uncertain_vs_send_error(monkeypa
         "id": row_id,
         "subagent_key": "location",
         "trigger_key": "location.checkin_expired",
-        "resume_path": "/one/location/check-in?resume=checkout",
+        "resume_path": "/one/location?action=ratings",
         "payload_safe": {"duration_minutes": 60},
     }
     pref = {"generation": uuid4(), "revision": 1}

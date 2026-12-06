@@ -4,22 +4,32 @@ Drives calm, high-signal, privacy-preserving reminder emails across Hussh One's
 non-message subagents while strictly preventing inbox spam:
 - Hard exclusion of Message Agent (`messages`, `circle_chat`, `direct_message`)
   and Feed notifications at both SQL and Python layers.
-- Phase 1 Server-Authoritative Location triggers (`LOC-1..LOC-5`):
-  - `location.checkin_expired` (`LOC-1a` / `LOC-1b`): reminds owners who forgot
-    to check out after their check-in duration ended, transiently resolving the
-    public venue name from `one_location_nearby_visits` in RAM at send time
-    while automatically redacting `SENSITIVE_PLACE_TYPES` and never persisting
-    plaintext place names or coordinates in the outbox.
+- Server-Authoritative Location triggers (`LOC-1..LOC-4`):
+  - `location.checkin_expired` (`LOC-1a`): completes automatic check-out when a
+    Nearby Check-In timer ends and invites the owner to leave a private star
+    rating (*"How was your visit at <Place>?"* -> `/one/location?action=ratings`),
+    transiently resolving ONLY the public venue display label in RAM at send time
+    and suppressing `SENSITIVE_PLACE_TYPES` (medical, shelter, worship, legal,
+    funeral) so sensitive venues are never emailed or persisted in plaintext.
+  - `location.share_checkin_expired` (`LOC-1b`): lets the owner know their timed
+    Circle check-in wrapped up automatically on schedule (`/one/location/check-in`).
   - `location.share_expired_recipient` (`LOC-2`): notifies a live-location
     recipient ONLY after natural `expires_at` expiry (NEVER when revoked early!)
-    and ONLY if the recipient actually viewed the share.
+    and ONLY if the recipient actually viewed the share (`/one/location?action=ask`).
   - `location.access_request_pending` (`LOC-3`): unanswered location/extension
-    request pending >= 15 min.
-  - `location.chat_plan_unconfirmed` (`LOC-4`): unconfirmed Location action plan.
-  - `location.invite_expiring` (`LOC-5`): unclaimed Location invite expiring soon.
+    request pending >= 15 min (`/one/location?section=approvals&requestId=...`).
+  - `location.circle_invite_pending` (`LOC-4`): pending Circle membership
+    invitation unanswered >= 15 min (`/one/location?view=people`).
+- Server-Authoritative Cross-Subagent triggers (each guarded with `to_regclass`):
+  - `files.share_request_pending`: pending Drive document share request (`/one/files`).
+  - `consent.scope_proposal_pending`: pending sharing proposal (`/one/consent`).
+  - `consent.answer_request_pending`: private question awaiting owner review (`/one/consent`).
+  - `connect.advisor_review_pending`: pending client portfolio review (`/one/connect`).
+  - `wallet.card_request_pending`: pending Wallet card request (`/one/wallet`).
+  - `calendar.hold_expiring`: tentative calendar hold expiring within 6h (`/one/calendar`).
 - Tier-B Zero-PII Checkpoint evaluator covering half-cooked work across all
-  10 allowed subagents (Career, Finance, Mail, Calendar, Files, Consent,
-  Connect, Wallet, Memory, Location).
+  10 allowed subagents (Location, Mail, Calendar, Finance, Files, Consent,
+  Connect, Wallet, Memory, Career).
 - Anti-spam invariants:
   - Deterministic entity deduplication (`UNIQUE(owner_user_id, dedup_key)`).
   - Pre-send live state re-verification inside the claim transaction.
@@ -98,7 +108,8 @@ CHECKIN_EXPIRE_GRACE_MINUTES = 2
 SHARE_EXPIRE_GRACE_MINUTES = 2
 LOCATION_LOOKBACK_HOURS = 4
 REQUEST_PENDING_WAIT_MINUTES = 15
-PLAN_PENDING_WAIT_MINUTES = 15
+PENDING_REQUEST_MIN_EXPIRY_MINUTES = 15
+CALENDAR_HOLD_REMIND_WINDOW_HOURS = 6
 _MAX_TOKEN_CLOCK_SKEW_SECONDS = 300
 
 _LIFECYCLE_UNSUB_RE = re.compile(
@@ -199,6 +210,66 @@ _CHECKPOINT_COPY_CATALOG: dict[tuple[str, str], dict[str, str]] = {
         "cta_label": "Open Documents",
         "digest_summary": "Finish your staged Documents review.",
     },
+    ("finance", "funding_trade_pending"): {
+        "subject": "Your Finance funding step is ready to finish.",
+        "preheader": "Pick up right where you paused in One Finance.",
+        "headline": "Finish your funding step.",
+        "body": "You started a funding or trade review in One Finance and paused before confirming.",
+        "context_label": "ACTION PAUSED",
+        "context_detail": "Review and finish your paused step in One Finance.",
+        "cta_label": "Open Finance",
+        "digest_summary": "Finish your paused Finance funding step.",
+    },
+    ("mail", "followup_review_pending"): {
+        "subject": "Your Mail follow-ups are ready for a quick check.",
+        "preheader": "Review open email follow-ups whenever you’re ready.",
+        "headline": "Review your Mail follow-ups.",
+        "body": "You paused reviewing open follow-ups in One Mail — jump back in anytime to wrap them up.",
+        "context_label": "FOLLOW-UPS WAITING",
+        "context_detail": "Your Mail follow-up review is ready where you left off.",
+        "cta_label": "Open Mail",
+        "digest_summary": "Review your paused Mail follow-ups.",
+    },
+    ("calendar", "event_draft_pending"): {
+        "subject": "Your Calendar schedule draft is waiting in One.",
+        "preheader": "Confirm or adjust your timing whenever you’re ready.",
+        "headline": "Finish scheduling your event.",
+        "body": "You started setting up a meeting or schedule update in One Calendar and paused before confirming.",
+        "context_label": "SCHEDULE PAUSED",
+        "context_detail": "Continue scheduling where you left off in One Calendar.",
+        "cta_label": "Open Calendar",
+        "digest_summary": "Finish your paused Calendar scheduling step.",
+    },
+    ("consent", "access_review_pending"): {
+        "subject": "Your Privacy & Access review is waiting in One.",
+        "preheader": "Review and confirm access on your terms.",
+        "headline": "Finish your access review.",
+        "body": "You paused an access review in One Privacy & Access — nothing changes until you confirm.",
+        "context_label": "ACCESS REVIEW",
+        "context_detail": "Continue reviewing access settings in One.",
+        "cta_label": "Open Privacy & Access",
+        "digest_summary": "Finish your paused Privacy & Access review.",
+    },
+    ("connect", "advisor_onboarding_pending"): {
+        "subject": "Your Advisor setup is ready to finish in One.",
+        "preheader": "Pick up right where you left off in One Advisor.",
+        "headline": "Finish your Advisor setup.",
+        "body": "You started setting up your Advisor profile or review in One and paused before finishing.",
+        "context_label": "SETUP PAUSED",
+        "context_detail": "Continue where you left off in One Advisor.",
+        "cta_label": "Open Advisor",
+        "digest_summary": "Finish your paused Advisor setup.",
+    },
+    ("memory", "memory_review_pending"): {
+        "subject": "Your Memory updates are ready to review in One.",
+        "preheader": "Confirm what belongs in your private Vault.",
+        "headline": "Review your Memory updates.",
+        "body": "You started reviewing saved Memory items in One and paused before confirming.",
+        "context_label": "REVIEW PAUSED",
+        "context_detail": "Your private Memory review is waiting where you left off.",
+        "cta_label": "Open Memory",
+        "digest_summary": "Finish reviewing your private Memory updates.",
+    },
 }
 
 
@@ -222,7 +293,7 @@ def lifecycle_reminders_enabled() -> bool:
 
 
 def enabled_lifecycle_subagents() -> frozenset[str]:
-    raw = str(os.getenv("ONE_LIFECYCLE_REMINDERS_SUBAGENTS", "location")).strip().lower()
+    raw = str(os.getenv("ONE_LIFECYCLE_REMINDERS_SUBAGENTS", "*")).strip().lower()
     if raw in {"*", "all"}:
         return frozenset(ALLOWED_LIFECYCLE_SUBAGENTS)
     parsed = {part.strip() for part in raw.split(",") if part.strip()}
@@ -677,268 +748,637 @@ def _decrypt_visit_place(visit_row: dict[str, Any]) -> dict[str, Any]:
     return dict(decrypt_fn(visit_row))
 
 
-def resolve_safe_visit_place_label(visit_row: dict[str, Any] | None) -> str | None:
-    """Transiently decrypt `one_location_nearby_visits` in RAM for owner check-in emails.
+def resolve_safe_visit_place_info(visit_row: dict[str, Any] | None) -> tuple[str | None, bool]:
+    """Transiently decrypt `one_location_nearby_visits` in RAM for post-visit emails.
 
+    Returns ``(place_label, is_sensitive)``:
     - Extracts ONLY the public venue display label (`label`).
-    - Automatically returns None for `SENSITIVE_PLACE_TYPES` (medical, shelter,
-      worship, etc.) so sensitive venues never appear in plaintext SMTP bodies.
+    - Flags `is_sensitive=True` for `SENSITIVE_PLACE_TYPES` (medical, shelter,
+      worship, legal, funeral) so sensitive visits are never emailed or persisted
+      in plaintext.
     - Never reads or returns GPS coordinates or provider place IDs.
     """
     if not visit_row:
-        return None
+        return None, False
     try:
         payload = _decrypt_visit_place(dict(visit_row))
     except Exception:
         logger.debug("lifecycle_reminder.visit_place_decrypt_unavailable", exc_info=True)
-        return None
+        return None, False
     category = str(payload.get("category") or "").strip().lower()
     if category and category in SENSITIVE_PLACE_TYPES:
-        return None
+        return None, True
     label = str(payload.get("label") or "").strip()
     if not label or len(label) > 96:
-        return None
+        return None, False
     if re.search(r"\b(kai|nav)\b", label, flags=re.IGNORECASE):
-        return None
+        return None, False
+    return label, False
+
+
+def resolve_safe_visit_place_label(visit_row: dict[str, Any] | None) -> str | None:
+    """Return ONLY the non-sensitive public venue display label, or None."""
+    label, _is_sensitive = resolve_safe_visit_place_info(visit_row)
     return label
 
 
+async def _table_exists(conn: Any, qualified_name: str) -> bool:
+    return bool(
+        await conn.fetchval(
+            "SELECT to_regclass($1) IS NOT NULL",
+            qualified_name,
+            timeout=5,
+        )
+    )
+
+
 async def _sweep_location_candidates(conn: Any, now: datetime) -> list[LifecycleCandidate]:
-    """Sweep authoritative Location tables for LOC-1..LOC-5 due reminder candidates."""
+    """Sweep authoritative Location tables for LOC-1..LOC-4 due reminder candidates."""
     candidates: list[LifecycleCandidate] = []
     grace_cutoff = now - timedelta(minutes=CHECKIN_EXPIRE_GRACE_MINUTES)
     lookback_floor = now - timedelta(hours=LOCATION_LOOKBACK_HOURS)
 
-    # LOC-1a: Nearby Check-In expired without checkout
-    nearby_rows = await conn.fetch(
-        """
-        SELECT p.id, p.owner_user_id, p.version, p.checked_in_at, p.expires_at,
-               (
-                 SELECT v.id
-                   FROM public.one_location_nearby_visits v
-                  WHERE v.owner_user_id = p.owner_user_id
-                    AND v.checked_in_at BETWEEN p.checked_in_at - INTERVAL '5 minutes'
-                                            AND p.checked_in_at + INTERVAL '5 minutes'
-                  ORDER BY v.checked_in_at DESC
-                  LIMIT 1
-               ) AS visit_id
-          FROM public.one_location_nearby_presences p
-         WHERE p.checked_out_at IS NULL
-           AND p.expires_at <= $1
-           AND p.expires_at >= $2
-         ORDER BY p.expires_at ASC
-         LIMIT 50
-        """,
-        grace_cutoff,
-        lookback_floor,
-        timeout=5,
-    )
-    for row in nearby_rows:
-        duration_mins = max(
-            15,
-            int(round((row["expires_at"] - row["checked_in_at"]).total_seconds() / 60.0)),
+    # LOC-1a: Nearby Check-In auto-checkout completion + post-visit rating follow-up.
+    # Because Nearby Check-In automatically checks out when its timer completes,
+    # ensure overdue active rows are cleanly expired (NULLing all 7 anchor columns
+    # and closing the encrypted visit row) and invite the owner to rate their visit
+    # ONLY if they haven't already rated it.
+    if await _table_exists(conn, "public.one_location_nearby_presences") and await _table_exists(
+        conn, "public.one_location_nearby_visits"
+    ):
+        auto_expired_rows = await conn.fetch(
+            """
+            UPDATE public.one_location_nearby_presences
+               SET status = 'expired',
+                   anchor_ciphertext = NULL,
+                   anchor_iv = NULL,
+                   anchor_tag = NULL,
+                   anchor_algorithm = NULL,
+                   anchor_key_id = NULL,
+                   anchor_cell_epoch = NULL,
+                   anchor_cell_token = NULL,
+                   version = version + 1,
+                   updated_at = NOW()
+             WHERE status = 'active'
+               AND expires_at <= $1
+            RETURNING id, owner_user_id, checked_in_at, expires_at
+            """,
+            now,
+            timeout=5,
         )
-        candidates.append(
-            LifecycleCandidate(
-                owner_user_id=str(row["owner_user_id"]),
-                subagent_key="location",
-                trigger_key="location.checkin_expired",
-                entity_id=str(row["id"]),
-                entity_revision=int(row["version"] or 1),
-                priority="urgent",
-                due_at=row["expires_at"] + timedelta(minutes=CHECKIN_EXPIRE_GRACE_MINUTES),
-                expires_at=row["expires_at"] + timedelta(hours=LOCATION_LOOKBACK_HOURS),
-                resume_path="/one/location/check-in?resume=checkout",
-                payload_safe={
-                    "visit_id": str(row["visit_id"]) if row["visit_id"] else None,
-                    "duration_minutes": duration_mins,
-                    "event_started_at": row["checked_in_at"].isoformat(),
-                },
+        for exp in auto_expired_rows:
+            await conn.execute(
+                """
+                UPDATE public.one_location_nearby_visits
+                   SET ended_at = COALESCE(ended_at, $2),
+                       updated_at = NOW()
+                 WHERE owner_user_id = $1
+                   AND ended_at IS NULL
+                   AND checked_in_at BETWEEN $3 - INTERVAL '5 minutes'
+                                         AND $3 + INTERVAL '5 minutes'
+                """,
+                exp["owner_user_id"],
+                exp["expires_at"],
+                exp["checked_in_at"],
+                timeout=5,
             )
-        )
 
-    # LOC-1b: Circle Check-In share grant finished without early stop
-    checkin_grant_rows = await conn.fetch(
-        """
-        SELECT g.id, g.owner_user_id, g.duration_hours, g.created_at, g.expires_at
-          FROM public.one_location_share_grants g
-         WHERE COALESCE(g.metadata->>'share_kind', '') = 'check_in'
-           AND g.revoked_at IS NULL
-           AND g.expires_at <= $1
-           AND g.expires_at >= $2
-           AND NOT EXISTS (
-             SELECT 1 FROM public.one_location_share_grants newer
-              WHERE newer.owner_user_id = g.owner_user_id
-                AND COALESCE(newer.metadata->>'share_kind', '') = 'check_in'
-                AND newer.created_at > g.created_at
-                AND newer.revoked_at IS NULL
-           )
-         ORDER BY g.expires_at ASC
-         LIMIT 50
-        """,
-        grace_cutoff,
-        lookback_floor,
-        timeout=5,
-    )
-    for row in checkin_grant_rows:
-        duration_mins = max(15, int(round(float(row["duration_hours"] or 1.0) * 60.0)))
-        candidates.append(
-            LifecycleCandidate(
-                owner_user_id=str(row["owner_user_id"]),
-                subagent_key="location",
-                trigger_key="location.share_checkin_expired",
-                entity_id=str(row["id"]),
-                entity_revision=1,
-                priority="urgent",
-                due_at=row["expires_at"] + timedelta(minutes=CHECKIN_EXPIRE_GRACE_MINUTES),
-                expires_at=row["expires_at"] + timedelta(hours=LOCATION_LOOKBACK_HOURS),
-                resume_path="/one/location/check-in?resume=checkout",
-                payload_safe={
-                    "duration_minutes": duration_mins,
-                    "event_started_at": row["created_at"].isoformat(),
-                },
-            )
+        nearby_rows = await conn.fetch(
+            """
+            SELECT p.id AS presence_id, p.owner_user_id, p.checked_in_at, p.expires_at,
+                   v.id AS visit_id, v.expires_at AS visit_expires_at
+              FROM public.one_location_nearby_presences p
+              JOIN LATERAL (
+                SELECT v.id, v.expires_at, v.rated_at
+                  FROM public.one_location_nearby_visits v
+                 WHERE v.owner_user_id = p.owner_user_id
+                   AND v.checked_in_at BETWEEN p.checked_in_at - INTERVAL '5 minutes'
+                                           AND p.checked_in_at + INTERVAL '5 minutes'
+                 ORDER BY v.checked_in_at DESC
+                 LIMIT 1
+              ) v ON TRUE
+             WHERE p.checked_out_at IS NULL
+               AND p.expires_at <= $1
+               AND p.expires_at >= $2
+               AND v.rated_at IS NULL
+               AND v.expires_at > $3
+             ORDER BY p.expires_at ASC
+             LIMIT 50
+            """,
+            grace_cutoff,
+            lookback_floor,
+            now,
+            timeout=5,
         )
+        for row in nearby_rows:
+            duration_mins = max(
+                15,
+                int(round((row["expires_at"] - row["checked_in_at"]).total_seconds() / 60.0)),
+            )
+            visit_id = str(row["visit_id"])
+            candidates.append(
+                LifecycleCandidate(
+                    owner_user_id=str(row["owner_user_id"]),
+                    subagent_key="location",
+                    trigger_key="location.checkin_expired",
+                    entity_id=visit_id,
+                    entity_revision=1,
+                    priority="urgent",
+                    due_at=row["expires_at"] + timedelta(minutes=CHECKIN_EXPIRE_GRACE_MINUTES),
+                    expires_at=min(
+                        row["visit_expires_at"],
+                        row["expires_at"] + timedelta(hours=LOCATION_LOOKBACK_HOURS),
+                    ),
+                    resume_path="/one/location?action=ratings",
+                    payload_safe={
+                        "visit_id": visit_id,
+                        "presence_id": str(row["presence_id"]),
+                        "duration_minutes": duration_mins,
+                        "event_started_at": row["checked_in_at"].isoformat(),
+                    },
+                )
+            )
 
-    # LOC-2: Incoming live location share naturally expired (NEVER if revoked early!)
-    share_grace_cutoff = now - timedelta(minutes=SHARE_EXPIRE_GRACE_MINUTES)
-    share_rows = await conn.fetch(
-        """
-        SELECT g.id, g.owner_user_id, g.recipient_user_id, g.duration_hours,
-               g.created_at, g.expires_at,
-               ap.display_name AS sender_display_name
-          FROM public.one_location_share_grants g
-          LEFT JOIN public.actor_profiles ap ON ap.user_id = g.owner_user_id
-         WHERE COALESCE(g.metadata->>'share_kind', 'share') = 'share'
-           AND g.revoked_at IS NULL
-           AND g.status <> 'revoked'
-           AND g.expires_at <= $1
-           AND g.expires_at >= $2
-           AND EXISTS (
-             SELECT 1 FROM public.one_location_events e
-              WHERE e.owner_user_id = g.owner_user_id
-                AND e.recipient_user_id = g.recipient_user_id
-                AND e.event_type = 'location_share_viewed'
-                AND e.created_at >= g.created_at - INTERVAL '1 minute'
-           )
-           AND NOT EXISTS (
-             SELECT 1 FROM public.one_location_share_grants newer
-              WHERE newer.owner_user_id = g.owner_user_id
-                AND newer.recipient_user_id = g.recipient_user_id
-                AND newer.status = 'active'
-                AND newer.revoked_at IS NULL
-                AND newer.expires_at > NOW()
-           )
-         ORDER BY g.expires_at ASC
-         LIMIT 50
-        """,
-        share_grace_cutoff,
-        lookback_floor,
-        timeout=5,
-    )
-    for row in share_rows:
-        duration_mins = max(15, int(round(float(row["duration_hours"] or 1.0) * 60.0)))
-        grant_id = str(row["id"])
-        candidates.append(
-            LifecycleCandidate(
-                owner_user_id=str(row["recipient_user_id"]),
-                subagent_key="location",
-                trigger_key="location.share_expired_recipient",
-                entity_id=grant_id,
-                entity_revision=1,
-                priority="urgent",
-                due_at=row["expires_at"] + timedelta(minutes=SHARE_EXPIRE_GRACE_MINUTES),
-                expires_at=row["expires_at"] + timedelta(hours=LOCATION_LOOKBACK_HOURS),
-                resume_path=f"/one/location?section=shared&grantId={grant_id}&action=ask",
-                payload_safe={
-                    "grant_id": grant_id,
-                    "sender_first_name": _first_name_safe(row["sender_display_name"]),
-                    "duration_minutes": duration_mins,
-                    "event_started_at": row["created_at"].isoformat(),
-                },
-            )
+    # LOC-1b: Circle Check-In share grant wrapped up automatically on schedule
+    if await _table_exists(conn, "public.one_location_share_grants"):
+        checkin_grant_rows = await conn.fetch(
+            """
+            SELECT g.id, g.owner_user_id, g.duration_hours, g.created_at, g.expires_at
+              FROM public.one_location_share_grants g
+             WHERE COALESCE(g.metadata->>'share_kind', '') = 'check_in'
+               AND g.revoked_at IS NULL
+               AND g.expires_at <= $1
+               AND g.expires_at >= $2
+               AND NOT EXISTS (
+                 SELECT 1 FROM public.one_location_share_grants newer
+                  WHERE newer.owner_user_id = g.owner_user_id
+                    AND COALESCE(newer.metadata->>'share_kind', '') = 'check_in'
+                    AND newer.created_at > g.created_at
+                    AND newer.revoked_at IS NULL
+               )
+             ORDER BY g.expires_at ASC
+             LIMIT 50
+            """,
+            grace_cutoff,
+            lookback_floor,
+            timeout=5,
         )
+        for row in checkin_grant_rows:
+            duration_mins = max(15, int(round(float(row["duration_hours"] or 1.0) * 60.0)))
+            candidates.append(
+                LifecycleCandidate(
+                    owner_user_id=str(row["owner_user_id"]),
+                    subagent_key="location",
+                    trigger_key="location.share_checkin_expired",
+                    entity_id=str(row["id"]),
+                    entity_revision=1,
+                    priority="urgent",
+                    due_at=row["expires_at"] + timedelta(minutes=CHECKIN_EXPIRE_GRACE_MINUTES),
+                    expires_at=row["expires_at"] + timedelta(hours=LOCATION_LOOKBACK_HOURS),
+                    resume_path="/one/location/check-in",
+                    payload_safe={
+                        "duration_minutes": duration_mins,
+                        "event_started_at": row["created_at"].isoformat(),
+                    },
+                )
+            )
+
+        # LOC-2: Incoming live location share naturally expired (NEVER if revoked early!)
+        share_grace_cutoff = now - timedelta(minutes=SHARE_EXPIRE_GRACE_MINUTES)
+        share_rows = await conn.fetch(
+            """
+            SELECT g.id, g.owner_user_id, g.recipient_user_id, g.duration_hours,
+                   g.created_at, g.expires_at,
+                   ap.display_name AS sender_display_name
+              FROM public.one_location_share_grants g
+              LEFT JOIN public.actor_profiles ap ON ap.user_id = g.owner_user_id
+             WHERE COALESCE(g.metadata->>'share_kind', 'share') = 'share'
+               AND g.revoked_at IS NULL
+               AND g.status <> 'revoked'
+               AND g.expires_at <= $1
+               AND g.expires_at >= $2
+               AND EXISTS (
+                 SELECT 1 FROM public.one_location_events e
+                  WHERE e.owner_user_id = g.owner_user_id
+                    AND e.recipient_user_id = g.recipient_user_id
+                    AND e.event_type = 'location_share_viewed'
+                    AND e.created_at >= g.created_at - INTERVAL '1 minute'
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM public.one_location_share_grants newer
+                  WHERE newer.owner_user_id = g.owner_user_id
+                    AND newer.recipient_user_id = g.recipient_user_id
+                    AND newer.status = 'active'
+                    AND newer.revoked_at IS NULL
+                    AND newer.expires_at > NOW()
+               )
+             ORDER BY g.expires_at ASC
+             LIMIT 50
+            """,
+            share_grace_cutoff,
+            lookback_floor,
+            timeout=5,
+        )
+        for row in share_rows:
+            duration_mins = max(15, int(round(float(row["duration_hours"] or 1.0) * 60.0)))
+            grant_id = str(row["id"])
+            candidates.append(
+                LifecycleCandidate(
+                    owner_user_id=str(row["recipient_user_id"]),
+                    subagent_key="location",
+                    trigger_key="location.share_expired_recipient",
+                    entity_id=grant_id,
+                    entity_revision=1,
+                    priority="urgent",
+                    due_at=row["expires_at"] + timedelta(minutes=SHARE_EXPIRE_GRACE_MINUTES),
+                    expires_at=row["expires_at"] + timedelta(hours=LOCATION_LOOKBACK_HOURS),
+                    resume_path="/one/location?action=ask",
+                    payload_safe={
+                        "grant_id": grant_id,
+                        "sender_first_name": _first_name_safe(row["sender_display_name"]),
+                        "duration_minutes": duration_mins,
+                        "event_started_at": row["created_at"].isoformat(),
+                    },
+                )
+            )
 
     # LOC-3: Incoming location access / extension request unanswered >= 15 min
     req_cutoff = now - timedelta(minutes=REQUEST_PENDING_WAIT_MINUTES)
     req_floor = now - timedelta(hours=24)
-    req_rows = await conn.fetch(
-        """
-        SELECT r.id, r.owner_user_id, r.requester_user_id, r.requested_at,
-               ap.display_name AS requester_display_name
-          FROM public.one_location_access_requests r
-          LEFT JOIN public.actor_profiles ap ON ap.user_id = r.requester_user_id
-         WHERE r.status = 'pending'
-           AND r.resolved_at IS NULL
-           AND r.requested_at <= $1
-           AND r.requested_at >= $2
-         ORDER BY r.requested_at ASC
-         LIMIT 50
-        """,
-        req_cutoff,
-        req_floor,
-        timeout=5,
-    )
-    for row in req_rows:
-        req_id = str(row["id"])
-        candidates.append(
-            LifecycleCandidate(
-                owner_user_id=str(row["owner_user_id"]),
-                subagent_key="location",
-                trigger_key="location.access_request_pending",
-                entity_id=req_id,
-                entity_revision=1,
-                priority="normal",
-                due_at=row["requested_at"] + timedelta(minutes=REQUEST_PENDING_WAIT_MINUTES),
-                expires_at=row["requested_at"] + timedelta(hours=24),
-                resume_path=f"/one/location?section=approvals&requestId={req_id}",
-                payload_safe={
-                    "request_id": req_id,
-                    "requester_first_name": _first_name_safe(
-                        row["requester_display_name"], fallback="Someone in your circle"
-                    ),
-                    "event_started_at": row["requested_at"].isoformat(),
-                },
-            )
+    if await _table_exists(conn, "public.one_location_access_requests"):
+        req_rows = await conn.fetch(
+            """
+            SELECT r.id, r.owner_user_id, r.requester_user_id, r.requested_at,
+                   ap.display_name AS requester_display_name
+              FROM public.one_location_access_requests r
+              LEFT JOIN public.actor_profiles ap ON ap.user_id = r.requester_user_id
+             WHERE r.status = 'pending'
+               AND r.resolved_at IS NULL
+               AND r.requested_at <= $1
+               AND r.requested_at >= $2
+             ORDER BY r.requested_at ASC
+             LIMIT 50
+            """,
+            req_cutoff,
+            req_floor,
+            timeout=5,
         )
+        for row in req_rows:
+            req_id = str(row["id"])
+            candidates.append(
+                LifecycleCandidate(
+                    owner_user_id=str(row["owner_user_id"]),
+                    subagent_key="location",
+                    trigger_key="location.access_request_pending",
+                    entity_id=req_id,
+                    entity_revision=1,
+                    priority="normal",
+                    due_at=row["requested_at"] + timedelta(minutes=REQUEST_PENDING_WAIT_MINUTES),
+                    expires_at=row["requested_at"] + timedelta(hours=24),
+                    resume_path=f"/one/location?section=approvals&requestId={req_id}",
+                    payload_safe={
+                        "request_id": req_id,
+                        "requester_first_name": _first_name_safe(
+                            row["requester_display_name"], fallback="Someone in your circle"
+                        ),
+                        "event_started_at": row["requested_at"].isoformat(),
+                    },
+                )
+            )
 
-    # LOC-4: Half-cooked Location voice/chat action plan left unconfirmed
-    plan_cutoff = now - timedelta(minutes=PLAN_PENDING_WAIT_MINUTES)
-    plan_min_expiry = now + timedelta(minutes=10)
-    plan_rows = await conn.fetch(
-        """
-        SELECT id, user_id, action, created_at, expires_at
-          FROM public.one_location_chat_plans
-         WHERE executed_at IS NULL
-           AND receipt IS NULL
-           AND created_at <= $1
-           AND expires_at >= $2
-         ORDER BY created_at ASC
-         LIMIT 50
-        """,
-        plan_cutoff,
-        plan_min_expiry,
-        timeout=5,
-    )
-    for row in plan_rows:
-        plan_id = str(row["id"])
-        candidates.append(
-            LifecycleCandidate(
-                owner_user_id=str(row["user_id"]),
-                subagent_key="location",
-                trigger_key="location.chat_plan_unconfirmed",
-                entity_id=plan_id,
-                entity_revision=1,
-                priority="normal",
-                due_at=row["created_at"] + timedelta(minutes=PLAN_PENDING_WAIT_MINUTES),
-                expires_at=row["expires_at"],
-                resume_path=f"/one/location?planId={plan_id}",
-                payload_safe={
-                    "plan_id": plan_id,
-                    "event_started_at": row["created_at"].isoformat(),
-                },
-            )
+    # LOC-4: Pending Circle membership invitation unanswered >= 15 min
+    min_expiry = now + timedelta(minutes=PENDING_REQUEST_MIN_EXPIRY_MINUTES)
+    if await _table_exists(conn, "public.one_location_circle_member_invites"):
+        invite_rows = await conn.fetch(
+            """
+            SELECT i.id, i.invitee_user_id, i.created_at, i.expires_at,
+                   ap.display_name AS inviter_display_name
+              FROM public.one_location_circle_member_invites i
+              LEFT JOIN public.actor_profiles ap ON ap.user_id = i.inviter_user_id
+             WHERE i.status = 'pending'
+               AND i.responded_at IS NULL
+               AND i.cancelled_at IS NULL
+               AND i.created_at <= $1
+               AND i.created_at >= $2
+               AND i.expires_at > $3
+             ORDER BY i.created_at ASC
+             LIMIT 50
+            """,
+            req_cutoff,
+            req_floor,
+            min_expiry,
+            timeout=5,
         )
+        for row in invite_rows:
+            invite_id = str(row["id"])
+            candidates.append(
+                LifecycleCandidate(
+                    owner_user_id=str(row["invitee_user_id"]),
+                    subagent_key="location",
+                    trigger_key="location.circle_invite_pending",
+                    entity_id=invite_id,
+                    entity_revision=1,
+                    priority="normal",
+                    due_at=row["created_at"] + timedelta(minutes=REQUEST_PENDING_WAIT_MINUTES),
+                    expires_at=row["expires_at"],
+                    resume_path="/one/location?view=people",
+                    payload_safe={
+                        "invite_id": invite_id,
+                        "inviter_first_name": _first_name_safe(
+                            row["inviter_display_name"], fallback="Your connection"
+                        ),
+                        "event_started_at": row["created_at"].isoformat(),
+                    },
+                )
+            )
+
+    return candidates
+
+
+async def _sweep_cross_subagent_candidates(
+    conn: Any, now: datetime, *, allowed_subagents: frozenset[str]
+) -> list[LifecycleCandidate]:
+    """Sweep authoritative pending-action tables across all non-message subagents.
+
+    Every table read is guarded by ``_table_exists`` for rolling-deploy safety
+    and carries zero sensitive content (no filenames, questions, card details,
+    portfolio numbers, or calendar titles).
+    """
+    candidates: list[LifecycleCandidate] = []
+    req_cutoff = now - timedelta(minutes=REQUEST_PENDING_WAIT_MINUTES)
+    req_floor = now - timedelta(hours=48)
+    min_expiry = now + timedelta(minutes=PENDING_REQUEST_MIN_EXPIRY_MINUTES)
+
+    # FILES: Incoming Drive document share requests awaiting owner review
+    if "files" in allowed_subagents and await _table_exists(conn, "public.drive_share_requests"):
+        rows = await conn.fetch(
+            """
+            SELECT r.request_id, r.user_id, r.revision, r.created_at, r.expires_at,
+                   ap.display_name AS requester_display_name
+              FROM public.drive_share_requests r
+              LEFT JOIN public.actor_profiles ap ON ap.user_id = r.recipient_user_id
+             WHERE r.status IN ('pending', 'review_ready')
+               AND r.created_at <= $1
+               AND r.created_at >= $2
+               AND r.expires_at > $3
+             ORDER BY r.created_at ASC
+             LIMIT 50
+            """,
+            req_cutoff,
+            req_floor,
+            min_expiry,
+            timeout=5,
+        )
+        for row in rows:
+            req_id = str(row["request_id"])
+            candidates.append(
+                LifecycleCandidate(
+                    owner_user_id=str(row["user_id"]),
+                    subagent_key="files",
+                    trigger_key="files.share_request_pending",
+                    entity_id=req_id,
+                    entity_revision=max(1, int(row["revision"] or 0) + 1),
+                    priority="normal",
+                    due_at=row["created_at"] + timedelta(minutes=REQUEST_PENDING_WAIT_MINUTES),
+                    expires_at=row["expires_at"],
+                    resume_path="/one/files",
+                    payload_safe={
+                        "request_id": req_id,
+                        "requester_first_name": _first_name_safe(
+                            row["requester_display_name"], fallback="Someone you know"
+                        ),
+                        "event_started_at": row["created_at"].isoformat(),
+                    },
+                )
+            )
+
+    # CONSENT: Pending connection scope proposals & private answer requests
+    if "consent" in allowed_subagents:
+        if await _table_exists(conn, "public.connection_scope_proposals"):
+            rows = await conn.fetch(
+                """
+                SELECT p.id, p.direction, p.owner_user_id, p.receiver_user_id,
+                       p.created_at, p.expires_at,
+                       CASE WHEN p.direction = 'requested' THEN ap_recv.display_name
+                            ELSE ap_owner.display_name END AS counterpart_display_name
+                  FROM public.connection_scope_proposals p
+                  LEFT JOIN public.actor_profiles ap_recv ON ap_recv.user_id = p.receiver_user_id
+                  LEFT JOIN public.actor_profiles ap_owner ON ap_owner.user_id = p.owner_user_id
+                 WHERE p.status = 'pending'
+                   AND p.resolved_at IS NULL
+                   AND p.created_at <= $1
+                   AND p.created_at >= $2
+                   AND p.expires_at > $3
+                 ORDER BY p.created_at ASC
+                 LIMIT 50
+                """,
+                req_cutoff,
+                req_floor,
+                min_expiry,
+                timeout=5,
+            )
+            for row in rows:
+                target_user_id = (
+                    str(row["owner_user_id"])
+                    if str(row["direction"]) == "requested"
+                    else str(row["receiver_user_id"])
+                )
+                prop_id = str(row["id"])
+                candidates.append(
+                    LifecycleCandidate(
+                        owner_user_id=target_user_id,
+                        subagent_key="consent",
+                        trigger_key="consent.scope_proposal_pending",
+                        entity_id=prop_id,
+                        entity_revision=1,
+                        priority="normal",
+                        due_at=row["created_at"] + timedelta(minutes=REQUEST_PENDING_WAIT_MINUTES),
+                        expires_at=row["expires_at"],
+                        resume_path="/one/consent",
+                        payload_safe={
+                            "proposal_id": prop_id,
+                            "counterpart_first_name": _first_name_safe(
+                                row["counterpart_display_name"], fallback="Your connection"
+                            ),
+                            "event_started_at": row["created_at"].isoformat(),
+                        },
+                    )
+                )
+
+        if await _table_exists(conn, "public.pkm_answer_requests"):
+            rows = await conn.fetch(
+                """
+                SELECT r.request_id, r.owner_user_id, r.created_at, r.expires_at,
+                       ap.display_name AS requester_display_name
+                  FROM public.pkm_answer_requests r
+                  LEFT JOIN public.actor_profiles ap ON ap.user_id = r.requester_user_id
+                 WHERE r.status = 'awaiting_owner'
+                   AND r.approved_at IS NULL
+                   AND r.declined_at IS NULL
+                   AND r.cancelled_at IS NULL
+                   AND r.created_at <= $1
+                   AND r.created_at >= $2
+                   AND (r.expires_at IS NULL OR r.expires_at > $3)
+                 ORDER BY r.created_at ASC
+                 LIMIT 50
+                """,
+                req_cutoff,
+                req_floor,
+                min_expiry,
+                timeout=5,
+            )
+            for row in rows:
+                req_id = str(row["request_id"])
+                exp = row["expires_at"] or (row["created_at"] + timedelta(hours=72))
+                candidates.append(
+                    LifecycleCandidate(
+                        owner_user_id=str(row["owner_user_id"]),
+                        subagent_key="consent",
+                        trigger_key="consent.answer_request_pending",
+                        entity_id=req_id,
+                        entity_revision=1,
+                        priority="normal",
+                        due_at=row["created_at"] + timedelta(minutes=REQUEST_PENDING_WAIT_MINUTES),
+                        expires_at=exp,
+                        resume_path="/one/consent",
+                        payload_safe={
+                            "request_id": req_id,
+                            "requester_first_name": _first_name_safe(
+                                row["requester_display_name"], fallback="Someone in One"
+                            ),
+                            "event_started_at": row["created_at"].isoformat(),
+                        },
+                    )
+                )
+
+    # CONNECT / ADVISOR: Pending portfolio review requests waiting for advisor response
+    if "connect" in allowed_subagents and await _table_exists(
+        conn, "public.advisor_review_requests"
+    ):
+        rows = await conn.fetch(
+            """
+            SELECT r.id, r.advisor_user_id, r.plan_revision, r.created_at, r.expires_at,
+                   ap.display_name AS owner_display_name
+              FROM public.advisor_review_requests r
+              LEFT JOIN public.actor_profiles ap ON ap.user_id = r.owner_user_id
+             WHERE r.status = 'pending'
+               AND r.accepted_at IS NULL
+               AND r.created_at <= $1
+               AND r.created_at >= $2
+               AND r.expires_at > $3
+             ORDER BY r.created_at ASC
+             LIMIT 50
+            """,
+            req_cutoff,
+            req_floor,
+            min_expiry,
+            timeout=5,
+        )
+        for row in rows:
+            req_id = str(row["id"])
+            candidates.append(
+                LifecycleCandidate(
+                    owner_user_id=str(row["advisor_user_id"]),
+                    subagent_key="connect",
+                    trigger_key="connect.advisor_review_pending",
+                    entity_id=req_id,
+                    entity_revision=max(1, int(row["plan_revision"] or 0) + 1),
+                    priority="normal",
+                    due_at=row["created_at"] + timedelta(minutes=REQUEST_PENDING_WAIT_MINUTES),
+                    expires_at=row["expires_at"],
+                    resume_path="/one/connect",
+                    payload_safe={
+                        "request_id": req_id,
+                        "client_first_name": _first_name_safe(
+                            row["owner_display_name"], fallback="A client"
+                        ),
+                        "event_started_at": row["created_at"].isoformat(),
+                    },
+                )
+            )
+
+    # WALLET: Pending card share requests awaiting target approval
+    if "wallet" in allowed_subagents and await _table_exists(conn, "public.wallet_card_requests"):
+        rows = await conn.fetch(
+            """
+            SELECT r.id, r.target_user_id, r.created_at, r.expires_at,
+                   ap.display_name AS requester_display_name
+              FROM public.wallet_card_requests r
+              LEFT JOIN public.actor_profiles ap ON ap.user_id = r.requester_user_id
+             WHERE r.status = 'pending'
+               AND r.resolved_at IS NULL
+               AND r.created_at <= $1
+               AND r.created_at >= $2
+               AND r.expires_at > $3
+             ORDER BY r.created_at ASC
+             LIMIT 50
+            """,
+            req_cutoff,
+            req_floor,
+            min_expiry,
+            timeout=5,
+        )
+        for row in rows:
+            req_id = str(row["id"])
+            candidates.append(
+                LifecycleCandidate(
+                    owner_user_id=str(row["target_user_id"]),
+                    subagent_key="wallet",
+                    trigger_key="wallet.card_request_pending",
+                    entity_id=req_id,
+                    entity_revision=1,
+                    priority="normal",
+                    due_at=row["created_at"] + timedelta(minutes=REQUEST_PENDING_WAIT_MINUTES),
+                    expires_at=row["expires_at"],
+                    resume_path="/one/wallet",
+                    payload_safe={
+                        "request_id": req_id,
+                        "requester_first_name": _first_name_safe(
+                            row["requester_display_name"], fallback="Your connection"
+                        ),
+                        "event_started_at": row["created_at"].isoformat(),
+                    },
+                )
+            )
+
+    # CALENDAR: Active tentative busy holds expiring within 6 hours
+    if "calendar" in allowed_subagents and await _table_exists(conn, "public.calendar_holds"):
+        hold_window_end = now + timedelta(hours=CALENDAR_HOLD_REMIND_WINDOW_HOURS)
+        rows = await conn.fetch(
+            """
+            SELECT hold_id, user_id, created_at, expires_at
+              FROM public.calendar_holds
+             WHERE state = 'active'
+               AND settled_at IS NULL
+               AND confirmed_event_id IS NULL
+               AND expires_at > $1
+               AND expires_at <= $2
+             ORDER BY expires_at ASC
+             LIMIT 50
+            """,
+            min_expiry,
+            hold_window_end,
+            timeout=5,
+        )
+        for row in rows:
+            hold_id = str(row["hold_id"])
+            candidates.append(
+                LifecycleCandidate(
+                    owner_user_id=str(row["user_id"]),
+                    subagent_key="calendar",
+                    trigger_key="calendar.hold_expiring",
+                    entity_id=hold_id,
+                    entity_revision=1,
+                    priority="normal",
+                    due_at=now,
+                    expires_at=row["expires_at"],
+                    resume_path="/one/calendar",
+                    payload_safe={
+                        "hold_id": hold_id,
+                        "event_started_at": row["created_at"].isoformat(),
+                    },
+                )
+            )
 
     return candidates
 
@@ -1038,24 +1478,64 @@ async def _verify_still_actionable(conn: Any, row: Any, now: datetime) -> tuple[
     trigger = str(row["trigger_key"])
     owner_id = str(row["owner_user_id"])
     entity_id = str(row["entity_id"])
+    payload = _as_json_dict(row["payload_safe"])
 
     if trigger == "location.checkin_expired":
-        presence = await conn.fetchrow(
-            """
-            SELECT checked_out_at, version, expires_at
-              FROM public.one_location_nearby_presences
-             WHERE id = CAST($1 AS UUID) AND owner_user_id = $2
-            """,
-            entity_id,
-            owner_id,
-            timeout=5,
-        )
-        if presence is None or presence["checked_out_at"] is not None:
-            return False, "already_checked_out"
-        if int(presence["version"] or 1) > int(row["entity_revision"] or 1):
-            return False, "checkin_renewed"
-        if presence["expires_at"] > now:
-            return False, "checkin_extended"
+        visit_id = str(payload.get("visit_id") or entity_id)
+        if await _table_exists(conn, "public.one_location_nearby_visits"):
+            visit = await conn.fetchrow(
+                """
+                SELECT rated_at, checked_in_at, expires_at
+                  FROM public.one_location_nearby_visits
+                 WHERE id = CAST($1 AS UUID) AND owner_user_id = $2
+                """,
+                visit_id,
+                owner_id,
+                timeout=5,
+            )
+            if visit is None:
+                return False, "visit_missing"
+            if visit["rated_at"] is not None:
+                return False, "already_rated"
+            if visit["expires_at"] <= now:
+                return False, "visit_expired"
+            if await _table_exists(conn, "public.one_location_place_ratings"):
+                already_rated = await conn.fetchval(
+                    """
+                    SELECT EXISTS(
+                      SELECT 1 FROM public.one_location_place_ratings
+                       WHERE author_user_id = $1 AND source_visit_id = CAST($2 AS UUID)
+                    )
+                    """,
+                    owner_id,
+                    visit_id,
+                    timeout=5,
+                )
+                if already_rated:
+                    return False, "already_rated"
+            if await _table_exists(conn, "public.one_location_nearby_presences"):
+                presence = await conn.fetchrow(
+                    """
+                    SELECT status, checked_out_at, checked_in_at, expires_at
+                      FROM public.one_location_nearby_presences
+                     WHERE owner_user_id = $1
+                    """,
+                    owner_id,
+                    timeout=5,
+                )
+                if presence is not None:
+                    same_visit = (
+                        abs((presence["checked_in_at"] - visit["checked_in_at"]).total_seconds())
+                        <= 300
+                    )
+                    if same_visit and presence["checked_out_at"] is not None:
+                        return False, "already_checked_out"
+                    if (
+                        same_visit
+                        and presence["status"] == "active"
+                        and presence["expires_at"] > now
+                    ):
+                        return False, "checkin_extended"
         return True, None
 
     if trigger == "location.share_checkin_expired":
@@ -1121,21 +1601,140 @@ async def _verify_still_actionable(conn: Any, row: Any, now: datetime) -> tuple[
             return False, "request_already_resolved"
         return True, None
 
-    if trigger == "location.chat_plan_unconfirmed":
-        plan = await conn.fetchrow(
+    if trigger == "location.circle_invite_pending":
+        invite = await conn.fetchrow(
             """
-            SELECT executed_at, receipt, expires_at
-              FROM public.one_location_chat_plans
-             WHERE id = CAST($1 AS UUID) AND user_id = $2
+            SELECT status, responded_at, cancelled_at, expires_at
+              FROM public.one_location_circle_member_invites
+             WHERE id = CAST($1 AS UUID) AND invitee_user_id = $2
             """,
             entity_id,
             owner_id,
             timeout=5,
         )
-        if plan is None or plan["executed_at"] is not None or plan["receipt"] is not None:
-            return False, "plan_already_executed"
-        if plan["expires_at"] <= now:
-            return False, "plan_expired"
+        if (
+            invite is None
+            or invite["status"] != "pending"
+            or invite["responded_at"] is not None
+            or invite["cancelled_at"] is not None
+        ):
+            return False, "invite_already_resolved"
+        if invite["expires_at"] <= now:
+            return False, "invite_expired"
+        return True, None
+
+    if trigger == "files.share_request_pending":
+        req = await conn.fetchrow(
+            """
+            SELECT status, expires_at
+              FROM public.drive_share_requests
+             WHERE request_id = CAST($1 AS UUID) AND user_id = $2
+            """,
+            entity_id,
+            owner_id,
+            timeout=5,
+        )
+        if req is None or req["status"] not in {"pending", "review_ready"}:
+            return False, "drive_request_resolved"
+        if req["expires_at"] <= now:
+            return False, "drive_request_expired"
+        return True, None
+
+    if trigger == "consent.scope_proposal_pending":
+        prop = await conn.fetchrow(
+            """
+            SELECT status, resolved_at, expires_at
+              FROM public.connection_scope_proposals
+             WHERE id = CAST($1 AS UUID)
+               AND (owner_user_id = $2 OR receiver_user_id = $2)
+            """,
+            entity_id,
+            owner_id,
+            timeout=5,
+        )
+        if prop is None or prop["status"] != "pending" or prop["resolved_at"] is not None:
+            return False, "proposal_resolved"
+        if prop["expires_at"] <= now:
+            return False, "proposal_expired"
+        return True, None
+
+    if trigger == "consent.answer_request_pending":
+        ans = await conn.fetchrow(
+            """
+            SELECT status, approved_at, declined_at, cancelled_at, expires_at
+              FROM public.pkm_answer_requests
+             WHERE request_id = CAST($1 AS UUID) AND owner_user_id = $2
+            """,
+            entity_id,
+            owner_id,
+            timeout=5,
+        )
+        if (
+            ans is None
+            or ans["status"] != "awaiting_owner"
+            or ans["approved_at"] is not None
+            or ans["declined_at"] is not None
+            or ans["cancelled_at"] is not None
+        ):
+            return False, "answer_request_resolved"
+        if ans["expires_at"] is not None and ans["expires_at"] <= now:
+            return False, "answer_request_expired"
+        return True, None
+
+    if trigger == "connect.advisor_review_pending":
+        rev = await conn.fetchrow(
+            """
+            SELECT status, accepted_at, expires_at
+              FROM public.advisor_review_requests
+             WHERE id = CAST($1 AS UUID) AND advisor_user_id = $2
+            """,
+            entity_id,
+            owner_id,
+            timeout=5,
+        )
+        if rev is None or rev["status"] != "pending" or rev["accepted_at"] is not None:
+            return False, "advisor_review_resolved"
+        if rev["expires_at"] <= now:
+            return False, "advisor_review_expired"
+        return True, None
+
+    if trigger == "wallet.card_request_pending":
+        wreq = await conn.fetchrow(
+            """
+            SELECT status, resolved_at, expires_at
+              FROM public.wallet_card_requests
+             WHERE id = CAST($1 AS UUID) AND target_user_id = $2
+            """,
+            entity_id,
+            owner_id,
+            timeout=5,
+        )
+        if wreq is None or wreq["status"] != "pending" or wreq["resolved_at"] is not None:
+            return False, "wallet_request_resolved"
+        if wreq["expires_at"] <= now:
+            return False, "wallet_request_expired"
+        return True, None
+
+    if trigger == "calendar.hold_expiring":
+        hold = await conn.fetchrow(
+            """
+            SELECT state, settled_at, confirmed_event_id, expires_at
+              FROM public.calendar_holds
+             WHERE hold_id = $1 AND user_id = $2
+            """,
+            entity_id,
+            owner_id,
+            timeout=5,
+        )
+        if (
+            hold is None
+            or hold["state"] != "active"
+            or hold["settled_at"] is not None
+            or hold["confirmed_event_id"] is not None
+        ):
+            return False, "calendar_hold_settled"
+        if hold["expires_at"] <= now:
+            return False, "calendar_hold_expired"
         return True, None
 
     if trigger.startswith("checkpoint."):
@@ -1258,39 +1857,54 @@ def _build_reminder_copy(
 ) -> dict[str, str]:
     """Generate safe, human-warm copy for any lifecycle reminder trigger."""
     duration_text = _format_minutes_label(payload_safe.get("duration_minutes"))
+    adj_duration = _format_minutes_adjective(payload_safe.get("duration_minutes"))
 
-    if trigger_key in {"location.checkin_expired", "location.share_checkin_expired"}:
+    if trigger_key == "location.checkin_expired":
         if place_label:
             return {
-                "subject": f"Still at {place_label}?",
-                "preheader": f"Your {duration_text} check-in just wrapped up.",
-                "headline": "Did you forget to check out?",
+                "subject": f"How was your visit at {place_label}?",
+                "preheader": f"Your {adj_duration} check-in wrapped up automatically — share a quick rating.",
+                "headline": f"How was {place_label}?",
                 "body": (
-                    f"You recently checked in at {place_label} for {duration_text}. "
-                    "Your check-in duration just finished — let One know if you’re still there or ready to check out."
+                    f"Your {adj_duration} check-in at {place_label} wrapped up automatically. "
+                    "Share a quick star rating while it’s still fresh — your rating stays private to you and helps improve nearby places."
                 ),
-                "context_label": "CHECK-IN ENDED",
-                "context_detail": f"{place_label} · {duration_text} check-in",
-                "cta_label": "Open Check-In",
-                "digest_summary": f"Confirm check-out or extend your check-in at {place_label}.",
+                "context_label": "VISIT WRAPPED UP",
+                "context_detail": f"{place_label} · Auto-checked out after {duration_text}",
+                "cta_label": "Rate Your Visit",
+                "digest_summary": f"Share a quick star rating for your visit at {place_label}.",
             }
         return {
-            "subject": "Still checked in?",
-            "preheader": f"Your {duration_text} check-in just wrapped up.",
-            "headline": "Did you forget to check out?",
+            "subject": "How was your recent visit?",
+            "preheader": f"Your {adj_duration} check-in wrapped up automatically — share a quick rating.",
+            "headline": "How was your visit?",
             "body": (
-                f"You recently checked in for {duration_text}. "
-                "Your check-in duration just finished — let One know if you’re still there or ready to check out."
+                f"Your {adj_duration} check-in wrapped up automatically. "
+                "Open Place Ratings whenever you’re ready to leave a quick star rating — your rating stays private to you."
+            ),
+            "context_label": "VISIT WRAPPED UP",
+            "context_detail": f"Auto-checked out after {duration_text}",
+            "cta_label": "Rate Your Visit",
+            "digest_summary": "Share a quick star rating for your recent check-in.",
+        }
+
+    if trigger_key == "location.share_checkin_expired":
+        return {
+            "subject": f"Your {adj_duration} circle check-in has wrapped up.",
+            "preheader": "Your live check-in ended automatically — check in again anytime.",
+            "headline": "Your check-in wrapped up.",
+            "body": (
+                f"Your {adj_duration} circle check-in ended automatically on schedule, so your live location is no longer shared. "
+                "Still out or heading somewhere next? Start a fresh check-in anytime."
             ),
             "context_label": "CHECK-IN ENDED",
-            "context_detail": f"{duration_text.capitalize()} check-in window finished",
+            "context_detail": f"Ended automatically after {duration_text}",
             "cta_label": "Open Check-In",
-            "digest_summary": "Confirm check-out or extend your recent check-in.",
+            "digest_summary": f"Your {adj_duration} circle check-in ended automatically.",
         }
 
     if trigger_key == "location.share_expired_recipient":
         sender = str(payload_safe.get("sender_first_name") or "Your connection")
-        adj_duration = _format_minutes_adjective(payload_safe.get("duration_minutes"))
         return {
             "subject": f"{sender}’s live location share just ended.",
             "preheader": "Ask for a little more time if you still need it.",
@@ -1321,19 +1935,115 @@ def _build_reminder_copy(
             "digest_summary": f"Reply to {requester}’s pending location request.",
         }
 
-    if trigger_key == "location.chat_plan_unconfirmed":
+    if trigger_key == "location.circle_invite_pending":
+        inviter = str(payload_safe.get("inviter_first_name") or "Your connection")
         return {
-            "subject": "Finish your location update in One.",
-            "preheader": "Your planned location action is ready to confirm.",
-            "headline": "Ready to confirm?",
+            "subject": f"{inviter} invited you to join their Circle.",
+            "preheader": "Accept or decline on your terms in One Location.",
+            "headline": "You’re invited to a Circle.",
             "body": (
-                "You started a location action in One and paused before confirming. "
-                "Open Location to finish or dismiss it anytime."
+                f"{inviter} invited you to join their Circle in One Location. "
+                "Nothing is shared until you choose to accept."
             ),
-            "context_label": "ACTION PAUSED",
-            "context_detail": "Your Location action is waiting for confirmation",
-            "cta_label": "Open Location",
-            "digest_summary": "Confirm or dismiss your paused Location action.",
+            "context_label": "CIRCLE INVITATION",
+            "context_detail": f"{inviter} invited you to join their Circle",
+            "cta_label": "Review Invitation",
+            "digest_summary": f"Review {inviter}’s pending Circle invitation.",
+        }
+
+    if trigger_key == "files.share_request_pending":
+        requester = str(payload_safe.get("requester_first_name") or "Someone you know")
+        return {
+            "subject": f"{requester} requested access to your documents.",
+            "preheader": "Review and choose what to share in One Files.",
+            "headline": "A document request is waiting.",
+            "body": (
+                f"{requester} asked to view documents in One Files. "
+                "Review the request on your terms — nothing is shared without your approval."
+            ),
+            "context_label": "DOCUMENT REQUEST",
+            "context_detail": f"{requester} is waiting for your document review",
+            "cta_label": "Review Request",
+            "digest_summary": f"Review {requester}’s pending document share request.",
+        }
+
+    if trigger_key == "consent.scope_proposal_pending":
+        counterpart = str(payload_safe.get("counterpart_first_name") or "Your connection")
+        return {
+            "subject": f"{counterpart} sent a sharing request in One.",
+            "preheader": "Review the exact scope before approving or declining.",
+            "headline": "A sharing request is waiting.",
+            "body": (
+                f"{counterpart} sent a data-sharing proposal in One Privacy & Access. "
+                "Inspect the exact scope and decide whether to approve or decline."
+            ),
+            "context_label": "ACCESS REQUEST",
+            "context_detail": f"{counterpart} sent a sharing proposal for your review",
+            "cta_label": "Review Access",
+            "digest_summary": f"Review {counterpart}’s pending sharing proposal.",
+        }
+
+    if trigger_key == "consent.answer_request_pending":
+        requester = str(payload_safe.get("requester_first_name") or "Someone in One")
+        return {
+            "subject": f"{requester} sent a private question request.",
+            "preheader": "Review the scope and approve or decline in One.",
+            "headline": "A private request needs your review.",
+            "body": (
+                f"{requester} sent a question for your private agent in One. "
+                "Nothing is answered or shared until you review and approve it."
+            ),
+            "context_label": "PRIVATE REQUEST",
+            "context_detail": f"{requester} is waiting for your approval",
+            "cta_label": "Review Request",
+            "digest_summary": f"Review {requester}’s pending private question request.",
+        }
+
+    if trigger_key == "connect.advisor_review_pending":
+        client = str(payload_safe.get("client_first_name") or "A client")
+        return {
+            "subject": f"{client} requested a portfolio review in One.",
+            "preheader": "Open Advisor to review and respond on your terms.",
+            "headline": "A client review request is waiting.",
+            "body": (
+                f"{client} submitted a portfolio review request in One Advisor. "
+                "Open Advisor to inspect the request and choose whether to accept."
+            ),
+            "context_label": "ADVISOR REQUEST",
+            "context_detail": f"{client} requested a portfolio review",
+            "cta_label": "Open Advisor",
+            "digest_summary": f"Review {client}’s pending portfolio review request.",
+        }
+
+    if trigger_key == "wallet.card_request_pending":
+        requester = str(payload_safe.get("requester_first_name") or "Your connection")
+        return {
+            "subject": f"{requester} asked for your Wallet card.",
+            "preheader": "Choose whether to share or decline in One Wallet.",
+            "headline": "A Wallet card request is waiting.",
+            "body": (
+                f"{requester} requested access to a card in One Wallet. "
+                "Open Wallet to review the request and share only what you choose."
+            ),
+            "context_label": "WALLET REQUEST",
+            "context_detail": f"{requester} requested access to your Wallet card",
+            "cta_label": "Open Wallet",
+            "digest_summary": f"Review {requester}’s pending Wallet card request.",
+        }
+
+    if trigger_key == "calendar.hold_expiring":
+        return {
+            "subject": "Your tentative calendar hold is expiring soon.",
+            "preheader": "Confirm the slot or let it release automatically in One Calendar.",
+            "headline": "Confirm or release your calendar hold.",
+            "body": (
+                "A temporary meeting hold you set in One Calendar is due to expire soon. "
+                "Open Calendar to confirm the time or let the slot release automatically."
+            ),
+            "context_label": "HOLD EXPIRING SOON",
+            "context_detail": "Your temporary meeting hold expires within a few hours",
+            "cta_label": "Open Calendar",
+            "digest_summary": "Confirm or release your expiring Calendar hold.",
         }
 
     if trigger_key.startswith("checkpoint."):
@@ -1477,6 +2187,11 @@ async def drain_lifecycle_reminders(
         candidates: list[LifecycleCandidate] = []
         if "location" in active_subagents:
             candidates.extend(await _sweep_location_candidates(conn, current_time))
+        candidates.extend(
+            await _sweep_cross_subagent_candidates(
+                conn, current_time, allowed_subagents=active_subagents
+            )
+        )
         candidates.extend(
             await _sweep_checkpoint_candidates(
                 conn, current_time, allowed_subagents=active_subagents
@@ -1663,11 +2378,12 @@ async def drain_lifecycle_reminders(
                     counts["deferred"] += 1
                     continue
 
-                # Transiently resolve safe public venue name ONLY in RAM for LOC-1a
+                # Transiently resolve safe public venue name ONLY in RAM for LOC-1a;
+                # suppress post-visit rating emails completely for sensitive venues
+                # (hospitals, clinics, worship, legal, funeral, shelters).
                 place_label: str | None = None
-                if str(row["trigger_key"]) == "location.checkin_expired" and payload.get(
-                    "visit_id"
-                ):
+                if str(row["trigger_key"]) == "location.checkin_expired":
+                    visit_id = str(payload.get("visit_id") or row["entity_id"])
                     visit_row = await conn.fetchrow(
                         """
                         SELECT owner_user_id, place_ciphertext, place_iv, place_tag,
@@ -1675,13 +2391,27 @@ async def drain_lifecycle_reminders(
                           FROM public.one_location_nearby_visits
                          WHERE id = CAST($1 AS UUID) AND owner_user_id = $2
                         """,
-                        str(payload["visit_id"]),
+                        visit_id,
                         target_owner_id,
                         timeout=5,
                     )
-                    place_label = resolve_safe_visit_place_label(
+                    place_label, is_sensitive = resolve_safe_visit_place_info(
                         dict(visit_row) if visit_row else None
                     )
+                    if is_sensitive:
+                        await conn.execute(
+                            """
+                            UPDATE public.one_lifecycle_email_outbox
+                               SET status = 'suppressed',
+                                   suppress_reason = 'sensitive_place_suppressed',
+                                   updated_at = NOW()
+                             WHERE id = $1 AND status = 'pending'
+                            """,
+                            row["id"],
+                            timeout=5,
+                        )
+                        counts["suppressed"] += 1
+                        continue
 
                 if str(row["priority"]) == "urgent":
                     actionable_urgent.append((row, place_label))
