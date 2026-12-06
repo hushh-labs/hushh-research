@@ -148,13 +148,13 @@ it("supports a custom connection duration and blocks invalid values before previ
   goToAccess();
   expect(screen.queryByRole("option", { name: "Always", exact: true })).toBeNull();
   fireEvent.change(screen.getByLabelText("Access ends"), { target: { value: "custom" } });
-  fireEvent.change(screen.getByLabelText("Duration amount"), { target: { value: "999" } });
+  fireEvent.change(screen.getByLabelText("Duration amount"), { target: { value: "0" } });
   expect(screen.getByRole("button", { name: "Preview", exact: true })).toBeDisabled();
   expect(mocks.prepare).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText("Duration amount"), { target: { value: "3" } });
-  fireEvent.change(screen.getByLabelText("Duration unit"), { target: { value: "3600" } });
+  fireEvent.change(screen.getByLabelText("Duration amount"), { target: { value: "20" } });
+  fireEvent.change(screen.getByLabelText("Duration unit"), { target: { value: "86400" } });
   fireEvent.click(screen.getByRole("button", { name: "Preview", exact: true }));
-  expect(await screen.findByText("After 3 hours")).toBeTruthy();
+  expect(await screen.findByText("After 20 days")).toBeTruthy();
 });
 
 it("keeps the Chat advisor flow on verified policy even with finite access", async () => {

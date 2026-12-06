@@ -26,21 +26,21 @@ const positions = [
 describe("BiggestMoversCard", () => {
   it("previews one gain and one loss, and the sheet lists three of each", () => {
     render(<BiggestMoversCard positions={positions} onOpenHolding={vi.fn()} />);
-    expect(screen.getByText("G1")).toBeTruthy();
-    expect(screen.getByText("L1")).toBeTruthy();
-    expect(screen.queryByText("G2")).toBeNull();
+    expect(screen.getByRole("button", { name: /^G1 / })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^L1 / })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^G2 / })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Biggest gain and loss/ }));
     const sheet = within(screen.getByRole("dialog", { name: "Biggest gains and losses" }));
-    expect(["G1", "G2", "G3", "L1", "L2", "L3"].every((symbol) => sheet.queryByText(symbol))).toBe(true);
-    expect(sheet.queryByText("G4")).toBeNull();
-    expect(sheet.queryByText("L4")).toBeNull();
+    expect(["G1", "G2", "G3", "L1", "L2", "L3"].every((symbol) => sheet.queryByRole("button", { name: new RegExp(`^${symbol} `) }))).toBe(true);
+    expect(sheet.queryByRole("button", { name: /^G4 / })).toBeNull();
+    expect(sheet.queryByRole("button", { name: /^L4 / })).toBeNull();
   });
 
   it("opens the exact holding that was tapped and closes the sheet", () => {
     const open = vi.fn();
     render(<BiggestMoversCard positions={positions} onOpenHolding={open} />);
     fireEvent.click(screen.getByRole("button", { name: /Biggest gain and loss/ }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByText("L2"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /^L2 / }));
     expect(open).toHaveBeenCalledWith("L2");
     expect(screen.queryByRole("dialog")).toBeNull();
   });

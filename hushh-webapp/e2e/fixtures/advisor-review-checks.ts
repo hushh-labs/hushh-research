@@ -227,14 +227,13 @@ export function registerAdvisorReviewChecks(
   });
 
   for (const width of [393, 960]) {
-    test(`Finance portfolio review is inline and refreshes saved changes with approval at ${width}px`, async ({
+    test(`Finance portfolio review runs on selection and refreshes saved changes at ${width}px`, async ({
       page,
     }, info) => {
       await mount(page, width);
       const toggle = page.getByRole("button", { name: "Toggle sample analysis" });
       await toggle.click();
       const review = page.getByRole("region", { name: "Portfolio review", exact: true });
-      const enable = review.getByRole("button", { name: "Allow portfolio review" });
       const calls = "data-portfolio-review-calls";
       await expect(review.getByRole("heading", { name: "Portfolio review" })).toBeVisible();
       await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -253,7 +252,7 @@ export function registerAdvisorReviewChecks(
       } else {
         expect(scenarioBox.y).toBeGreaterThan(mixBox.y);
       }
-      await enable.click();
+      await page.getByRole("button", { name: "Select sample portfolio" }).click();
       await expect(review.getByText("72 / 100")).toBeVisible();
       const persona = review.getByText("Growth-oriented", { exact: true });
       await expect(persona).toBeVisible();
@@ -310,8 +309,7 @@ export function registerAdvisorReviewChecks(
       await expect(page.locator("body")).toHaveAttribute(calls, "2");
       await expect(review.getByText("72 / 100")).toHaveCount(0);
 
-      await review.getByRole("button", { name: "Turn off automatic review" }).click();
-      await expect(enable).toBeEnabled();
+      await expect(review.getByRole("button", { name: "Turn off automatic review" })).toHaveCount(0);
       await page.getByRole("button", { name: "Find an advisor" }).click();
       await expect(page.getByRole("dialog").getByText("Sample advisor", { exact: true })).toBeVisible();
     });
@@ -338,10 +336,9 @@ export function registerAdvisorReviewChecks(
     const toggle = page.getByRole("button", { name: "Toggle sample analysis" });
     await toggle.click();
     const review = page.getByRole("region", { name: "Portfolio review", exact: true });
-    const allow = review.getByRole("button", { name: "Allow portfolio review" });
     const calls = "data-portfolio-review-calls";
     const takeaway = review.getByText("One holding dominates this snapshot.", { exact: true });
-    await allow.click();
+    await page.getByRole("button", { name: "Select sample portfolio" }).click();
     await expect(takeaway).toBeVisible();
     await expect(page.locator("body")).toHaveAttribute(calls, "1");
 
@@ -353,13 +350,37 @@ export function registerAdvisorReviewChecks(
     await mount(page, 960);
     await toggle.click();
     await expect(takeaway).toBeVisible();
-    await expect(allow).toHaveCount(0);
+    await expect(review.getByRole("button", { name: "Allow portfolio review" })).toHaveCount(0);
     await expect(page.locator("body")).not.toHaveAttribute(calls);
 
     await page.getByRole("button", { name: "Update sample portfolio" }).click();
     await expect(takeaway).toHaveCount(0);
-    await expect(allow).toBeEnabled();
+    await expect(review.getByText("Select or save a portfolio to get a review.")).toBeVisible();
     await expect(page.locator("body")).not.toHaveAttribute(calls);
+  });
+
+  test("Finance review opens advisor discovery only when One recommends it", async ({ page }) => {
+    await mount(page, 320);
+    await page.evaluate(() => { document.body.dataset.portfolioReviewAdvisor = "true"; });
+    await page.getByRole("button", { name: "Toggle sample analysis" }).click();
+    await page.getByRole("button", { name: "Select sample portfolio" }).click();
+    const review = page.getByRole("region", { name: "Portfolio review", exact: true });
+    const label = review.getByText("Advisor may help", { exact: true });
+    const connect = review.getByRole("button", { name: "Connect to advisor" });
+    await expect(connect).toBeVisible();
+    const [note, action] = await Promise.all([label.boundingBox(), connect.boundingBox()]);
+    expect(action!.x).toBeGreaterThanOrEqual(note!.x + note!.width);
+    expect(action!.height).toBeGreaterThanOrEqual(44);
+    expect(note!.y).toBeGreaterThan(action!.y);
+    const textLines = await label.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    });
+    expect(textLines).toBe(1);
+    expect(action!.x + action!.width).toBeLessThanOrEqual(320);
+    await connect.click();
+    await expect(page.getByRole("dialog", { name: "Find an advisor" })).toBeVisible();
   });
 
   test("Finance advisor scheduling uses a rounded time picker and scrollable time zones", async ({ page, browserName, isMobile }, info) => {

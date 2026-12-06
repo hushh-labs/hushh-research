@@ -115,6 +115,7 @@ describe("market period and image evidence", () => {
     expect(image.getAttribute("referrerpolicy")).toBe("no-referrer");
     fireEvent.error(image);
     expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("[data-news-fallback]")).toBeTruthy();
     rerender(createElement(OneMarketNewsCover, { row: { ...row, image_thumbnail_url: "https://example.test/small.jpg" }, index: 0, thumbnail: true }));
     expect(container.querySelector("img")?.getAttribute("src")).toBe("https://example.test/small.jpg");
     fireEvent.error(container.querySelector("img")!);

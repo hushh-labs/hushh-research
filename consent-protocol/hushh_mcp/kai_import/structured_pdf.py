@@ -420,15 +420,32 @@ def _reconciled(statement: _Statement) -> dict[str, Any] | None:
     }
 
 
+class StructuredPdfReader:
+    """Read layout pages in order and reconcile only after complete coverage."""
+
+    def __init__(self) -> None:
+        self._statement = _Statement()
+
+    def add_page(self, page: int, text: str) -> bool:
+        if not text.strip():
+            return False
+        try:
+            _read_page(self._statement, text, page)
+        except (KeyError, ValueError, ArithmeticError):
+            return False
+        return True
+
+    def reconcile(self) -> tuple[dict[str, Any], bool] | None:
+        try:
+            parsed = _reconciled(self._statement)
+        except (KeyError, ValueError, ArithmeticError):
+            return None
+        return (parsed, self._statement.opaque_section) if parsed is not None else None
+
+
 def structured_pdf(pages: list[str]) -> tuple[dict[str, Any], bool] | None:
     """Return independently reconciled holdings, and whether model completion is still needed."""
-    statement = _Statement()
-    try:
-        for page, text in enumerate(pages, 1):
-            if not text.strip():
-                return None
-            _read_page(statement, text, page)
-        parsed = _reconciled(statement)
-        return (parsed, statement.opaque_section) if parsed is not None else None
-    except (KeyError, ValueError, ArithmeticError):
+    reader = StructuredPdfReader()
+    if not all(reader.add_page(page, text) for page, text in enumerate(pages, 1)):
         return None
+    return reader.reconcile()

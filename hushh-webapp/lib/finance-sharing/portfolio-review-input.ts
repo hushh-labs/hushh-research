@@ -12,6 +12,7 @@ export async function readPortfolioReviewInput(
     context,
     source,
     true,
+    { requireActiveSource: true },
   );
   const preferences = profile.preferences;
   const { horizon, lossCapacity } = portfolioPlanningSignals(preferences);
@@ -29,7 +30,6 @@ export async function readPortfolioReviewInput(
     0,
   );
   const payload = {
-    allow_model_processing: true,
     position_count: model.hero.holdingsCount,
     top_positions: top.map((row) => ({ ...row, name: row.name.slice(0, 60) })),
     allocation,
@@ -51,7 +51,7 @@ export async function readPortfolioReviewInput(
     JSON.stringify([
       "portfolio-review-v2",
       sourceFence,
-      payload,
+      { allow_model_processing: true, ...payload },
       total,
       model.canonicalModel.positions.map((row) => [row.id, row.marketValue]),
       model.history,

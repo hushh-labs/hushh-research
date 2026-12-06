@@ -295,6 +295,25 @@ async def test_large_unreadable_pdf_passes_the_whole_file_to_fallback(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_unsupported_layout_stops_the_probe_at_the_first_bad_page(monkeypatch):
+    read_page = AsyncMock(
+        side_effect=[
+            "Example Clearing | Brokerage statement\nCurrency: USD",
+            "Ticker\tShares\tShare Price\tMarket Value\nAAA\t2",
+        ]
+    )
+    monkeypatch.setattr("hushh_mcp.kai_import.pdf_pages.PdfPages.page_text", read_page)
+    stream, calls, fallback = extract(monkeypatch, [], content=pdf_bytes(9))
+
+    events = [event async for event in stream]
+
+    assert events[-1]["fallback_reason"] == "pdf_large_whole_document"
+    assert read_page.await_count == 2
+    assert not calls
+    fallback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("field", ["decimal_separator", "group_separator"])
 @pytest.mark.parametrize("separator", [None, 1, [], {}])
 async def test_invalid_csv_separator_type_requests_document_fallback(monkeypatch, field, separator):

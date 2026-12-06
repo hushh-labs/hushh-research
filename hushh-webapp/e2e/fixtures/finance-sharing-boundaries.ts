@@ -35,6 +35,24 @@ export async function readSavedFinance() {
   return { model: updated ? { ...model, hero: { ...model.hero, totalValue: 12000 } } : model,
     profile: { preferences: { investment_horizon: "long_term", drawdown_response: "buy_more", volatility_preference: "large", loss_capacity: lossCapacity } }, source: { kind: "statement" as const, snapshotId: null }, sourceFence: "a".repeat(64) }; }
 export function pendingFinanceShare() { return null; }
+export async function readSavedPortfolioReview() {
+  // eslint-disable-next-line no-restricted-globals -- Synthetic mock used to exercise a page reload.
+  return JSON.parse(sessionStorage.getItem("fixture-portfolio-review") || "null");
+}
+export async function portfolioReviewCacheGeneration() { return 0; }
+export async function savePortfolioReviewOnDevice(_context: unknown, review: unknown) {
+  // eslint-disable-next-line no-restricted-globals -- This fixture never receives account information.
+  sessionStorage.setItem("fixture-portfolio-review", JSON.stringify(review));
+}
+export const PORTFOLIO_REVIEW_DISCLOSURE = "One uses a summary of the selected portfolio to review it automatically.";
+export const PORTFOLIO_REVIEW_AUTHORIZATION_CHANGED = "finance-portfolio-review-authorization-changed";
+export async function authorizeSelectedPortfolioReview() {
+  document.body.dataset.reviewAuthorized = "true";
+  window.dispatchEvent(new Event(PORTFOLIO_REVIEW_AUTHORIZATION_CHANGED));
+}
+export async function hasSelectedPortfolioReviewAuthorization() {
+  return document.body.dataset.reviewAuthorized === "true";
+}
 const people = [{ userId: "synthetic-recipient", displayName: "Sample connection", isFinanceAdvisor: true, publicPersonRef: "11111111-1111-4111-8111-111111111111", keyId: "synthetic-key", publicKeyJwk: { kty: "EC" } }];
 people.push(...Array.from({ length: 24 }, (_, index) => ({ ...people[0]!, userId: `synthetic-${index}`, displayName: `Other connection ${index + 1}`, isFinanceAdvisor: false, publicPersonRef: `11111111-1111-4111-8111-${String(index + 2).padStart(12, "0")}` })));
 const basePolicy: FinancePolicy = { version: 1, mode: "snapshot", sections: ["allocation", "performance"], showAmounts: false, selectionHash: "a".repeat(64), model_processing: { version: 1, allowed: true }, durationSeconds: 86400 };

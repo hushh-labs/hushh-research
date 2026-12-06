@@ -271,7 +271,9 @@ Create accepts `requestId`, `policy`, `ownerConfig`, and 1–20 recipient entrie
 (`grantId`, `personRef`, `envelope`, `ownerEnvelope`, `contentHash`). The strict
 version-1 policy contains `mode`, selected `sections`, encrypted-configuration
 `selectionHash`, `showAmounts`, canonical `model_processing`, and
-`durationSeconds` (3600, 86400, 604800; null only for explicit ongoing access).
+`durationSeconds` (integer seconds from 60 through 3,155,760,000; null only for
+explicit ongoing access). Curated advisor shares (version 3) use the same
+finite range and may explicitly select no expiry.
 Lifetimes begin at the server-confirmed creation time. Contents and source/account
 locators are encrypted on the owner client; the server stores no financial
 plaintext. The 4 MB request budget and individual envelope bounds apply on both

@@ -22,12 +22,16 @@ active access appear in Manage sharing, where the owner chooses Update access.
 Updates load the current owner-encrypted settings and saved source, then require
 a fresh preview and confirmation. Received access has no owner update action.
 
-Custom durations accept whole minutes, hours or days from one minute to seven
-days. When every selected recipient is a verified advisor, Always is available
+Custom durations accept positive whole minutes, hours or days. The API bounds
+finite durations to 36,525 days, and the editor shows the chosen duration in
+the confirmation. When every selected recipient is a verified advisor, Always is available
 for either a fixed snapshot or ongoing access. Ongoing updates still depend on
 the existing open-and-unlocked owner publisher; they are not an autonomous
 server subscription. Stop sharing, relationship changes, key changes and
 advisor-eligibility checks retain their authority.
+
+For a rollback after a longer grant has been issued, retain a frontend that
+can read those durations so that the owner can still manage and stop sharing.
 
 ## Approval and storage contract
 
