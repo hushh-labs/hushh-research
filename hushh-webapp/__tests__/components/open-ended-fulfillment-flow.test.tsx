@@ -629,7 +629,8 @@ describe("Golden Journey 1: Advisor-to-Client Open-Ended Statement Fulfillment",
     await waitFor(() => {
       expect(view.getByText("Respond to Chris Mercer")).toBeTruthy();
       expect(view.getByRole("button", { name: "Attach file" })).toBeTruthy();
-      expect(view.getByRole("button", { name: "Check in Browser" })).toBeTruthy();
+      expect(view.queryByRole("button", { name: "Check in Browser" })).toBeNull();
+      expect(view.getByTestId("owner-check-direction-input")).toBeTruthy();
     });
     expect(engageSpy).not.toHaveBeenCalled();
     view.unmount();

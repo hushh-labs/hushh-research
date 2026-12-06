@@ -223,6 +223,7 @@ import {
   type EmailDeliveryHistoryItem,
 } from "@/components/agent/email-delivery-history-card";
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
+import { bucketOpenEndedTimelineItems } from "@/lib/agent/open-ended-timeline";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
   SIDE_PANE_CLOSE_EVENT,
@@ -494,7 +495,10 @@ import {
 import { useKaiSession } from "@/lib/stores/kai-session-store";
 import { ROUTES, buildGmailWorkspaceRoute } from "@/lib/navigation/routes";
 import { MailAttentionStack } from "@/components/agent/mail-attention-stack";
-import { OpenEndedArrivalStack } from "@/components/agent/open-ended-fulfillment-card";
+import {
+  OpenEndedOwnerFulfillmentCard,
+  useOpenEndedTimelineRequests,
+} from "@/components/agent/open-ended-fulfillment-card";
 import { receiptSetupExperience } from "@/lib/agent/mail-chat-experiences";
 import { redactReceiptAnswer, retireReceiptAnswer, withoutSyncingReceiptCard } from "@/lib/agent/receipt-answer-redaction";
 import { cn } from "@/lib/utils";
@@ -10878,6 +10882,28 @@ export function AgentChatWorkspace({
     })),
   );
   const timeSeparators = computeChatTimeSeparators(timelineItems);
+  const openEndedTimelineEnabled = Boolean(
+    isOneStreamActive &&
+      !isPuppySurface &&
+      !voiceActive &&
+      !chatOnboarding.turns.length &&
+      hasChatAccess &&
+      isVaultUnlocked &&
+      !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed),
+  );
+  const {
+    requests: openEndedTimelineRequests,
+    markEngaged: markOpenEndedEngaged,
+    markCompleted: markOpenEndedCompleted,
+  } = useOpenEndedTimelineRequests(openEndedTimelineEnabled);
+  const openEndedTimeline = useMemo(
+    () =>
+      bucketOpenEndedTimelineItems(
+        openEndedTimelineEnabled ? openEndedTimelineRequests : [],
+        visibleMessages,
+      ),
+    [openEndedTimelineEnabled, openEndedTimelineRequests, visibleMessages],
+  );
   const emailDeliveryTimeline = useMemo(
     () =>
       bucketEmailDeliveryTimelineItems(
@@ -12885,20 +12911,6 @@ export function AgentChatWorkspace({
                 ) : null
               ) : null}
 
-              {isOneStreamActive &&
-              !isPuppySurface &&
-              !voiceActive &&
-              !chatOnboarding.turns.length &&
-              !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed) ? (
-                <ChatAuxiliarySectionErrorBoundary section="open-ended-arrival" resetKey={applicationOwnerId}>
-                  <OpenEndedArrivalStack
-                    enabled={Boolean(hasChatAccess && isVaultUnlocked)}
-                    onLaunchBrowserPrompt={handleWelcomePromptSelect}
-                    onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
-                  />
-                </ChatAuxiliarySectionErrorBoundary>
-              ) : null}
-
               {loadingOlderHistory ? (
                 <div
                   data-testid="agent-chat-older-history-loading"
@@ -12949,6 +12961,24 @@ export function AgentChatWorkspace({
                 }
                 return (
                 <ChatTranscriptRowErrorBoundary key={message.id} resetKey={message.id}>
+                  {(openEndedTimeline.itemsBeforeMessage.get(message.id) ?? []).map((req) => (
+                    <div
+                      key={req.requestId}
+                      className="my-3"
+                      data-testid="open-ended-timeline-item"
+                    >
+                      <OpenEndedOwnerFulfillmentCard
+                        request={req}
+                        onEngaged={markOpenEndedEngaged}
+                        onCompleted={markOpenEndedCompleted}
+                        onLaunchBrowserPrompt={(prompt) => {
+                          markOpenEndedEngaged(req.requestId);
+                          handleWelcomePromptSelect(prompt);
+                        }}
+                        onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+                      />
+                    </div>
+                  ))}
                   {renderChatOnboarding({ kind: "before", messageId: message.id, visibleMessageIds })}
                   {timeSeparators.has(message.id) ? (
                     <ChatTimeSeparatorRow separator={timeSeparators.get(message.id)!} />
@@ -14390,6 +14420,24 @@ export function AgentChatWorkspace({
               {pendingReview === "specialist" && calendarConnectDirective &&
                 (!calendarConnectAnchorId || !visibleMessageIds.includes(calendarConnectAnchorId))
                 ? renderCalendarConnectCard(calendarConnectDirective) : null}
+              {openEndedTimeline.trailingItems.length > 0 ? (
+                <div className="my-3 space-y-3" data-testid="open-ended-arrival-stack">
+                  {openEndedTimeline.trailingItems.map((req) => (
+                    <div key={req.requestId} data-testid="open-ended-timeline-item">
+                      <OpenEndedOwnerFulfillmentCard
+                        request={req}
+                        onEngaged={markOpenEndedEngaged}
+                        onCompleted={markOpenEndedCompleted}
+                        onLaunchBrowserPrompt={(prompt) => {
+                          markOpenEndedEngaged(req.requestId);
+                          handleWelcomePromptSelect(prompt);
+                        }}
+                        onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               {emailDeliveryTimeline.trailingItems.map((item) => (
                 <EmailDeliveryHistoryCard
                   key={item.id}

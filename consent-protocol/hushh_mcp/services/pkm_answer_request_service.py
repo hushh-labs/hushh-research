@@ -1488,17 +1488,25 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             "droppedCount": len(resolution.dropped),
         }
 
-    async def pending_for_owner(self, *, owner_user_id: str) -> list[dict[str, Any]]:
+    async def pending_for_owner(
+        self,
+        *,
+        owner_user_id: str,
+        include_settled: bool = False,
+        settled_limit: int = 25,
+    ) -> list[dict[str, Any]]:
         """Questions awaiting this owner's review, with the resolved scopes.
 
         Carries `resolutionMode` so unresolved questions offer retry or decline.
         Also includes `awaiting_owner_engagement` zero-token arrivals with an
-        inline Morphy-One A2UI arrival surface.
+        inline Morphy-One A2UI arrival surface. When `include_settled=True`,
+        appends recent settled/revoked/declined owner-deferred records so the
+        rolling Main Chat timeline persists chronological receipts across reloads.
         """
         from hushh_mcp.one_adk.morphy_a2ui import build_owner_arrival_surface
 
         def read(connection):
-            rows = (
+            rows = list(
                 connection.execute(
                     text(
                         """SELECT request_id, requester_user_id, question, period_start,
@@ -1508,7 +1516,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                               escrow_id, owner_steering_prompt, linked_browser_task_id,
                               not_found_reason, remind_monthly, vault_blob_ref,
                               resolution_mode, resolution_skipped_reason,
-                              created_at
+                              created_at, answered_at, revoked_at, disposed_at
                        FROM pkm_answer_requests
                        WHERE owner_user_id = :owner
                          AND status IN ('awaiting_owner_engagement', 'awaiting_owner', 'pending_resolution')
@@ -1519,6 +1527,39 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 .mappings()
                 .all()
             )
+            if include_settled:
+                settled_rows = (
+                    connection.execute(
+                        text(
+                            """SELECT request_id, requester_user_id, question, period_start,
+                                  period_end, status, engagement_mode, format_preference,
+                                  offered_amount_cents, agreed_amount_cents,
+                                  negotiation_state, negotiation_round, negotiation_history,
+                                  escrow_id, owner_steering_prompt, linked_browser_task_id,
+                                  not_found_reason, remind_monthly, vault_blob_ref,
+                                  resolution_mode, resolution_skipped_reason,
+                                  created_at, answered_at, revoked_at, disposed_at
+                           FROM pkm_answer_requests
+                           WHERE owner_user_id = :owner
+                             AND engagement_mode = 'owner_deferred'
+                             AND (
+                               status IN ('answered', 'revoked', 'declined', 'not_found')
+                               OR (status = 'approved' AND vault_blob_ref IS NOT NULL)
+                             )
+                             AND created_at >= clock_timestamp() - interval '30 days'
+                           ORDER BY created_at DESC
+                           LIMIT :lim"""
+                        ),
+                        {"owner": owner_user_id, "lim": max(1, min(int(settled_limit), 50))},
+                    )
+                    .mappings()
+                    .all()
+                )
+                seen_ids = {str(r["request_id"]) for r in rows}
+                for sr in reversed(settled_rows):
+                    if str(sr["request_id"]) not in seen_ids:
+                        rows.append(sr)
+                rows.sort(key=lambda r: r.get("created_at") or 0)
             out = []
             for row in rows:
                 scopes = (
@@ -1582,6 +1623,14 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                     ),
                     "periodStart": row["period_start"].isoformat() if row["period_start"] else None,
                     "periodEnd": row["period_end"].isoformat() if row["period_end"] else None,
+                    "createdAt": row["created_at"].isoformat() if row.get("created_at") else None,
+                    "answeredAt": row["answered_at"].isoformat()
+                    if row.get("answered_at")
+                    else None,
+                    "revokedAt": row["revoked_at"].isoformat() if row.get("revoked_at") else None,
+                    "disposedAt": row["disposed_at"].isoformat()
+                    if row.get("disposed_at")
+                    else None,
                     "resolutionMode": row["resolution_mode"],
                     "resolutionSkippedReason": row["resolution_skipped_reason"],
                     "proposedScopes": [

@@ -220,6 +220,8 @@ export interface AnswerRequestState {
   disposedAt?: string | null;
   disposed?: boolean;
   revocationReason?: string | null;
+  createdAt?: string | null;
+  answeredAt?: string | null;
   currencyLabel?: string;
   /** Participant-scoped receiving readiness; never contains a key or PKM value. */
   requesterKeyReady?: boolean;
@@ -300,6 +302,8 @@ export interface PendingAnswerRequest {
   disposedAt?: string | null;
   disposed?: boolean;
   revocationReason?: string | null;
+  createdAt?: string | null;
+  answeredAt?: string | null;
   currencyLabel?: string;
   remindMonthly?: boolean;
   vaultBlobRef?: OpenEndedVaultBlobRef | null;
@@ -401,11 +405,22 @@ export class AnswerRequestService {
   static payoutLink = AnswerPayoutService.link;
   static payoutOnboarding = AnswerPayoutService.onboarding;
 
-  /** Questions this owner has been asked and has not yet answered or refused. */
-  static async inbox(firebaseIdToken: string): Promise<PendingAnswerRequest[]> {
+  /** Questions awaiting owner review (plus recent settled owner-deferred items when `includeSettled` is true). */
+  static async inbox(
+    firebaseIdToken: string,
+    options?: { includeSettled?: boolean; settledLimit?: number },
+  ): Promise<PendingAnswerRequest[]> {
     if (!firebaseIdToken) return [];
+    const params = new URLSearchParams();
+    if (options?.includeSettled) {
+      params.set("include_settled", "true");
+      if (typeof options.settledLimit === "number" && options.settledLimit > 0) {
+        params.set("settled_limit", String(Math.min(50, Math.round(options.settledLimit))));
+      }
+    }
+    const qs = params.toString();
     const response = await ApiService.apiFetch(
-      "/api/one/answer-requests/inbox",
+      qs ? `/api/one/answer-requests/inbox?${qs}` : "/api/one/answer-requests/inbox",
       {
         method: "GET",
         cache: "no-store",
